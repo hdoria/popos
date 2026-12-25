@@ -292,7 +292,8 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     await pages.rita.call('markRead', { conversationId: a })
     for (const who of ['member', 'rita'] as const) {
       const updates = () => pages[who].events().flatMap((e) => (e.type === 'conversation' && e.conversation.id === a ? [e.conversation] : []))
-      await waitFor('the send and read updates for ' + who, () => updates().length >= 3)
+      // Only whoever read it hears of the reading.
+      await waitFor('the updates for ' + who, () => updates().length >= (who === 'rita' ? 3 : 2))
       const opened = (await pages[who].call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === a)
       expect(opened?.pair, who).toBe(true)
       for (const c of updates()) expect({ name: c.name, label: c.label }, who).toEqual({ name: opened?.name, label: opened?.label })

@@ -13,6 +13,7 @@ import {
   roundOf,
 } from "../src/core/postgres/reply-lookups";
 import type { Round } from "../src/core/postgres/reply-lookups";
+import { RUN_SPEC } from "../src/shared/agent-computer-tools";
 import { READ_TOOLS, readCall } from "../src/shared/agent-knowledge-tools";
 import type { ReadTool } from "../src/shared/agent-knowledge-tools";
 import { FILE_SPEC, FILE_TOOL } from "../src/shared/agent-made-files";
@@ -35,6 +36,7 @@ const OFFERED = [
   ...SERVICE_TOOL_NAMES.map((t) => SERVICE_TOOLS[t]),
   TOOL_SPECS.create_task,
   FILE_SPEC,
+  RUN_SPEC,
 ];
 
 type Call = [name: string, args: unknown];
@@ -51,6 +53,7 @@ const PROPOSE: Call = [
   "service_propose",
   { arguments: "{}", service: "Tracker", tool: "close_issue" },
 ];
+const run = (script: string): Call => ["run_code", { script }];
 const TASK: Call = ["create_task", { title: "Call the shop" }];
 
 const roundWith = (calls: Call[], room = 12): Round | undefined =>
@@ -60,7 +63,13 @@ const roundWith = (calls: Call[], room = 12): Round | undefined =>
       name,
     })),
     { callIds: calls.map((_, i) => `call_${i}`), items: ["as it came"] },
-    { reads: READS, room, services: SERVICE_TOOL_NAMES, tools: OFFERED }
+    {
+      reads: READS,
+      room,
+      runs: true,
+      services: SERVICE_TOOL_NAMES,
+      tools: OFFERED,
+    }
   );
 
 const asked = (calls: Call[], room?: number): Round => {
@@ -160,6 +169,50 @@ describe("the calls of one answer", () => {
       "one_source_per_answer",
       "made",
     ]);
+  });
+
+  it("run code next to the team's own, and never next to a service", () => {
+    const ls = run("ls /work");
+    expect(
+      became(asked([wiki("a"), ls, ls, run("wc -l a.csv")]))
+    ).toStrictEqual(["made", "made", "same", "made"]);
+    expect(
+      became(asked([ls, service("Tracker"), tools("Tracker")]))
+    ).toStrictEqual(["made", "one_source_per_answer", "made"]);
+    // Whichever came first.
+    expect(became(asked([service("Tracker"), ls]))).toStrictEqual([
+      "made",
+      "one_source_per_answer",
+    ]);
+    // Nothing is proposed from what it found.
+    expect(became(asked([PROPOSE, ls, TASK]))).toStrictEqual([
+      "not_with_lookups",
+      "made",
+      "not_with_lookups",
+    ]);
+  });
+
+  it("run code only while it is offered, and only a script that makes sense", () => {
+    expect(became(asked([run("")]))).toStrictEqual(["not_available"]);
+    const { arguments: args, name } = {
+      arguments: '{"script":"ls"}',
+      name: "run_code",
+    };
+    const round = roundOf(
+      [
+        { arguments: args, name },
+        { arguments: '{"query":"a"}', name: "wiki_search" },
+      ],
+      { callIds: ["call_0", "call_1"], items: [] },
+      {
+        reads: READS,
+        room: 12,
+        runs: false,
+        services: [],
+        tools: OFFERED.filter((t) => t !== RUN_SPEC),
+      }
+    );
+    expect(round && became(round)).toStrictEqual(["not_available", "made"]);
   });
 
   it("look up notes or earlier threads only alone", () => {

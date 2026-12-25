@@ -182,6 +182,7 @@ import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
 import { ReplyRows } from './ReplyRows'
 import { useAgentsOff } from '../agents-off'
+import { useAgentsWithComputer } from '../agents-with-computer'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
@@ -4590,7 +4591,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
   const agentsOff = useAgentsOff()
   // On PostgreSQL, with an agent that answers: the person may send this message's pictures and PDFs to the agents it
-  // calls, only by choosing so, each message (src/shared/agent-files.ts). The server decides what goes; this only offers it.
+  // calls, only by choosing so, each message (src/shared/agent-files.ts), and any file when all of them have a computer
+  // to open it on. The server decides what goes; this only offers it.
   const callsWith = (typed: string): Agent[] => {
     if (isDm || plainPair || pair) {
       return isDm ? members.slice(0, 1) : []
@@ -4606,11 +4608,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   }
   const callees = onPostgres() ? callsWith(text) : []
   const calleeIds = callees.map((a) => a.id).join(' ')
-  const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => !isFile(a) || /\.pdf$/i.test(a.name))
+  const computing = useAgentsWithComputer(callees.length > 0 && images.length > 0)
+  const onComputers = callees.length > 0 && callees.every((a) => computing.includes(a.id))
+  const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => onComputers || !isFile(a) || /\.pdf$/i.test(a.name))
   // Consent belongs to the exact selection in this draft, and to whom it goes. Another selection or agent needs a new click.
   const [approvedFiles, setApprovedFiles] = useState<{ items: typeof images; to: string }>()
   const shareFiles = shareable && images === approvedFiles?.items && calleeIds === approvedFiles.to
-  useEffect(() => setApprovedFiles(undefined), [draft, images, shareable, calleeIds])
+  useEffect(() => setApprovedFiles(undefined), [draft, images, shareable, onComputers, calleeIds])
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
   // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
@@ -4665,7 +4669,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const submit = (): void => {
     if (uploading || leaving) return
     const now = draft.read()
-    const share = shareFiles && now.items === approvedFiles?.items && callsWith(now.text).map((a) => a.id).join(' ') === approvedFiles.to
+    const agreed = shareFiles && now.items === approvedFiles?.items && callsWith(now.text).map((a) => a.id).join(' ') === approvedFiles.to
+    // What the option said when it was ticked, and no more.
+    const share = agreed && onComputers ? 'any' : agreed
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs), share, docs)
     setMention(null)
@@ -4810,9 +4816,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           {/* Pictures and files need the server's uploads, which PostgreSQL doesn't take yet. */}
           <AttachButton add={(files) => void addFiles(files)} />
           {shareable && (
-            <label className="row" title={L('ui.postgresAgents.shareFilesHint')}>
+            <label className="row" title={L(onComputers ? 'ui.postgresAgents.shareAllFilesHint' : 'ui.postgresAgents.shareFilesHint')}>
               <input type="checkbox" checked={shareFiles} onChange={(e) => setApprovedFiles(e.target.checked ? { items: images, to: calleeIds } : undefined)} />
-              <span className="composer__hint">{L('ui.postgresAgents.shareFiles', { name: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name)) })}</span>
+              <span className="composer__hint">{L(onComputers ? 'ui.postgresAgents.shareAllFiles' : 'ui.postgresAgents.shareFiles', { name: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name)) })}</span>
             </label>
           )}
           {docsOffered && (

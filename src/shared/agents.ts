@@ -174,9 +174,10 @@ export interface BoardReplyProgress {
 }
 
 // What a reply is doing now, past waiting for its text: the kind of thing it went to read, the connected service
-// it is using, by the name the team gave it, or a file it is writing. Never what it looked for, found or wrote.
+// it is using, by the name the team gave it, code it is running, or a file it is writing. Never what it looked for,
+// found, ran or wrote.
 export type ReplyStep =
-  | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' | 'file' }
+  | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' | 'file' | 'computer' }
   | { kind: 'service'; name: string }
 
 // A reply as whoever asked may follow it.

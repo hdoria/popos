@@ -2,7 +2,7 @@
 // reads a closed channel, writing there, marking it read and the conversation a person's page has open, with
 // the rules, answers and events of the SQLite core (setChannelPeople, sendMessage, markRead and the page's
 // `viewing` in src/core/index.ts, Runner.send in src/core/runs.ts, Db.recordActivity in src/core/db.ts), made
-// asynchronous.
+// asynchronous. One exception: a read is told only to whoever read, where the SQLite core told every reader.
 //
 // Each change is one transaction that first locks the conversation's row, so the change and the membership it
 // was allowed by are the same: a send waits for a change of people in progress, and the next send sees it.
@@ -105,6 +105,8 @@ export interface SentMessage {
   ownerId: string
   // The person asked to send this message's pictures and PDFs to the agents it calls.
   shareFiles?: boolean
+  // And every other file of it, to a computer all of them have (docs/agent-computers.md).
+  shareAnyFile?: boolean
   sharePersonalDocs?: boolean
 }
 
@@ -157,7 +159,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareAnyFile?: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -363,7 +365,7 @@ export class PostgresChat {
       const target = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
       const question = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined
       const threadId = target ?? question?.threadId
-      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, sharePersonalDocs: !!p.sharePersonalDocs, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
+      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, shareAnyFile: p.shareAnyFile === true, sharePersonalDocs: !!p.sharePersonalDocs, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
     })
   }
 
@@ -643,7 +645,7 @@ export class PostgresChat {
           if (message.text || conv.kind === 'dm' || w.shareFiles) {
             const team = at.everyone.length > 1
             const replyThreadId = replyThread(conv, message, team)
-            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}) }, now)
+            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true, shareAnyFile: w.shareAnyFile === true } : {}), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}) }, now)
           }
           // A to-do leaves the board only with its agent's request queued here: otherwise nothing of it stays.
           if (w.task && !(await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND parent_reply_id IS NULL', [message.id, w.task.agentId])).rows.length) {
@@ -772,14 +774,16 @@ async function markRead(c: PoolClient, personId: string, conv: Conversation, all
   await c.query('DELETE FROM unread u USING messages m WHERE u.person_id = $1 AND m.id = u.message_id AND m.conversation_id = $2', [personId, conv.id])
   await c.query('INSERT INTO read_state (person_id, conversation_id, read_at) VALUES ($1, $2, $3) ON CONFLICT (person_id, conversation_id) DO UPDATE SET read_at = excluded.read_at', [personId, conv.id, now])
   const read = await seeConversation(c, personId, conv.id, now)
-  return [...(await conversationEvents(c, conv, all)), ...(read ? [{ to: personId, event: { type: 'inbox' as const } }] : [])]
+  // Only the reader's count changed, and it is 0: the conversation's lock keeps new messages out until the commit.
+  const reader = all.filter((q) => q.id === personId)
+  return [...(await conversationEvents(c, conv, all, reader, new Map())), ...(read ? [{ to: personId, event: { type: 'inbox' as const } }] : [])]
 }
 
 // Pass all readers even when the history limit narrows delivery to some of them.
 // Each recipient gets the same membership and name as in their opening, and their own unread count.
-export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[], recipients = all): Promise<ChatDelivery[]> {
+export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[], recipients = all, known?: Map<string, number>): Promise<ChatDelivery[]> {
   if (conv.people && !conv.pair) conv = activeMembers(conv, new Set(all.map(p => p.id)))
-  const counts = await unreadCounts(c, [conv.id], recipients.map((q) => q.id))
+  const counts = known ?? (await unreadCounts(c, [conv.id], recipients.map((q) => q.id)))
   const names = new Map<string, string>()
   if (conv.pair) {
     for (const q of all) names.set(q.id, q.name)

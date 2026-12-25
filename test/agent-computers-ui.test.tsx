@@ -234,7 +234,6 @@ describe("the agents' computer", () => {
     expect(text('[data-runner="slow"]')).toContain(
       L("ui.computers.silentHint", { n: 1 })
     );
-    expect(text()).toContain(L("ui.computers.notYet"));
     await press(L("ui.computers.test"));
     expect(sent).toStrictEqual([
       { method: "checkRunner", params: { id: "main" } },

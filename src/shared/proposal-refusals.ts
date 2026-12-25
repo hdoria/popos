@@ -88,17 +88,24 @@ export function proposalRefusal(
     return { called: [...new Set(lost)], why: "cut" };
   }
   const names = [...new Set(calls.map((c) => c.name))];
-  if (text.trim() !== "" && names.length > 0 && !names.some(exists)) {
-    // Only tools there are none of: what it says next to them may call that done too.
-    return { called: names, why: "unavailable" };
+  const called = names.filter((name) => missable(name));
+  if (called.length > 0 && !called.some(exists)) {
+    // Only tools there are none of: what it says next to them, or once it has what it looked up with them, may call
+    // that done too.
+    return text.trim() !== "" || names.length > called.length
+      ? { called, why: "unavailable" }
+      : undefined;
   }
+  // A file or an action in a service is made when it comes alone, or ends the answer. Next to another call, never.
+  const alone =
+    calls.length === 1 && !called.some((name) => PROPOSES.has(name));
   if (
-    !names.some((name) => PROPOSES.has(name)) ||
+    called.length === 0 ||
+    alone ||
     proposalOf(calls, o.offered, now) !== undefined
   ) {
     return undefined;
   }
-  const called = names.filter((name) => missable(name));
   // Alone, one of them could have been made.
   const offered = called.some(
     (name) =>
@@ -128,13 +135,12 @@ export function bothRefusals(
     : (now ?? before);
 }
 
-// What is still missed of it once the answer makes its file. A tool there is none of has no words but that nothing was
-// done, which the file denies.
+// What is still missed of it once the answer makes its file.
 export function besidesFile({
   called,
   why,
 }: ProposalRefusal): ProposalRefusal | undefined {
-  const left = called.filter((name) => name !== FILE_TOOL && exists(name));
+  const left = called.filter((name) => name !== FILE_TOOL);
   return left.length > 0 ? { called: left, why } : undefined;
 }
 
@@ -173,10 +179,12 @@ const WHY: Record<ProposalRefusal["why"], string> = {
 };
 
 // In the installation's language, as every fixed note of an agent: what wasn't made, and why. A tool with no words here
-// says that nothing was done, over all the others. Next to any of them, a memory goes without saying.
+// says that nothing was done, or not all of it, over all the others. Next to any of them, a memory goes without saying.
 export function proposalRefusalNote(
   refusal: ProposalRefusal,
-  now = Date.now()
+  now = Date.now(),
+  // The answer looked something up or makes a file: something was done, whatever else wasn't.
+  some = false
 ): string {
   const { called, why } = refusal;
   if (onlyMemory(refusal)) {
@@ -188,12 +196,17 @@ export function proposalRefusalNote(
   if (onlyRoutine(refusal) && isRoutineRefusal(why)) {
     return routineRefusalNote(why, now);
   }
+  const rest = some
+    ? "shared.toolApprovals.partNotDone"
+    : "shared.toolApprovals.nothingDone";
+  // By its own words only: the model may call for a name that every object has.
   const missed = called
     .filter((name) => name !== "remember")
-    .map((name) => NOTHING[name] ?? "shared.toolApprovals.nothingDone");
-  const said = missed.includes("shared.toolApprovals.nothingDone")
-    ? ["shared.toolApprovals.nothingDone"]
-    : missed;
+    .map(
+      (name) =>
+        (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ?? rest
+    );
+  const said = missed.includes(rest) ? [rest] : missed;
   // A page it would create and one it would change are told of once.
   return [...new Set([...said, WHY[why]])].map((key) => L(key)).join(" ");
 }

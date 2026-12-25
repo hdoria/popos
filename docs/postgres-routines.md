@@ -38,7 +38,7 @@ A shared routine has two people: whoever saved it last wrote the request, and Ru
 
 The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one.
 
-A run offers nothing else: no proposal, question, file or [connected service](postgres-connectors.md), since nobody is there to approve or to answer. A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
+A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [connected service](postgres-connectors.md), since nobody is there to approve or to answer. A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
 
 A run that looks things up can take 5 minutes. Until it ends it holds one of the installation's four places and one of the three its person has, so several of them at the same time can keep other answers waiting. Spread their times.
 

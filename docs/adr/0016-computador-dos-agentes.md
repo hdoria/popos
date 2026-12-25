@@ -41,6 +41,16 @@ Vem desligado. Para um agente usar o computador é preciso um executor conectado
 
 O servidor confere tudo na mesma transação que entrega cada passo, e a cada 5 segundos enquanto o ambiente está aberto, também entre um passo e outro. Um "não" encerra o ambiente. O histórico diz quem usou qual computador e quando, nunca o que rodou.
 
+## Numa resposta
+
+O agente escreve um script, que roda sem ninguém aprovar. Pedir aprovação para cada script faria a pessoa aprovar sem ler, e numa caixa sem rede o script não alcança nada.
+
+**Uma fonte por resposta**, como nos [serviços conectados](0011-conectores-remotos.md#texto-do-serviço-e-vazamento). A resposta que leu um serviço não roda código, e a que rodou não lê um serviço. Assim um texto lido de fora não escolhe o que roda, e o conteúdo de um arquivo não vai parar num serviço. Depois de um script, o agente também não propõe canal, tarefa nem rotina.
+
+**Os arquivos só vão se quem escreveu marcar a opção naquela mensagem.** Com computador, ela vale para qualquer tipo de arquivo. O servidor os lê de novo do banco quando o computador abre, com as mesmas conferências.
+
+O computador abre no primeiro script e termina com a resposta. Rotina, nova tentativa e resposta que ninguém pediu não rodam código.
+
 ## Dentro da caixa
 
 O programa que segura a caixa é root, com três capacidades: trocar de usuário, trocar de grupo e encerrar processos. O código roda como outro usuário, sem nenhuma. O sistema de arquivos é só de leitura, menos `/work`, `/tmp`, `/dev/shm` e as filas de mensagem do kernel (`/dev/mqueue`), que terminam com a caixa. Valem os perfis padrão do Docker de seccomp e AppArmor.
@@ -75,6 +85,6 @@ A caixa também vê o que o kernel mostra a qualquer contêiner, como o modelo d
 
 ## O que ainda falta
 
-- O agente usar o computador numa resposta. Junto vem a regra de fonte única: a resposta que leu um serviço conectado não usa o computador, e a que usou o computador não lê um serviço. Assim um texto lido de fora não dispara uma ação.
+- O arquivo que o agente fez no computador sair como anexo da resposta.
 - Guardar a pasta de trabalho entre uma conversa e outra.
 - A rede para destinos permitidos. Até lá não existe jeito de ligar a rede de uma caixa.

@@ -21,7 +21,10 @@ import {
 } from "vitest";
 
 import { OidcProviders } from "../src/core/oidc/provider";
-import { PostgresAdministration } from "../src/core/postgres/administration";
+import {
+  PostgresAdministration,
+  shareAdministration,
+} from "../src/core/postgres/administration";
 import { PostgresCompanySignIn } from "../src/core/postgres/company-sign-in";
 import type {
   CameBack,
@@ -36,6 +39,7 @@ import { PostgresTeams } from "../src/core/postgres/teams";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { FakeOidc } from "./helpers/fake-oidc";
 import type { FakeAccount } from "./helpers/fake-oidc";
+import { waitFor } from "./helpers/postgres-page";
 import {
   cleanProof,
   defaultRevocations,
@@ -52,6 +56,8 @@ const DAY = 24 * 60 * MINUTE;
 const LATE = 60_000;
 // How long the same yes still opens after it brought someone in.
 const AGAIN = 10_000;
+// The keys someone may have from then on before it no longer does.
+const KEYS = 5;
 const LABEL = "Chrome · macOS";
 const STRANGER = { status: "stranger" };
 const UNINVITED = { status: "uninvited" };
@@ -204,6 +210,12 @@ const emailOf = async (personId: string): Promise<unknown[]> =>
   await rowsOf(
     "SELECT email FROM person_emails WHERE person_id = $1",
     personId
+  );
+
+const keysOf = async (person: string): Promise<unknown[]> =>
+  await rowsOf(
+    "SELECT count(*)::int AS keys FROM person_keys WHERE person_id = $1",
+    person
   );
 
 describe.skipIf(!PROOF)("an invite and the company's account", () => {
@@ -768,6 +780,78 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
     );
 
     it(
+      "opens nothing for a second click with the clock set back ten seconds or more",
+      async () => {
+        const start = Date.now();
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const page = await welcomed(code, start);
+        const at = start + 20 * MINUTE;
+        const person = await personOf(await join(page, account.name, at));
+        // As far before that yes as it would open after it, and no further.
+        const second = await join(page, account.name, at - AGAIN + 1);
+        await expect(personOf(second)).resolves.toBe(person);
+        const before = await written();
+        for (const now of [at - AGAIN, at - MINUTE, at - 19 * MINUTE]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(join(page, account.name, now)).resolves.toStrictEqual({
+            status: "stale",
+          });
+        }
+        await expect(written()).resolves.toStrictEqual(before);
+      },
+      LATE
+    );
+
+    it(
+      "opens for a few second clicks and no more",
+      async () => {
+        const start = Date.now();
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const pages = [
+          await welcomed(code, start),
+          await welcomed(code, start),
+        ];
+        const at = start + MINUTE;
+        const [first] = pages;
+        if (!first) {
+          throw new Error("no page to say yes on");
+        }
+        const person = await personOf(await join(first, account.name, at));
+        // From both tabs, with the clock set a little back meanwhile.
+        const done = await Promise.all(
+          Array.from({ length: 10 }, () => pages)
+            .flat()
+            .map(async (page) => await join(page, account.name, at - 1000))
+        );
+        const ended = (how: string): number =>
+          done.filter(({ status }) => status === how).length;
+        // Not as a page that came too late: these have just come in.
+        expect({ enough: ended("enough"), in: ended("in") }).toStrictEqual({
+          enough: 20 - (KEYS - 1),
+          in: KEYS - 1,
+        });
+        await expect(keysOf(person)).resolves.toStrictEqual([{ keys: KEYS }]);
+        for (const [now, status] of [
+          [at + 1, "enough"],
+          [at + AGAIN, "stale"],
+        ] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(join(first, account.name, now)).resolves.toStrictEqual({
+            status,
+          });
+        }
+        // The provider's page is still their way in.
+        await expect(personOf(await come(code))).resolves.toBe(person);
+        await expect(keysOf(person)).resolves.toStrictEqual([
+          { keys: KEYS + 1 },
+        ]);
+      },
+      LATE
+    );
+
+    it(
       "serves only the browser that came back, for half an hour",
       async () => {
         const account = someone();
@@ -860,6 +944,101 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         ]);
         const [one, two] = await Promise.all(both.map(personOf));
         expect(one).toBe(two);
+      },
+      LATE
+    );
+
+    it(
+      "counts each second click before the next one opens",
+      async () => {
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const page = await welcomed(code);
+        const at = Date.now();
+        const person = await personOf(await join(page, account.name, at));
+        const clicks = KEYS + 1;
+        const waiting = async (which: string): Promise<boolean> => {
+          const found = await rowsOf(
+            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+              AND wait_event_type = 'Lock' AND wait_event ${which} 'advisory'`
+          );
+          return found.length === clicks;
+        };
+        const [first, last] = [await pool.connect(), await pool.connect()];
+        try {
+          // None goes on before all are here, and no key is written before all
+          // have come as far as they can: they never take turns by luck.
+          await first.query("BEGIN");
+          await shareAdministration(first);
+          await last.query("BEGIN");
+          await last.query("LOCK TABLE person_keys IN SHARE MODE");
+          const coming = Promise.all(
+            Array.from(
+              { length: clicks },
+              async () => await join(page, account.name, at)
+            )
+          );
+          await waitFor(
+            "every click at the door",
+            async () => await waiting("=")
+          );
+          await first.query("COMMIT");
+          await waitFor(
+            "every click at its key",
+            async () => await waiting("<>")
+          );
+          await last.query("COMMIT");
+          const done = await coming;
+          expect(done.map(({ status }) => status).toSorted()).toStrictEqual([
+            "enough",
+            "enough",
+            "in",
+            "in",
+            "in",
+            "in",
+          ]);
+        } finally {
+          await first.query("ROLLBACK");
+          await last.query("ROLLBACK");
+          first.release();
+          last.release();
+        }
+        await expect(keysOf(person)).resolves.toStrictEqual([{ keys: KEYS }]);
+      },
+      LATE
+    );
+
+    it(
+      "opens nothing for a second click when the account is unlinked meanwhile",
+      async () => {
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const page = await welcomed(code);
+        const at = Date.now();
+        const person = await personOf(await join(page, account.name, at));
+        const other = await pool.connect();
+        try {
+          // The click finds the account, and waits for this before it counts.
+          await other.query("BEGIN");
+          await other.query(
+            "DELETE FROM company_accounts WHERE person_id = $1",
+            [person]
+          );
+          const second = join(page, account.name, at + 1);
+          await waitFor("the click at the account", async () => {
+            const found = await rowsOf(
+              `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                AND wait_event_type = 'Lock' AND wait_event <> 'advisory'`
+            );
+            return found.length === 1;
+          });
+          await other.query("COMMIT");
+          await expect(second).resolves.toStrictEqual({ status: "stale" });
+        } finally {
+          await other.query("ROLLBACK");
+          other.release();
+        }
+        await expect(keysOf(person)).resolves.toStrictEqual([{ keys: 1 }]);
       },
       LATE
     );
