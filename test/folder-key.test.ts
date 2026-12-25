@@ -126,11 +126,13 @@ const ask = async (lost = false): Promise<string[]> => {
   }
   return cookies;
 };
+// The page, its bridge and the events.
 const open = async (): Promise<void> => {
-  await ask();
-  expect(signedInAs()).toBe("ana");
-  await ask();
-  expect(signedInAs()).toBe("ana");
+  for (let request = 0; request < 3; request += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other, as the page asks
+    await ask();
+    expect(signedInAs()).toBe("ana");
+  }
 };
 const signIn = (path: string, person = "ana"): string => {
   const key = newKey();
@@ -156,20 +158,22 @@ describe("a browser that signed in before the server moved into a folder", () =>
 
   it("stays in when an answer is lost on the way, with one device in the end", async () => {
     const old = signIn("/");
-    await ask(true);
-    expect(people.has(old)).toBeTruthy();
-    expect(signedInAs()).toBe("ana");
-    await ask();
-    await ask(true);
-    expect(signedInAs()).toBe("ana");
-    await ask();
-    expect(signedInAs()).toBe("ana");
+    for (const wait of ["the page", "the bridge", "the events"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await ask(true);
+      expect([wait, signedInAs()]).toStrictEqual([wait, "ana"]);
+      // oxlint-disable-next-line no-await-in-loop -- the same
+      await ask();
+      expect([wait, signedInAs()]).toStrictEqual([wait, "ana"]);
+    }
+    expect(people.has(old)).toBeFalsy();
     expect(people.size).toBe(1);
     expect(browser.at("/").headers.cookie).toBeUndefined();
   });
 
   it("gets the same key in two tabs at once", async () => {
     signIn("/");
+    await ask();
     const [one, two] = await Promise.all([
       folderKeyCookies(keys, browser.at("/os/")),
       folderKeyCookies(keys, browser.at("/os/")),
@@ -183,20 +187,65 @@ describe("a browser that signed in before the server moved into a folder", () =>
     const key = newKey();
     people.set(key, "ana");
     browser.keep([cookieFor({ headers: HTTPS }, key, "/os/")]);
-    expect(signedInAs()).toBe("ana");
     await ask();
     expect(people.has(old)).toBeFalsy();
+    expect(people.has(key)).toBeTruthy();
     expect(signedInAs()).toBe("ana");
     expect(browser.at("/").headers.cookie).toBeUndefined();
   });
 
-  it("changes a key that an earlier version kept in the folder", async () => {
+  it("drops an old key that ended on the way, as when its person was suspended", async () => {
+    const old = signIn("/");
+    await ask();
+    await ask();
+    for (const key of people.keys()) {
+      ended.add(key);
+    }
+    people.clear();
+    expect(signedInAs()).toBeUndefined();
+    const again = newKey();
+    people.set(again, "ana");
+    browser.keep([cookieFor({ headers: HTTPS }, again, "/os/")]);
+    await ask();
+    expect(ended.has(old)).toBeTruthy();
+    expect(closed).toStrictEqual([]);
+    expect(browser.at("/").headers.cookie).toBeUndefined();
+  });
+});
+
+describe("a key that was never at the root", () => {
+  // As the page on an iPhone's Home Screen, which starts with a copy of Safari's cookies.
+  it("only gets the folder's name, and goes on in every browser that has it", async () => {
     const old = signIn("/os/");
+    const copy = new Browser();
+    copy.cookies = [...browser.cookies];
     await open();
-    expect(people.has(old)).toBeFalsy();
-    expect(browser.cookies.map(({ name }) => name)).toStrictEqual([
-      "tucano-folder",
+    expect(browser.cookies).toStrictEqual([
+      { name: "tucano-folder", path: "/os/", value: old },
     ]);
+    browser = copy;
+    await open();
+    expect([...people.keys()]).toStrictEqual([old]);
+    expect(closed).toStrictEqual([]);
+  });
+
+  it("stays when one of the same installation at the root ends", async () => {
+    const before = signIn("/");
+    const inFolder = signIn("/os/");
+    await open();
+    expect([...people.keys()]).toStrictEqual([inFolder]);
+    expect(ended.has(before)).toBeTruthy();
+    expect(browser.at("/").headers.cookie).toBeUndefined();
+  });
+
+  it("isn't changed on another address of the same server, which never sends the folder's cookie", async () => {
+    const old = signIn("/");
+    for (let opening = 0; opening < 3; opening += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      browser.keep(await folderKeyCookies(keys, browser.at("/")));
+    }
+    expect([...people.keys()]).toStrictEqual([old]);
+    expect(browser.at("/").headers.cookie).toBe(`tucano=${old}`);
   });
 });
 
@@ -209,17 +258,19 @@ const cookiesOf = async (path: string, method = "GET"): Promise<number> => {
 };
 
 describe("the requests that change a key", () => {
-  it("are the page and its bridge, when a browser opens them", async () => {
+  it("are the page, its bridge and the events, when a browser opens them", async () => {
     signIn("/");
     await expect(cookiesOf("/")).resolves.toBe(1);
     await expect(cookiesOf("/tucano-web.js")).resolves.toBe(1);
+    await expect(cookiesOf("/events")).resolves.toBe(1);
     await expect(cookiesOf("/", "HEAD")).resolves.toBe(0);
     await expect(cookiesOf("/rpc", "POST")).resolves.toBe(0);
-    await expect(cookiesOf("/events")).resolves.toBe(0);
+    await expect(cookiesOf("/session")).resolves.toBe(0);
   });
 
   it("open the page all the same when the change fails", async () => {
     const old = signIn("/");
+    await ask();
     const down = new Error("the database is down");
     keys = {
       ...keys,
@@ -238,28 +289,26 @@ describe("what isn't this server's to change", () => {
   it("another Tucano's key at the root stays, with or without one of ours", async () => {
     const theirs = newKey();
     browser.keep([`tucano=${theirs}; Path=/`]);
-    const old = signIn("/os/");
+    const ours = signIn("/os/");
     await open();
-    expect(people.has(old)).toBeFalsy();
+    expect([...people.keys()]).toStrictEqual([ours]);
     expect(browser.at("/").headers.cookie).toBe(`tucano=${theirs}`);
     await expect(ask()).resolves.toStrictEqual([]);
-    expect(closed).toHaveLength(1);
+    expect(closed).toStrictEqual([]);
   });
 
-  it("nothing changes at the root, nor for a key that opens nothing", async () => {
+  it("nothing changes at the root", async () => {
     const old = signIn("/");
     keys = { ...keys, base: "/" };
     await expect(
       folderKeyCookies(keys, browser.at("/"))
     ).resolves.toStrictEqual([]);
     expect(heldKey(browser.at("/"), "/")).toBe(old);
-    keys = { ...keys, base: "/os/" };
-    people.clear();
-    await expect(ask()).resolves.toStrictEqual([]);
   });
 
   it("a new key disconnected since is not brought back by the old one", async () => {
     signIn("/");
+    await ask();
     await ask(true);
     const next = [...people.keys()][1]!;
     await keys.devices.remove("ana", deviceIdOf(next));

@@ -12,7 +12,7 @@ const IN_FOLDER = "tucano-folder";
 export const keyCookieAt = (base: string): string =>
   base === "/" ? AT_ROOT : IN_FOLDER;
 
-// A browser sends the cookie of the longest folder first, so one kept at the root comes last.
+// A browser sends the cookie of the longest folder first.
 const valuesOf = (req: Asked, name: string): string[] =>
   (req.headers.cookie ?? "")
     .split(";")

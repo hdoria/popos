@@ -21,7 +21,7 @@ export function basePath(publicUrl: string | undefined): string {
   if (url === null || !/^https?:$/u.test(url.protocol)) {
     if (publicUrl !== undefined && namesFolder(publicUrl)) {
       throw new Error(
-        `TUCANO_URL: ${publicUrl} needs https:// in front to answer in a folder`
+        `TUCANO_URL: ${publicUrl} has a folder, and isn't a whole address, with https:// in front`
       );
     }
     return "/";

@@ -171,9 +171,10 @@ describe("the folder of a server's address", () => {
       "//acme.example/os",
       "ftp://acme.example/os",
       "https//acme.example/os",
+      "https://acme.example:99999/os",
     ]) {
       expect(() => basePath(address)).toThrow(
-        `TUCANO_URL: ${address} needs https:// in front to answer in a folder`
+        `TUCANO_URL: ${address} has a folder, and isn't a whole address, with https:// in front`
       );
     }
     for (const address of ["acme.example/", "acme.example:8443//"]) {

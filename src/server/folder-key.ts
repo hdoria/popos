@@ -1,16 +1,18 @@
 // A server that moved from the root of an address into a folder of it (TUCANO_URL, src/shared/base-path.ts).
 // The browsers signed in before the move keep their key in a cookie for the whole host, so they hand it to
 // whatever answers at the root now, for the year it lasts. As each one opens the page in the folder, its key is
-// changed for another, kept in the folder alone, and the old one ends:
+// changed for another, kept in the folder alone, and the old one ends. The three requests of an opening do it:
 //
-// 1. The page goes out with a new key for the same device. The old one still opens the installation, since an
-//    answer can get lost on the way, and nobody may be signed out by that.
-// 2. The next request brings both, which proves that the browser has the new one. The old key ends, and its
-//    cookie goes. The page asks for its bridge (/tucano-web.js) right away, so this takes one opening.
+// 1. The page. Its key goes into the folder's cookie, under that one's own name, and out of any old one kept in
+//    the folder. Nothing else changes, so a browser that gets here by another address goes on as it was.
+// 2. The bridge (/tucano-web.js). A key that still comes under the root's name is at the root: the browser gets a
+//    new one for the same device. The old one still opens the installation, since an answer can get lost on the
+//    way, and nobody may be signed out by that.
+// 3. The events. The browser has the new key: the old one ends, and its cookie goes.
 //
-// The new key comes from the old one and the server's own key, so asking twice, from two tabs or by a program
-// that keeps no cookies, makes one device and not many. The old key alone doesn't tell it. Whoever took the old
-// one can still ask for it until that ends, as they could pair a device of their own.
+// The new key comes from the old one and the server's own key, so two tabs that ask at once get the same. The
+// old key alone doesn't tell it. Whoever took the old one can still ask for it until that ends, as they could
+// pair a device of their own.
 //
 // Another Tucano at the root keeps its key under the same name. That one opens nothing here and is left alone.
 import { createHmac, hkdfSync } from "node:crypto";
@@ -61,37 +63,38 @@ async function end(o: FolderKeys, key: string): Promise<boolean> {
   return true;
 }
 
-// The cookies to set on a page for whoever is signed in. None, almost always.
+// The cookies to set for whoever is signed in. None, almost always.
 export async function folderKeyCookies(
   o: FolderKeys,
   req: Pick<IncomingMessage, "headers">
 ): Promise<string[]> {
-  const before = rootKeys(req);
-  const [first] = before;
+  const old = rootKeys(req);
+  const [first] = old;
   if (o.base === "/" || first === undefined) {
     return [];
   }
-  if (folderKey(req) === undefined) {
-    const next = nextKey(o.secret, first);
-    return (await o.renew(first, next)) ? [cookieFor(req, next, o.base)] : [];
-  }
-  const ours: boolean[] = [];
-  for (const key of before) {
-    // oxlint-disable-next-line no-await-in-loop -- one or two, and the same key may be there twice
-    ours.push(await end(o, key));
-  }
-  if (!ours.includes(true)) {
-    return [];
-  }
   const secure = req.headers["x-forwarded-proto"] === "https";
-  // The last one is the root's. When that is another system's, only the folder's goes.
-  return [o.base, ...(ours.at(-1) === true ? ["/"] : [])].map((path) =>
-    dropRootKey(path, secure)
-  );
+  const held = folderKey(req);
+  if (held === undefined) {
+    return [cookieFor(req, first, o.base), dropRootKey(o.base, secure)];
+  }
+  const cookies: string[] = [];
+  for (const key of new Set(old)) {
+    if (key === held) {
+      const next = nextKey(o.secret, key);
+      // oxlint-disable-next-line no-await-in-loop -- there is one, or two when another Tucano is at the root
+      if (await o.renew(key, next)) {
+        cookies.push(cookieFor(req, next, o.base));
+      }
+      // oxlint-disable-next-line no-await-in-loop -- the same
+    } else if (await end(o, key)) {
+      cookies.push(dropRootKey("/", secure));
+    }
+  }
+  return cookies;
 }
 
-// The page and its bridge, the two requests of an opening.
-const OPENING = new Set(["/", "/index.html", "/tucano-web.js"]);
+const OPENING = new Set(["/", "/index.html", "/tucano-web.js", "/events"]);
 
 export async function changeFolderKey(
   o: FolderKeys,
