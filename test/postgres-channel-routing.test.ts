@@ -631,7 +631,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       line.say = `${QUIET}.`;
       await say(boss, id, "Obrigado, gente");
       await expect(replies(id)).resolves.toStrictEqual([
-        { agent_id: lead.id, picked: "lead", reason: null, status: "done" },
+        {
+          agent_id: lead.id,
+          picked: "lead",
+          picked_why: null,
+          reason: null,
+          status: "done",
+        },
       ]);
       await expect(said(id)).resolves.toStrictEqual([]);
 
@@ -1326,7 +1332,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(during(edit("@bia pode?"))).resolves.toMatchObject(
         none("cancelled", null)
       );
-      // The reason comes after the question went, and is kept nowhere.
+      // Deleting it stops the choice, and no reason is kept.
       await expect(
         during(
           async (id) =>
