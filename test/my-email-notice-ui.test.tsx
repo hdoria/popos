@@ -17,6 +17,7 @@ const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="here"></div><div id="tab"></div></body></html>'
 );
 const kept = new Map<string, string>();
+let full = false;
 Object.assign(globalThis, {
   document,
   HTMLElement: window.HTMLElement,
@@ -24,7 +25,12 @@ Object.assign(globalThis, {
   localStorage: {
     getItem: (key: string) => kept.get(key) ?? null,
     removeItem: (key: string) => kept.delete(key),
-    setItem: (key: string, value: string) => kept.set(key, value),
+    setItem: (key: string, value: string): void => {
+      if (full) {
+        throw new Error("full");
+      }
+      kept.set(key, value);
+    },
   },
   Node: window.Node,
   window,
@@ -199,6 +205,7 @@ const wrong = { result: { left: 4, status: "wrong" } };
 beforeEach(async () => {
   vi.useFakeTimers();
   kept.clear();
+  full = false;
   held = [];
   myEmailRev = 0;
   answer = () => null;
@@ -413,6 +420,14 @@ describe("a browser that signed in again", () => {
       // Not answered, and changed again once the clock went back.
       await reads(MINE, 25);
       expect(notice()).toContain(opensWith(MINE.email));
+      // Nor is signing in again an answer.
+      await opens(MINE, 60);
+      expect(notice()).toContain(opensWith(MINE.email));
+      await click(L("ui.myEmail.itWasMe"));
+      await opens(MINE, 60);
+      expect(notice()).toBe("");
+      await opens(THEIRS, 70);
+      expect(notice()).toBe("");
     }
   );
 
@@ -421,6 +436,15 @@ describe("a browser that signed in again", () => {
     // A one-time link opens another without closing the page there was.
     await opens(OLD, 5);
     await opens(THEIRS, 35);
+    expect(notice()).toContain(opensWith(THEIRS.email));
+  });
+
+  it("still opens when its storage is full", async () => {
+    await opens(OLD, 5);
+    full = true;
+    await opens(THEIRS, 35);
+    expect(notice()).toBe("");
+    await opens(THEIRS, 15);
     expect(notice()).toContain(opensWith(THEIRS.email));
   });
 

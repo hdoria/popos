@@ -19,7 +19,11 @@ const seenKey = (personId: string): string => `popos.myEmail.${personId}`;
 const mark = (mine: Pick<MyEmail, "confirmedAt">): string =>
   String(mine.confirmedAt ?? 0);
 const remember = (personId: string, seen: string): void => {
-  localStorage.setItem(seenKey(personId), seen);
+  try {
+    localStorage.setItem(seenKey(personId), seen);
+  } catch {
+    // A full storage only costs a notice too many.
+  }
 };
 const seenHere = (personId: string): string | null =>
   localStorage.getItem(seenKey(personId));
@@ -39,8 +43,15 @@ const keepLooked = (personId: string, { signedInAt = 0 }: MyEmail): void => {
     }
   }
 };
-// A mark from before this was kept doesn't say, and is taken for one of this
-// sign-in: better a notice too many than one too few.
+// What was told stays to be told until it is answered, in the next sign-in too.
+const keepTold = (personId: string): void => {
+  if (seenHere(personId) === null) {
+    remember(personId, mark({}));
+  }
+  localStorage.removeItem(lookedKey(personId));
+};
+// With a mark and no sign-in, a notice waits for its answer, or the mark is from
+// before the sign-in was kept: better a notice too many than one too few.
 const lookedSinceSignIn = (
   personId: string,
   { signedInAt = 0 }: MyEmail
@@ -452,7 +463,11 @@ export function MyEmailNotice(): ReactNode {
       forgetAsked(personId);
     }
   }
-  keepLooked(personId, mine);
+  if (news) {
+    keepTold(personId);
+  } else {
+    keepLooked(personId, mine);
+  }
   if (mine.email === undefined || !news || answered === now) {
     return null;
   }
