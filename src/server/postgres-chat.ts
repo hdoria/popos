@@ -732,7 +732,6 @@ export class PostgresChatPages {
     return { access, value: await this.answer(person, 'snapshot', params) }
   }
 
-  // A change of access during the read invalidates it. Check and send in the same step, then release events.
   private counted(person: string, bytes: number): void {
     this.unsent += bytes
     const theirs = (this.unsentOf.get(person) ?? 0) + bytes
@@ -772,7 +771,8 @@ export class PostgresChatPages {
   // Read, written out and compressed in its turn (OPENINGS_AT_ONCE), which it gives back once the opening is ready to
   // leave, whether or not the page took a byte of it (event-stream.ts). An opening whose line ended or was muted
   // while it waited, or that waited into the server's stop, reads nothing. The line's access is noted when the read
-  // begins, after the wait, so what its person lost while waiting is never in it.
+  // begins, after the wait, so what its person lost while waiting is never in it. A change of access during the read
+  // invalidates it: check and send in the same step, then release events.
   private async sendOpening(line: Line, person: Person): Promise<void> {
     const done = await this.openings.take(person.id, this.o.openings?.turnMs ?? OPENING_TURN_MS)
     const call = line.asking

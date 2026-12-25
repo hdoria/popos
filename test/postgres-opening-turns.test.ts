@@ -1,6 +1,6 @@
 // Many pages opening together on PostgreSQL: their openings are read a few at
-// a time, in the order they were asked for, through signed-in pages. Real
-// PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+// a time, one person after another, through signed-in pages. Real PostgreSQL
+// in Docker: only with POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one scenario's steps go in order */
 import { once } from "node:events";
