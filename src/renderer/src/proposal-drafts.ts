@@ -41,6 +41,9 @@ const accountNow = (): string =>
 // and back finds its own again.
 const drafts = new Map<string, Map<string, ProposalDraft>>();
 let stashed = true;
+// Until this page goes, which is a moment after it hears that this device was
+// signed out. Signing in again opens another page, which starts without this.
+let signedOut = false;
 
 // What the last reload kept, once the page knows who it is (App.tsx). Someone
 // else's goes unread.
@@ -85,7 +88,11 @@ export const dropProposalDraft = (id: string): void => {
   mine().delete(id);
 };
 
+// The only way in, so a page that was signed out has none to stash either.
 export const keepProposalDraft = (id: string, draft: ProposalDraft): void => {
+  if (signedOut) {
+    return;
+  }
   if (draft.typed === undefined && draft.words === undefined) {
     dropProposalDraft(id);
   } else {
@@ -118,6 +125,7 @@ export function stashProposalDrafts(): void {
 
 // This device was signed out: nothing they wrote stays in it.
 export function forgetProposalDrafts(): void {
+  signedOut = true;
   stashed = false;
   drafts.clear();
   try {

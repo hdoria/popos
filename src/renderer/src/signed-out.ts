@@ -4,6 +4,7 @@
 import type { Root } from "react-dom/client";
 
 import { closeCalls } from "./call-room";
+import { forgetComposerDrafts } from "./composer-drafts";
 import { forgetProposalDrafts } from "./proposal-drafts";
 
 export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
@@ -11,6 +12,7 @@ export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
     "tucano:signed-out",
     () => {
       // Whoever opens this tab next is not shown what was written in it.
+      forgetComposerDrafts();
       forgetProposalDrafts();
       root.unmount();
       void closeCalls();
