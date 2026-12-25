@@ -624,8 +624,44 @@ describe("what to look at before sharing", () => {
       "Senha do grupo: ••••",
     ],
     ["A senha é https://example.com/join/tucano", "A senha é ••••"],
+    // A sign before it says nothing.
+    ["| Senha: | https://example.com/join/tucano |", "| Senha: ••••"],
+    ["Senha: 👉 https://example.com/join/tucano", "Senha: ••••"],
+    ["Senha: - tucano@example.com", "Senha: ••••"],
+    ["Senha:\n- [ ] https://example.com/join/tucano", "Senha: ••••"],
+    ["Senha (loja): https://example.com/join/tucano", "Senha ••••"],
+    ["Senha (loja):\nhttps://example.com/join/tucano", "Senha ••••"],
+    [
+      "Senha do e-mail: https://example.com/join/tucano",
+      "Senha do e-mail: ••••",
+    ],
   ])("shows none of the link that is the password in %j", (text, shown) => {
     expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    ["Senha do painel:\ntucano2024, PIN: 4821", "Senha do painel: ••••"],
+    ["Senha:\ntucano token=abc", "Senha: ••••"],
+    ["Senha:\ntucano (userPassword: abc)", "Senha: ••••"],
+    ["Senha:\ntucano, a senha é abc1", "Senha: ••••"],
+    ["Senha:\n912345678 access_key: abc", "Senha: ••••"],
+    ["Senha:\n912345678 senha: abc", "Senha: ••••"],
+    ["Senha:\nsenha123, PIN: 4821", "Senha: ••••"],
+    ["## Senha\ntucano azul, PIN: 4821", "## Senha ••••"],
+  ])(
+    "shows none of the password below in %j, whatever else is on its line",
+    (text, shown) => {
+      expect(kinds(text)).toStrictEqual([["secret", shown]]);
+    }
+  );
+
+  it("still finds what else is on the line of the password below", () => {
+    expect(
+      kinds("Senha:\ntucano, token: abc vendas@example.com")
+    ).toStrictEqual([
+      ["secret", "Senha: ••••"],
+      ["email", "vendas@example.com"],
+    ]);
   });
 
   it.each([
@@ -644,6 +680,8 @@ describe("what to look at before sharing", () => {
     ["user: ana, pass: tucano", "user: ana, pass: ••••"],
     ["PIN: 4821", "PIN: ••••"],
     ["PIN:\n4821", "PIN: ••••"],
+    ["PIN (cofre): 912345678", "PIN (cofre): ••••"],
+    ["senha1:912345678", "senha1:••••"],
     ["credenciais: ana / tucano", "credenciais: ••••"],
     ["Palavra-passe: tucano azul", "Palavra-passe: ••••"],
     ["senha2: tucano azul", "senha2: ••••"],
@@ -651,6 +689,10 @@ describe("what to look at before sharing", () => {
     ["Senha | tucano", "Senha | ••••"],
     ["| Nome | Senha |\n| --- | :-: |\n| Loja | tucano |", "| Loja | •••• |"],
     ["Nome | PIN\n--- | ---\nLoja | 4821", "Loja | ••••"],
+    [
+      "| Item | Chave |\n| --- | --- |\n| Senha | tucano azul |",
+      "| Senha | •••• |",
+    ],
   ])("finds the password in %j", (text, shown) => {
     expect(kinds(text)).toStrictEqual([["secret", shown]]);
   });
@@ -877,11 +919,20 @@ describe("what to look at before sharing", () => {
     ["https://hooks.zapier.com/", "hooks/catch/100000/a1b2c3/"],
     ["https://chat.googleapis.com/v1/spaces/", "a1B2/messages?key=c3D4"],
     ["https://a.example.com:443/run?sv=1.0&sig=", "a1B2c3D4-e5F6"],
+    ["https://a.example.com/in?user=ana&pass=", "a1B2c3D4"],
   ])("never shows the whole address of a webhook of %s", (host, key) => {
     const found = kinds(`Post to ${host}${key} at noon.`);
     expect(found).toStrictEqual([
       ["secret", `Post to ${host}•••• at noon.`],
       ["link", `${host}••••`],
+    ]);
+  });
+
+  it("shows none of a password in an address that has an @ of its own", () => {
+    expect(
+      kinds("Use postgres://app:a1@B2@c3@db.example.com/loja here")
+    ).toStrictEqual([
+      ["secret", "Use postgres://app:••••@db.example.com/loja here"],
     ]);
   });
 

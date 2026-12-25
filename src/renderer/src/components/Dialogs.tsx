@@ -927,6 +927,9 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
   }, [menu])
   if (!menu) return null
   const onKeyDown = (e: KeyEvent<HTMLDivElement>): void => {
+    if (!menu.from) {
+      return
+    }
     const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')]
     const all: (Element | null)[] = [...items]
     const at = all.indexOf(document.activeElement)
@@ -939,7 +942,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
     if (to !== undefined) {
       e.preventDefault()
       items[to]?.focus()
-    } else if (e.key === 'Tab' && menu.from) {
+    } else if (e.key === 'Tab') {
       // From the button, the focus goes on to what comes after it.
       menu.from.focus()
       onClose()

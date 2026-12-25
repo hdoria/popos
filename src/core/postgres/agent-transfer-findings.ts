@@ -34,7 +34,12 @@ const HOOK = new RegExp(
 );
 // What signs an address, so that it opens for anyone: Power Automate's, a file's.
 const SIGNED =
-  /(?<head>[?&;](?:x-(?:amz|goog)-)?sig(?:nature)?=)[^\s&<>"')\]]+/giu;
+  /(?<head>[?&;](?:(?:x-(?:amz|goog)-)?sig(?:nature)?|pass|pin)=)[^\s&<>"')\]]+/giu;
+// A password in an address may have an "@" too, and maskSecrets stops at the first.
+const REST = new RegExp(
+  String.raw`(?<head>:\/\/[^\s/:@]{0,64}:${MASK}@)(?:[^\s/@]{1,200}@)+`,
+  "gu"
+);
 
 // The words that a password goes by. maskSecrets masks one word of what follows, and
 // knows only the English names.
@@ -52,16 +57,18 @@ const TOKEN = String.raw`(?<![\p{L}\p{N}])${OUTSIDE}(?:token|\p{L}{0,20}secret|c
 // What it opens, which the warning shows: "do banco (loja 2)", "_DO_BANCO". Only
 // plain names, since a sentence may say the password before the sign.
 const VERB = String.raw`(?:é|eh|era|foi|são|está|fica|será|es|son|is|are|was)(?!\p{L})`;
-const JOIN = String.raw`(?:e|y|and|ve|com|con|with|no|na|nos|nas|em|en|on|in|at)(?!\p{L})`;
+const JOIN = String.raw`(?:e|y|and|ve|com|con|with|no|na|nos|nas|em|en|on|in|at)(?![\p{L}-])`;
 const WORD = String.raw`(?:(?!${VERB}|${JOIN})[\p{L}\p{M}'’]{1,20}|\d{1,2}(?![\p{L}\p{N}]))`;
 // The next name, or the next part of an address: "app.example.com".
 const NEXT = String.raw`(?:[ _/-]{1,3}${WORD}|\.(?:\p{L}{1,20}|\d{1,2})(?![\p{L}\p{N}]))`;
-const OPENS = String.raw`(?:(?=_| (?:d[aeo]s?|del|of|for|para|pra) )${NEXT}{1,10}(?: ?\(${WORD}${NEXT}{0,4}\))?)?`;
+const BRACKETS = String.raw`(?: ?\(${WORD}${NEXT}{0,4}\))?`;
+const OPENS = String.raw`(?:(?=_| (?:d[aeo]s?|del|of|for|para|pra) )${NEXT}{1,10}${BRACKETS})?`;
 // An address's sign and an hour's say nothing.
-const SIGN = String.raw`["'”’*_\x60\]]{0,3}\s*(?:=|:(?!\/\/|(?<=\d:)\d))\s*(?:[*_\x60]{1,3}(?=\s|$)\s*)?`;
+const SIGN = String.raw`["'”’*_\x60\]]{0,3}\s*(?:=|:(?!\/\/|(?<=(?<!\p{L})\d:)\d))\s*(?:[*_\x60]{1,3}(?=\s|$)\s*)?`;
 // `head` is shown as it is. After `word` there may be anything, the password too
 // ("the password is blue, network: shop"), so only the word is shown.
 const HEAD = String.raw`(?<head>(?:${NAME}|${TOKEN})${OPENS}(?: ${VERB})?${SIGN})`;
+const NEAR = String.raw`(?<near>${NAME}) ?\([^()\n]{1,40}\)${SIGN}`;
 const AFAR = String.raw`(?<word>${NAME})(?:[^\n:=.;!?]|\.(?=\S)){1,60}${SIGN}`;
 // The end of "**Senha:**" is not a password. maskSecrets passes over a blank, so
 // each mark waits as one.
@@ -79,16 +86,17 @@ const SENTENCE = String.raw`${START}.*?(?=[.;]\s|$)`;
 const PASSWORD_SENTENCE = new RegExp(`(?:${HEAD}|${AFAR})${SENTENCE}`, "giu");
 // A link right after the label is the password. After a sentence, or further along
 // the line, it is an address like any other.
-const FIRST_WORD = String.raw`${START}(?:(?<=\[)[^\]\n]{1,80}\]\()?\S*`;
-const NOT_LINK = String.raw`(?!https?:\/\/)`;
+const SIGNS = String.raw`(?:[^\s\p{L}\p{N}•]{1,8}\s{1,3}){0,3}`;
+const FIRST_WORD = String.raw`${SIGNS}${START}(?:(?<=\[)[^\]\n]{1,80}\]\()?\S*`;
+const NOT_LINK = String.raw`(?!${SIGNS}https?:\/\/)`;
 const PASSWORD_WORD = new RegExp(
-  `(?:${HEAD}|${AFAR}${NOT_LINK})(?<first>${FIRST_WORD})`,
+  `(?:${HEAD}|${NEAR}|${AFAR}${NOT_LINK})(?<first>${FIRST_WORD})`,
   "giu"
 );
 // A line that only announces a password, in a list or a title too: it is on the
 // next one that says something.
 const ALONE = new RegExp(
-  String.raw`^(?<lead>[\s>#*+_\x60\d.)-]{0,12}(?:[\p{L}\p{N}:,]{1,30}[ /_-]{1,3}){0,3})(?:${HEAD}|${AFAR})$`,
+  String.raw`^(?<lead>[\s>#*+_\x60\d.)-]{0,12}(?:[\p{L}\p{N}:,]{1,30}[ /_-]{1,3}){0,3})(?:${HEAD}|${NEAR}|${AFAR})$`,
   "iu"
 );
 const WHOLE_SENTENCE = new RegExp(SENTENCE, "uy");
@@ -102,7 +110,7 @@ const SURE = String.raw`(?<![\p{L}\p{N}])(?:(?:${PLAIN}|${ENGLISH})${ENDS}|(?<!\
 const LABEL = String.raw`[*_\x60]{0,3}(?<lead>(?:[\p{L}\p{N}-]{1,20}[ _]){0,3})(?:(?<sure>${SURE})|${KEY}${ENDS}|${TOKEN})${OPENS}[*_\x60]{0,3}`;
 const DASH = String.raw`[*_\x60]{0,3}\s{1,3}[\u2013\u2014-]\s{1,3}`;
 const LOOSE = new RegExp(
-  String.raw`(?:(?<sure>${SURE})|${KEY}${ENDS}|${TOKEN})${OPENS}(?:(?<verb>\s{1,3}${VERB}\s{1,3})|${DASH}|${SIGN})(?=(?<value>${START}[^,;|(]{0,199}))`,
+  String.raw`(?:(?<sure>${SURE})|${KEY}${ENDS}|${TOKEN})${OPENS}${BRACKETS}(?:(?<verb>\s{1,3}${VERB}\s{1,3})|${DASH}|${SIGN})(?=(?<value>${START}[^,;|(]{0,199}))`,
   "giu"
 );
 const TITLE = [
@@ -110,6 +118,12 @@ const TITLE = [
   String.raw`\s{0,3}(?=[*_]{2})${LABEL}(?<=[*_]{2})`,
   String.raw`[\s>#*+\d.)-]{0,12}${LABEL}${SIGN}`,
 ].map((title) => new RegExp(String.raw`^${title}\s*$`, "iu"));
+// A line with a label of its own, right at its start, isn't what the one above
+// announced.
+const OWN = new RegExp(
+  String.raw`^\s*(?:(?:[*+>-]|\d{1,3}[.)])\s+)?[*_\x60]{0,3}(?:(?:[ao]s?|the|la|el)\s)?(?:${SURE}|${KEY}${ENDS}|${TOKEN})${OPENS}(?:\s${VERB}|${DASH}|${SIGN})`,
+  "iu"
+);
 const CELL = new RegExp(String.raw`^\s*${LABEL}\s*$`, "iu");
 const BAR = /(?<!\\)\|/u;
 const RULE = /^[\s|:-]+$/u;
@@ -131,7 +145,8 @@ const ADDRESS = /^\d{1,3}(?:\.\d{1,3}){3}$/u;
 // lines would hold the server.
 const LABELED =
   /senha|segredo|contrase|ş[iİ]fre|parola|chave|clave|pass|pwd|token|secret|credenc|credent|auth|api[ _-]?key|(?<!\p{L})pin(?!\p{L})/iu;
-const REACHED = /hook|office|discord|telegram|googleapis|sig(?:nature)?=/iu;
+const REACHED =
+  /hook|office|discord|telegram|googleapis|(?:sig|signature|pass|pin)=|•@/iu;
 
 const clip = (text: string): string =>
   text.length > SHOWN ? `${text.slice(0, SHOWN)}…` : text;
@@ -141,7 +156,7 @@ const matches = (text: string, pattern: RegExp): string[] =>
 
 // What is shown of the line that announces a password.
 const announced = (found: RegExpExecArray): string =>
-  found.groups?.head ?? `${found.groups?.word ?? ""} `;
+  found.groups?.head ?? `${found.groups?.word ?? found.groups?.near ?? ""} `;
 
 const swap = (
   text: string,
@@ -194,6 +209,7 @@ const hidden = (line: string): string => {
     ? safe
         .replaceAll(HOOK, `$<head>${MASK}`)
         .replaceAll(SIGNED, `$<head>${MASK}`)
+        .replaceAll(REST, "$<head>")
     : safe;
 };
 
@@ -268,8 +284,10 @@ const tableRow = (row: string, next: string, columns: Columns): Table => {
   }
   // By cell: a row may have few, under a title with a great many.
   const hiding = cells.map((cell, at) => {
-    const sure = columns.get(at) ?? labels.get(at - 1);
-    return sure !== undefined && looksGiven(cell.trim(), sure)
+    const sure = [columns.get(at), labels.get(at - 1)].filter(
+      (label) => label !== undefined
+    );
+    return sure.length > 0 && looksGiven(cell.trim(), sure.includes(true))
       ? ` ${MASK} `
       : cell;
   });
@@ -280,7 +298,7 @@ const tableRow = (row: string, next: string, columns: Columns): Table => {
 // `looks` like one, where the label alone doesn't say so.
 interface Announced {
   linked: boolean;
-  looks: ((text: string) => boolean) | null;
+  looks: ((text: string, given: boolean) => boolean) | null;
   text: string;
 }
 
@@ -288,7 +306,7 @@ const announcedBy = (line: string): Announced | null => {
   const alone = ALONE.exec(line);
   if (alone) {
     return {
-      linked: alone.groups?.head !== undefined,
+      linked: alone.groups?.word === undefined,
       looks: null,
       text: `${alone.groups?.lead ?? ""}${announced(alone)}`.trim(),
     };
@@ -299,7 +317,7 @@ const announcedBy = (line: string): Announced | null => {
       const sure = isSure(title);
       return {
         linked: true,
-        looks: (text) => looksGiven(text, sure),
+        looks: (text, given) => (given && sure) || looksGiven(text, sure),
         text: line.trim(),
       };
     }
@@ -358,12 +376,14 @@ const sureOf = ({ label, safe, spots }: Line): string => {
   return label ? swap(rest, PASSWORD_SENTENCE, announced) : rest;
 };
 
-// What is on the line under the one that announced it, or null if it isn't a
-// password.
-const belowOf = (safe: string, head: Announced): string | null => {
-  const below = safe.slice(MARK.exec(safe)?.[0].length ?? 0).trim();
-  return head.looks === null || head.looks(below) ? below : null;
-};
+const unmarked = (text: string): string =>
+  text.slice(MARK.exec(text)?.[0].length ?? 0).trim();
+
+// Whether the line under the one that announced it is a password. One with another
+// further along may start with it.
+const isBelow = (safe: string, head: Announced, given: boolean): boolean =>
+  !(given && OWN.test(safe)) &&
+  (head.looks === null || head.looks(unmarked(safe), given));
 
 interface Masked {
   secrets: Set<string>;
@@ -401,15 +421,15 @@ const masked = (text: string): Masked => {
       sure.push(safe);
       continue;
     }
-    const below = head && !given && !next ? belowOf(safe, head) : null;
-    if (head !== null && below !== null) {
+    if (head !== null && !next && isBelow(safe, head, given)) {
+      const below = unmarked(saidOf(line));
       secrets.add(clip(`${head.text} ${MASK}`));
       said.push(
         head.linked || !ADDRESSED.test(below)
           ? cover(below, [0], WHOLE_WORD)
           : below
       );
-      sure.push(cover(below, [0], WHOLE_SENTENCE));
+      sure.push(cover(unmarked(sureOf(line)), [0], WHOLE_SENTENCE));
     } else {
       const shown = shownOf(line);
       if (shown !== written) {
