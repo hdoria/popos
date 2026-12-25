@@ -42,7 +42,7 @@ import { paintOmarchy, useOmarchy } from './omarchy'
 import { productName } from './brand'
 import { onPostgres, serves } from './served'
 import { dropOthersEdits } from './agent-edits'
-import { keepForReload } from './composer-drafts'
+import { forgetComposerDrafts, keepForReload } from './composer-drafts'
 import { forgetProposalDrafts, restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
@@ -87,13 +87,17 @@ export function App(): ReactNode {
       keepForReload()
       stashProposalDrafts()
     }
+    const forget = (): void => {
+      forgetComposerDrafts()
+      forgetProposalDrafts()
+    }
     window.addEventListener('tucano:reloading', keep)
     window.addEventListener('pagehide', keep)
-    window.addEventListener('tucano:signed-out', forgetProposalDrafts)
+    window.addEventListener('tucano:signed-out', forget)
     return () => {
       window.removeEventListener('tucano:reloading', keep)
       window.removeEventListener('pagehide', keep)
-      window.removeEventListener('tucano:signed-out', forgetProposalDrafts)
+      window.removeEventListener('tucano:signed-out', forget)
     }
   }, [])
   const you = useStore((s) => s.you)
