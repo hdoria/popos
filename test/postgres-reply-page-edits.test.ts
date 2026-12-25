@@ -175,7 +175,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const admin = new PostgresAdministration(pool);
       const { code } = await admin.createInvite(owner, { role: "member" });
       const handle = `pages-${(made += 1)}`;
-      const joined = await new PostgresPeople(pool).join(code, handle);
+      const joined = await new PostgresPeople(pool).join(
+        code,
+        `Person ${made}`
+      );
       if ("error" in joined) {
         throw new Error(joined.error);
       }
@@ -245,10 +248,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           [3, 10],
           [4, 1],
         ]);
+        // Only administrators read those, and each only their own DMs.
+        await d.admin.setBaseRole(owner, d.actor, "admin");
         const reports = new PostgresReports(pool);
         await expect(
           reports.executions(d.actor, { agentId: d.agent.id, days: 1 })
-        ).resolves.toMatchObject({ executions: [{ tokens: 21 + tokens }] });
+        ).resolves.toMatchObject({ rows: [{ tokens: 21 + tokens }] });
       },
       60_000
     );
