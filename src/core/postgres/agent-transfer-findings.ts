@@ -37,7 +37,7 @@ const VERB = String.raw`(?:é|eh|era|foi|são|está|fica|será|es|son|is|are|was
 const JOIN = String.raw`(?:e|y|and|ve|com|con|with|no|na|nos|nas|em|en|on|in|at)(?!\p{L})`;
 const WORD = String.raw`(?:(?!${VERB}|${JOIN})[\p{L}\p{M}'’]{1,20}|\d{1,2}(?![\p{L}\p{N}]))`;
 // The next name, or the next part of an address: "app.example.com".
-const NEXT = String.raw`(?:[ _/@-]{1,3}${WORD}|\.(?:\p{L}{1,20}|\d{1,2})(?![\p{L}\p{N}]))`;
+const NEXT = String.raw`(?:[ _/-]{1,3}${WORD}|\.(?:\p{L}{1,20}|\d{1,2})(?![\p{L}\p{N}]))`;
 const OPENS = String.raw`(?:(?=_| (?:d[aeo]s?|del|of|for|para|pra) )${NEXT}{1,10}(?: ?\(${WORD}${NEXT}{0,4}\))?)?`;
 // An address's sign and an hour's say nothing.
 const SIGN = String.raw`["'”’*_\x60\]]{0,3}\s*(?:=|:(?!\/\/|(?<=\d:)\d))\s*(?:[*_\x60]{1,3}(?=\s|$)\s*)?`;
@@ -57,7 +57,7 @@ const PASSWORD_WORD = new RegExp(`${HEAD}(?<first>${FIRST_WORD})`, "giu");
 // A line that only announces a password, in a list or a title too: it is on the
 // next one that says something.
 const ALONE = new RegExp(
-  String.raw`^(?<lead>[\s>#*+_\x60\d.)-]{0,12}(?:[\p{L}\p{N}:,/-]{1,30}[ /_-]){0,2})${HEAD}$`,
+  String.raw`^(?<lead>[\s>#*+_\x60\d.)-]{0,12}(?:[\p{L}\p{N}:,]{1,30}[ /_-]{1,3}){0,3})${HEAD}$`,
   "iu"
 );
 const BELOW_SENTENCE = new RegExp(SENTENCE, "u");

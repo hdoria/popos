@@ -674,6 +674,7 @@ describe("what to look at before sharing", () => {
           "Şifre tucano123, kullanıcı: ana",
           "Use a senha Loja@24 no site: https://example.com",
           "Digite a senha tucanoazul e o usuário: ana",
+          "Senha do Wi-Fi Loja@24 rede: Loja",
           "A senha do cofre tucanoazul e o usuário: ana",
           "Wi-Fi: senha tucano123, rede:",
           "Loja",
@@ -686,6 +687,7 @@ describe("what to look at before sharing", () => {
       ["secret", "Şifre ••••"],
       ["secret", "Use a senha ••••"],
       ["secret", "Digite a senha ••••"],
+      ["secret", "Senha ••••"],
       ["secret", "Wi-Fi: senha ••••"],
       ["link", "https://example.com"],
     ]);
@@ -837,6 +839,7 @@ describe("what to look at before sharing", () => {
     ["token of ", ""],
     ["a-", ""],
     ["https://hooks.slack.com/", ""],
+    [`${"-".repeat(30)}senha${" ".repeat(78)}x\n`, ""],
     // What repeats, and then what doesn't match it.
     [" ", "x"],
     ["\t", "x"],
