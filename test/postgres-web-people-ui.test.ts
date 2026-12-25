@@ -366,8 +366,8 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(await permissionsOf(member)).toEqual(['Escrever nas conversas', 'Chamar agentes nos canais', 'Conversar com agentes em DM', 'Criar canais'])
     await card(owner, 'Atividade').getByRole('listitem').first().waitFor()
     await card(owner, 'Quem saiu').waitFor()
-    for (const title of ['Atividade', 'Quem saiu', 'Convites']) expect(await card(member, title).count()).toBe(0)
-    for (const method of ['activity', 'removedPeople']) {
+    for (const title of ['Atividade', 'Quem saiu', 'Convites', 'Computador dos agentes']) expect(await card(member, title).count()).toBe(0)
+    for (const method of ['activity', 'removedPeople', 'agentComputers']) {
       expect(ownerWatch.methods.has(method)).toBe(true)
       expect(memberWatch.methods.has(method)).toBe(false)
     }
@@ -574,7 +574,6 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     }
     expect(ownerWatch.methods).toContain('setWorkspacePicture')
     expect(memberWatch.methods.has('setWorkspacePicture')).toBe(false)
-    expect(memberWatch.methods.has('agentComputers')).toBeFalsy()
 
     // Only what the server answers, and no error, before anyone is removed.
     for (const [who, w, more] of [['owner', ownerWatch, []], ['owner tab', tabWatch, []], ['member', memberWatch, MEMBER_ONLY], ['member tab', secondWatch, []], ['admin', adminWatch, []], ['phone', phoneWatch, []]] as const) {
