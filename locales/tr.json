@@ -7307,6 +7307,8 @@
   "server.companySignIn.notNow": "Şimdi değil",
   "server.companySignIn.off": "Bu sunucu şirket hesabını kabul etmiyor. Başka bir yolla giriş yap.",
   "server.companySignIn.offTitle": "Bu giriş yolu kapalı",
+  "server.companySignIn.onward": "Hesabın hazır. Bu tarayıcıda açmak için seni şirketin giriş sayfasına götürüyoruz.",
+  "server.companySignIn.onwardTitle": "Neredeyse tamam",
   "server.companySignIn.setup": "Şirketin giriş sayfası ile bu sunucu anlaşamadı; yeniden denemek işe yaramaz. Buranın sahibine haber ver ve şimdilik başka bir yolla giriş yap.",
   "server.companySignIn.setupTitle": "Bu giriş yolunun düzeltilmesi gerekiyor",
   "server.companySignIn.stranger": "Zaten buradaysan her zamanki yolla giriş yap ve şirket hesabını profilinden bağla. Davet aldıysan davetin bağlantısıyla veya gönderildiği e-postayla gir.",
