@@ -479,7 +479,8 @@ async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL
   if (!info.role) doors.fail('join', ip)
   if (wantsJson(req)) return json(res, 200, { owner: ownerName, ...info })
   const pick = pageLang(req, url.searchParams.get('lang'))
-  htmlPage(res, inLang(pick, () => invitePage({ code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, code) })), info.role ? 200 : 410)
+  const byCompany = await companyOffered()
+  htmlPage(res, inLang(pick, () => invitePage({ code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, code), company: byCompany })), info.role ? 200 : 410)
 }
 
 const inviteInfo = async (code: string): Promise<InviteInfo> => (code ? ((await ask<InviteInfo>({ type: 'invite-info', code })) ?? {}) : {})
@@ -504,7 +505,8 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
   const again = async (error: string): Promise<void> => {
     await seePeople()
     const info = await inviteInfo(fields.code)
-    htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, fields.code), error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
+    const byCompany = await companyOffered()
+    htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, fields.code), company: byCompany, error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
   }
   if (!fields.name.trim()) {
     const error = inLang(pick, () => L('core.people.tellUsYourName'))
@@ -937,6 +939,7 @@ try {
   servePeople(postgresChat, pool, pairing, service.accounts, emails?.invites)
   company = new PostgresCompanySignIn(pool, {
     callback: `${publicUrl}${COMPANY_CALLBACK}`,
+    people: postgresPeople,
     providers: new OidcProviders({ fetch: remoteFetch({ internal, maxBytes: PROVIDER_MAX_BYTES }), internal }),
     sealer: sealer(key, database.installation.id, 'company sign-in v1')
   })

@@ -14,3 +14,15 @@ export async function forgetCompanyAccount(
   );
   return rowCount === 1;
 }
+
+// Whether an account there is someone's here, who may come in or not.
+export async function companyAccountTaken(
+  c: PoolClient,
+  account: { issuer: string; subject: string }
+): Promise<boolean> {
+  const { rowCount } = await c.query(
+    "SELECT 1 FROM company_accounts WHERE issuer = $1 AND subject = $2",
+    [account.issuer, account.subject]
+  );
+  return rowCount === 1;
+}
