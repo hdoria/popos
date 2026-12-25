@@ -895,6 +895,9 @@ describe("what to look at before sharing", () => {
 
   it.each([
     ["| Usuário/Senha | bia | tucano9 |", "| Usuário/Senha | •••• | •••• |"],
+    ["| Login/Senha | a+b@ex.com | tucano9 |", "| Login/Senha | •••• | •••• |"],
+    ["| Login/Senha | loja 2 | tucano9 |", "| Login/Senha | •••• | •••• |"],
+    ["| Login/Senha: | bia | tucano@example.com |", "| Login/Senha: ••••"],
     [
       "| Login e senha | bia@example.com | 11912345678 | Loja | Centro |",
       "| Login e senha | •••• | •••• | Loja | Centro |",
@@ -949,6 +952,12 @@ describe("what to look at before sharing", () => {
       ["secret", "| Usuário/Senha ••••"],
     ]);
     expect(kinds("| Usuário/Senha | | Loja 2 | Centro |")).toStrictEqual([]);
+    expect(
+      kinds("| Usuário/Senha | bia | PIN 4821. | tucano azul |")
+    ).toStrictEqual([["secret", "| Usuário/Senha | •••• | PIN ••••"]]);
+    expect(kinds("| Usuário/Senha | bia | PIN_atual | x9 |")).toStrictEqual([
+      ["secret", "| Usuário/Senha | •••• | PIN_atual | •••• |"],
+    ]);
     expect(
       kinds("| Usuário/Senha | bia | Senha Wi-Fi | tucano9 |")
     ).toStrictEqual([["secret", "| Usuário/Senha | •••• | Senha ••••"]]);
@@ -1123,6 +1132,9 @@ describe("what to look at before sharing", () => {
       ["secret", "Token: ••••"],
       ["secret", "Senha: ••••"],
     ]);
+    expect(
+      kinds('Loja: "Centro, a senha\ntucano azul, PIN: 4821')
+    ).toStrictEqual([["secret", "senha ••••"]]);
   });
 
   it("shows no cell under a title that names a password in other words", () => {
@@ -1152,6 +1164,7 @@ describe("what to look at before sharing", () => {
     ["password: `ab, tucano@example.com", "password: ••••"],
     ["password: “ab, tucano@example.com”", "password: ••••"],
     ['Senha:\n- "ab tucano@example.com', "Senha: ••••"],
+    ['senha: "ab d’água tucano@example.com', "senha: ••••"],
   ])("takes all of the line for the password in %j", (text, shown) => {
     expect(kinds(text)).toStrictEqual([["secret", shown]]);
   });
@@ -1231,6 +1244,10 @@ describe("what to look at before sharing", () => {
     ],
     ["## Senhas\n\n- Wi-Fi: x9\n- **Portão:** 11912345678", "## Senhas ••••"],
     [
+      "Senhas:\n- name: DB_PASS\n  value: x9\n- Portão: 11912345678",
+      "Senhas: ••••",
+    ],
+    [
       "Senhas:\n- [ ] Wi-Fi: x9\n- [x] https://example.com/join/tucano",
       "Senhas: ••••",
     ],
@@ -1287,6 +1304,7 @@ describe("what to look at before sharing", () => {
       "Senhas: ••••",
     ],
     ["> Passwords:\n> Gate: 11 91234-5678\n> Shop: Caio", "> Passwords: ••••"],
+    ['Senhas:\nWi-Fi: x9\nPortão: "ab tucano@example.com"', "Senhas: ••••"],
   ])("shows none of the passwords in the lines under %j", (text, shown) => {
     expect(kinds(text, ["Caio Lima"])).toStrictEqual([["secret", shown]]);
   });
@@ -1297,6 +1315,8 @@ describe("what to look at before sharing", () => {
     "Senhas:\nWi-Fi: x9\nPortão: fale com vendas@example.com",
     "Senhas:\nWi-Fi: x9\nFale com a loja\nCentro: vendas@example.com",
     "Senhas:\nWi-Fi: x9\n\nCentro: vendas@example.com",
+    "Senhas:\nWi-Fi: x9\n\n- Centro: vendas@example.com",
+    "Senhas:\nWi-Fi: x9\nVendas: vendas@example.com",
     "Senhas:\n- Wi-Fi: x9\nCentro: vendas@example.com",
     "## Senhas\nWi-Fi: x9\nCentro: vendas@example.com",
   ])("still finds the address in the lines under %j", (text) => {
@@ -1327,6 +1347,26 @@ describe("what to look at before sharing", () => {
       ["secret", "- PIN do cofre: ••••"],
       ["secret", "Senhas: ••••"],
     ]);
+  });
+
+  it("goes on with a list after a block in one of its items", () => {
+    for (const block of ["|", "&a |", "!!str >-"]) {
+      expect(
+        kinds(
+          `Senhas:\n- senha: ${block}\n    a9b\n\n- tucano@example.com\nvendas@example.com`
+        )
+      ).toStrictEqual([
+        ["secret", "- senha: ••••"],
+        ["secret", "Senhas: ••••"],
+        ["email", "vendas@example.com"],
+      ]);
+    }
+  });
+
+  it("ends the lines with no mark at a block in one of them", () => {
+    expect(
+      kinds("Senhas:\nsenha: &a |\n  a9b\nCentro: vendas@example.com")
+    ).toContainEqual(["email", "vendas@example.com"]);
   });
 
   it("ends a list of passwords where the list ends", () => {
@@ -1962,6 +2002,27 @@ describe("what to look at before sharing", () => {
     "answers fast to a long text of %j and then %j",
     (piece, end) => {
       const text = `senha:\n${filled(piece)}${end}`;
+      const reading = taken(() => {
+        findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
+      }, 1);
+      expect(reading / hiding).toBeLessThan(60);
+    },
+    SLOW
+  );
+
+  it.each([
+    ["| senha:", " ", "x |\n|---|---|"],
+    ["| senha", " ", "x |\n|---|---|"],
+    ["- name: a", " ", "x\n  value: b"],
+    ["- name: ", "a", " x\n  value: b"],
+    ["| Usuário/Senha | bia | ", "1", " a |\n|---|---|---|"],
+    ["| Usuário/Senha | b", " ", "x | tucano9 |"],
+    ["senha: ", "‘a ", "’"],
+    ["", "- Senhas:\n* Senhas:\n", "fim"],
+  ])(
+    "answers fast to %j and then very many of %j",
+    (start, piece, end) => {
+      const text = `${start}${filled(piece)}${end}`;
       const reading = taken(() => {
         findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
       }, 1);

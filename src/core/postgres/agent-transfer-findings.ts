@@ -114,7 +114,7 @@ const BLOCK =
   /^(?<key>[^|:]{1,200}:)\s{1,3}(?:[!&][^\s|>]{1,60}\s{1,3}){0,2}[|>](?:[+-]?\d?|\d[+-])\s*(?:#.*)?$/u;
 // The value of what the line above names: "- name: DB_PASS", "value: tucano".
 const NAMING =
-  /^\s*(?:-\s+)?["']?name["']?\s*:\s*["']?(?<name>[\w.-]{1,60})["']?\s*,?\s*$/iu;
+  /^\s*(?:-\s+)?["']?name["']?\s*:\s*["']?(?<name>[\w.-]{1,60})(?![\w.-])["']?\s*(?:,\s*)?$/iu;
 const VALUING = /^(?<start>\s+["']?)value(?=["']?\s*:)/iu;
 const KEYED =
   /^[\s>]{0,12}(?:-\s+)?(?<quote>["'])(?<name>[^"']{1,60})\k<quote>\s*:$/u;
@@ -129,7 +129,7 @@ const SINGLE = new RegExp(
   "iu"
 );
 const VALUE =
-  /^(?!https?:\/\/)(?:\S{2,64}|\+?\(?\d[\d ()./-]{6,24}\d)(?<![:=])$/iu;
+  /^(?!https?:\/\/)(?:\S{2,64}|["'`“‘«][^|]{1,130}["'`”’»]|\+?\(?\d[\d ()./-]{6,24}\d)(?<![:=])$/iu;
 // The sign after the name of what each opens: "Wi-Fi: tucano", "Wi-Fi - tucano".
 const PARTED = /(?:[:=](?!\/\/)[*_`]{0,3}|\s[\u2013\u2014\u2192|-](?=\s))\s*/gu;
 const ADDRESSED = /^https?:\/\//iu;
@@ -203,7 +203,7 @@ const JOINED = String.raw`(?<joined>(?:[*_\x60]{0,3}[\p{L}\p{N}-]{1,20}(?:[ _][\
 const CELL = new RegExp(String.raw`^\s*${JOINED}${LABEL}\s*$`, "iu");
 const JOINS = /[/&+,]|\s(?:e|y|and|ve|ou|or)\s/giu;
 // A cell with the values of all that such a title names: "bia / tucano9".
-const BOTH = /\S\s*[/,;:&+]\s*\S|\s\S*\d/u;
+const BOTH = /\S\s*[/,;:&]\s*\S|\s(?=\S*\d)\S{3}/u;
 // An address or a phone and nothing else, under a title that may say whose it is.
 const CONTACT =
   /^(?:[^\s@]{1,64}@\S{3,}|https?:\/\/\S+|\+?\(?\d[\d ()./-]{6,24}\d)$/iu;
@@ -252,7 +252,7 @@ const isProse = (text: string): boolean =>
 // What is no name of a column, wherever it is in the cell.
 const GIVEN = /@|https?:\/\/|\d(?:[ ()./-]?\d){3}|\p{Ll}\p{Lu}/u;
 // The value of a cell further from its label: one word with a digit, a phone, an email.
-const VALUED = /^\S*\d\S*$|@|\d(?:[ ()./-]?\d){3}/u;
+const VALUED = /^(?=\S+$)\D*\d|@|\d(?:[ ()./-]?\d){3}/u;
 // A fence or a rule, of a line without the spaces around it.
 const NOTHING = /^(?:[`~]{3,}\s*\w*|[*_=-]+)$/u;
 const MARK = /^\s*(?:[*+>-]|\d{1,3}[.)])\s+/u;
@@ -263,11 +263,11 @@ const LINE = /\r\n?|[\n\u2028\u2029]/u;
 // A line with no mark under "Senhas:", "Wi-Fi: tucano", and the names that say that it
 // tells how to reach someone.
 const ENTRY =
-  /^\s*(?<name>[\p{L}\p{N}][^:=|]{0,40}?)(?:\s*[:=]\s*|\s[\u2013\u2014-]\s)(?<value>\S.{1,130})$/u;
+  /^\s*(?<name>[\p{L}\p{N}][^:=|]{0,40}?)(?:\s*[:=]\s*|\s[\u2013\u2014-]\s)(?<value>\S.{1,131})$/u;
 const REACHES =
-  /(?<!\p{L})(?:conta[ct]|d[úu]vida|duda|suporte|soporte|support|ajuda|ayuda|help|atend|e-?mail|correo|e-?posta|(?:tele)?(?:fone|phone|fon)|tel(?!\p{L})|celular|m[óo]vil|whats|site|link|url|p[áa]gina|endere|login|usu[áa]rio|user|kullan|destek|iletişim|respons|gerente|pix)/iu;
+  /(?<!\p{L})(?:conta[ct]|d[úu]vida|duda|suporte|soporte|support|ajuda|ayuda|help|atend|e-?mail|correo|e-?posta|(?:tele)?(?:fone|phone|fon)|tel(?!\p{L})|celular|m[óo]vil|whats|site|link|url|p[áa]gina|endere|login|usu[áa]rio|user|kullan|destek|iletişim|respons|gerente|pix|venda|venta|sales|comercial|financ|recep|central|conosco|secretar)/iu;
 // A quote that opens a value and that nobody closes, except in the cell of a table.
-const NO_END = String.raw`(?:(?<plain>["'\x60])(?:(?!\k<plain>)[^|”’])*|“[^“”"|]*|‘[^‘’'|]*|«[^«»|]*)$`;
+const NO_END = String.raw`(?:"[^"”|]*|'[^'’|]*|\x60[^\x60|]*|“[^“”"|]*|‘[^‘’'|]*|«[^«»|]*)$`;
 const UNCLOSED = new RegExp(
   String.raw`(?<=[:=][^\p{L}\p{N}|"'\x60“‘«]{0,12}|\s(?:${VERB}|[\u2013\u2014-])\s{1,3})${NO_END}`,
   "iu"
@@ -305,7 +305,7 @@ const closed = (line: string, isAnnounced: boolean): string => {
   if (
     !OPENING.test(line) ||
     !(isAnnounced || LABELED.test(line)) ||
-    SIGNED_END.test(line)
+    TAIL.test(line)
   ) {
     return line;
   }
@@ -313,8 +313,7 @@ const closed = (line: string, isAnnounced: boolean): string => {
     UNCLOSED.exec(line) ?? (isAnnounced ? UNCLOSED_START.exec(line) : null);
   const [sign = ""] = found?.[0] ?? "";
   // Where they are even, this one ends what another opened: "'?token=' + key".
-  const isPair =
-    found?.groups?.plain !== undefined && line.split(sign).length % 2 === 1;
+  const isPair = !(sign in CLOSES) && line.split(sign).length % 2 === 1;
   return isPair ? line : line + (CLOSES[sign] ?? sign);
 };
 
@@ -558,7 +557,9 @@ const labelOf = (cell: string): CellLabel | undefined => {
   if (!LABELED.test(cell)) {
     return undefined;
   }
-  const label = CELL.exec(cell);
+  const signed = CELL.exec(unsigned(cell));
+  const label =
+    CELL.exec(cell) ?? (signed?.groups?.joined === undefined ? null : signed);
   const wide = label ? null : WIDE.exec(cell);
   const more = (label ?? wide)?.groups?.joined?.match(JOINS)?.length ?? 0;
   if (label) {
@@ -585,6 +586,9 @@ interface Said {
   rest: boolean;
 }
 
+const hasLabel = (text: string): boolean =>
+  LABELED.test(text) && foundIn(NAMED, text).next().done !== true;
+
 // The cells that go with the one before: "Usuário/Senha" names two, "| bia | tucano9 |".
 // Under a title of its own a phone or an address is what that title says, and other plain
 // words are only hidden in a row that holds a password anyway.
@@ -600,6 +604,7 @@ const pairedIn = (cells: string[], over: Columns, row: Named): Labels => {
       sure = own;
     } else if (
       row.labels.has(at) ||
+      hasLabel(text) ||
       cells[at - 1]?.trim() === "" ||
       /[:=](?!\/\/)/u.test(text) ||
       BOTH.test((cells[at - 1] ?? "").trim()) ||
@@ -683,7 +688,10 @@ const labelsIn = (cells: string[]): Named & { alone: ReadonlySet<number> } => {
   return { alone, labels, more };
 };
 
-const TITLE_SIGN = /\s*[:=]\s*(?<marks>[*_`]{0,3})\s*$/u;
+const TITLE_SIGN = /\s{0,3}[:=]\s{0,3}(?<marks>[*_`]{0,3})$/u;
+
+const unsigned = (cell: string): string =>
+  cell.trim().replace(TITLE_SIGN, "$<marks>");
 
 const isGivenIn = (cell: string): boolean =>
   CODE.test(cell.trim()) || GIVEN.test(cell);
@@ -696,8 +704,8 @@ const titlesIn = (cells: string[]): Columns => {
     if (!LABELED.test(cell) || isGivenIn(cells[at + 1] ?? "")) {
       return cell;
     }
-    const title = cell.replace(TITLE_SIGN, "$<marks>");
-    if (title !== cell) {
+    const title = unsigned(cell);
+    if (title !== cell.trim()) {
       signed.add(at);
     }
     return title;
@@ -1112,6 +1120,8 @@ interface Under {
   head: Announced;
   indent: number;
   mark: string;
+  // What it is in, which goes on when it ends.
+  outer: Under | null;
   // It may go on with no marks, up to an empty line.
   loose: boolean;
   // Each item has to be a value and nothing else.
@@ -1164,6 +1174,7 @@ const blockOf = (line: string): Under | null => {
     indent: indent + (mark === "" ? 0 : mark.length + 1),
     loose: false,
     mark,
+    outer: null,
     single: false,
   };
 };
@@ -1176,6 +1187,7 @@ const listOf = (line: string, head: Announced): Under | null => {
           first: head,
           head: { ...head, looks: null, whole: true },
           loose: false,
+          outer: null,
           single: true,
           ...placeOf(line),
         }
@@ -1197,6 +1209,7 @@ const listOf = (line: string, head: Announced): Under | null => {
       whole: true,
     },
     loose: signed,
+    outer: null,
     single: false,
     ...placeOf(line),
   };
@@ -1241,19 +1254,21 @@ const isEntry = (line: string): boolean => {
   return (VALUE.test(value) || isPlain) && !REACHES.test(name);
 };
 
+const holds = (under: Under, line: string, first: boolean): boolean =>
+  goesOn(under, line)
+    ? !under.single || isValue(line, first)
+    : under.loose && isEntry(line);
+
 const stillUnder = (
   under: Under | null,
   line: string,
   first: boolean
 ): Under | null => {
-  if (!under) {
-    return null;
+  let on = under;
+  while (on && !holds(on, line, first && on === under)) {
+    on = on.outer;
   }
-  if (goesOn(under, line)) {
-    const ends = under.single && !isValue(line, first);
-    return ends ? null : { ...under, loose: false };
-  }
-  return under.loose && isEntry(line) ? under : null;
+  return on?.loose === true && goesOn(on, line) ? { ...on, loose: false } : on;
 };
 
 // What announces a line: the one above it, or what the list or the block is under.
@@ -1264,7 +1279,7 @@ const aboveOf = (
 
 // The lines with no mark end at an empty one, unless it comes before the first.
 const afterEmpty = (under: Under | null, first: boolean): Under | null =>
-  under && !first ? { ...under, loose: false } : under;
+  under?.loose === true && !first ? null : under;
 
 // What a line gives: how it is listed, if it holds a password, and what is left of it
 // to look for other things in.
@@ -1382,9 +1397,8 @@ const masked = (text: string): Masked => {
     sure.push(told.sure);
     head = next && above ? without(next) : next;
     const opened: Under | null = line.labeled ? underOf(written, head) : null;
-    // The label of one, in a list of several, is an item of it.
-    if (opened && !(opened.single && under)) {
-      under = opened;
+    if (opened) {
+      under = { ...opened, outer: under && { ...under, loose: false } };
       head = opened.first;
     }
   }
