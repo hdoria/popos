@@ -66,11 +66,18 @@ export async function tellBlocked(
     at: number;
     name?: string;
     place: string;
+    // The agent was in a routine's run, which nobody asked for.
+    routine?: "yes";
     target: string;
   }
 ): Promise<void> {
   const kind: AuditKind = "destination.refused";
-  const detail = { agent: e.agent, destination: e.place, name: e.name };
+  const detail = {
+    agent: e.agent,
+    destination: e.place,
+    name: e.name,
+    routine: e.routine,
+  };
   await db.insert(activity).values({
     at: e.at,
     detail: JSON.stringify(detail),

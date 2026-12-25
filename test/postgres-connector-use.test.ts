@@ -298,8 +298,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     };
     type Server = Awaited<ReturnType<typeof server>>;
 
-    const joins = async (s: Server): Promise<string> => {
-      const { code } = await s.admin.createInvite(owner, { role: "member" });
+    const joins = async (
+      s: Server,
+      role: "admin" | "member" = "member"
+    ): Promise<string> => {
+      const { code } = await s.admin.createInvite(owner, { role });
       const out = await s.people.join(code, `Fictional ${(serial += 1)}`);
       if ("error" in out) {
         throw new Error(out.error);
@@ -854,6 +857,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         `Two pears. Done, it is open\n\n${here}`,
       ]);
       expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
+      // Nor is it told to ask for one.
+      await d.ask([list(), read({}, "Tracker", WRITE.name), say("I can't")]);
+      expect(s.sent.at(-1)).toContain("not available: read only");
+      expect(s.sent.at(-1)).toContain("not_read_only");
+      expect(s.sent.at(-1)).not.toContain("service_propose");
     }, 60_000);
 
     it("keeps no words for a page it read before it started over", async () => {
@@ -1933,27 +1941,316 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[0]).not.toContain("service_");
     }, 60_000);
 
-    it("uses no service in a routine's run, with nobody there to approve", async () => {
+    // A routine of this person for the agent of a desk, and how it runs to its end for someone.
+    const scheduled = async (
+      s: Server,
+      agentId: string,
+      o: { conversationId: string; person: string; shared?: boolean }
+    ) => {
+      const { id } = await new PostgresRoutines(s.pool).save(o.person, {
+        agentId,
+        conversationId: o.conversationId,
+        enabled: true,
+        name: "Issues",
+        prompt: "Sum up the open issues",
+        schedule: { days: [1], time: "09:00" },
+        scope: o.shared === true ? "channel" : "me",
+      });
+      return async (steps: Step[], by = o.person, due = false) => {
+        s.sent.length = 0;
+        // An earlier run that ended before its last step leaves nothing to this one.
+        s.steps.splice(0, s.steps.length, ...steps);
+        // What the clock does with one that is due.
+        const at = due ? Date.now() : undefined;
+        if (at !== undefined) {
+          await sql.query("UPDATE routines SET next_at = $2 WHERE id = $1", [
+            id,
+            at,
+          ]);
+        }
+        const start = await s.chat.runRoutine({ id: by }, id, at, at);
+        await s.replies.idle();
+        await s.chat.idle();
+        const { rows } = await sql.query<{
+          id: string;
+          reason: string | null;
+          status: string;
+          text: string | null;
+        }>(
+          `SELECT r.id, r.reason, r.status, m.text FROM agent_replies r LEFT JOIN messages m ON m.id = r.answer_id
+            WHERE r.request_id = $1`,
+          [start?.id]
+        );
+        return rows[0];
+      };
+    };
+    // A routine an administrator wrote in a channel, which the owner runs too.
+    const shared = async (s: Server, fake: FakeRemote) => {
+      const d = await desk(s, { fake });
+      const writer = await joins(s, "admin");
+      const channel = await new PostgresChannels(s.pool, s.chat).createChannel(
+        { id: owner },
+        {
+          agentIds: [d.agent.id],
+          name: `issues-${(serial += 1)}`,
+          people: [writer, d.actor],
+        }
+      );
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: channel,
+        person: writer,
+        shared: true,
+      });
+      return { ...d, channel, run, writer };
+    };
+    const requests = async (): Promise<number> => {
+      const { rows } = await sql.query(
+        "SELECT id FROM tool_approvals WHERE tool = 'service_propose'"
+      );
+      return rows.length;
+    };
+
+    it("reads a service in a routine's run by itself, and is offered no change there", async () => {
+      const fake = await service();
+      fake.answers[READ.name] = () => text("Two pears are open");
+      const s = await server();
+      const d = await desk(s, { fake, wiki: "read" });
+      await d.ask([list(), say("Here they are")]);
+      expect(offered(s.sent[0])).toContain("service_propose");
+      expect(s.sent[1]).toContain("service_propose");
+
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      await expect(
+        run([list(), read(), say("Two pears")])
+      ).resolves.toMatchObject({
+        reason: null,
+        status: "done",
+        text: "Two pears",
+      });
+      for (const sent of s.sent) {
+        expect(sent).toContain(String.raw`\"Tracker\" (read only)`);
+        expect(sent).not.toContain("service_propose");
+      }
+      expect(offered(s.sent[0]).toSorted()).toStrictEqual([
+        "service_read",
+        "service_tools",
+      ]);
+      expect(s.sent[1]).toContain(WRITE.name);
+      expect(s.sent[1]).toContain("not available: read only");
+      expect(s.sent[2]).toContain("Two pears are open");
+      // One source an answer, here too.
+      expect(s.sent[0]).toContain('"wiki_read"');
+      expect(s.sent[2]).not.toContain('"wiki_read"');
+      expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
+
+      // On its schedule too.
+      await expect(
+        run([read(), say("Two pears")], d.actor, true)
+      ).resolves.toMatchObject({ status: "done", text: "Two pears" });
+      expect(fake.calls).toHaveLength(2);
+
+      // The history says that a routine read, and only then.
+      await d.ask([read(), say("Two pears")]);
+      const asked = {
+        actor: d.actor,
+        detail: { agent: d.agent.name, name: "Tracker", tool: READ.name },
+      };
+      const ran = { ...asked, detail: { ...asked.detail, routine: "yes" } };
+      await expect(history("connector.used")).resolves.toStrictEqual([
+        ran,
+        ran,
+        asked,
+      ]);
+    }, 60_000);
+
+    it("says in the history that a routine was what the server kept from a service", async () => {
+      const fake = await service();
+      const held = new EventTarget();
+      let waiting = false;
+      const s = await server({
+        fetch: (real) => async (url, init) => {
+          const { body } = init ?? {};
+          if (typeof body === "string" && body.includes('"tools/call"')) {
+            waiting = true;
+            await once(held, "found");
+          }
+          return await real(url, init);
+        },
+      });
+      const d = await desk(s, { fake });
+      const destination = new URL(fake.origin).host;
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const told = {
+        actor: d.actor,
+        detail: {
+          agent: d.agent.name,
+          destination,
+          name: "Tracker",
+          routine: "yes",
+        },
+      };
+      await allow(s, []);
+      await run([read(), say("It is not allowed")]);
+      await expect(history("destination.refused")).resolves.toStrictEqual([
+        told,
+      ]);
+
+      // Left out while the reading was on its way.
+      await allow(s, [destination]);
+      const late = run([read(), say("It is not allowed")]);
+      await until(() => waiting);
+      await allow(s, []);
+      held.dispatchEvent(new Event("found"));
+      await expect(late).resolves.toMatchObject({ status: "done" });
+      await expect(history("destination.refused")).resolves.toStrictEqual([
+        told,
+        told,
+      ]);
+      expect(fake.calls).toStrictEqual([]);
+      await expect(history("connector.used")).resolves.toStrictEqual([]);
+    }, 60_000);
+
+    it("changes nothing and leaves no request when a routine's run asks for a change all the same", async () => {
       const fake = await service();
       const s = await server();
       const d = await desk(s, { fake });
-      await d.ask([say("Here I am")]);
+      const before = await requests();
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const note = `${L("shared.toolApprovals.noServiceAction")} ${L("shared.toolApprovals.notMadeInRoutine")}`;
+      await expect(
+        run([claims("Done, it is open", propose())])
+      ).resolves.toMatchObject({ status: "done", text: note });
+      await expect(
+        run([read(), claims("Two pears. Done, it is open", propose())])
+      ).resolves.toMatchObject({
+        status: "done",
+        text: `Two pears. Done, it is open\n\n${note}`,
+      });
+      // Nor does it run as a reading.
+      await run([read(TREE, "Tracker", WRITE.name), say("I could not")]);
+      expect(s.sent[1]).toContain("not_read_only");
+      expect(s.sent[1]).not.toContain("service_propose");
+      expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
+      await expect(requests()).resolves.toBe(before);
+    }, 60_000);
+
+    it("gives a routine in a channel its services only while everyone there sees the agent", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      await expect(
+        d.run([read(), say("Two pears")], owner)
+      ).resolves.toMatchObject({ status: "done", text: "Two pears" });
+      await s.admin.setPersonAccess(owner, d.actor, {
+        agents: [],
+        channels: [],
+        mode: "picked",
+        sectors: [],
+      });
+      await expect(d.run([say("Hello")], owner)).resolves.toMatchObject({
+        status: "done",
+      });
+      expect(s.sent[0]).not.toContain("service_");
+      expect(s.sent[0]).not.toContain("Tracker");
+      expect(fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("gives a routine no service once whoever wrote it lost their access, whoever runs it", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      await d.run([read(), say("Two pears")], owner);
+      expect(offered(s.sent[0])).toContain("service_read");
+      await s.admin.setBaseRole(owner, d.writer, "member");
+      await expect(d.run([say("Hello")], owner)).resolves.toMatchObject({
+        reason: null,
+        status: "done",
+        text: "Hello",
+      });
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).not.toContain("service_");
+      expect(s.sent[0]).not.toContain("Tracker");
+      expect(fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("sends nothing for a routine, nor says what it read, once whoever wrote it lost their access halfway", async () => {
+      const fake = await service();
+      const s = await server();
+      const gone = { reason: "revoked", status: "refused", text: null };
+      const d = await shared(s, fake);
+      const demote = async (): Promise<void> => {
+        await s.admin.setBaseRole(owner, d.writer, "member");
+      };
+      // While the service says what it offers, before the call.
+      fake.beforeList = demote;
+      await expect(
+        d.run([read(), say("Two pears")], owner)
+      ).resolves.toMatchObject(gone);
+      expect(fake.calls).toStrictEqual([]);
+      expect(s.sent).toHaveLength(1);
+      delete fake.beforeList;
+
+      // While it writes the answer, after the call.
+      await s.admin.setBaseRole(owner, d.writer, "admin");
+      const late = async (): Promise<Said> => {
+        await demote();
+        return { text: "Two pears" };
+      };
+      await expect(d.run([read(), late], owner)).resolves.toMatchObject(gone);
+      expect(fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("says nothing of a service taken from the agent during a routine's run, nor uses it in the next", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const late = async (): Promise<Said> => {
+        await d.grant("none", d.id);
+        return { text: "Two pears" };
+      };
+      await expect(run([read(), late])).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+        text: null,
+      });
+      await expect(run([say("Hello")])).resolves.toMatchObject({
+        status: "done",
+      });
+      expect(s.sent[0]).not.toContain("service_");
+      expect(fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("uses no service when a routine's answer is tried again", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const failed = await run([read(), () => ({ end: "odd" })]);
+      expect(failed?.status).toBe("failed");
       expect(offered(s.sent[0])).toContain("service_read");
       s.sent.length = 0;
-      const routine = await new PostgresRoutines(s.pool).save(d.actor, {
-        agentId: d.agent.id,
-        conversationId: d.dm.id,
-        enabled: true,
-        name: "Issues",
-        prompt: "Look at the issues",
-        schedule: { days: [1], time: "09:00" },
-      });
-      await s.chat.runRoutine({ id: d.actor }, routine.id);
+      await s.replies.retry(d.actor, failed?.id ?? "");
       await d.settle();
       expect(s.sent).toHaveLength(1);
       expect(s.sent[0]).not.toContain("service_");
       expect(s.sent[0]).not.toContain("Tracker");
-      expect(fake.calls).toStrictEqual([]);
+      expect(fake.calls).toHaveLength(1);
     }, 60_000);
 
     // Signs in at the service's own page, and gives the connector's id.
