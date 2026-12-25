@@ -23,7 +23,11 @@ import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresRoutines } from "../src/core/postgres/routines";
-import { AGENT_LIMITS, REFUSALS } from "../src/shared/agents";
+import {
+  AGENT_LIMITS,
+  REFUSALS,
+  routineFailureNote,
+} from "../src/shared/agents";
 import type { Agent, Message } from "../src/shared/types";
 import {
   cleanProof,
@@ -317,6 +321,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "failed",
         "running",
       ]);
+      const { rows } = await pool.query<{ text: string }>(
+        `SELECT m.text FROM agent_replies r JOIN messages m ON m.id = r.answer_id
+          WHERE r.request_id = ANY ($1) AND r.reason = 'interrupted'`,
+        [runs.map((m) => m?.id)]
+      );
+      const text = routineFailureNote("interrupted");
+      expect(rows).toStrictEqual([{ text }, { text }]);
       release();
       await answered(runs[2]);
     }, 60_000);

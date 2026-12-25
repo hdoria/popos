@@ -88,7 +88,8 @@ import {
   mentionedHandles,
   refuseAgent,
   type ReplyFailure,
-  type ReplyStatus
+  type ReplyStatus,
+  routineFailureNote
 } from '../../shared/agents'
 import { EFFORT_NEEDS, effortWith } from '../../shared/effort'
 import type { AgentEffort } from '../../shared/effort'
@@ -103,7 +104,7 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, answerWithNote, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import type { Artifact, Memory, Message } from '../../shared/types'
-import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, untold } from '../../shared/proposal-refusals'
+import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, routineRunNote, untold } from '../../shared/proposal-refusals'
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
@@ -295,6 +296,11 @@ const privately = (memory: string, said: { text: string } | undefined): { backgr
   const text = [memory, said?.text].filter(Boolean).join('\n\n')
   return text === '' ? {} : { background: { role: 'user', text } }
 }
+
+// What is read of what it called for and nobody got, in the conversation: by whoever asked, or after a routine's run by
+// whoever comes by.
+const notDone = (row: ReplyRow, refused: ProposalRefusal, found?: boolean): string =>
+  row.by_routine ? routineRunNote(refused, found) : proposalRefusalNote(refused, Date.now(), found)
 
 const answersOf = (service: AgentService): string => `${service.provider} ${service.model} ${service.account}`
 
@@ -1297,7 +1303,7 @@ export class AgentReplies implements ChatAgents {
         return true
       }
       // After the last round the model has no other try at a request that was not taken: only the person hears why.
-      await (state.refused ? this.refuseProposal(row, state, proposalRefusalNote(state.refused, Date.now(), state.found)) : this.fail(row, 'incomplete'))
+      await (state.refused ? this.refuseProposal(row, state, notDone(row, state.refused, state.found)) : this.fail(row, 'incomplete'))
       return state.edited === true && await this.startOver(row, state)
     }
     return false
@@ -1525,7 +1531,7 @@ export class AgentReplies implements ChatAgents {
       if (!outcome.ok) {
         // Turned back over a proposal, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, proposalRefusalNote(state.refused, Date.now(), state.found)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
+        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, notDone(row, state.refused, state.found)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -1555,7 +1561,7 @@ export class AgentReplies implements ChatAgents {
       // Nobody hears of a memory a lead would keep, or of one it proposes now.
       const settled = refused !== undefined && onlyMemory(refused) && (row.picked !== null || proposal !== undefined)
       state.refused = instead || settled ? undefined : refused
-      const missed = state.refused ? proposalRefusalNote(state.refused, Date.now(), state.found) : ''
+      const missed = state.refused ? notDone(row, state.refused, state.found) : ''
       // A file or a memory still goes out, with the note.
       const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
       // What a lead says before it is done is no answer of its own.
@@ -1688,7 +1694,7 @@ export class AgentReplies implements ChatAgents {
     if (row.picked) {
       return this.end(row, 'failed', reason, now)
     }
-    return this.answer(row, failureNote(reason, until), 'failed', reason, now)
+    return this.answer(row, (row.by_routine ? routineFailureNote : failureNote)(reason, until), 'failed', reason, now)
   }
 
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a
