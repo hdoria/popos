@@ -679,7 +679,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(rows).toStrictEqual([{ held_by: null, turn: turn + 1 }]);
     });
 
-    it("tells whoever runs the browsers of each one taken back", async () => {
+    it("tells whoever runs the browsers of each one nobody has any more", async () => {
       const heard: string[] = [];
       const listening = await sql.connect();
       listening.on("notification", ({ channel }) => {
@@ -724,6 +724,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await expect(told()).resolves.toBeGreaterThan(0);
           // oxlint-enable no-await-in-loop
         }
+        const left = await given();
+        const { turn } = await sessions.begin(left, NOW);
+        await sessions.leave({ ...left, by: "agent", turn: turn - 1 }, NOW);
+        await expect(told()).resolves.toBe(0);
+        await sessions.leave({ ...left, by: "agent", turn }, NOW);
+        await expect(told()).resolves.toBe(1);
+        const taken = await sessions.take(left, NOW);
+        await pause(true);
+        await told();
+        await sessions.handBack({ ...left, turn: taken.turn }, NOW);
+        await expect(told()).resolves.toBe(1);
+        await pause(false);
         const kept = await given();
         await sessions.begin(kept, NOW);
         await refusal(

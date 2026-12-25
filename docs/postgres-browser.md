@@ -52,7 +52,7 @@ A pausa dos agentes tira o navegador do agente e o impede de começar. Quem assu
 
 `sweep` libera o que passou do tempo e diz quais navegadores abertos não são mais de ninguém, cada um com o turno conferido. Quem chama fecha só o navegador que ainda está naquele turno ou antes dele. `start` libera todos e serve para quando o servidor liga. Nenhum dos dois é chamado ainda.
 
-Quando uma mudança confirmada tira o navegador de alguém ou remove uma sessão, o banco avisa no canal `browsers_freed` (`LISTEN`). Quem roda os navegadores escuta e chama `sweep` na hora, além de chamar de tempos em tempos, porque um aviso se perde quando a conexão cai.
+Quando uma mudança confirmada deixa sem ninguém um navegador que alguém tinha, ou remove uma sessão, o banco avisa no canal `browsers_freed` (`LISTEN`). Quem roda os navegadores escuta e chama `sweep` na hora, além de chamar de tempos em tempos, porque um aviso se perde quando a conexão cai.
 
 **Aprovar um envio também exige conferir de novo.** O sim pode chegar minutos depois do pedido. O servidor chama `inTurn` para o turno do agente logo antes de soltar o envio, e não só quando o agente o pediu.
 

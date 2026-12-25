@@ -25,8 +25,9 @@ import {
 
 export type BrowserRow = typeof browserSessions.$inferSelect;
 
-// Where whoever runs the browsers hears that some may have to end: they `sweep`
-// then (browser-sessions.ts). Only what is committed is told.
+// Where whoever runs the browsers hears that nobody has one any more: they
+// `sweep` then (browser-sessions.ts), which itself tells nothing. Only what is
+// committed is told.
 export const BROWSERS_FREED = "browsers_freed";
 
 export async function tellFreed(c: PoolClient): Promise<void> {
