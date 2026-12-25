@@ -392,6 +392,24 @@ describe("who can", () => {
   });
 });
 
+describe("what was said in a call", () => {
+  it.each([false, true])(
+    "is marked beside what was typed (light view: %s)",
+    async (light) => {
+      const said = [mine, answer].map((message) => ({
+        ...message,
+        id: `${message.id}-said`,
+        spoken: true as const,
+      }));
+      await show([mine, answer, ...said], { light });
+      const marked = [...document.querySelectorAll(".msg__spoken")].map(
+        (mark) => mark.closest<HTMLElement>("[data-id]")?.dataset.id
+      );
+      expect(marked).toStrictEqual(said.map(({ id }) => id));
+    }
+  );
+});
+
 describe("changing", () => {
   it("saves with Enter what was typed, and shows it once the server says so", async () => {
     await show([mine]);

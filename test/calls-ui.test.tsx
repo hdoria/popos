@@ -353,12 +353,14 @@ const show = async (
     agent = LIA,
     calls,
     methods = METHODS,
+    paused = false,
     service = "available",
     voice = false,
   }: {
     agent?: Agent;
     calls?: Call[];
     methods?: Method[];
+    paused?: boolean;
     service?: AgentServiceState;
     voice?: boolean;
   } = {}
@@ -393,6 +395,9 @@ const show = async (
     if (voice) {
       snapshot.postgres.agentVoice = true;
     }
+  }
+  if (paused) {
+    snapshot.settings.paused = true;
   }
   const entered = (people: CallPerson[]) => () => ({
     ...callIn(conversation, people, "me"),
@@ -526,6 +531,8 @@ describe("the screens of a call", () => {
     await show(LIAS, { agent: { ...LIA, archived: true }, voice: true });
     expect(named("Call")).toBeUndefined();
     await show(LIAS, { service: "unavailable", voice: true });
+    expect(named("Call")).toBeUndefined();
+    await show(LIAS, { paused: true, voice: true });
     expect(named("Call")).toBeUndefined();
   });
 

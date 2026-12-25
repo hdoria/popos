@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
-import type { Agent } from "../../../shared/types";
+import type { Agent, Message } from "../../../shared/types";
 import type { AgentDoing } from "../call-media";
 import type { Mine } from "../call-room";
 import { agentById, useStore } from "../store";
@@ -19,6 +19,15 @@ export const useAgentOf = (conversationId: string): Agent | undefined =>
     const [id] = conversation?.kind === "dm" ? conversation.members : [];
     return id === undefined ? undefined : agentById(s, id);
   });
+
+// Beside a message that nobody typed.
+export const SpokenMark = ({ message }: { message: Message }): ReactNode =>
+  message.spoken === true ? (
+    <span className="msg__time msg__spoken" title={L("ui.calls.spoken")}>
+      <Icon name="call" size={12} />
+      <span className="sr-only">{L("ui.calls.spoken")}</span>
+    </span>
+  ) : null;
 
 const doingWords = (doing: AgentDoing, muted: boolean): string => {
   if (doing === "listening" && muted) {

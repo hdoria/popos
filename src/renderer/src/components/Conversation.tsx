@@ -166,6 +166,7 @@ import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
 import { PickedReason, useAnswersHint, useGoesOn } from './ChannelAnswers'
 import { StarterQuestions } from './StarterQuestions'
+import { SpokenMark } from './CallAgent'
 import { CallButton, CallCard } from './ConversationCall'
 import { ArrivalCard, useArrivalHere } from './ArrivalCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
@@ -1149,6 +1150,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             </div>
           )}
           {reacts ? <LeveReactions message={message} end>{ownTools}</LeveReactions> : ownTools}
+          <SpokenMark message={message} />
           {!resending && <Edited message={message} />}
           {replies && <LeveReplyLink message={message} replies={replies} />}
         </div>
@@ -1181,6 +1183,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
             {words}
           </MessageWords>
+          {!grouped && <SpokenMark message={message} />}
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.reach && <ReachNote message={message} />}
           {run?.result && <ResultCard message={message} />}
@@ -1283,12 +1286,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             )}
             {ask && <RoutineTag ask={ask} open={showAsk} onToggle={() => setShowAsk(!showAsk)} />}
             <span className="msg__time">{time(saidAt(message))}</span>
-            {message.spoken && (
-              <span className="msg__time msg__spoken" title={L('ui.calls.spoken')}>
-                <Icon name="call" size={12} />
-                <span className="sr-only">{L('ui.calls.spoken')}</span>
-              </span>
-            )}
+            <SpokenMark message={message} />
             <PickedReason message={message} />
           </div>
         )}

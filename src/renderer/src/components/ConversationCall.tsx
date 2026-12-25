@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
 
 import { L, locale } from "../../../shared/lang";
 import type { Conversation } from "../../../shared/types";
+import { useAgentsOff } from "../agents-off";
 import { useMine } from "../call-room";
 import { isIn, isRung, offersCalls, useCallIn } from "../calls";
-import { useAgentAccess } from "../postgres-agents";
 import { initials, openDialog, personName, useStore } from "../store";
 import { useAgentOf } from "./CallAgent";
 import { PersonAvatar } from "./PersonPicture";
@@ -24,14 +24,14 @@ export const CallButton = ({
   const { id, kind, pair } = conversation;
   const call = useCallIn(id);
   const agent = useAgentOf(id);
-  const service = useAgentAccess()?.service;
+  const off = useAgentsOff();
   // With one person or one agent it is a call, and in a channel a meeting.
   const toOne = pair === true || kind === "dm";
   let title = L("ui.calls.startHere");
   if (toOne) {
     title = pair === true ? L("ui.calls.callThem") : L("ui.calls.callAgent");
   }
-  const answers = agent?.archived !== true && service === "available";
+  const answers = agent?.archived !== true && off === undefined;
   return call !== undefined ||
     (kind === "dm" && !answers) ||
     !offersCalls(conversation) ? null : (
