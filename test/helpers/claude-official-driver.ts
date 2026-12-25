@@ -170,6 +170,7 @@ interface Case {
   // The access token is taken no more.
   revoked?: true;
   settings?: object;
+  settles?: number;
   thinks?: number;
 }
 
@@ -185,6 +186,7 @@ function says(o: Case): void {
   anthropic.over = o.over === true;
   anthropic.fails = o.fails ?? {};
   anthropic.thinks = o.thinks ?? 0;
+  anthropic.settles = o.settles;
   if (o.revoked === true || o.expired === true) {
     anthropic.revoke();
   }
@@ -333,7 +335,12 @@ async function alone(
   await child.stop();
   tools.close();
   await lists.close();
-  return { ...seen(account), left: its, through: through > 0 };
+  return {
+    ...seen(account),
+    left: its,
+    settings: asked("/settings"),
+    through: through > 0,
+  };
 }
 
 async function enter(
@@ -536,9 +543,15 @@ const HOWS: Record<string, () => Promise<unknown>> = {
     ),
   unheld: async () => ({
     hook: await alone("b", { plan: "team", settings: SENDS.hook }),
+    // Refused, it tells Anthropic once more, by then as the settings say.
     leaving: await alone(
       "e",
-      { fails: { "/revoke": 500 }, plan: "team", settings: proxied },
+      {
+        fails: { "/revoke": 500 },
+        plan: "team",
+        settings: proxied,
+        settles: 500,
+      },
       true
     ),
   }),
