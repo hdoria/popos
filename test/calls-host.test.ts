@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -80,20 +81,38 @@ describe("what calls-host accepts", () => {
   );
 
   it("asks for a private address that this host has, and a public one browsers can use", () => {
-    for (const address of ["10.0.0.2", "172.16.4.1", "192.168.1.9", PRIVATE]) {
-      expect(() => {
-        checkAddresses(address, PUBLIC, [address]);
-      }).not.toThrow();
-    }
+    expect(() => {
+      checkAddresses(PRIVATE, PUBLIC, [PRIVATE]);
+    }).not.toThrow();
     expect(() => {
       checkAddresses(PRIVATE, PUBLIC, ["10.0.0.2"]);
     }).toThrow(/doesn't have the address/u);
-    for (const address of ["0.0.0.0", "calls.example.com", "2001:db8::1"]) {
+    for (const address of [
+      "0.0.0.0",
+      "0.0.0.1",
+      "169.254.169.254",
+      "224.0.0.1",
+      "255.255.255.255",
+      "calls.example.com",
+      "2001:db8::1",
+    ]) {
       expect(() => {
         checkAddresses(PRIVATE, address, [PRIVATE]);
       }).toThrow(/--public-ip/u);
     }
   });
+
+  it.each(["10.0.0.2", "172.16.4.1", "192.168.1.9"])(
+    "takes %s, which a cloud may open to the internet, only on somebody's word",
+    (address) => {
+      const check = (firewalled?: string) => () => {
+        checkAddresses(address, PUBLIC, [address], firewalled);
+      };
+      expect(check()).toThrow(/--behind-cloud-firewall/u);
+      expect(check("10.0.0.3")).toThrow(/--behind-cloud-firewall/u);
+      expect(check(address)).not.toThrow();
+    }
+  );
 
   it.each([
     ["POPOS_CALLS_SIGNAL_PORT", "0.0.0.0:7880"],
@@ -121,6 +140,11 @@ test("runs the LiveKit the proof runs, by its content", () => {
   );
 });
 
+const failing = async (): Promise<void> => {
+  await Promise.resolve();
+  throw new Error("Making a room got 500, not 204");
+};
+
 // The command is for Linux and macOS.
 describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
   let root = "";
@@ -134,7 +158,7 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
   let answers: (() => Promise<void>) | undefined;
 
   const deps: Deps = {
-    addresses: () => [PRIVATE],
+    addresses: () => [PRIVATE, "10.0.0.2", "10.0.0.3"],
     docker: async (args) => {
       calls.push(args);
       await Promise.resolve();
@@ -192,6 +216,7 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
       ["agentes-voice:one", `sha256:${"a".repeat(64)}`],
       ["agentes-voice:two", `sha256:${"b".repeat(64)}`],
       [`sha256:${"a".repeat(64)}`, `sha256:${"a".repeat(64)}`],
+      [`sha256:${"b".repeat(64)}`, `sha256:${"b".repeat(64)}`],
     ]);
   });
 
@@ -333,17 +358,83 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     }
   );
 
-  it("warns of an address that a cloud may open to the internet", async () => {
-    const warning = /only the cloud's firewall/u;
-    await run(...FIRST, "--dry-run");
-    expect(said.join("\n")).not.toMatch(warning);
-    const cloud = parseOptions([...FIRST, "--dry-run", "--root", root]);
-    await callsHost(
-      { ...cloud, privateIp: "10.0.0.2" },
-      { ...deps, addresses: () => ["10.0.0.2"] }
+  it("takes a cloud's own address once somebody answers for it, and warns each time", async () => {
+    const warning = /^ {2}WARNING .*only the cloud's firewall/u;
+    const warned = () => said.filter((line) => warning.test(line)).length;
+    const cloud = ["acme", "--private-ip", "10.0.0.2", ...FIRST.slice(3)];
+    await expect(run(...cloud)).rejects.toThrow(/--behind-cloud-firewall/u);
+    expect(existsSync(files().dir)).toBeFalsy();
+    await run(...cloud, "--behind-cloud-firewall");
+    await run("acme");
+    expect(warned()).toBe(2);
+    // Their word was about that address.
+    await expect(run("acme", "--private-ip", "10.0.0.3")).rejects.toThrow(
+      /--behind-cloud-firewall/u
     );
-    expect(said.join("\n")).toMatch(warning);
+    await run("acme", "--private-ip", PRIVATE);
+    expect(warned()).toBe(2);
+    expect(started()).toHaveLength(3);
   });
+
+  it("says how to go back to the last voice service that worked", async () => {
+    await run(...FIRST);
+    const back = `npm run calls-host -- acme --voice-image sha256:${"a".repeat(64)}`;
+    const here = `${back} --root '${realpathSync(root)}'`;
+    answers = failing;
+    await expect(run("acme")).rejects.not.toThrow(back);
+    await expect(
+      run("acme", "--voice-image", "agentes-voice:two")
+    ).rejects.toThrow(back);
+    // Still that one, however many times the new one fails.
+    await expect(run("acme")).rejects.toThrow(here);
+    answers = undefined;
+    await run(...(back.split(" -- ")[1]?.split(" ") ?? []));
+    expect(settings()).toMatchObject({
+      POPOS_CALLS_VOICE_IMAGE: `sha256:${"a".repeat(64)}`,
+      POPOS_CALLS_VOICE_IMAGE_WORKED: `sha256:${"a".repeat(64)}`,
+    });
+  });
+
+  it("clears what a run that was killed left half written", async () => {
+    await run(...FIRST);
+    const { dir } = files();
+    const halves = ["secrets", "settings", "popos"].map((name) =>
+      path.join(dir, `.${name}.env.0123456789ab`)
+    );
+    for (const half of halves) {
+      writeFileSync(half, "POPOS_CALLS_VOICE_TOKEN='half");
+    }
+    await run("acme");
+    expect(halves.filter((half) => existsSync(half))).toStrictEqual([]);
+  });
+
+  it("lets one run at a time change a folder", async () => {
+    let second: unknown;
+    answers = async () => {
+      answers = undefined;
+      second = await run("acme").catch(String);
+    };
+    await run(...FIRST);
+    expect(second).toMatch(/Another command is working/u);
+    expect(started()).toHaveLength(1);
+  });
+
+  it.each([
+    ["answer", undefined],
+    ["don't", failing],
+  ])(
+    "hands PopOS nothing when a run of another folder took the containers over, and they %s",
+    async (_name, then) => {
+      answers = async () => {
+        madeWith = "/elsewhere/acme/settings.env,/elsewhere/acme/secrets.env";
+        await then?.();
+      };
+      await expect(run(...FIRST)).rejects.toThrow(
+        /made with the files of another folder/u
+      );
+      expect(existsSync(files().popos)).toBeFalsy();
+    }
+  );
 
   it("refuses secrets that were edited, without repeating them", async () => {
     await run(...FIRST);
@@ -356,10 +447,7 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
   });
 
   it("says it failed, and hands PopOS nothing, when the calls don't work", async () => {
-    answers = async () => {
-      await Promise.resolve();
-      throw new Error("Making a room got 500, not 204");
-    };
+    answers = failing;
     await expect(run(...FIRST)).rejects.toThrow(
       /don't work yet\. Making a room got 500/u
     );
@@ -368,10 +456,7 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     await run("acme");
     expect(existsSync(files().popos)).toBeTruthy();
     // What it said may be of before a change that doesn't work.
-    answers = async () => {
-      await Promise.resolve();
-      throw new Error("Making a room got 500, not 204");
-    };
+    answers = failing;
     await expect(run("acme")).rejects.toThrow(/don't work yet/u);
     expect(existsSync(files().popos)).toBeFalsy();
   });
@@ -388,14 +473,22 @@ const listening = async (server: Server): Promise<string> => {
 describe("trying the calls out", () => {
   let voice: FakeVoiceService;
   let livekit: Server;
-  let door = 401;
+  // What LiveKit answers to no credential, to one, and to one taken back.
+  let door = { gone: 401, none: 401, one: 200 };
   let reach: Reach;
 
   beforeEach(async () => {
-    door = 401;
+    door = { gone: 401, none: 401, one: 200 };
     voice = new FakeVoiceService();
-    livekit = createServer((_req, res) => {
-      res.writeHead(door).end();
+    livekit = createServer((req, res) => {
+      if (req.headers.authorization !== "Bearer made-for-u:popos-check") {
+        res.writeHead(door.none).end();
+        return;
+      }
+      const gone = voice.asked.some((one) =>
+        one.path.endsWith("/people/u:popos-check")
+      );
+      res.writeHead(gone ? door.gone : door.one).end();
     });
     reach = {
       livekit: await listening(livekit),
@@ -416,6 +509,8 @@ describe("trying the calls out", () => {
     expect(voice.asked.map((one) => one.path.split("/")[0])).toStrictEqual([
       "POST ",
       "GET ",
+      "POST ",
+      "DELETE ",
       "DELETE ",
       "GET ",
     ]);
@@ -443,15 +538,32 @@ describe("trying the calls out", () => {
     [
       "a signalling that lets anyone in",
       () => {
-        door = 200;
+        door.none = 200;
         return {};
       },
       "200, not 401",
+    ],
+    [
+      "a signalling that knows no credential of this voice service",
+      () => {
+        door.one = 401;
+        return {};
+      },
+      "401, not 200",
+    ],
+    [
+      "a voice service that takes no credential back",
+      () => {
+        door.gone = 200;
+        return {};
+      },
+      "without its commit 1f10022 leaves working, got 200, not 401",
     ],
   ])("fails with %s, and never says the token", async (_name, broken, why) => {
     const wrong = { ...reach, ...broken() };
     const error = await tryOut(wrong).catch(String);
     expect(error).toContain(why);
     expect(error).not.toContain(wrong.token);
+    expect(error).not.toContain("made-for-");
   });
 });

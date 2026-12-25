@@ -20,6 +20,7 @@ import { parseArgs } from "node:util";
 import {
   checkRoot,
   checkSlug,
+  dropHalf,
   parsePort,
   privateDir,
   readEnv,
@@ -44,10 +45,11 @@ const USAGE = `Usage: npm run calls-host -- <slug> --private-ip <address> --publ
   --private-ip <address>  this host's address on the private network that PopOS reaches it by
   --public-ip <address>   the address browsers send audio and video to
   --voice-image <ref>     the voice service's image, already on this host
+  --behind-cloud-firewall take a private address that a cloud may open to the internet, because its firewall doesn't
   --dry-run               check everything and say what would be made; write and start nothing
   --root <folder>         where this command keeps its files (~/.config/popos/calls)
 
-Running it again keeps the secrets. The addresses and the image can be left out then.`;
+Running it again keeps the secrets. All but the slug can be left out then.`;
 
 const REQUEST_MS = 5000;
 // Of the first ones after a start, when the voice service may still be opening.
@@ -66,13 +68,31 @@ for (const [net, bits] of [
   PRIVATE.addSubnet(net, bits);
 }
 
-// The addresses that Tailscale gives. A cloud gives its machines the others too,
-// and reaches them from the internet by translation.
+// The first commit of the voice service that takes back the credentials of
+// whoever it takes out.
+const REVOKES = "1f10022";
+
+// The addresses that Tailscale gives, and this host's own. A cloud gives its
+// machines the other private ones, and brings the internet to them by
+// translation.
 const OVERLAY = new BlockList();
 OVERLAY.addSubnet("100.64.0.0", 10);
 OVERLAY.addSubnet("127.0.0.0", 8);
 
+// No browser reaches these: this host, whoever is beside it, or many at once.
+const NOWHERE = new BlockList();
+for (const [net, bits] of [
+  ["0.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4],
+] as const) {
+  NOWHERE.addSubnet(net, bits);
+}
+
 export interface Options {
+  // Their word that nobody reaches the private address from the internet.
+  behindCloudFirewall: boolean;
   dryRun: boolean;
   privateIp?: string;
   publicIp?: string;
@@ -93,6 +113,7 @@ export function parseOptions(argv: string[]): Options {
       allowPositionals: true,
       args: argv,
       options: {
+        "behind-cloud-firewall": { default: false, type: "boolean" },
         "dry-run": { default: false, type: "boolean" },
         "private-ip": { type: "string" },
         "public-ip": { type: "string" },
@@ -116,6 +137,7 @@ export function parseOptions(argv: string[]): Options {
     throw new UsageError("--voice-image must be an image reference");
   }
   return {
+    behindCloudFirewall: values["behind-cloud-firewall"],
     dryRun: values["dry-run"],
     root: values.root ?? defaultRoot(),
     slug: checkSlug(slug),
@@ -187,12 +209,14 @@ export function portsIn(settings: Env): Ports {
   return ports;
 }
 
-// `here`: the addresses this host has. LiveKit's commands go through the first
+// `here`: the addresses this host has. `firewalled`: the one that somebody said a
+// cloud's firewall keeps from the internet. LiveKit's commands go through the first
 // address, so it can't be one that the internet reaches.
 export function checkAddresses(
   privateIp: string,
   publicIp: string,
-  here: readonly string[]
+  here: readonly string[],
+  firewalled?: string
 ): void {
   if (!isIPv4(privateIp) || !PRIVATE.check(privateIp)) {
     throw new Error(
@@ -204,7 +228,12 @@ export function checkAddresses(
       `This host doesn't have the address ${privateIp}. Is its private network up?`
     );
   }
-  if (!isIPv4(publicIp) || publicIp === "0.0.0.0") {
+  if (!OVERLAY.check(privateIp) && privateIp !== firewalled) {
+    throw new Error(
+      `A cloud may bring the internet to ${privateIp}. Use the address of a private network of your own, such as Tailscale's. If its firewall keeps everybody but PopOS from the two private ports, say so with --behind-cloud-firewall`
+    );
+  }
+  if (!isIPv4(publicIp) || NOWHERE.check(publicIp)) {
     throw new Error(
       `--public-ip must be the IPv4 address browsers reach this host by, not "${publicIp}"`
     );
@@ -224,10 +253,14 @@ const SECRETS = [
 const SETTINGS = [
   ...Object.keys(PORTS),
   ...Object.keys(LIMITS),
+  // The address that --behind-cloud-firewall was said of, and no other.
+  "POPOS_CALLS_FIREWALLED_IP",
   "POPOS_CALLS_PRIVATE_IP",
   "POPOS_CALLS_PUBLIC_IP",
   "POPOS_CALLS_SLUG",
   "POPOS_CALLS_VOICE_IMAGE",
+  // The last one that worked, to go back to.
+  "POPOS_CALLS_VOICE_IMAGE_WORKED",
 ];
 
 // Compose reads both files as one, so a name out of its place, such as an address
@@ -280,17 +313,33 @@ export interface Reach {
 const expected = async (
   what: string,
   asked: Promise<Response>,
-  status: number
-): Promise<void> => {
+  ...good: number[]
+): Promise<Response> => {
   const answer = await asked;
-  await answer.body?.cancel();
-  if (answer.status !== status) {
-    throw new Error(`${what} got ${answer.status}, not ${status}`);
+  if (!good.includes(answer.status)) {
+    await answer.body?.cancel();
+    throw new Error(`${what} got ${answer.status}, not ${good.join(" or ")}`);
   }
+  return answer;
+};
+
+// What the voice service gave. Its words stay out of what is said.
+const credentialIn = async (answer: Response): Promise<string> => {
+  const body: unknown = await answer.json();
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    "token" in body &&
+    typeof body.token === "string"
+  ) {
+    return body.token;
+  }
+  throw new Error("Asking for a credential got something else");
 };
 
 // As PopOS will use them: a room of its own made, seen and closed through the
-// voice service, and LiveKit's signalling refusing whoever has no credential.
+// voice service, and LiveKit's signalling refusing whoever has no credential, or
+// has the one they had before they were taken out.
 export async function tryOut({ livekit, token, voice }: Reach): Promise<void> {
   const callId = `popos-check-${randomUUID()}`;
   const ask = async (
@@ -309,6 +358,15 @@ export async function tryOut({ livekit, token, voice }: Reach): Promise<void> {
       signal: AbortSignal.timeout(REQUEST_MS),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+  const knock = async (credential?: string): Promise<Response> =>
+    await fetch(new URL("/rtc/validate", livekit), {
+      headers:
+        credential === undefined
+          ? {}
+          : { authorization: `Bearer ${credential}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_MS),
+    });
   await expected(
     "Making a room through the voice service",
     ask("POST", "", { callId, kind: "channel", orgId: "popos-check" }),
@@ -316,15 +374,42 @@ export async function tryOut({ livekit, token, voice }: Reach): Promise<void> {
   );
   try {
     await expected("Asking who is in it", ask("GET", `/${callId}/people`), 200);
+    const credential = await credentialIn(
+      await expected(
+        "Asking for a credential",
+        ask("POST", `/${callId}/tokens`, {
+          identity: "u:popos-check",
+          kind: "person",
+          name: "PopOS",
+          publish: { audio: true, screen: false, video: true },
+          reopen: false,
+          ttlSeconds: 60,
+        }),
+        200
+      )
+    );
+    await expected("Using it at LiveKit's signalling", knock(credential), 200);
+    // LiveKit counts in seconds, and still takes one made in that of the cut.
+    await wait(1100);
+    // They never came in, which some versions call not found.
+    await expected(
+      "Taking its person out",
+      ask("DELETE", `/${callId}/people/u%3Apopos-check`),
+      204,
+      404
+    );
+    await expected(
+      `A credential used after its person was taken out, which a voice service without its commit ${REVOKES} leaves working,`,
+      knock(credential),
+      401
+    );
   } finally {
     await expected("Closing it", ask("DELETE", `/${callId}`), 204);
   }
   await expected("Asking for it again", ask("GET", `/${callId}/people`), 404);
   await expected(
     "Reaching LiveKit's signalling with no credential",
-    fetch(new URL("/rtc/validate", livekit), {
-      signal: AbortSignal.timeout(REQUEST_MS),
-    }),
+    knock(),
     401
   );
 }
@@ -385,10 +470,13 @@ async function voiceImage(
 
 interface Plan {
   files: Files;
+  firewalled: string | undefined;
   image: string;
   ports: Ports;
   privateIp: string;
   publicIp: string;
+  // The last image that worked, when it is another one.
+  worked: string | undefined;
 }
 
 // The containers that are here already must be of these files.
@@ -443,39 +531,106 @@ async function planOf(
       "The first run needs --private-ip, --public-ip and --voice-image"
     );
   }
-  checkAddresses(privateIp, publicIp, addresses());
+  const firewalled = options.behindCloudFirewall
+    ? privateIp
+    : settings.POPOS_CALLS_FIREWALLED_IP;
+  checkAddresses(privateIp, publicIp, addresses(), firewalled);
   const ports = portsIn(settings);
+  const image = await voiceImage(run, ref, options.dryRun);
+  // After what takes long: whoever else starts these is seen as late as it can be.
   await checkMade(options.slug, files, run);
+  const worked = settings.POPOS_CALLS_VOICE_IMAGE_WORKED;
   return {
     files,
-    image: await voiceImage(run, ref, options.dryRun),
+    firewalled,
+    image,
     ports,
     privateIp,
     publicIp,
+    worked: worked === image ? undefined : worked,
   };
 }
 
 const sayPlan = (
   slug: string,
-  { files, image, ports, privateIp, publicIp }: Plan,
+  { files, image, ports, privateIp, publicIp, worked }: Plan,
   say: (line: string) => void
 ): void => {
   say(
     `Calls of ${slug} (${existsSync(files.secrets) ? "already here" : "new"})`
   );
   say(
-    `  private     ${privateIp}, ports ${ports.POPOS_CALLS_SIGNAL_PORT} (LiveKit's signalling and commands) and ${ports.POPOS_CALLS_VOICE_PORT} (voice service), for PopOS alone${OVERLAY.check(privateIp) ? "" : ". If a cloud gave this machine that address, only the cloud's firewall keeps them from the internet"}`
+    `  private     ${privateIp}, ports ${ports.POPOS_CALLS_SIGNAL_PORT} (LiveKit's signalling and commands) and ${ports.POPOS_CALLS_VOICE_PORT} (voice service), for PopOS alone`
   );
+  if (!OVERLAY.check(privateIp)) {
+    say(
+      "  WARNING     only the cloud's firewall keeps those two ports from the internet, and nothing here can check it"
+    );
+  }
   say(
     `  public      ${publicIp}, ports ${ports.POPOS_CALLS_TCP_PORT}/tcp and ${ports.POPOS_CALLS_UDP_PORT}/udp, for audio and video${PRIVATE.check(publicIp) ? ". That address is of a private network: only whoever is on it hears anyone" : ""}`
   );
-  say(`  voice       ${image}`);
+  say(
+    `  voice       ${image}${worked === undefined ? "" : ` (the last that worked is ${worked})`}`
+  );
   say(`  files       ${files.dir}`);
 };
 
+// Up and working, or why not, with the way back when another image worked.
+async function start(
+  slug: string,
+  { files, ports, privateIp, worked }: Plan,
+  deps: Deps
+): Promise<Reach> {
+  const reach: Reach = {
+    livekit: `http://${privateIp}:${ports.POPOS_CALLS_SIGNAL_PORT}`,
+    token: voiceTokenIn(files.secrets),
+    voice: `http://${privateIp}:${ports.POPOS_CALLS_VOICE_PORT}`,
+  };
+  const root = path.dirname(files.dir);
+  const where =
+    root === defaultRoot() ? "" : ` --root '${root.replaceAll("'", "'\\''")}'`;
+  const goBack =
+    worked === undefined
+      ? ""
+      : `\nTo go back to the voice service that worked: npm run calls-host -- ${slug} --voice-image ${worked}${where}`;
+  try {
+    await deps.docker([
+      "compose",
+      "--progress",
+      "quiet",
+      "--env-file",
+      files.settings,
+      "--env-file",
+      files.secrets,
+      "--file",
+      path.join(REPO, "deploy", "calls.yaml"),
+      ...UP,
+    ]);
+  } catch (error) {
+    throw new Error(`${message(error)}${goBack}`, { cause: error });
+  }
+  let trouble: unknown;
+  try {
+    await answered(reach, deps);
+  } catch (error) {
+    trouble = error;
+  }
+  // Another run, of another folder, may have made them again meanwhile. That is
+  // also why these would not answer.
+  await checkMade(slug, files, deps.docker);
+  if (trouble !== undefined) {
+    throw new Error(
+      `The calls are running but don't work yet. ${message(trouble)}. See why with: docker logs --tail 50 ${projectOf(slug)}-voice-1${goBack}`,
+      { cause: trouble }
+    );
+  }
+  return reach;
+}
+
 async function bringUp(options: Options, deps: Deps): Promise<void> {
   const { slug } = options;
-  const { docker: run, say } = deps;
+  const { say } = deps;
   const files = filesOf(checkRoot(options.root), slug);
   const plan = await planOf(options, files, deps);
   sayPlan(slug, plan, say);
@@ -487,55 +642,42 @@ async function bringUp(options: Options, deps: Deps): Promise<void> {
   }
 
   privateDir(files.dir);
+  // A run that was killed leaves what it was writing, secrets and all.
+  for (const file of [files.secrets, files.settings, files.popos]) {
+    dropHalf(file);
+  }
   writeOnce(files.secrets, secretsText);
   const settings = readEnv(files.settings);
   const before = existsSync(files.settings)
     ? readFileSync(files.settings, "utf-8")
     : SETTINGS_HEAD;
-  writeFile(
-    files.settings,
-    setEnv(before, {
-      ...LIMITS,
-      ...Object.fromEntries(
-        Object.entries(settings).filter(([name]) => Object.hasOwn(LIMITS, name))
-      ),
-      ...plan.ports,
-      POPOS_CALLS_PRIVATE_IP: plan.privateIp,
-      POPOS_CALLS_PUBLIC_IP: plan.publicIp,
-      POPOS_CALLS_SLUG: slug,
-      POPOS_CALLS_VOICE_IMAGE: plan.image,
-    })
-  );
+  const saved = setEnv(before, {
+    ...LIMITS,
+    ...Object.fromEntries(
+      Object.entries(settings).filter(([name]) => Object.hasOwn(LIMITS, name))
+    ),
+    ...plan.ports,
+    POPOS_CALLS_PRIVATE_IP: plan.privateIp,
+    POPOS_CALLS_PUBLIC_IP: plan.publicIp,
+    POPOS_CALLS_SLUG: slug,
+    POPOS_CALLS_VOICE_IMAGE: plan.image,
+    ...(plan.firewalled === undefined
+      ? {}
+      : { POPOS_CALLS_FIREWALLED_IP: plan.firewalled }),
+  });
+  writeFile(files.settings, saved);
   // There only while what it says is known to work.
   rmSync(files.popos, { force: true });
   say("Files ready");
 
-  await run([
-    "compose",
-    "--progress",
-    "quiet",
-    "--env-file",
+  const reach = await start(slug, plan, deps);
+  writeFile(
     files.settings,
-    "--env-file",
-    files.secrets,
-    "--file",
-    path.join(REPO, "deploy", "calls.yaml"),
-    ...UP,
-  ]);
-  const reach: Reach = {
-    livekit: `http://${plan.privateIp}:${plan.ports.POPOS_CALLS_SIGNAL_PORT}`,
-    token: voiceTokenIn(files.secrets),
-    voice: `http://${plan.privateIp}:${plan.ports.POPOS_CALLS_VOICE_PORT}`,
-  };
-  try {
-    await answered(reach, deps);
-  } catch (error) {
-    throw new Error(
-      `The calls are running but don't work yet. ${message(error)}. See why with: docker logs --tail 50 ${projectOf(slug)}-voice-1`,
-      { cause: error }
-    );
-  }
-  say("LiveKit and the voice service answer, and a room was made and closed");
+    setEnv(saved, { POPOS_CALLS_VOICE_IMAGE_WORKED: plan.image })
+  );
+  say(
+    "LiveKit and the voice service answer: a room was made and closed, and the credential of whoever was taken out was refused"
+  );
 
   writeFile(
     files.popos,

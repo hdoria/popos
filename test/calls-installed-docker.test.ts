@@ -227,6 +227,7 @@ describe.skipIf(
     writeFileSync(files.settings, ports.join(""), { mode: 0o600 });
     await worked("calls-host", [
       slug,
+      "--behind-cloud-firewall",
       "--private-ip",
       gateway,
       "--public-ip",
