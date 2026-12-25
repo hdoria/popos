@@ -354,22 +354,6 @@
         }
       }
     },
-    "%@ entrou no time": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ joined the team"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ entrou no time"
-          }
-        }
-      }
-    },
     "%@ está respondendo…": {
       "localizations": {
         "en": {
@@ -434,86 +418,6 @@
         }
       }
     },
-    "%@ pergunta a %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ asks %2$@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ pergunta a %@"
-          }
-        }
-      }
-    },
-    "%@ pergunta a você": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ asks you"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ pergunta a você"
-          }
-        }
-      }
-    },
-    "%@ perguntou": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ asked"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ perguntou"
-          }
-        }
-      }
-    },
-    "%@ perguntou a %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ asked %2$@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ perguntou a %@"
-          }
-        }
-      }
-    },
-    "%@ perguntou a você": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ asked you"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ perguntou a você"
-          }
-        }
-      }
-    },
     "%@ propôs": {
       "localizations": {
         "en": {
@@ -562,22 +466,6 @@
         }
       }
     },
-    "%@ respondeu": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ answered"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ respondeu"
-          }
-        }
-      }
-    },
     "%@ também está aqui.": {
       "localizations": {
         "en": {
@@ -622,22 +510,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ te chamou pro time"
-          }
-        }
-      }
-    },
-    "%@ tem uma pergunta": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ has a question"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ tem uma pergunta"
           }
         }
       }
@@ -1137,38 +1009,6 @@
         }
       }
     },
-    "%lld passos": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld steps"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld passos"
-          }
-        }
-      }
-    },
-    "%lld passos em %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld steps in %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld passos em %@"
-          }
-        }
-      }
-    },
     "%lld pedidos": {
       "localizations": {
         "en": {
@@ -1434,22 +1274,6 @@
         }
       }
     },
-    "**%@** está trabalhando · %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "**%@** is working · %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "**%@** está trabalhando · %@"
-          }
-        }
-      }
-    },
     "**%@** pede sua aprovação": {
       "localizations": {
         "en": {
@@ -1617,38 +1441,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 nível"
-          }
-        }
-      }
-    },
-    "1 passo": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 step"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 passo"
-          }
-        }
-      }
-    },
-    "1 passo em %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 step in %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 passo em %@"
           }
         }
       }
@@ -3875,22 +3667,6 @@
         }
       }
     },
-    "Com uma resposta escrita, logo abaixo.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "With a written answer, just below."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Com uma resposta escrita, logo abaixo."
-          }
-        }
-      }
-    },
     "Comando": {
       "localizations": {
         "en": {
@@ -4723,22 +4499,6 @@
         }
       }
     },
-    "Criar %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Create %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Criar %@"
-          }
-        }
-      }
-    },
     "Criar conversando com a Tuca": {
       "localizations": {
         "en": {
@@ -5359,54 +5119,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Do lado? Peça pra pessoa apontar a câmera do iPhone aqui."
-          }
-        }
-      }
-    },
-    "Do pedido a": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "From the request to"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Do pedido a"
-          }
-        }
-      }
-    },
-    "Do pedido ao chefe": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "From the request to the head"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Do pedido ao chefe"
-          }
-        }
-      }
-    },
-    "Do pedido para": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "From the request to"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Do pedido para"
           }
         }
       }
@@ -6126,22 +5838,6 @@
         }
       }
     },
-    "Esconde os passos": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hides the steps"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Esconde os passos"
-          }
-        }
-      }
-    },
     "Esconder": {
       "localizations": {
         "en": {
@@ -6331,22 +6027,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Esperando"
-          }
-        }
-      }
-    },
-    "Esperando %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Esperando %@"
           }
         }
       }
@@ -7542,70 +7222,6 @@
         }
       }
     },
-    "Leu %lld sites": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read %lld sites"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leu %lld sites"
-          }
-        }
-      }
-    },
-    "Leu %lld sites em %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read %lld sites in %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leu %lld sites em %@"
-          }
-        }
-      }
-    },
-    "Leu 1 site": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read 1 site"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leu 1 site"
-          }
-        }
-      }
-    },
-    "Leu 1 site em %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read 1 site in %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leu 1 site em %@"
-          }
-        }
-      }
-    },
     "Liberado": {
       "localizations": {
         "en": {
@@ -8391,22 +8007,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Montar o primeiro agente"
-          }
-        }
-      }
-    },
-    "Mostra os passos": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shows the steps"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mostra os passos"
           }
         }
       }
@@ -9783,22 +9383,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui confirmar."
-          }
-        }
-      }
-    },
-    "Não consegui descartar.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't discard it."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui descartar."
           }
         }
       }
@@ -11833,22 +11417,6 @@
         }
       }
     },
-    "Passou ao chefe": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Passed to the head"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Passou ao chefe"
-          }
-        }
-      }
-    },
     "Pausar tudo": {
       "localizations": {
         "en": {
@@ -11925,22 +11493,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pede aprovação antes de qualquer coisa que mude algo: escrever num conector, commit, push, um clique arriscado."
-          }
-        }
-      }
-    },
-    "Pedido": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Request"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pedido"
           }
         }
       }
@@ -12073,22 +11625,6 @@
         }
       }
     },
-    "Pediu para": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Asked"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pediu para"
-          }
-        }
-      }
-    },
     "Pela API custaria uns US$ %@": {
       "localizations": {
         "en": {
@@ -12133,22 +11669,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pelo nível"
-          }
-        }
-      }
-    },
-    "Pensando…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thinking…"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pensando…"
           }
         }
       }
@@ -12325,38 +11845,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pesquisei 12 fontes"
-          }
-        }
-      }
-    },
-    "Pesquisou na web": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Searched the web"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pesquisou na web"
-          }
-        }
-      }
-    },
-    "Pesquisou na web em %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Searched the web in %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pesquisou na web em %@"
           }
         }
       }
@@ -12789,22 +12277,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Prefiro configurar do zero"
-          }
-        }
-      }
-    },
-    "Primeira tarefa: “%@”": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "First task: “%@”"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Primeira tarefa: “%@”"
           }
         }
       }
@@ -13593,22 +13065,6 @@
         }
       }
     },
-    "Recolher": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recolher"
-          }
-        }
-      }
-    },
     "Reconectar": {
       "localizations": {
         "en": {
@@ -13941,54 +13397,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Responder na thread"
-          }
-        }
-      }
-    },
-    "Responder no lugar de %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Answer for %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Responder no lugar de %@"
-          }
-        }
-      }
-    },
-    "Respondida": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Answered"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Respondida"
-          }
-        }
-      }
-    },
-    "Respondida por %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Answered by %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Respondida por %@"
           }
         }
       }
@@ -14569,22 +13977,6 @@
         }
       }
     },
-    "Sem conectores": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No connectors"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sem conectores"
-          }
-        }
-      }
-    },
     "Sem conexão com o seu Tucano.": {
       "localizations": {
         "en": {
@@ -14661,22 +14053,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sem travas"
-          }
-        }
-      }
-    },
-    "Sem web": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No web"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sem web"
           }
         }
       }
@@ -15748,22 +15124,6 @@
         }
       }
     },
-    "Trocada por uma proposta mais nova.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Replaced by a newer proposal."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trocada por uma proposta mais nova."
-          }
-        }
-      }
-    },
     "Trocar": {
       "localizations": {
         "en": {
@@ -16359,22 +15719,6 @@
         }
       }
     },
-    "Ver o que escreveu": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "See what it wrote"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ver o que escreveu"
-          }
-        }
-      }
-    },
     "Ver o setor": {
       "localizations": {
         "en": {
@@ -16387,38 +15731,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ver o setor"
-          }
-        }
-      }
-    },
-    "Ver pergunta": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "See the question"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ver pergunta"
-          }
-        }
-      }
-    },
-    "Ver resposta": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "See the answer"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ver resposta"
           }
         }
       }
@@ -16823,22 +16135,6 @@
         }
       }
     },
-    "Web ligada": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Web on"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Web ligada"
-          }
-        }
-      }
-    },
     "Wiki": {
       "localizations": {
         "en": {
@@ -16867,38 +16163,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "a pedido de %@"
-          }
-        }
-      }
-    },
-    "a resposta volta pra %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "the answer goes back to %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "a resposta volta pra %@"
-          }
-        }
-      }
-    },
-    "a resposta volta pra quem pediu": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "the answer goes back to whoever asked"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "a resposta volta pra quem pediu"
           }
         }
       }
@@ -17031,22 +16295,6 @@
         }
       }
     },
-    "cancelado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cancelled"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cancelado"
-          }
-        }
-      }
-    },
     "chave salva": {
       "localizations": {
         "en": {
@@ -17111,22 +16359,6 @@
         }
       }
     },
-    "com uma dúvida": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "has a question"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "com uma dúvida"
-          }
-        }
-      }
-    },
     "com você": {
       "localizations": {
         "en": {
@@ -17155,22 +16387,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "comando"
-          }
-        }
-      }
-    },
-    "concluído": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "done"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "concluído"
           }
         }
       }
@@ -17239,22 +16455,6 @@
         }
       }
     },
-    "criado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "created"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "criado"
-          }
-        }
-      }
-    },
     "de %@": {
       "localizations": {
         "en": {
@@ -17283,22 +16483,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "desatualizada"
-          }
-        }
-      }
-    },
-    "descartado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "discarded"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "descartado"
           }
         }
       }
@@ -17543,22 +16727,6 @@
         }
       }
     },
-    "esperando sua aprovação": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "waiting for your approval"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "esperando sua aprovação"
-          }
-        }
-      }
-    },
     "esperando uma resposta": {
       "localizations": {
         "en": {
@@ -17705,38 +16873,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "há %lld min"
-          }
-        }
-      }
-    },
-    "leitura": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "read"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "leitura"
-          }
-        }
-      }
-    },
-    "leitura e escrita": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "read and write"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "leitura e escrita"
           }
         }
       }
@@ -18078,22 +17214,6 @@
         }
       }
     },
-    "não terminou": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "did not finish"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "não terminou"
-          }
-        }
-      }
-    },
     "o conector": {
       "localizations": {
         "en": {
@@ -18254,22 +17374,6 @@
         }
       }
     },
-    "pensando…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "thinking…"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "pensando…"
-          }
-        }
-      }
-    },
     "pergunta esperando": {
       "localizations": {
         "en": {
@@ -18398,22 +17502,6 @@
         }
       }
     },
-    "proposta da Tuca": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "proposed by Tuca"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "proposta da Tuca"
-          }
-        }
-      }
-    },
     "página faltando": {
       "localizations": {
         "en": {
@@ -18506,38 +17594,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "repetida"
-          }
-        }
-      }
-    },
-    "respondida em texto": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "answered in text"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "respondida em texto"
-          }
-        }
-      }
-    },
-    "respondida na mensagem abaixo": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "answered in the message below"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "respondida na mensagem abaixo"
           }
         }
       }
