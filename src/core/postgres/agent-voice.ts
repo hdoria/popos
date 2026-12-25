@@ -182,8 +182,11 @@ export class AgentVoice {
   // The answer each call waits for: one at a time, the last one asked for.
   private readonly answering = new Map<string, AbortController>();
   // What this server had an agent say in each call. It is in the conversation
-  // already, so hearing it said writes nothing.
-  private readonly told = new Map<string, string[]>();
+  // already, so hearing it said writes nothing: once, at the time it was heard.
+  private readonly told = new Map<
+    string,
+    { heardAt?: number; words: string }[]
+  >();
 
   constructor(
     pool: Pool,
@@ -413,7 +416,7 @@ export class AgentVoice {
     if (text !== "") {
       this.told.set(callId, [
         ...(this.told.get(callId) ?? []),
-        sameWords(text),
+        { words: sameWords(text) },
       ]);
     }
     try {
@@ -438,7 +441,7 @@ export class AgentVoice {
   private async write(
     c: PoolClient,
     on: OnCall,
-    line: SpokenLine
+    line: Omit<SpokenLine, "startMs"> & { startMs: number | null }
   ): Promise<{ events: ChatDelivery[]; message: Message } | undefined> {
     const { agent, at, callId, conversation, person } = on;
     const byAgent = line.speaker === AGENT + agent.id;
@@ -446,7 +449,7 @@ export class AgentVoice {
     if (text === "" || (!byAgent && line.speaker !== PERSON + person.id)) {
       return undefined;
     }
-    if (byAgent && this.toldBefore(callId, text)) {
+    if (byAgent && this.toldBefore(callId, text, line.startMs)) {
       return undefined;
     }
     // Its conversation's row is held: nobody writes the same one meanwhile.
@@ -456,6 +459,17 @@ export class AgentVoice {
     );
     if (rowCount !== 0) {
       return undefined;
+    }
+    if (!byAgent && line.startMs !== null) {
+      // The line that lineFor wrote first, told of only now.
+      const { rowCount: known } = await c.query(
+        `UPDATE spoken_lines s SET start_ms = $2 FROM messages m
+          WHERE m.id = s.message_id AND s.call_id = $1 AND NOT s.by_agent AND s.start_ms IS NULL AND m.text = $3`,
+        [callId, line.startMs, text]
+      );
+      if (known !== 0) {
+        return undefined;
+      }
     }
     const message: NewMessage = {
       at: Date.now(),
@@ -483,11 +497,26 @@ export class AgentVoice {
   }
 
   // Said whole, or cut short by the person speaking.
-  private toldBefore(callId: string, text: string): boolean {
+  private toldBefore(
+    callId: string,
+    text: string,
+    startMs: number | null
+  ): boolean {
+    if (startMs === null) {
+      return false;
+    }
+    const told = this.told.get(callId) ?? [];
     const words = sameWords(text);
-    return (
-      this.told.get(callId)?.some((said) => said.startsWith(words)) === true
-    );
+    const said =
+      told.find((one) => one.heardAt === startMs) ??
+      told.find(
+        (one) => one.heardAt === undefined && one.words.startsWith(words)
+      );
+    if (said === undefined) {
+      return false;
+    }
+    said.heardAt = startMs;
+    return true;
   }
 
   // The message with these words, which the service tells of first. Written now
@@ -501,7 +530,7 @@ export class AgentVoice {
     const { rows } = await c.query<{ at: string; id: string }>(
       `SELECT m.id, m.at FROM spoken_lines s JOIN messages m ON m.id = s.message_id
         WHERE s.call_id = $1 AND NOT s.by_agent AND m.text = $2 AND m.deleted_at IS NULL
-        ORDER BY s.start_ms DESC LIMIT 1`,
+        ORDER BY s.start_ms DESC NULLS FIRST LIMIT 1`,
       [on.callId, words]
     );
     const [found] = rows;
@@ -518,13 +547,9 @@ export class AgentVoice {
         },
       };
     }
-    const { rows: late } = await c.query<{ next: number }>(
-      "SELECT coalesce(max(start_ms), 0) + 1 AS next FROM spoken_lines WHERE call_id = $1",
-      [on.callId]
-    );
     const written = await this.write(c, on, {
       speaker: PERSON + on.person.id,
-      startMs: late[0]?.next ?? 0,
+      startMs: null,
       text,
     });
     if (written === undefined) {

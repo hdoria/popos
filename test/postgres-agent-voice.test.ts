@@ -450,11 +450,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { speaker: `a:${agent.id}`, startMs: 50, text: "Pronto. O prazo é" },
         { speaker: `a:${agent.id}`, startMs: 90, text: "Mais alguma coisa?" }
       );
+      // Told of twice, it is still that one. Said again, it is something new.
+      await hear(
+        call.id,
+        { speaker: `a:${agent.id}`, startMs: 50, text: "Pronto. O prazo é" },
+        { speaker: `a:${agent.id}`, startMs: 200, text: "Pronto." }
+      );
       const all = await written();
-      expect(all).toHaveLength(3);
+      expect(all).toHaveLength(4);
       expect(all[0]).toBe(`person: ${text}`);
       expect(all[1]).toContain("## Pronto");
-      expect(all[2]).toBe("agent: Mais alguma coisa?");
+      expect(all.slice(2)).toStrictEqual([
+        "agent: Mais alguma coisa?",
+        "agent: Pronto.",
+      ]);
     });
 
     it("takes work whose line never came, and refuses it from anyone else", async () => {
@@ -474,6 +483,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const lines = await written();
       const mine = lines.filter((line) => line.startsWith("person"));
       expect(mine).toStrictEqual(["person: Resume a semana"]);
+      // The line comes late: the same one. Later still, they asked again.
+      const line = { speaker: `u:${owner.id}`, text: "Resume a semana" };
+      await hear(call.id, { ...line, startMs: 700 });
+      await hear(call.id, { ...line, startMs: 700 });
+      await hear(call.id, { ...line, startMs: 9000 });
+      const after = await written();
+      expect(after.filter((one) => one.startsWith("person"))).toStrictEqual([
+        "person: Resume a semana",
+        "person: Resume a semana",
+      ]);
     });
 
     it("leaves an approval to the card in the chat, whatever is said", async () => {

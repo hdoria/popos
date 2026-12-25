@@ -6,8 +6,8 @@ CREATE TABLE spoken_lines (
   message_id text PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
   call_id text NOT NULL,
   by_agent boolean NOT NULL,
-  -- Since the call's room was made.
-  start_ms integer NOT NULL CHECK (start_ms >= 0),
+  -- Since the call's room was made. Empty until the voice service tells of a line that work was asked with.
+  start_ms integer CHECK (start_ms >= 0),
   UNIQUE (call_id, by_agent, start_ms)
 );
 
