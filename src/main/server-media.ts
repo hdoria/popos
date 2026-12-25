@@ -41,23 +41,18 @@ export class Refusals {
     return this.held.has(server);
   }
 
-  hold(server: string, page: WebContents): void {
+  hold(server: string): void {
     this.held.add(server);
-    this.watch(server, page);
   }
 
-  // Its page made again, after a crash, is still held.
+  // Every page of a server's, from the start: the one that asked may be gone,
+  // and another in its place, by the time the person answers.
   watch(server: string, page: WebContents): void {
-    if (!this.held.has(server)) {
-      return;
-    }
-    const touched = (_event: unknown, { type }: InputEvent): void => {
+    page.on("input-event", (_event, { type }) => {
       if (TOUCHES.has(type)) {
         this.held.delete(server);
-        page.off("input-event", touched);
       }
-    };
-    page.on("input-event", touched);
+    });
   }
 }
 

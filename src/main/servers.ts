@@ -78,7 +78,7 @@ export interface ServersDeps {
 // (server-media.ts). Never the screen, files, devices or the location.
 interface Page {
   is: (sender: WebContents) => boolean
-  mayUseCamera: (page: WebContents) => Promise<boolean>
+  mayUseCamera: () => Promise<boolean>
   seen: () => boolean
 }
 function guard(ses: Session, origin: string, page: Page): void {
@@ -87,7 +87,7 @@ function guard(ses: Session, origin: string, page: Page): void {
     if (!onServer(frameUrl, origin)) return done(false)
     if (permission === 'media') {
       const types = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
-      void giveMedia(mediaGiven({ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }), { mayUseCamera: async () => await page.mayUseCamera(sender), seen: page.seen }, done)
+      void giveMedia(mediaGiven({ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }), { mayUseCamera: page.mayUseCamera, seen: page.seen }, done)
       return
     }
     done(['notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
@@ -368,7 +368,7 @@ export class Servers {
     if (!this.guarded.has(ses)) {
       guard(ses, s.origin, {
         is: (sender) => this.views.get(s.id)?.webContents === sender,
-        mayUseCamera: async (page) => await this.mayUseCamera(s.id, page),
+        mayUseCamera: async () => await this.mayUseCamera(s.id),
         seen: () => this.seen(s.id)
       })
       this.follow(ses, s)
@@ -527,7 +527,7 @@ export class Servers {
   }
 
   // Asked once, and never given out of sight, not even to a server that already may.
-  private async mayUseCamera(id: string, page: WebContents): Promise<boolean> {
+  private async mayUseCamera(id: string): Promise<boolean> {
     const saved = this.list().find((s) => s.id === id)
     const window = this.deps.window()
     if (saved === undefined || window === null || !this.seen(id)) {
@@ -544,7 +544,7 @@ export class Servers {
     }
     this.cameraAsked ??= { access, answer: askForCamera(window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
     if (!(await this.cameraAsked.answer)) {
-      this.refusals.hold(id, page)
+      this.refusals.hold(id)
       return false
     }
     if (!this.list().some((s) => `${s.id} ${s.token}` === access)) {
