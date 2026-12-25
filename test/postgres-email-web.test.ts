@@ -16,6 +16,7 @@ import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeMail, FakeSmtp } from "./helpers/fake-smtp";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { losingDoor } from "./helpers/lost-answer";
 import { waitFor } from "./helpers/postgres-page";
 
 const LATE = 120_000;
@@ -29,6 +30,7 @@ const CAIO = "caio@example.com";
 const DUDA = "duda@example.com";
 const EVA = "eva@example.com";
 const FABIO = "fabio@example.com";
+const GIL = "gil@example.com";
 const NOBODY = "nobody@example.com";
 // Where people open the server, which here answers only on 127.0.0.1.
 const SITE = "https://popos.example.com";
@@ -202,6 +204,15 @@ async function rolesOf(name: string): Promise<string[]> {
     [name]
   );
   return rows.map(({ role }) => role);
+}
+
+// The devices of whoever has this address.
+async function devicesOf(email: string): Promise<number> {
+  const { rowCount } = await server.admin.query(
+    "SELECT 1 FROM person_keys JOIN person_emails USING (person_id) WHERE email = $1",
+    [email]
+  );
+  return rowCount ?? 0;
 }
 
 // The cookie an answer sets, as the next request sends it. Empty: none.
@@ -665,8 +676,88 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         throw new Error(`The name answered ${other.status}`);
       }
       expect(other.invite.joinsAs).toContain("Admin");
-      await expect(join(other.flow)).resolves.toMatchObject({ status: "in" });
+      const joined = await join(other.flow);
+      expect(joined).toMatchObject({ status: "in" });
+      // The answer may get lost, and the person says it again.
+      await expect(join(other.flow)).resolves.toStrictEqual(joined);
       await expect(rolesOf("Fabio Reis")).resolves.toStrictEqual(["admin"]);
+    },
+    LATE
+  );
+
+  it(
+    "lets in who sends the name or the code again because the answer never came",
+    async () => {
+      await inviteAt(1, GIL, "member");
+      const door = await losingDoor(server.url);
+      const atCode = async (): Promise<Page> => {
+        const page = await newPage();
+        const had = mailsTo(GIL).length;
+        await page.goto(door.url);
+        await page.locator("#email").fill(GIL);
+        await page.keyboard.press("Enter");
+        await page.locator("#code").fill(await codeTo(GIL, had));
+        return page;
+      };
+      // The browser gives up on the first answer when the form goes again.
+      const enterTwice = async (page: Page): Promise<void> => {
+        const lost = door.loseNext();
+        await page.keyboard.press("Enter");
+        await lost;
+        await page.keyboard.press("Enter");
+        await page.locator(APP).waitFor();
+        await page.context().close();
+      };
+      try {
+        const guest = await atCode();
+        await guest.keyboard.press("Enter");
+        await guest.locator("#name").fill("Gil Souza");
+        await enterTwice(guest);
+        await expect(rolesOf("Gil Souza")).resolves.toStrictEqual(["member"]);
+        await expect(devicesOf(GIL)).resolves.toBe(1);
+
+        await enterTwice(await atCode());
+        await expect(devicesOf(GIL)).resolves.toBe(2);
+
+        // The answer came, and the form went again before the page changed.
+        const { origin } = new URL(server.url);
+        const had = mailsTo(GIL).length;
+        const asked = await post({ do: "email", email: GIL }, { origin });
+        const form = { code: await codeTo(GIL, had), do: "code" };
+        const cookie = cookieOf(asked, "popos-signin");
+        const first = await post(form, { cookie, origin });
+        const key = cookieOf(first, "tucano");
+        const second = await post(form, { cookie: key, origin });
+        expect([second.status, second.headers.get("location")]).toStrictEqual([
+          303,
+          "./",
+        ]);
+        await expect(devicesOf(GIL)).resolves.toBe(3);
+        // Once that device is signed out, its key opens nothing here either.
+        const out = await fetch(`${server.url}/sign-out`, {
+          headers: { cookie: key, origin },
+          method: "POST",
+        });
+        expect(out.status).toBe(204);
+        const late = await post(form, { cookie: key, origin });
+        expect(late.status).toBe(400);
+      } finally {
+        await door.close();
+      }
+    },
+    LATE
+  );
+
+  it(
+    "gives the desktop app the same key for the same code sent again",
+    async () => {
+      await server.admin.query("DELETE FROM email_limits");
+      const devices = await devicesOf(GIL);
+      const { code, flow } = await appCode(GIL);
+      const first = await app().use(flow, code, "pt");
+      expect(first).toMatchObject({ status: "in" });
+      await expect(app().use(flow, code, "pt")).resolves.toStrictEqual(first);
+      await expect(devicesOf(GIL)).resolves.toBe(devices + 1);
     },
     LATE
   );
@@ -705,9 +796,14 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         "SELECT label FROM person_keys ORDER BY created_at DESC LIMIT 1"
       );
       expect(rows[0]?.label).toMatch(/Mac da Ana/u);
-      await expect(app().use(flow, code, "pt")).resolves.toMatchObject({
-        status: "gone",
-      });
+      // Another code ends the request, and then the right one opens nothing.
+      const another = code === "000000" ? "111111" : "000000";
+      for (const said of [another, code]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await expect(app().use(flow, said, "pt")).resolves.toMatchObject({
+          status: "gone",
+        });
+      }
     },
     LATE
   );
@@ -789,6 +885,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       DUDA,
       EVA,
       FABIO,
+      GIL,
       NOBODY,
       "%40",
       "hush-hush",

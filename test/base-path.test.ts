@@ -111,6 +111,7 @@ const signedIn = async (base: string): Promise<Response> => {
       company: false,
       emails,
       langOf: () => "en",
+      me: vi.fn<SignInDoor["me"]>(),
     };
     await signInPost({ door, ip: "10.0.0.1", req, res });
   });

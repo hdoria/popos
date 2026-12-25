@@ -181,8 +181,8 @@ Closing a channel keeps pending requests from people who keep access. A queued r
 ## Looking up an earlier thread
 
 On an ordinary request, an agent can search other threads in the same DM or in a channel where
-the agent is pinned. This can send older messages to the AI service. A routine or a retry cannot
-use this search. The service can ask only on its first round. After a search with matches, it can
+the agent is pinned. This can send older messages to the AI service. A [routine](postgres-routines.md#what-a-run-looks-up)
+can too, and a retry cannot. The service can ask only on its first round. After a search with matches, it can
 open one of those matches by number. No further tools follow that read.
 
 A thread needs a person’s opening message and a reply. Both must precede the request and be
@@ -320,7 +320,7 @@ Migration `0085_agent_made_files.sql` lets a reply's receipt name `make_file`.
 
 ## Reading the wiki and documents
 
-By default, agents cannot read the wiki or documents. A manager with `manage_agents` can enable wiki reading on an agent's page. A workspace owner or administrator can grant an agent read access to a team folder in [Documents](postgres-documents.md). In a channel, the server checks that every current reader can see the folder, including people who are offline. See the [access decision](adr/0006-leitura-pelos-agentes.md).
+By default, agents cannot read the wiki or documents. A manager with `manage_agents` can enable wiki reading on an agent's page. A workspace owner or administrator can grant an agent read access to a team folder in [Documents](postgres-documents.md). In a channel, the server checks that every current reader can see the folder, including people who are offline. A [routine](postgres-routines.md#what-a-run-looks-up) reads by the same rules, and also only what whoever wrote it may have. See the [access decision](adr/0006-leitura-pelos-agentes.md).
 
 In a DM, the sender can check the personal documents option for one message. This permits the agent to search all of that person's personal folders and send matching text to the AI provider. The choice is independent of sharing pictures and PDFs. Changing the text, attachments or destination clears it. The server records the choice on the reply and counts it in the message receipt. After a lost response, changing the choice and sending again can create another message and a second billable reply.
 
@@ -423,7 +423,7 @@ The person who asked can edit a proposal's text on its card and approve what the
 - The proposal keeps the name, the request and the times as the server would, cleaned and cut to its limits, without hidden text. The card shows all of it, with the server's time zone.
 - Approving saves the routine through `saveRoutine`, the rule behind the editor, and turns it on. An agent that already has 10 routines on, or a date that passed while the proposal waited, ends it as `failed`. The person's pages read the routines again, and the card opens them.
 - The team's history gets the entry any personal routine gets, without the agent, the name or the times.
-- A run of a routine is offered no tool, so a routine never proposes another one.
+- A run of a routine is offered only [what it may look up](postgres-routines.md#what-a-run-looks-up), so a routine never proposes another one.
 
 ### A page of the wiki
 
