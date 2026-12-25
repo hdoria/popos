@@ -41,6 +41,7 @@ import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import type { RemoteFetch } from "../src/core/remote-mcp/reach";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
+import { QUESTION_SPEC } from "../src/shared/agent-questions";
 import {
   SERVICE_LIMITS,
   SERVICE_TOOLS,
@@ -161,6 +162,13 @@ const thoughtful: Step = async () => {
   await delay(3500);
   return { text: "Thought through" };
 };
+// A change nobody could read: it names no tool.
+const unread = (): Step =>
+  calling("service_propose", { arguments: "{}", service: "Tracker" });
+// The same next to words that call it done.
+const claims =
+  (words: string, change: Step): Step =>
+  async (body) => ({ ...(await change(body)), text: words });
 const say =
   (words: string): Step =>
   () => ({ text: words });
@@ -608,8 +616,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       s.sent.length = 0;
       await expect(mine.ask([propose()])).resolves.toMatchObject({
-        status: "failed",
+        status: "done",
       });
+      await expect(mine.said()).resolves.toStrictEqual([
+        unchanged("notMadeHere"),
+      ]);
       expect(s.sent[0]).toContain("service_read");
       expect(s.sent[0]).not.toContain('"service_propose"');
 
@@ -777,6 +788,69 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     }, 60_000);
 
+    it("takes a change that couldn't be read once it is sent right, and says that nothing changed when only words follow", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const p = await d.proposal([unread(), propose()]);
+      expect(p.status).toBe("pending");
+      expect(s.sent).toHaveLength(2);
+      expect(s.sent[1]).toContain("not_available");
+      // Not after it either is a question offered, and all else is.
+      const ask = JSON.stringify(QUESTION_SPEC.description);
+      expect(s.sent[0]).toContain(ask);
+      expect(s.sent[1]).not.toContain(ask);
+      expect(offered(s.sent[1])).toStrictEqual(offered(s.sent[0]));
+
+      const note = unchanged("notMadeUnclear");
+      await d.ask([unread(), say("Done, the issue is open")]);
+      await d.ask([unread(), say("")]);
+      // Told once: the second time, the person is.
+      s.sent.length = 0;
+      const twice = await d.ask([unread(), unread()]);
+      expect(twice).toMatchObject({ status: "done" });
+      expect(twice).not.toHaveProperty("proposal");
+      expect(s.sent).toHaveLength(2);
+      await d.ask([list(), unread(), say("One tool. Done, it is open")]);
+      const other = calling("service_propose", { tool: WRITE.name });
+      await d.ask([other, propose({}), say("Done, the issue is open")]);
+      await expect(d.said()).resolves.toStrictEqual([
+        L("core.serviceTools.proposed", {
+          service: "Tracker",
+          tool: WRITE.name,
+        }),
+        note,
+        note,
+        note,
+        `One tool. Done, it is open\n\n${note}`,
+        note,
+      ]);
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
+    it("says that it can't make a change it wasn't offered", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake, level: "read" });
+      const here = unchanged("notMadeHere");
+      // It can't put it right, so whoever asked is told at once.
+      await expect(
+        d.ask([claims("Done, it is open", propose())])
+      ).resolves.toMatchObject({
+        status: "done",
+      });
+      expect(offered(s.sent[0])).not.toContain("service_propose");
+      await d.ask([claims("Done, it is open", unread())]);
+      expect(s.sent).toHaveLength(2);
+      await d.ask([read(), claims("Two pears. Done, it is open", propose())]);
+      await expect(d.said()).resolves.toStrictEqual([
+        here,
+        here,
+        `Two pears. Done, it is open\n\n${here}`,
+      ]);
+      expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
+    }, 60_000);
+
     it("keeps no words for a page it read before it started over", async () => {
       const fake = await service();
       const s = await server();
@@ -823,6 +897,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await led(propose({}), say("Done, the issue is open"));
       await led(propose({}), say("NOTHING_TO_ADD"));
       await led(list(), propose({}), say("NOTHING_TO_ADD"));
+      // Nor over one that couldn't be read, once or twice.
+      await led(unread(), say("Done, the issue is open"));
+      await led(unread(), say("NOTHING_TO_ADD"));
+      await led(unread(), unread());
       await expect(d.said(room)).resolves.toStrictEqual([]);
       // It speaks for what it looked up, and then the note goes along.
       await led(list(), propose({}), say("One tool. Done, it is open"));
@@ -837,6 +915,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { reason: "incomplete", status: "failed" },
         { reason: null, status: "done" },
         { reason: null, status: "done" },
+        { reason: "incomplete", status: "failed" },
+        { reason: null, status: "done" },
+        { reason: "incomplete", status: "failed" },
         { reason: null, status: "done" },
       ]);
     }, 60_000);
@@ -1609,11 +1690,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const said = await d.said();
       expect(said.at(-1)).toBe(unchanged("notMadeUnclear"));
       expect(fake.calls).toHaveLength(steps * 3);
+      await expect(
+        d.ask([...readings(steps), unread()])
+      ).resolves.toMatchObject({ status: "done" });
+      const saidNow = await d.said();
+      expect(saidNow.at(-1)).toBe(unchanged("notMadeUnclear"));
+      expect(fake.calls).toHaveLength(steps * 4);
 
       // What it asks to change waits for the person, as ever.
       const { status } = await d.proposal([...readings(steps), propose()]);
       expect(status).toBe("pending");
-      expect(fake.calls).toHaveLength(steps * 4);
+      expect(fake.calls).toHaveLength(steps * 5);
     }, 60_000);
 
     it("goes on while the same reading brings something new, and ends once it doesn't", async () => {

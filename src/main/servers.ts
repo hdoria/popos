@@ -9,12 +9,15 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import { L } from '../shared/lang'
+import { L, lang } from '../shared/lang'
 import { PRODUCT } from '../shared/product'
 import { isOutsideLink } from '../shared/links'
 import { frameMayLeave } from '../shared/mini-app-kit'
 import { CALM_MS, isPreviewOf, isServerFile, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage } from '../shared/servers'
 import type { ServerFace, ServerNote } from '../shared/servers'
+import { parseSignInReturn } from '../shared/sign-in-return'
+import type { SignInReturn } from '../shared/sign-in-return'
+import { finishSignIn } from './finish-sign-in'
 import { redeemCode, thisDevice } from './redeem'
 import { signOut } from './sign-out'
 
@@ -79,6 +82,10 @@ function guard(ses: Session, origin: string): void {
   })
   ses.setPermissionCheckHandler((_c, permission, requestingOrigin) => serverMayHave(permission, requestingOrigin, origin))
   ses.setDevicePermissionHandler(() => false)
+}
+
+const notFinished = async (detail: string): Promise<void> => {
+  await dialog.showMessageBox({ type: 'warning', message: L('main.servers.signInNotFinished'), detail })
 }
 
 export class Servers {
@@ -180,6 +187,34 @@ export class Servers {
     else this.owned.delete(id)
     if (this.active === id) this.place()
     this.deps.changed()
+  }
+
+  // A link the system hands over: one that pairs, or the way back from a service's sign-in page.
+  async openLink(link: string): Promise<void> {
+    const back = parseSignInReturn(link)
+    await (back === undefined ? this.pairFromOutside(link) : this.finish(back))
+  }
+
+  // Finished with this computer's key, only at a server it already has: the link can't bring it another. The server's
+  // page hears of the new connector by itself, so only a sign-in that didn't end well needs words.
+  private async finish(back: SignInReturn): Promise<void> {
+    const s = this.list().find((x) => x.origin === back.origin)
+    const key = s === undefined ? null : this.deps.unseal(s.token)
+    if (s === undefined) {
+      await notFinished(L('main.servers.signInFromElsewhere', { name: serverName(back.origin) }))
+      return
+    }
+    if (key === null) {
+      await notFinished(L('main.servers.connectAgainWithTheServers'))
+      return
+    }
+    // Only then on screen: a link from any web page doesn't change what the person is looking at.
+    const done = await finishSignIn(back, key, lang())
+    if (done === 'connected') {
+      await this.show(s.id)
+      return
+    }
+    await notFinished(done === 'in-doubt' ? L('main.servers.signInInDoubt') : done.refused)
   }
 
   // A pairing link from outside the app (the system, the menu's clipboard): it says so when it isn't one.

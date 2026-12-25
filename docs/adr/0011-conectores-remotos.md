@@ -24,6 +24,7 @@ A entrada por OAuth usa a descoberta do MCP, PKCE e registro dinâmico quando o 
 - O aplicativo da empresa vale para o lugar onde foi digitado. Se o serviço passar a indicar outro, a tela pede o aplicativo de novo em vez de enviar o segredo.
 - O `state` é aleatório, vale uma vez, por 10 minutos, e só para quem começou.
 - O retorno é sempre `/connectors/callback` no endereço público do servidor (`TUCANO_URL`), nunca o endereço que veio no pedido.
+- Quem começa no app desktop volta em um navegador onde pode não ter entrado. A página de volta oferece um link `popos://sign-in-return`, e o app termina com a chave dele. O servidor continua aceitando o `state` só de quem começou. Aceitar o `state` sem sessão deixaria alguém conectar a conta de outra pessoa que abrisse o link.
 - Quando a pessoa volta, o servidor confere de novo se ela ainda administra a instalação.
 - As entradas em andamento ficam só na memória. Se o servidor reiniciar, a pessoa começa de novo.
 - Um token de renovação serve uma vez, então duas leituras ao mesmo tempo esperam a mesma renovação.

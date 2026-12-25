@@ -65,6 +65,23 @@ export async function devicesOf(kind: DeviceKind): Promise<MediaDeviceInfo[]> {
   );
 }
 
+// Why a device that was on is off by itself. It opens none to find out: that
+// could ask the person for permission in the middle of a call.
+export async function whyOff(kind: DeviceKind): Promise<Trouble> {
+  try {
+    const type = kind === "camera" ? "videoinput" : "audioinput";
+    const all = await capture().enumerateDevices();
+    const own = all.filter((d) => d.kind === type);
+    if (own.length === 0) {
+      return "missing";
+    }
+    // No name: the page may not use it any more.
+    return own.every((d) => d.label === "") ? "blocked" : "busy";
+  } catch {
+    return "busy";
+  }
+}
+
 export function readWants(text: string | null): Wants | undefined {
   try {
     const said: unknown = JSON.parse(text ?? "null");

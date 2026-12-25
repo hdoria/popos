@@ -1,0 +1,105 @@
+# What a subscription's program can reach from inside the server's container (docs/adr/0012), on an ordinary Linux
+# kernel with Docker's own seccomp and AppArmor profiles. The programs are the published ones, signed in to nothing.
+# It runs when something these tests load changes, not on every change to the server: `paths` is every file they reach,
+# and test/confined-paths.test.ts says which one is missing. The texts of locales/ are left out, since almost every
+# pull request changes them.
+name: Subscription programs
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths
+      - ".github/workflows/confined.yml"
+      - "Dockerfile"
+      - "config/product.json"
+      - "package-lock.json"
+      - "src/core/ai/**"
+      - "src/core/engines/**"
+      - "src/core/platform.ts"
+      - "src/shared/agent-computer-tools.ts"
+      - "src/shared/agent-files.ts"
+      - "src/shared/agent-knowledge-tools.ts"
+      - "src/shared/agent-made-files.ts"
+      - "src/shared/agent-service-tools.ts"
+      - "src/shared/ai-accounts.ts"
+      - "src/shared/ai-providers.ts"
+      - "src/shared/docs.ts"
+      - "src/shared/effort.ts"
+      - "src/shared/errors.ts"
+      - "src/shared/icu.ts"
+      - "src/shared/lang.ts"
+      - "src/shared/own-value.ts"
+      - "src/shared/product.ts"
+      - "src/shared/server-address.ts"
+      - "test/*-official-docker.test.ts"
+      - "test/claude-accounts.test.ts"
+      - "test/codex-accounts.test.ts"
+      - "test/confined-paths.test.ts"
+      - "test/fixtures/claude-stream.jsonl"
+      - "test/grok-accounts.test.ts"
+      - "test/helpers/*-driver.ts"
+      - "test/helpers/anthropic-itself.ts"
+      - "test/helpers/certificates.ts"
+      - "test/helpers/fake-claude.ts"
+      - "test/helpers/fake-codex.ts"
+      - "test/helpers/fake-grok.ts"
+      - "test/helpers/gate.ts"
+      - "test/helpers/lost-requests.ts"
+      - "test/helpers/openai-itself.ts"
+      - "test/helpers/plan-folders.ts"
+      - "test/helpers/plan-program.ts"
+      - "test/helpers/provider-itself.ts"
+      - "test/helpers/run-temp.ts"
+      - "test/helpers/server-container.ts"
+      - "test/helpers/shards.ts"
+      - "test/helpers/way-out.ts"
+      - "test/helpers/worker-temp.ts"
+      - "test/helpers/xai-itself.ts"
+      - "test/plan-confined-docker.test.ts"
+      - "test/shard-weights.json"
+      - "vitest.config.ts"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: confined-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  confined:
+    name: A subscription's program held to its folders (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Beside the newest kernel, the 6.8 of the servers it runs on today.
+        os: [ubuntu-latest, ubuntu-22.04]
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Fetch the programs as the server does
+        run: |
+          for provider in anthropic openai xai; do
+            npx -y tsx@4.23.16 test/helpers/plan-program.ts "$provider" "$RUNNER_TEMP/cli"
+          done
+          chmod -R a+rX "$RUNNER_TEMP/cli"
+      - name: Try every door
+        env:
+          CONFINED_PROOF: "1"
+          TEST_WEIGHTS: confined
+        run: |
+          export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)" GROK_PROGRAM="$(ls "$RUNNER_TEMP"/cli/grok-*)"
+          uname -r
+          docker info --format '{{.SecurityOptions}}'
+          npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts --maxWorkers=4

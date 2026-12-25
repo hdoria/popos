@@ -46,7 +46,7 @@ setLang(langOf(systemLocale))
 // Run from the code (npm run dev), the app keeps its own data, apart from the installed one's.
 if (!app.isPackaged && !process.env['TUCANO_DATA']) app.setPath('userData', join(app.getPath('appData'), `${IDENTITY.name} Dev`))
 const dataDir = (): string => process.env['TUCANO_DATA'] ?? app.getPath('userData')
-// popos://desktop/connect is the connection page; popos://connect links come from the system (open-url, argv).
+// popos://desktop/connect is the connection page; the other popos:// links come from the system (open-url, argv).
 protocol.registerSchemesAsPrivileged([{ scheme: IDENTITY.scheme, privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
 // The app's window, and nothing else: a server's page is a view in it, never a window of its own.
@@ -341,12 +341,12 @@ ipcMain.on('server:notify', (e, raw: unknown) => {
   n.show()
 })
 
-// A popos://connect link: on a Mac the system hands it over by open-url; on Windows and Linux it
-// comes as an argument, to this instance or (the app already open) to second-instance.
+// A popos://connect or popos://sign-in-return link: on a Mac the system hands it over by open-url; on Windows and
+// Linux it comes as an argument, to this instance or (the app already open) to second-instance.
 const linkIn = (argv: string[]): string | undefined => argv.find((a) => a.startsWith(`${IDENTITY.scheme}://`))
 let pendingLink = linkIn(process.argv)
 const openLink = (link: string): void => {
-  if (app.isReady()) void servers.pairFromOutside(link)
+  if (app.isReady()) void servers.openLink(link)
   else pendingLink = link
 }
 app.on('open-url', (e, url) => {
@@ -409,7 +409,7 @@ if (primary) void app.whenReady().then(() => {
   // Tucano app's, which may be on the same computer: a link of that scheme connects here only when pasted.
   if (app.isPackaged) app.setAsDefaultProtocolClient(IDENTITY.scheme)
   servers.restore()
-  if (pendingLink) void servers.pairFromOutside(pendingLink)
+  if (pendingLink) void servers.openLink(pendingLink)
   pendingLink = undefined
   app.on('activate', () => {
     if (!mainWindow || mainWindow.isDestroyed()) createWindow()

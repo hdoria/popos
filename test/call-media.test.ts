@@ -10,9 +10,9 @@ class Track {
   isMuted = false;
   stopped = false;
   sender: { transport: { state: string } } | undefined;
-  restarted: (() => void) | undefined;
-  on(_event: string, listener: () => void): void {
-    this.restarted = listener;
+  readonly told = new Map<string, () => void>();
+  on(event: string, listener: () => void): void {
+    this.told.set(event, listener);
   }
   readonly mediaStreamTrack = {
     stop: (): void => {
@@ -23,6 +23,7 @@ class Track {
     await Promise.resolve();
     this.isMuted = true;
     this.stopped = true;
+    this.told.get("Muted")?.();
   }
   async unmute(): Promise<void> {
     await unmuting;
@@ -51,6 +52,9 @@ let unmuting: Promise<void> = Promise.resolve();
 let saysItLeft = true;
 // The browser, while it counts what arrived.
 let counting: Promise<void> = Promise.resolve();
+// What arrives of the connection itself, more at each look: LiveKit reports on
+// every microphone, even one that sends nothing.
+let line = (): number | null => performance.now();
 // The others in the call, and what the browser says arrived of each one's sound.
 const others = new Map<string, object>();
 const other = (id: string, bytes: () => number | null) => {
@@ -65,7 +69,13 @@ const other = (id: string, bytes: () => number | null) => {
                 if (bytesReceived === null) {
                   throw new Error("no report");
                 }
-                return new Map([["a", { bytesReceived, type: "inbound-rtp" }]]);
+                const all = line();
+                return new Map(
+                  Object.entries({
+                    a: { bytesReceived, type: "inbound-rtp" },
+                    b: { bytesReceived: all, type: "transport" },
+                  })
+                );
               },
             },
           }
@@ -137,6 +147,7 @@ const { openMedia } = await import("../src/renderer/src/call-media");
 const WANTS = { camera: true, microphone: true };
 let news: MediaNews | undefined;
 let dropped: string[] = [];
+let troubles: string[] = [];
 const come = async () =>
   await openMedia(
     "https://popos.test/calls/a/b",
@@ -144,8 +155,9 @@ const come = async () =>
     (now) => {
       news = now;
     },
-    (kind) => {
+    (kind, trouble) => {
       dropped.push(kind);
+      troubles.push(trouble);
     }
   );
 const mine = () => news?.seats.get("me");
@@ -155,6 +167,7 @@ describe("the devices of a call", () => {
     made.length = 0;
     sent = [];
     dropped = [];
+    troubles = [];
     heard.clear();
     opening = Promise.resolve();
     unmuting = Promise.resolve();
@@ -196,6 +209,7 @@ describe("the devices of a call", () => {
     await vi.waitFor(() => {
       expect(dropped).toStrictEqual(["microphone"]);
     });
+    expect(troubles).toStrictEqual(["unsent"]);
     expect(mine()).toMatchObject({ muted: true, picture: camera });
     expect(microphone?.stopped).toBeTruthy();
     await media.turn("microphone", true);
@@ -232,7 +246,7 @@ describe("the devices of a call", () => {
     const [camera] = made;
     if (camera) {
       camera.stopped = false;
-      camera.restarted?.();
+      camera.told.get("Restarted")?.();
     }
     await vi.waitFor(() => {
       expect(camera?.stopped).toBeTruthy();
@@ -312,6 +326,38 @@ describe("the devices of a call", () => {
     expect(made[0]?.stopped).toBeTruthy();
   });
 
+  it.each([
+    ["blocked", [{ kind: "audioinput", label: "" }]],
+    ["missing", [{ kind: "videoinput", label: "Camera" }]],
+    ["busy", [{ kind: "audioinput", label: "Headset" }]],
+  ])("says why a microphone went off by itself (%s)", async (why, devices) => {
+    vi.stubGlobal("window", { isSecureContext: true });
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        enumerateDevices: async () => await Promise.resolve(devices),
+      },
+    });
+    try {
+      const media = await come();
+      await media.turn("microphone", true);
+      await media.turn("microphone", false);
+      await media.turn("microphone", true);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 5);
+      });
+      // Whoever turned it off knows why.
+      expect(troubles).toStrictEqual([]);
+      // As LiveKit does with one that ended, with no other to use.
+      await made[0]?.mute();
+      await vi.waitFor(() => {
+        expect(troubles).toStrictEqual([why]);
+      });
+      expect(dropped).toStrictEqual(["microphone"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("says that a device worked and didn't reach the call, and lets go of it", async () => {
     publishing = async () => {
       await Promise.reject(new Error("engine not connected"));
@@ -341,6 +387,7 @@ describe("the sound of the others in a call", () => {
     heard.clear();
     others.clear();
     counting = Promise.resolve();
+    line = () => performance.now();
     vi.useFakeTimers();
   });
   afterEach(() => {
@@ -357,6 +404,8 @@ describe("the sound of the others in a call", () => {
     expect(unheard()).toBeFalsy();
     await looks(1);
     expect(unheard()).toBeTruthy();
+    // Never of the page's own microphone.
+    expect(mine()?.unheard).toBeFalsy();
     bytes = 90;
     await looks(1);
     expect(unheard()).toBeFalsy();
@@ -400,6 +449,85 @@ describe("the sound of the others in a call", () => {
     await looks(10);
     expect(unheard()).toBeTruthy();
     expect(news?.seats.get("bia")?.unheard).toBeFalsy();
+  });
+
+  it("blames nobody when nothing at all comes in, before LiveKit says why", async () => {
+    let bytes = 0;
+    other("ana", () => bytes);
+    media = await come();
+    await looks(1);
+    bytes = 90;
+    await looks(1);
+    line = () => 5;
+    await looks(10);
+    expect(news?.line).toBe("on");
+    expect(unheard()).toBeFalsy();
+    // The connection is back, and she isn't. One look had counted: some of the
+    // connection had still come in since the one before.
+    line = () => performance.now();
+    await looks(1);
+    expect(unheard()).toBeFalsy();
+    await looks(1);
+    expect(unheard()).toBeTruthy();
+  });
+
+  it("doubts nobody where the browser says nothing of the connection", async () => {
+    other("ana", () => 90);
+    line = () => null;
+    media = await come();
+    await looks(10);
+    expect(unheard()).toBeFalsy();
+  });
+
+  it("says so of a microphone that never sent a thing, which the browser says nothing of", async () => {
+    other("ana", () => 0);
+    line = () => null;
+    media = await come();
+    await looks(4);
+    expect(unheard()).toBeTruthy();
+  });
+
+  it("knows a live connection by its answers alone", async () => {
+    others.set("ana", {
+      getTrackPublication: () => ({
+        track: {
+          getRTCStatsReport: async () =>
+            await Promise.resolve(
+              new Map([
+                ["a", { bytesReceived: 90, type: "inbound-rtp" }],
+                [
+                  "b",
+                  {
+                    bytesReceived: 120,
+                    responsesReceived: line(),
+                    type: "candidate-pair",
+                  },
+                ],
+              ])
+            ),
+        },
+      }),
+      identity: "u:ana",
+      isMicrophoneEnabled: true,
+      isSpeaking: false,
+    });
+    media = await come();
+    await looks(4);
+    expect(unheard()).toBeTruthy();
+  });
+
+  it("starts over once the browser stopped saying", async () => {
+    let bytes: number | null = 90;
+    other("ana", () => bytes);
+    media = await come();
+    await looks(3);
+    bytes = null;
+    await looks(1);
+    bytes = 90;
+    await looks(3);
+    expect(unheard()).toBeFalsy();
+    await looks(1);
+    expect(unheard()).toBeTruthy();
   });
 
   it("takes back what it said the moment it can't know, or they mute", async () => {
