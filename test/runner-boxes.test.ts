@@ -6,23 +6,13 @@ import { createServer } from "node:net";
 import type { Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { setFlagsFromString } from "node:v8";
-import { runInNewContext } from "node:vm";
+import { text } from "node:stream/consumers";
+import { setTimeout as after } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Box } from "../src/runner/boxes.ts";
-
-// What is still held once all that isn't was let go of.
-const held = (): number => {
-  setFlagsFromString("--expose-gc");
-  const collect: unknown = runInNewContext("gc");
-  if (typeof collect !== "function") {
-    throw new TypeError("No way to collect");
-  }
-  Reflect.apply(collect, undefined, []);
-  return process.memoryUsage().heapUsed;
-};
+import { held } from "./helpers/held";
 
 // It dials the very file it looked at, which only Linux has a way to say, and
 // the link runs nowhere else.
@@ -77,6 +67,22 @@ describe.runIf(process.platform === "linux")("a call to a box", () => {
     expect(held() - before).toBeLessThan(5_000_000);
     expect(getEventListeners(signal, "abort")).toHaveLength(0);
   }, 60_000);
+
+  it("keeps little of what comes while nobody reads it", async () => {
+    const call = await box.out("one", new AbortController().signal);
+    const [line] = lines;
+    let sent = "";
+    for (let n = 0; n < 2000; n += 1) {
+      sent += n % 10;
+      line?.write(String(n % 10));
+      // oxlint-disable-next-line no-await-in-loop -- each on its own
+      await after(0);
+    }
+    line?.end();
+    // One more read than what may wait.
+    expect(call.readableLength).toBeLessThan(600);
+    await expect(text(call)).resolves.toBe(sent);
+  }, 20_000);
 
   it("ends when it is told to, and at its time", async () => {
     answers = undefined;

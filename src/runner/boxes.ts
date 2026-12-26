@@ -22,6 +22,7 @@ import {
   isBoxRefusal,
   isRecord,
   lineOf,
+  LITTLE_WAITS,
   ranOf,
   readLine,
 } from "./protocol.ts";
@@ -50,7 +51,11 @@ function dial(socket: string): Socket {
     closeSync(here);
     throw new BoxError("broken");
   }
-  const link = connect({ allowHalfOpen: true, path: `/proc/self/fd/${here}` });
+  const link = connect({
+    ...LITTLE_WAITS,
+    allowHalfOpen: true,
+    path: `/proc/self/fd/${here}`,
+  });
   link.once("close", () => {
     closeSync(here);
   });

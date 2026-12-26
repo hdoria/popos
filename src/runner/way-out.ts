@@ -22,6 +22,7 @@ import { plainName } from "./kept.ts";
 import type { KeptFrom } from "./kept.ts";
 import { Names } from "./names.ts";
 import type { Address } from "./names.ts";
+import { LITTLE_WAITS } from "./protocol.ts";
 import { bareName, placeUrl, REFUSED_TOLD } from "./wire.ts";
 import type { Refused, RefusedFor } from "./wire.ts";
 
@@ -95,6 +96,7 @@ const say = (call: Socket, why: keyof typeof STATUS): void => {
 const first = (bytes: number): Transform => {
   let left = bytes;
   return new Transform({
+    ...LITTLE_WAITS,
     transform(part: Buffer, _encoding, done) {
       const of = part.subarray(0, left);
       left -= of.length;
@@ -356,6 +358,7 @@ export class WayOut {
   // To an address that was checked, and only for so long until it is there.
   private dial(to: Address[], host: string, port: number): Socket {
     const site = (this.o.dial ?? connect)({
+      ...LITTLE_WAITS,
       allowHalfOpen: true,
       host,
       lookup: only(to),

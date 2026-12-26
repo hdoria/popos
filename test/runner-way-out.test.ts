@@ -41,6 +41,21 @@ const soon = async (check: () => void): Promise<void> => {
   await vi.waitFor(check, { interval: 10, timeout: 5000 });
 };
 
+// Until neither side takes any more, for a while.
+const settled = async (count: () => number): Promise<number> => {
+  let [was, now] = [-1, count()];
+  while (now !== was) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await setTimeout(300);
+    [was, now] = [now, count()];
+  }
+  return now;
+};
+
+const LOT = Buffer.alloc(64_000_000, "0123456789");
+// More than the system keeps for the two connections, and far from it all.
+const FEW = 24_000_000;
+
 // What a site may say to bring down whoever listens.
 const ODD: Record<string, string> = {
   "/again-and-again": "HTTP/1.1 100 X\r\n\r\n".repeat(5000),
@@ -333,6 +348,75 @@ describe("the way out of a box", () => {
       `GET http://site.test:${port}/early HTTP/1.1\r\nHost: x\r\n\r\n`
     );
     expect(said).toMatch(/^HTTP\/1\.1 200 OK.*at last/su);
+  });
+
+  it.each(["site", "code"] as const)(
+    "takes no more than a while of what the %s doesn't read",
+    async (slow) => {
+      const lines: Socket[] = [];
+      const raw = createServer(
+        { allowHalfOpen: true, pauseOnConnect: true },
+        (line) => {
+          sockets.push(line);
+          lines.push(line);
+        }
+      );
+      raw.listen(0, "127.0.0.1");
+      await once(raw, "listening");
+      const dialled: Socket[] = [];
+      open({
+        dial: (to) => {
+          const one = connect(to);
+          dialled.push(one);
+          return one;
+        },
+      });
+      const code = await calls();
+      code.write(
+        `CONNECT site.test:${portOf(raw)} HTTP/1.1\r\nHost: x\r\n\r\n`
+      );
+      const word = String(await once(code, "data"));
+      code.pause();
+      expect(word).toBe("HTTP/1.1 200 OK\r\n\r\n");
+      const [line] = lines;
+      const [out] = dialled;
+      if (line === undefined || out === undefined) {
+        throw new Error("Nobody was called");
+      }
+      const [from, to] = slow === "site" ? [code, line] : [line, code];
+      from.end(LOT);
+      const took = await settled(() => out.bytesRead + out.bytesWritten);
+      expect(took).toBeGreaterThan(0);
+      expect(took).toBeLessThan(FEW);
+      expect(out.readableLength + out.writableLength).toBeLessThan(1_000_000);
+      // And all of it is there once it is read.
+      let [size, right] = [0, true];
+      to.on("data", (part: Buffer) => {
+        right &&= part.equals(LOT.subarray(size, size + part.length));
+        size += part.length;
+      });
+      to.resume();
+      await once(to, "end");
+      expect({ right, size }).toStrictEqual({ right: true, size: LOT.length });
+      raw.close();
+    },
+    30_000
+  );
+
+  it("keeps little of what a site says while nobody reads it", async () => {
+    const dialled: Socket[] = [];
+    open({
+      dial: (to) => {
+        const one = connect(to);
+        dialled.push(one);
+        return one;
+      },
+    });
+    await connects("site.test");
+    const [{ readableHighWaterMark, writableHighWaterMark } = new Socket()] =
+      dialled;
+    expect(readableHighWaterMark).toBeLessThan(1000);
+    expect(writableHighWaterMark).toBeLessThan(1000);
   });
 
   it("lets go of a site when whoever called is gone", async () => {

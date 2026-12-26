@@ -159,6 +159,11 @@ export function ranOf(v: unknown, output: number): Ran | undefined {
     : undefined;
 }
 
+// For a connection whose other side may write a byte at a time. What waits to be
+// read or sent is held as it came, and each piece has a cost of its own, so
+// little may wait here. The rest waits where it came from.
+export const LITTLE_WAITS = { highWaterMark: 256 } as const;
+
 export const lineOf = (v: unknown): string => `${JSON.stringify(v)}\n`;
 
 const NEWLINE = 10;
