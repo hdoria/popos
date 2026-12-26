@@ -12,6 +12,32 @@ public struct FileLeave: Codable, Hashable, Sendable {
     public init(any: Bool, to: [String]) { self.any = any; self.to = to }
 }
 
+/// The person's choice about the files in the field, for what the option said then.
+public struct FilesChoice: Hashable, Sendable {
+    /// false: it went by itself, and that is said.
+    public private(set) var on: Bool
+    private var now: FileLeave?
+    private var text: String
+
+    public init(_ leave: FileLeave, text: String) { on = true; now = leave; self.text = text }
+
+    public var leave: FileLeave? { on ? now : nil }
+
+    /// The choice, by what would go now (src/renderer/src/files-choice.ts): other agents or another reach take it back for
+    /// good. The person who wrote for other agents knows why. With the same words someone else made the change, and they
+    /// are told. nil: nothing chosen, nothing to say.
+    public func followed(by text: String, now: FileLeave?) -> FilesChoice? {
+        var next = self
+        next.text = text
+        if self.now == now { return next }
+        let called = if let was = self.now, let now { was.to == now.to } else { false }
+        guard called || self.text == text else { return nil }
+        next.on = false
+        next.now = now
+        return next
+    }
+}
+
 /// The option above the field. Over a limit there is no leave to give: the server would refuse the message.
 public struct FileOffer: Sendable {
     public enum Limit: Sendable { case count, size, total }
@@ -21,6 +47,8 @@ public struct FileOffer: Sendable {
     public let agents: [Agent]
     public let any: Bool
     public let over: Limit?
+    /// A computer takes one agent at a time (src/core/postgres/computers.ts): of several, one runs code.
+    public var takesTurns: Bool { any && agents.count > 1 }
     public var leave: FileLeave? { over == nil ? FileLeave(any: any, to: agents.map(\.id)) : nil }
 
     /// `computes`: this agent has a computer that opens any file.

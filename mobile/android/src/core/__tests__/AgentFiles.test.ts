@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
-import { type FileLeave, calledBy, fileOffer, leaveParams, mentionedHandles, sameAgents, stands } from '../AgentFiles'
+import { type FileLeave, type FilesChoice, calledBy, fileOffer, follow, leaveParams, mentionedHandles, sameAgents, takesTurns } from '../AgentFiles'
 import { Agent, Conversation, type JSON } from '../Models'
 
 const agent = (id: string, more: Record<string, JSON> = {}): Agent => Agent.decode({ id, name: id.toUpperCase(), handle: id, ...more })
@@ -84,6 +84,10 @@ describe('the option to send the files', () => {
     expect(offers([NOTES], (a) => a.id === 'lia', 'read', [lia, bob])).toBeNull()
   })
 
+  test('says that only one of several runs code when it goes to their computer', () => {
+    expect([offers([NOTES], every, 'read', [lia, bob]), offers([NOTES], every), offers([PDF], none, 'read', [lia, bob])].map((o) => takesTurns(o!))).toEqual([true, false, false])
+  })
+
   test('is not there without an agent, a file or words', () => {
     expect(offers([PDF], every, 'read', [])).toBeNull()
     expect(offers([], every)).toBeNull()
@@ -106,17 +110,33 @@ describe('the option to send the files', () => {
 
 describe('the leave the person gave', () => {
   const leave: FileLeave = { any: false, to: ['lia', 'bob'] }
-  const [images, docs] = [[1], [2]]
-  const given = { leave, files: [images, docs] }
+  const files = [[1], [2]]
+  const given: FilesChoice = { on: true, now: leave, text: 'read', files }
 
-  test('stands only for the same files, the same agents and the same reach', () => {
-    expect(stands(given, { any: false, to: ['lia', 'bob'] }, [images, docs])).toBe(true)
-    expect(stands(given, leave, [[1], docs])).toBe(false)
-    expect(stands(given, leave, [images, [2]])).toBe(false)
-    for (const other of [{ any: true, to: ['lia', 'bob'] }, { any: false, to: ['lia'] }, { any: false, to: ['lia', 'eva'] }, null]) {
-      expect(stands(given, other, [images, docs])).toBe(false)
+  test('stands only for the same files, the same agents and the same reach, whatever else is written', () => {
+    expect(follow(given, 'read', { any: false, to: ['lia', 'bob'] }, [...files])).toBe(given)
+    expect(follow(given, 'read it', leave, files)).toEqual({ ...given, text: 'read it' })
+    for (const now of [{ any: true, to: ['lia', 'bob'] }, { any: false, to: ['lia'] }, { any: false, to: ['lia', 'eva'] }, null]) {
+      const went = follow(given, 'read', now, files)
+      expect(went).toEqual({ on: false, now, text: 'read', files })
+      // It doesn't return with what it was given for, and goes on being said.
+      expect(follow(went, 'read', leave, files)).toMatchObject({ on: false })
+      expect(follow(went, 'read it', now, files)).toMatchObject({ on: false })
     }
-    expect(stands(null, leave, [images, docs])).toBe(false)
+  })
+
+  test('goes without a word when the person picked other files or wrote for other agents', () => {
+    for (const last of [given, { ...given, on: false }]) {
+      expect(follow(last, 'read', leave, [[1], files[1]])).toBeNull()
+      expect(follow(last, 'read', { any: true, to: ['lia', 'bob'] }, [files[0], [2]])).toBeNull()
+      expect(follow(last, '@lia read', { any: false, to: ['lia'] }, files)).toBeNull()
+      expect(follow(last, '', null, files)).toBeNull()
+    }
+    expect(follow(null, 'read', leave, files)).toBeNull()
+  })
+
+  test('is said to have gone when what they reach changed as the person wrote to the same agents', () => {
+    expect(follow(given, 'read it', { any: true, to: ['lia', 'bob'] }, files)).toMatchObject({ on: false })
   })
 
   test('goes to the agents it was given for, in any order, and to no one else', () => {
@@ -136,6 +156,8 @@ describe('the leave the person gave', () => {
 /** The iPhone's screens have no tests of their own: what they must not lose, read in their code. */
 test.each([
   ['Chat.swift', 'other agents, or another computer, take the leave back', /let offer = store\.fileOffer\(draft, in: conversationId\)[\s\S]*\.onChange\(of: offer\?\.leave\) \{ draft\.offered\(offer\?\.leave\) \}/],
+  ['Chat.swift', 'whose words changed them is told from what is written', /\.onChange\(of: draft\.text\) \{ draft\.offered\(offer\?\.leave\) \}/],
+  ['Chat.swift', 'a screen reader hears that it went', /\.onChange\(of: draft\.leaveCleared\) \{ if draft\.leaveCleared \{ UIAccessibility\.post\(notification: \.announcement, argument: Self\.leaveCleared\)/],
   ['Chat.swift', 'leaving the conversation takes it back', /\.onDisappear \{ dictation\.stop\(\); draft\.leave = nil \}/],
   ['Chat.swift', 'it is checked again as the message goes', /guard draft\.beginSend\(\)[^}]*\}[^}]*draft\.offered\(store\.fileOffer\(draft, in: conversationId\)\?\.leave\)[^}]*store\.queue\(draft/],
   ['Offline.swift', 'it is kept with the message', /offline\.put\(PendingSend\(draft, to: conversation, thread: thread\)\)/],

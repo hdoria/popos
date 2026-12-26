@@ -31,10 +31,16 @@ public final class ChatDraft {
     private let save: (String) -> Void
     public var text: String { didSet { save(text) } }
     @ObservationIgnored public var mediaChanged: (() -> Void)?
-    public var images: [(name: String, mime: String, data: Data)] = [] { didSet { leave = nil; mediaChanged?() } }
-    public var docs: [(name: String, data: Data)] = [] { didSet { leave = nil; mediaChanged?() } }
+    public var images: [(name: String, mime: String, data: Data)] = [] { didSet { files = nil; mediaChanged?() } }
+    public var docs: [(name: String, data: Data)] = [] { didSet { files = nil; mediaChanged?() } }
     /// The person lets the agents this message calls have these files: for one message, and never kept.
-    public var leave: FileLeave?
+    public var leave: FileLeave? {
+        get { files?.leave }
+        set { files = newValue.map { FilesChoice($0, text: text) } }
+    }
+    /// The leave went, and nothing the person did says so.
+    public var leaveCleared: Bool { files?.on == false }
+    private var files: FilesChoice?
     public var loadingPhotos = 0
     public var sending: String?
     public private(set) var posting = false
@@ -46,8 +52,11 @@ public final class ChatDraft {
         self.save = save
     }
 
-    /// What would go now. Unless it is what the person allowed, the leave is taken back for good.
-    public func offered(_ now: FileLeave?) { if leave != nil, leave != now { leave = nil } }
+    /// What would go now, with what is written now. Unless it is what the person allowed, the leave is taken back for good.
+    public func offered(_ now: FileLeave?) {
+        let next = files?.followed(by: text, now: now)
+        if files != next { files = next }
+    }
 
     public func beginSend() -> Bool {
         guard hasContent, !busy else { return false }

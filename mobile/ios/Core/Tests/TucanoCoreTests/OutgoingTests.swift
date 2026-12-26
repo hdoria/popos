@@ -78,6 +78,53 @@ struct OutgoingTests {
         #expect(d.leave == nil)
     }
 
+    @MainActor @Test("the leave that went is said when someone else changed what could go, and not when the person did")
+    func cleared() {
+        let lia = FileLeave(any: false, to: ["lia"])
+        func ticked() -> ChatDraft {
+            let d = ChatDraft(text: "@lia") { _ in }
+            d.docs = [("a", Data([1]))]
+            d.leave = lia
+            return d
+        }
+        for other in [FileLeave(any: true, to: ["lia"]), FileLeave(any: false, to: ["bob"]), nil] {
+            let d = ticked()
+            d.offered(other)
+            #expect(d.leave == nil && d.leaveCleared)
+            // Until the person ticks it again, or changes something themself.
+            d.text = "@lia read"
+            d.offered(other)
+            #expect(d.leaveCleared)
+            d.leave = lia
+            #expect(!d.leaveCleared && d.leave == lia)
+        }
+        let same = ticked()
+        same.text = "@lia read"
+        same.offered(lia)
+        #expect(same.leave == lia && !same.leaveCleared)
+        // What was written before the change counts, and not what was there when it was ticked.
+        same.offered(FileLeave(any: false, to: ["bob"]))
+        #expect(same.leaveCleared)
+        let reach = ticked()
+        reach.text = "@lia read"
+        reach.offered(FileLeave(any: true, to: ["lia"]))
+        #expect(reach.leaveCleared)
+
+        for other in [FileLeave(any: false, to: ["lia", "bob"]), nil] {
+            let d = ticked()
+            d.text = other == nil ? "" : "@lia @bob"
+            d.offered(other)
+            #expect(d.leave == nil && !d.leaveCleared)
+        }
+        for change in [{ $0.docs = [] }, { $0.leave = nil }, { $0.clear() }] as [@MainActor (ChatDraft) -> Void] {
+            let d = ticked()
+            d.offered(nil)
+            #expect(d.leaveCleared)
+            change(d)
+            #expect(!d.leaveCleared)
+        }
+    }
+
     @Test("uses the file upload instead of reading a document past the remaining budget")
     func read() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
