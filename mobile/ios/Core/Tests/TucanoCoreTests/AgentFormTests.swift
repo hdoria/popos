@@ -76,8 +76,8 @@ struct AgentFormTests {
     }
 
     @Test func whatAnAgentReadsOfTheWikiIsToldAndOneTheAppDoesNotKnowIsNotToldAsNothing() throws {
-        let read = try [#","wiki":"read""#, #","wiki":"none""#, "", #","wiki":"write""#].map { try read(#"{"id":"a"\#($0)}"#, Agent.self).wikiReading }
-        #expect(read == [.read, nil, nil, .unknown])
+        let readings = try [#","wiki":"read""#, #","wiki":"none""#, "", #","wiki":"write""#].map { try read(#"{"id":"a"\#($0)}"#, Agent.self).wikiReading }
+        #expect(readings == [.read, nil, nil, .unknown])
     }
 
     @Test func aChannelTakesWhoIsOnTheTeamButForThoseInTest() throws {
