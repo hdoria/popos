@@ -56,7 +56,7 @@ export type ToolLimits = { [K in keyof typeof TOOL_LIMITS]: number }
 // and nothing else allowed.
 export interface FunctionTool {
   type: 'function'
-  name: ToolName | ReadTool | ServiceTool | 'ask_question' | 'make_file' | 'run_code' | 'web_read' // src/shared/agent-questions.ts, agent-made-files.ts, agent-computer-tools.ts, agent-web-tools.ts
+  name: ToolName | ReadTool | ServiceTool | 'ask_question' | 'make_file' | 'run_code' | 'web_read' | 'web_search' | 'web_open' // src/shared/agent-questions.ts, agent-made-files.ts, agent-computer-tools.ts, agent-web-tools.ts
   description: string
   parameters: Record<string, unknown>
   strict: true

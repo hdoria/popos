@@ -118,6 +118,9 @@ export interface Agent {
   computer: boolean // has a computer (spec §13): see computerKind for which
   computerKind?: ComputerKind // 'linux' (default): an isolated container; 'mac': this Mac, as the user (spec §23)
   web?: boolean // searches the web and reads pages with the CLI's own tools (spec §16); on unless false
+  // PostgreSQL: it also searches the web, with the installation's key (docs/adr/0018-paginas-da-web.md). `web` there is only
+  // for pages its person points to.
+  webSearch?: true
   browser?: boolean // drives a browser of its own: opens, clicks, types (spec §24); off unless true
   apps?: AgentApp[] // the person's own apps it may use (Notes, Mail…), each to read or to read and change
   askRequester?: ActionKind[] // kinds of action whose ok the person who asked gives themselves; the rest (and paying, always) waits for whoever looks after the agent
@@ -767,6 +770,8 @@ export interface Message {
   pickedWhy?: string
   // PostgreSQL, on an agent's answer: the addresses of the web pages it read, as the server opened them. None: it has no list.
   webPages?: string[]
+  // PostgreSQL, on an agent's answer: what it searched the web for, word for word as the server sent it out.
+  webSearches?: string[]
   // PostgreSQL, on an agent's message: it is the note left in place of an answer it couldn't finish.
   failed?: true
   // PostgreSQL, on an agent's message: it is a question it asked, open or not.

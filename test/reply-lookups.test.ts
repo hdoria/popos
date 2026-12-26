@@ -72,7 +72,7 @@ const roundWith = (calls: Call[], room = 12, web = false): Round | undefined =>
       runs: true,
       services: SERVICE_TOOL_NAMES,
       tools: OFFERED,
-      web,
+      web: web ? ["web_read"] : [],
     }
   );
 
@@ -214,7 +214,7 @@ describe("the calls of one answer", () => {
         runs: false,
         services: [],
         tools: OFFERED.filter((t) => t !== RUN_SPEC),
-        web: false,
+        web: [],
       }
     );
     expect(round && became(round)).toStrictEqual(["not_available", "made"]);
@@ -371,7 +371,7 @@ describe("the calls of one answer", () => {
           runs: false,
           services: ["service_read"],
           tools: [SERVICE_TOOLS.service_read],
-          web: false,
+          web: [],
         }
       );
       expect(round).toBeUndefined();

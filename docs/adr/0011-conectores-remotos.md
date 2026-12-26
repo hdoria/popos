@@ -95,7 +95,7 @@ A regra é **uma fonte por resposta**:
 
 - Depois de ler um serviço, a resposta só lê esse mesmo serviço. Outro serviço, a wiki, os documentos, as notas e as conversas antigas ficam fora.
 - Depois de ler algo da equipe, a resposta não lê serviço nenhum. Rodar código no [computador dos agentes](0016-computador-dos-agentes.md#numa-resposta) conta como fonte da equipe.
-- As [páginas da web](0018-paginas-da-web.md#o-texto-é-dado-nunca-ordem) são mais uma fonte, separada das outras duas.
+- As [páginas da web](0018-paginas-da-web.md#o-texto-é-dado-nunca-ordem) são mais uma fonte, separada das outras duas. [Pesquisar na web](0018-paginas-da-web.md#pesquisar) conta como a mesma, e só acontece antes de qualquer consulta.
 - Quando o modelo pede várias consultas na mesma rodada, a primeira define a fonte. As que pedem outra não são feitas, e o modelo recebe o motivo.
 - Uma rodada que leva as notas pessoais ou o resumo da conversa não oferece `service_read`, e o servidor recusa se ela vier mesmo assim. Os dois saem do pedido assim que um serviço entra na resposta, o que acontece quando o modelo procura a ferramenta. Os caminhos das pastas em que [um documento pode entrar](../postgres-agents.md#a-document) não vão em nenhuma rodada de uma resposta que tem um serviço, e a resposta que os levou não lê nenhum. `service_tools` consulta só o banco: nada do que o modelo escreve ali vai ao serviço.
 - Criar canal e fazer perguntas também saem.

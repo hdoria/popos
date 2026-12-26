@@ -211,11 +211,11 @@ async function refuseTooLong(c: PoolClient, message: Own): Promise<void> {
 }
 
 // The address of a page an answer opened is these words too: one an edit took out of them goes from under the answers to
-// this message. Those that changed.
+// this message. One a search found never was, and stays. Those that changed.
 async function keepPages(
   c: PoolClient,
   messageId: string,
-  text: string
+  { now, was }: { now: string; was: string }
 ): Promise<string[]> {
   const { rowCount } = await c.query(
     "SELECT 1 FROM agent_replies r JOIN messages m ON m.id = r.answer_id WHERE r.request_id = $1 AND m.web_pages IS NOT NULL LIMIT 1",
@@ -224,13 +224,17 @@ async function keepPages(
   if ((rowCount ?? 0) === 0) {
     return [];
   }
+  const kept = new Set(addressesIn(now).flat());
+  const dropped = addressesIn(was)
+    .flat()
+    .filter((address) => !kept.has(address));
   const { rows } = await c.query<{ id: string }>(
     `UPDATE messages m
-        SET web_pages = NULLIF(ARRAY(SELECT p FROM unnest(m.web_pages) WITH ORDINALITY AS w(p, n) WHERE p = ANY($2::text[]) ORDER BY n), '{}'::text[])
+        SET web_pages = NULLIF(ARRAY(SELECT p FROM unnest(m.web_pages) WITH ORDINALITY AS w(p, n) WHERE p <> ALL($2::text[]) ORDER BY n), '{}'::text[])
        FROM agent_replies r
-      WHERE r.request_id = $1 AND r.answer_id = m.id AND NOT m.web_pages <@ $2::text[]
+      WHERE r.request_id = $1 AND r.answer_id = m.id AND m.web_pages && $2::text[]
       RETURNING m.id`,
-    [messageId, addressesIn(text).flat()]
+    [messageId, dropped]
   );
   return rows.map(({ id }) => id);
 }
@@ -263,7 +267,7 @@ async function rewrite(
       : [];
   await refuseTooLong(c, message);
   return {
-    answers: await keepPages(c, message.id, text),
+    answers: await keepPages(c, message.id, { now: text, was: message.text }),
     ended,
     summary: await forgetPrivateSummary(c, conversation.id, message, false),
   };
@@ -306,15 +310,15 @@ async function erase(
     [message.id, now]
   );
   await c.query(
-    `UPDATE agent_replies SET retry_note = NULL, picked_why = NULL
-      WHERE request_id = $1 AND (retry_note IS NOT NULL OR picked_why IS NOT NULL)`,
+    `UPDATE agent_replies SET retry_note = NULL, picked_why = NULL, web_searches = NULL
+      WHERE request_id = $1 AND (retry_note IS NOT NULL OR picked_why IS NOT NULL OR web_searches IS NOT NULL)`,
     [message.id]
   );
   // The AI that chose who answers wrote why from these words, for everyone there to read, and the addresses of the pages an
-  // answer opened are these words.
+  // answer opened are these words. What it searched for came from them too.
   const answers = await c.query<{ id: string }>(
-    `UPDATE messages m SET picked_why = NULL, web_pages = NULL FROM agent_replies r
-      WHERE r.request_id = $1 AND r.answer_id = m.id AND (m.picked_why IS NOT NULL OR m.web_pages IS NOT NULL)
+    `UPDATE messages m SET picked_why = NULL, web_pages = NULL, web_searches = NULL FROM agent_replies r
+      WHERE r.request_id = $1 AND r.answer_id = m.id AND (m.picked_why IS NOT NULL OR m.web_pages IS NOT NULL OR m.web_searches IS NOT NULL)
       RETURNING m.id`,
     [message.id]
   );
@@ -418,7 +422,7 @@ async function asRead(
 ): Promise<ChatDelivery[]> {
   const { rows } = await c.query<MessageRow & { reader: string }>(
     `SELECT viewer.id AS reader, m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.routine_run,
-            m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, ${KIND_COLUMNS}, ${threadSummaryColumn("viewer.id", "$4")}
+            m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, m.web_searches, ${KIND_COLUMNS}, ${threadSummaryColumn("viewer.id", "$4")}
        FROM messages m CROSS JOIN unnest($3::text[]) viewer(id)
       WHERE m.id = ANY($1) AND m.conversation_id = $2 ORDER BY m.id <> $5`,
     [ids, conversation.id, audience.map((q) => q.id), limit, ids[0]]

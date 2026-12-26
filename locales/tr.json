@@ -7382,6 +7382,8 @@
   "ui.teamHistory.destinations": "{mode, select, listed {ajanların yalnızca izin verilen hedeflere ulaşmasına izin verdi} other {ajanların her adrese ulaşmasına izin verdi}}{hasAdded, select, true {. Eklenen: {added}} other {}}{hasRemoved, select, true {. Çıkarılan: {removed}} other {}}",
   "ui.teamHistory.destinationRefused": "{by, select, agent {{agent} ajanından istedi, sunucu {destination} adresine ulaşmasını engelledi} routine {adına bir rutin çalıştı: sunucu {agent} ajanının {destination} adresine ulaşmasını engelledi} other {{destination} adresine ulaşmaya çalıştı, sunucu engelledi}}{hasService, select, true { (hizmet: {service})} other {}}",
   "ui.teamHistory.webRead": "{agent} ajanına sordu; ajan {destination} adresindeki bir sayfayı okumaya gitti",
+  "ui.teamHistory.webSearch": "{agent} ajanından istedi, o da {service} ile web'de arama yaptı",
+  "ui.teamHistory.webSearchKey": "{change, select, connected {ajanların web'de arama yapması için {service} bağlantısını kurdu} replaced {{service} anahtarını değiştirdi} checked {{service} anahtarını kontrol etti} other {{service} anahtarını kaldırdı}}",
   "ui.teamHistory.connectedComputer": "{name} bilgisayarını bağladı",
   "ui.teamHistory.removedComputer": "{name} bilgisayarını kaldırdı",
   "ui.teamHistory.computerAccess": "{level, select, on {{agent} ajanının bilgisayarı kullanmasına izin verdi} other {{agent} ajanının bilgisayar kullanımını kaldırdı}}",

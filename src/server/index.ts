@@ -80,8 +80,10 @@ import { aiKeys } from '../core/postgres/ai-keys'
 import { serveAi } from './postgres-ai'
 import { PostgresConnectors } from '../core/postgres/connectors'
 import { sealer } from '../core/postgres/sealing'
+import { PostgresWebSearch } from '../core/postgres/web-search'
 import { INTERNAL_ENV, internalOrigins, remoteFetch } from '../core/remote-mcp/reach'
 import { nobodyHere, serveConnectors, signedInAtService } from './postgres-connectors'
+import { serveWebSearch } from './postgres-web-search'
 import { CONNECTOR_CALLBACK, signInReturnLink } from '../shared/sign-in-return'
 import { PostgresComputers } from '../core/postgres/computers'
 import { Runners } from '../core/runners/runners.ts'
@@ -998,11 +1000,14 @@ try {
     name: product,
     changed: () => postgresChat?.connectionsChanged()
   })
+  // The key agents search the web with never goes to an origin of the company's own network: `internal` is for connectors.
+  const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
   const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
   computers = new PostgresComputers(pool, { runners, server: publicUrl })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors, computers } })
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
+  serveWebSearch(postgresChat, search)
   runners.changed = () => postgresChat?.computersChanged()
   serveComputers(postgresChat, computers)
   await postgresChat.start()

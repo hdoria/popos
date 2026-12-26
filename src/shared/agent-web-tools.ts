@@ -1,9 +1,14 @@
-// The tool an agent opens a web page or a PDF with while it answers (docs/adr/0018-paginas-da-web.md), with no database
-// and no network. The address is the model's to repeat and never to make: the server compares it with what the person
-// wrote before anything leaves (src/core/postgres/web-use.ts).
+// The tools an agent uses the web with while it answers (docs/adr/0018-paginas-da-web.md), with no database and no
+// network. The address of a page is the model's to repeat and never to make: the server compares it with what the person
+// wrote before anything leaves (src/core/postgres/web-use.ts). What a search found is asked for by its number, and read
+// from what came with the search. What it searches for is the model's own words, so it is short, is read whole by
+// whoever asked, and has no address in it.
 import type { FunctionTool, ToolCall } from "./tool-approvals";
 
 export const WEB_TOOL = "web_read";
+export const SEARCH_TOOL = "web_search";
+export const RESULT_TOOL = "web_open";
+export type WebTool = typeof WEB_TOOL | typeof SEARCH_TOOL | typeof RESULT_TOOL;
 
 export const WEB_LIMITS = {
   // Characters of an address: as many as a message to an agent has.
@@ -11,8 +16,17 @@ export const WEB_LIMITS = {
   // Addresses of a message that open, the first ones: which of many are asked for, and in what order, would spell
   // things out to whoever has the sites.
   addresses: 5,
+  // Results of its searches that an answer reads whole: what fits with the rest of it.
+  opened: 5,
+  // Characters of a search: what a person reads at a glance under the answer.
+  query: 200,
+  // Results of one search, and characters of each that go to the model.
+  results: 5,
+  excerpt: 700,
   // Characters of a page that go to the model, and of its title.
   said: 12_000,
+  // Searches of an answer.
+  searches: 3,
   title: 200,
 } as const;
 
@@ -36,10 +50,62 @@ export const WEB_SPEC: FunctionTool = {
   type: "function",
 };
 
-export interface WebCall {
+const SEARCH_SPEC: FunctionTool = {
+  description: `Searches the public web and returns up to ${WEB_LIMITS.results} numbered results with a short excerpt of each. The text of the search goes to an outside company and is shown to everyone who reads your answer. Send at most ${WEB_LIMITS.searches}, all in the same turn.`,
+  name: SEARCH_TOOL,
+  parameters: {
+    additionalProperties: false,
+    properties: {
+      query: {
+        description: `What to search for, in up to ${WEB_LIMITS.query} characters, as anyone could read it. No names, numbers or facts that came only from this conversation, unless the person asked to search for them. No web address.`,
+        type: "string",
+      },
+    },
+    required: ["query"],
+    type: "object",
+  },
+  strict: true,
+  type: "function",
+};
+
+const RESULT_SPEC: FunctionTool = {
+  description:
+    "Returns the text of one result of your searches in this answer, as the search service kept it.",
+  name: RESULT_TOOL,
+  parameters: {
+    additionalProperties: false,
+    properties: {
+      result: {
+        description: "The number of the result, as the search gave it.",
+        type: "integer",
+      },
+    },
+    required: ["result"],
+    type: "object",
+  },
+  strict: true,
+  type: "function",
+};
+
+export const WEB_TOOLS: Record<WebTool, FunctionTool> = {
+  web_open: RESULT_SPEC,
+  web_read: WEB_SPEC,
+  web_search: SEARCH_SPEC,
+};
+
+export interface AddressCall {
   name: typeof WEB_TOOL;
   url: string;
 }
+export interface SearchCall {
+  name: typeof SEARCH_TOOL;
+  query: string;
+}
+export interface ResultCall {
+  name: typeof RESULT_TOOL;
+  result: number;
+}
+export type WebCall = AddressCall | ResultCall | SearchCall;
 
 const argumentsIn = (text: string): unknown => {
   try {
@@ -49,28 +115,73 @@ const argumentsIn = (text: string): unknown => {
   }
 };
 
-// The one call of an answer to web_read, or nothing.
-export function webCall(calls: readonly ToolCall[]): WebCall | undefined {
-  const [call] = calls;
+// What a search takes the place of: what is drawn as nothing, or as any space. Whoever reads the search under the answer
+// reads all that went.
+const UNSEEN = /[\p{C}\p{Default_Ignorable_Code_Point}\p{Z}\s]+/gu;
+const ADDRESS = /:\/\/|\bwww\./iu;
+
+// A search as it goes out and as it is shown. Undefined: it is not one, or it has an address in it.
+export function searchText(typed: string): string | undefined {
+  const text = typed.replaceAll(UNSEEN, " ").trim();
+  return text !== "" && text.length <= WEB_LIMITS.query && !ADDRESS.test(text)
+    ? text
+    : undefined;
+}
+
+// The one argument a tool of the web takes, if it is all there is.
+function argumentOf(call: ToolCall, name: string): unknown {
   // Every character of an address may come as \uXXXX.
   const most = WEB_LIMITS.address * 6 + 1024;
-  if (
-    call?.name !== WEB_TOOL ||
-    calls.length !== 1 ||
-    call.arguments.length > most
-  ) {
+  const args =
+    call.arguments.length > most ? undefined : argumentsIn(call.arguments);
+  if (typeof args !== "object" || args === null) {
     return undefined;
   }
-  const args = argumentsIn(call.arguments);
-  if (typeof args !== "object" || args === null || !("url" in args)) {
-    return undefined;
-  }
-  const { url } = args;
-  if (typeof url !== "string" || Object.keys(args).length !== 1) {
-    return undefined;
-  }
-  const address = url.trim();
+  const entries = Object.entries(args);
+  const [first] = entries;
+  return entries.length === 1 && first?.[0] === name ? first[1] : undefined;
+}
+
+function readOf(call: ToolCall): AddressCall | undefined {
+  const url = argumentOf(call, "url");
+  const address = typeof url === "string" ? url.trim() : "";
   return address !== "" && address.length <= WEB_LIMITS.address
     ? { name: WEB_TOOL, url: address }
+    : undefined;
+}
+
+function searchOf(call: ToolCall): SearchCall | undefined {
+  const typed = argumentOf(call, "query");
+  const query = typeof typed === "string" ? searchText(typed) : undefined;
+  return query === undefined ? undefined : { name: SEARCH_TOOL, query };
+}
+
+function resultOf(call: ToolCall): ResultCall | undefined {
+  const result = argumentOf(call, "result");
+  return typeof result === "number" && Number.isSafeInteger(result)
+    ? { name: RESULT_TOOL, result }
+    : undefined;
+}
+
+const CALLS: Record<WebTool, (call: ToolCall) => WebCall | undefined> = {
+  web_open: resultOf,
+  web_read: readOf,
+  web_search: searchOf,
+};
+
+export const isWebTool = (name: string): name is WebTool =>
+  Object.hasOwn(WEB_TOOLS, name);
+
+// The one call of an answer to a tool of the web it was offered, or nothing.
+export function webCall(
+  calls: readonly ToolCall[],
+  offered: readonly WebTool[]
+): WebCall | undefined {
+  const [call] = calls;
+  return call !== undefined &&
+    calls.length === 1 &&
+    isWebTool(call.name) &&
+    offered.includes(call.name)
+    ? CALLS[call.name](call)
     : undefined;
 }

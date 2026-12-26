@@ -283,6 +283,16 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       const [agent, destination] = [text('agent'), text('destination')]
       return agent === undefined || destination === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.webRead', { agent, destination })
     }
+    case 'web.search': {
+      const agent = text('agent')
+      return agent === undefined || name === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.webSearch', { agent, service: name })
+    }
+    case 'web.key_connected':
+    case 'web.key_replaced':
+    case 'web.key_checked':
+    case 'web.key_removed': {
+      return name === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.webSearchKey', { change: e.kind.slice('web.key_'.length), service: name })
+    }
     case 'browser.created':
     case 'browser.changed':
     case 'browser.access':

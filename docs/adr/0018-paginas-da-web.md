@@ -1,8 +1,10 @@
 # Páginas da web numa resposta
 
-**Decisão de 25/12/2026.** Um agente abre a página ou o PDF público cujo endereço a pessoa escreveu na mensagem que o chamou, lê o texto e responde com ele. Vem desligado. Só o dono e os administradores ligam, agente por agente. Pesquisar na web fica para depois.
+**Decisão de 25/12/2026.** Um agente abre a página ou o PDF público cujo endereço a pessoa escreveu na mensagem que o chamou, lê o texto e responde com ele. Vem desligado. Só o dono e os administradores ligam, agente por agente.
 
-O código está em `src/core/postgres/web-use.ts`, e a página é lida pelo mesmo leitor dos [links da wiki](../postgres-wiki-sources.md#links-públicos).
+**Emenda do mesmo dia.** Com outro interruptor e a chave que a própria instalação puser, ele também [pesquisa na web](#pesquisar), na resposta a uma mensagem enviada com a busca ligada.
+
+O código está em `src/core/postgres/web-use.ts` e, para a busca, em `src/core/postgres/web-search.ts`, e a página é lida pelo mesmo leitor dos [links da wiki](../postgres-wiki-sources.md#links-públicos).
 
 ## O perigo é o endereço
 
@@ -82,8 +84,57 @@ O servidor confere outra vez, antes de cada página, quando chega a vez de ela s
 
 Agente que já existia, novo, importado ou copiado nasce com a web desligada. Uma cópia de segurança restaurada também volta com ela desligada, como a leitura da wiki.
 
+## Pesquisar
+
+Numa busca, quem escreve o que sai é o modelo. Não há endereço da pessoa com que comparar. Por isso a regra é outra: **a busca é escrita antes de qualquer texto de fora ou da equipe entrar na resposta, é curta, e fica à mostra**.
+
+### O caminho de uma busca
+
+1. Quem administra põe a chave da instalação no serviço de busca e liga a pesquisa num agente. As duas coisas vêm desligadas, e só um agente que já abre páginas pode pesquisar.
+2. A pessoa envia a mensagem com a busca ligada (`sendMessage` com `searchWeb`). Sem isso o agente não pesquisa, e diz à pessoa como pedir.
+3. O agente escreve até três buscas de 200 caracteres, **todas na mesma rodada**. O servidor confere tudo de novo com a conexão já aberta, guarda o texto com a resposta e só então entrega o pedido.
+4. O serviço devolve até cinco resultados por busca, já com o texto de cada página. O agente vê o título, o endereço e um trecho.
+5. Para ler um resultado, ele diz o **número**. O servidor entrega o texto que veio junto com a busca. **Nenhum site é visitado**, e nem o serviço fica sabendo qual foi lido.
+
+### O que segura
+
+| Regra | O que impede |
+| --- | --- |
+| Só na resposta a uma mensagem enviada com a busca ligada | Um texto antigo da conversa que dispare buscas em qualquer mensagem |
+| Nenhuma busca depois de uma consulta, de uma página ou de outra busca | Que a wiki, um documento ou uma página ditem as palavras da próxima busca |
+| Nenhuma busca se a mensagem leva arquivos ao agente | O mesmo, com um texto escondido no arquivo que a pessoa não viu |
+| Sem as anotações, o resumo da conversa e os nomes das pastas | Que o que o agente sabe em particular vá nas palavras |
+| O resultado se pede por número, e só os da própria resposta | Um endereço montado pelo modelo |
+| O texto vem com a busca, e nada é buscado depois | Que a escolha do que ler diga algo a quem publicou as páginas |
+| Sem endereço nem caractere invisível na busca | Que saia algo que a pessoa não lê ao ver o texto |
+
+Visitar o site do resultado foi descartado. Com mil páginas publicadas, cada uma aberta diria três dígitos a quem cuida delas: em cinco, quinze dígitos por resposta, sem que a pessoa colasse nada. A busca seria a tabela de quem ataca. O preço de não visitar é ler a cópia do serviço, que pode ser antiga. O agente é avisado disso.
+
+Uma busca que falhou ou não achou nada também encerra a vez de pesquisar. Refinar pede outra mensagem. Afrouxar depois é fácil, e apertar depois quebra o uso.
+
+### Para onde vai
+
+O serviço é a [Exa](https://exa.ai), com a chave e a conta da própria instalação. Vão só as palavras da busca, quantos resultados e quanto texto de cada um. Nada diz quem pediu, qual agente ou qual conversa. A chave vai no cabeçalho, nunca no endereço, e fica selada no banco como as [chaves dos provedores de IA](../postgres-agents.md#ai-providers), presa à instalação. A página recebe só os quatro últimos caracteres. O modo pedido (`lite`) responde do índice do serviço, sem visitar as páginas naquela hora.
+
+O endereço do serviço (`api.exa.ai`) entra nos [destinos permitidos](../postgres-destinations.md). Resultado de um lugar que a equipe não permite não chega ao agente.
+
+### O que fica à mostra
+
+Embaixo da resposta vai **o texto de cada busca, como saiu**, posto pelo servidor, mesmo quando a resposta falha. Ele é guardado antes de sair, na mesma transação da permissão: se a pessoa parar a resposta, ou o servidor cair, o registro fica com a resposta. As páginas lidas entram nas páginas consultadas.
+
+Mudar a mensagem depois que o agente a leu impede a busca. Mudar depois que ela saiu não apaga o registro, porque numa busca não há como saber o que ainda está no texto. Apagar a mensagem apaga o registro aqui, não no serviço.
+
+O histórico da equipe guarda quem pediu, o agente e o serviço (`web.search`), sem o texto. Pôr, trocar, conferir e tirar a chave também ficam lá.
+
+### O que sobra
+
+- **Até 600 caracteres por resposta**, para o serviço de busca e só para ele, do que está à vista: a mensagem, as mensagens recentes da conversa e as instruções do agente. Quem convence o modelo pode ser um texto colado ali por outra pessoa, ou uma resposta anterior que leu uma página. Tudo fica à mostra, e só acontece numa mensagem com a busca ligada.
+- **Um link na resposta**, como em [qualquer outra](#o-que-o-texto-da-resposta-carrega-sozinho). Só sai algo se a pessoa clicar.
+- O popos não conta quanto a conta do serviço gastou. O limite é o da própria conta. Sem crédito, o agente diz isso.
+- Conta da Exa com os dados na União Europeia usa outro endereço, e a chave dela é recusada aqui.
+
 ## O que não faz
 
-- Pesquisar. Ainda falta decidir para onde vai o texto da busca, e quais resultados podem ser abertos sem que o endereço volte a ser escolha do modelo.
+- Escolher outro serviço de busca, ou pesquisar sem a chave da instalação.
 - Página que pede login, que só monta o texto com JavaScript, ou imagem.
-- Lembrar a página: a próxima resposta abre de novo, se a pessoa mandar o endereço.
+- Lembrar a página ou o resultado: a próxima resposta abre de novo, se a pessoa mandar o endereço ou pedir outra busca.
