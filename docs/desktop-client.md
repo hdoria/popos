@@ -119,9 +119,10 @@ the server kept when the sign-in started. An app from before this link says that
   second, and keeps them in memory only. The page never gets
   the connection page's bridge. Its session grants notifications, clipboard writes, the microphone, full screen and
   the camera, and nothing else.
-- The camera goes only to the page itself, in the window's main frame: never to a frame inside it, an agent's page or a
-  file in a window of its own (`src/shared/server-media.ts`). The first time, the app asks the person in a dialog of its
-  own, with the server's address, whether that server may use it. A yes is kept in `servers.json` until the server is
+- The camera goes only to the page itself, loaded from the server's own address (`/`) in the window's main frame: never
+  to a frame inside it, an agent's page or a file (`src/shared/server-media.ts`). Those two always open in a window of
+  their own. The first time, the app asks the person in a dialog of its own, with the server's address, whether that
+  server may use it. A yes is kept in `servers.json` until the server is
   forgotten or paired again. A no isn't kept: the next time the person turns the camera on, the app asks again. Until
   they click or type in that page, it is refused without asking. Only one question is open at a time. A server that
   isn't on screen, or whose window is hidden, neither asks nor gets the camera, even one that already may. A camera
