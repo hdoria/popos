@@ -154,7 +154,8 @@ import { onComposerImages } from '../composer-attach'
 import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
-import { idsOf, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
+import { useKeptLines } from '../routine-lines'
+import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
 import { TypingLine } from './TypingLine'
@@ -605,7 +606,10 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
   // A routine's message rides on its reply, and its runs with nothing new fold into one line (routine-runs.ts).
   const routines = useStore((s) => s.routines)
-  const whole = useMemo(() => shownMessages(messages, routines, replies ? (mid) => !!replies.get(mid)?.length : undefined), [messages, routines, replies])
+  const readingKey = rootId ? 'thread/' + rootId : 'chat/' + conversationId
+  const [saved] = useState(() => !focus && (!lead || rootId) ? readingPosition(readingKey) : undefined)
+  const joined = useMemo(() => shownMessages(messages, routines, replies ? (mid) => !!replies.get(mid)?.length : undefined), [messages, routines, replies])
+  const whole = useKeptLines(joined, saved?.id)
   // In a thread, what the agents asked of each other and did about it is one line (backstage.ts).
   const leveRows = useStore(isLeve) // Leve draws its own replies: nothing folds there
   const delegations = useStore((s) => (rootId && !leveRows ? s.delegations : NO_DELEGATIONS))
@@ -646,8 +650,6 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   })
   const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
-  const readingKey = rootId ? 'thread/' + rootId : 'chat/' + conversationId
-  const [saved] = useState(() => !focus && (!lead || rootId) ? readingPosition(readingKey) : undefined)
   const stick = useRef(!saved)
   const restored = useRef(false)
   useLayoutEffect(() => {
@@ -661,7 +663,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     }
   }, [readingKey, !!messages.length])
   useEffect(() => {
-    if (saved && !rootId && older && !restored.current) void loadOlder(conversationId, saved.id)
+    if (saved && !rootId && older && !restored.current) void loadOlder(conversationId, lineRun(saved.id))
   }, [saved, rootId, conversationId, older])
   const [farFromBottom, setFarFromBottom] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -1892,10 +1894,11 @@ const hm = (at: number): string => new Date(at).toLocaleTimeString(locale(), { h
 
 // Runs in a row of one routine that found nothing new, as one line: how many, from when to when, a dot
 // per run (a red square for one that failed and was got past). It opens to a row per run, and each
-// row to that run's whole reply.
+// row to that run's whole reply, or to what the routine asked when there is none.
 const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Extract<Shown, { kind: 'no-news' }>; focus?: string; replies?: Map<string, Message[]> }): ReactNode {
   // Opened on one of its runs (from the Rotinas page, say): the line opens on it.
-  const target = focus ? line.runs.find((p) => p.reply.id === focus || p.ask.id === focus)?.reply.id : undefined
+  const aimed = focus ? line.runs.find((p) => p.reply?.id === focus || p.ask.id === focus) : undefined
+  const target = aimed && runId(aimed)
   const [open, setOpen] = useState(!!target)
   const [shownRun, setShownRun] = useState<string | undefined>(target)
   useEffect(() => {
@@ -1903,7 +1906,7 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
     setOpen(true)
     setShownRun(target)
   }, [target])
-  const quiet = line.runs.filter((p) => p.reply.run?.noNews).length
+  const quiet = line.runs.filter(foundNothing).length
   const failed = line.runs.length - quiet
   const what = L('ui.conversation.quietRunsWithNothingNew', { quiet }) + (failed ? L('ui.conversation.failedFailed', { failed }) : '')
   const dots = line.runs.slice(-MAX_DOTS)
@@ -1920,7 +1923,7 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
           <span className="no-news__dots" aria-hidden>
             {line.runs.length > MAX_DOTS && <span className="no-news__more">+{line.runs.length - MAX_DOTS}</span>}
             {dots.map((p) => (
-              <span key={p.reply.id} className={`no-news__dot ${p.reply.run?.noNews ? '' : 'is-failed'}`} />
+              <span key={runId(p)} className={`no-news__dot ${foundNothing(p) ? '' : 'is-failed'}`} />
             ))}
           </span>
           <span className="no-news__chev">
@@ -1930,7 +1933,7 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
         {open && (
           <div className="no-news__runs">
             {line.runs.map((p) => (
-              <NoNewsRun key={p.reply.id} pair={p} open={shownRun === p.reply.id} onToggle={() => setShownRun(shownRun === p.reply.id ? undefined : p.reply.id)} replies={replies} />
+              <NoNewsRun key={runId(p)} pair={p} open={shownRun === runId(p)} onToggle={() => setShownRun(shownRun === runId(p) ? undefined : runId(p))} replies={replies} />
             ))}
           </div>
         )}
@@ -1940,16 +1943,18 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
 })
 
 // One run in a routine's line: when, what it said (or why it failed), how many steps; its whole reply on a click.
+// One that ended without a reply opens to the routine's message, with the way to its thread.
 function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; open: boolean; onToggle: () => void; replies?: Map<string, Message[]> }): ReactNode {
   const { reply, ask } = pair
-  const ok = !!reply.run?.noNews
-  const steps = reply.run?.steps.length ?? 0
+  const ok = foundNothing(pair)
+  const steps = reply?.run?.steps.length ?? 0
+  const nothing = reply ? reply.text.trim().replace(/\*\*/g, '') : noNewsPhrase()
   return (
     <>
       <button className={`no-news__run ${open ? 'is-open' : ''}`} aria-expanded={open} onClick={onToggle}>
         <span className={`no-news__dot ${ok ? '' : 'is-failed'}`} />
         <span className="no-news__at">{hm(ask.at)}</span>
-        <span className="no-news__said">{ok ? reply.text.trim().replace(/\*\*/g, '') : (reply.run?.error ?? L('ui.conversation.failed'))}</span>
+        <span className="no-news__said">{ok ? nothing : (reply?.run?.error ?? L('ui.conversation.failed'))}</span>
         {steps > 0 && <span className="no-news__steps">{L('ui.conversation.stepsSteps', { steps })}</span>}
         <span className="no-news__chev">
           <Icon name="chevron" size={12} />
@@ -1957,7 +1962,11 @@ function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; op
       </button>
       {open && (
         <div className="no-news__reply">
-          <MessageRow message={reply} grouped={false} replies={replies && (replies.get(reply.id) ?? NO_REPLIES)} ask={ask} askReplies={replies?.get(ask.id)} />
+          {reply ? (
+            <MessageRow message={reply} grouped={false} replies={replies && (replies.get(reply.id) ?? NO_REPLIES)} ask={ask} askReplies={replies?.get(ask.id)} />
+          ) : (
+            <MessageRow message={ask} grouped={false} replies={replies && (replies.get(ask.id) ?? NO_REPLIES)} />
+          )}
         </div>
       )}
     </>

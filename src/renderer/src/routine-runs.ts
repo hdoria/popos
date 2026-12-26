@@ -1,16 +1,27 @@
 // A routine's runs in its conversation. Each run is the message the routine posted (its whole prompt)
 // and the agent's reply; an hourly one turned a conversation into a wall. Here the routine's message
 // rides on its reply (a chip that opens the prompt), and runs in a row of the same routine that found
-// nothing new (Run.noNews, marked by the core) become one line. Read off the messages as they are:
-// nothing is kept for it.
+// nothing new (Run.noNews, marked by the core) become one line. On PostgreSQL such a run ends without a
+// reply, and it's the routine's message that says so (Message.noNews): it goes in the line by itself.
+// Read off the messages as they are: nothing is kept for it.
 import { L, locale } from '../../shared/lang'
 import { saidAt, type Message, type Routine } from '../../shared/types'
 import type { Stretch } from './backstage'
 
+// On PostgreSQL a run with nothing new has no reply.
 export interface RoutineRunPair {
-  reply: Message
+  reply?: Message
   ask: Message // what the routine posted
 }
+// The message a run is known by, and whether it found nothing new (the other ones in a line failed).
+export const runId = (p: RoutineRunPair): string => (p.reply ?? p.ask).id
+export const foundNothing = (p: RoutineRunPair): boolean => (p.reply ? !!p.reply.run?.noNews : p.ask.noNews === true)
+
+// A line's key names one of its runs (routine-lines.ts keeps it as they come and go). `lineRun`: the message
+// a row's key stands for, which the server knows; any other row's key is its message already.
+const LINE = 'no-news:'
+export const lineKey = (id: string): string => LINE + id
+export const lineRun = (key: string): string => (key.startsWith(LINE) ? key.slice(LINE.length) : key)
 
 export type Shown =
   | { kind: 'message'; message: Message; ask?: Message } // `ask`: the routine's message this reply answers, folded into it
@@ -18,7 +29,7 @@ export type Shown =
   // Work the agents did between themselves in a thread (backstage.ts), as one line; `shown`: its replies that stay out of it.
   | { kind: 'backstage'; key: string; stretch: Stretch; shown: string[] }
 
-const failedRun = (m: Message): boolean => m.run?.status === 'failed' || m.run?.status === 'interrupted'
+const failedRun = (m?: Message): boolean => m?.run?.status === 'failed' || m?.run?.status === 'interrupted'
 
 // `threaded`: whether a message has a thread. One that does carries talk of its own: it stays whole.
 export function shownMessages(messages: Message[], routines: Pick<Routine, 'id' | 'agentId'>[], threaded: (id: string) => boolean = () => false): Shown[] {
@@ -36,7 +47,7 @@ export function shownMessages(messages: Message[], routines: Pick<Routine, 'id' 
   // Older runs don't say: the reply is the next one from the routine's agent (as the Rotinas page reads them),
   // before that routine posts again. With the routine gone, only a reply right after it counts.
   messages.forEach((ask, i) => {
-    if (ask.author.kind !== 'routine' || !asks.has(ask.id) || taken.has(ask.id)) return
+    if (ask.author.kind !== 'routine' || !asks.has(ask.id) || taken.has(ask.id) || ask.noNews === true) return
     const routineId = ask.author.id
     const agentId = routines.find((r) => r.id === routineId)?.agentId
     for (let j = i + 1; j < messages.length && (agentId || j === i + 1); j++) {
@@ -50,6 +61,9 @@ export function shownMessages(messages: Message[], routines: Pick<Routine, 'id' 
     }
   })
 
+  // Where threads read in order (a DM, Leve), what was said in one is in the list itself.
+  const talked = new Set(messages.map((m) => m.threadId))
+
   const out: Shown[] = []
   let streak: RoutineRunPair[] = []
   const flush = (): void => {
@@ -60,24 +74,25 @@ export function shownMessages(messages: Message[], routines: Pick<Routine, 'id' 
     const kept = streak.slice(0, end)
     if (kept.length) {
       const last = kept.at(-1)!.ask
-      out.push({ kind: 'no-news', key: `no-news:${kept[0]!.reply.id}`, routineId: last.author.kind === 'routine' ? last.author.id : '', name: last.routine?.name ?? L('ui.routineRuns.routine'), runs: kept })
+      out.push({ kind: 'no-news', key: lineKey(runId(kept[0]!)), routineId: last.author.kind === 'routine' ? last.author.id : '', name: last.routine?.name ?? L('ui.routineRuns.routine'), runs: kept })
     }
-    for (const p of streak.slice(end)) out.push({ kind: 'message', message: p.reply, ask: p.ask })
+    for (const p of streak.slice(end)) out.push(p.reply ? { kind: 'message', message: p.reply, ask: p.ask } : { kind: 'message', message: p.ask })
     streak = []
   }
   const routineOf = (p: RoutineRunPair): string => (p.ask.author.kind === 'routine' ? p.ask.author.id : '')
-  const day = (p: RoutineRunPair): string => new Date(saidAt(p.reply)).toDateString()
+  const day = (p: RoutineRunPair): string => new Date(saidAt(p.reply ?? p.ask)).toDateString()
 
   for (const m of messages) {
     if (taken.has(m.id)) continue // rides on its reply
     const ask = askOf.get(m.id)
+    const alone = m.noNews === true && asks.has(m.id) && !talked.has(m.id) && !threaded(m.id)
     const foldable = !!ask && (m.run?.noNews || failedRun(m)) && !threaded(m.id) && !threaded(ask.id)
-    if (!foldable) {
+    if (!foldable && !alone) {
       flush()
       out.push(ask ? { kind: 'message', message: m, ask } : { kind: 'message', message: m })
       continue
     }
-    const pair = { reply: m, ask }
+    const pair: RoutineRunPair = ask ? { reply: m, ask } : { ask: m }
     // Another routine, or another day: a line of its own.
     if (streak.length && (routineOf(streak[0]!) !== routineOf(pair) || day(streak[0]!) !== day(pair))) flush()
     streak.push(pair)
@@ -95,7 +110,7 @@ export const idsOf = (s: Shown): string[] =>
       ? [s.message.id, s.ask.id]
       : [s.message.id]
     : s.kind === 'no-news'
-      ? s.runs.flatMap((p) => [p.reply.id, p.ask.id])
+      ? s.runs.flatMap((p) => (p.reply ? [p.reply.id, p.ask.id] : [p.ask.id]))
       : s.stretch.steps.flatMap((x) => [x.request, ...x.replies, ...x.notes]).map((m) => m.id).filter((id) => !s.shown.includes(id))
 
 // "09:00–11:00", or with the day when it isn't today ("12 de nov. · 09:00–17:00"); one run, its time.
