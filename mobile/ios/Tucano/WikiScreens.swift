@@ -269,6 +269,7 @@ struct WikiPageScreen: View {
         do {
             let end = try await store.wikiDesk.remove(page)
             if end == .busy { return store.problem = WikiVersionSheet.onItsWay }
+            if store.problem == WikiVersionSheet.onItsWay { store.problem = nil } // said by another screen of the page, and over now
             store.wikiRevision += 1
             guard case .changed(let now) = end else { return closeRoute(.wiki(title)) }
             guard shown else { return store.problem = String(localized: "Não consegui apagar \(title). A página mudou depois que você a abriu.") }

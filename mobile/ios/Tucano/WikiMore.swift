@@ -297,6 +297,7 @@ struct WikiVersionSheet: View {
         do {
             let end = try await store.wikiDesk.restore(title, version, over: page)
             if end == .busy { return error = Self.onItsWay }
+            if store.problem == Self.onItsWay { store.problem = nil }
             guard case .changed(let left) = end else { return restored() }
             now = left
             asking = true

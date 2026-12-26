@@ -468,6 +468,7 @@ export function WikiPageScreen({ title }: { title: string }) {
           store.problem = onItsWay();
           return;
         }
+        if (store.problem === onItsWay()) store.problem = null; // said by another screen of the page, and over now
         store.wikiRevision++;
         if (end === 'done') nav.close(Route.Wiki(title));
         else if (away.current) store.problem = t('Não consegui apagar %@. A página mudou depois que você a abriu.', title);
@@ -1055,6 +1056,7 @@ export function WikiVersionSheet({ title, version, seen, onDismiss, changed, res
       try {
         const end = await store.wikiDesk.restore(title, version, over);
         if (end === null) return setError(onItsWay());
+        if (store.problem === onItsWay()) store.problem = null;
         if (end === 'done') return restored();
         setAsking(end);
         changed();

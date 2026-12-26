@@ -236,6 +236,51 @@ describe('two screens of the same page', () => {
     expect(page).toBeNull()
   })
 
+  test('that a change is on its way is said no more once it is done', async () => {
+    both()
+    await settled()
+    held = true
+    remove(0)
+    remove(1)
+    await settled()
+    expect(phone.store.problem).toBe(second)
+    answers[0]!()
+    await settled()
+    expect(page).toBeNull()
+    expect(phone.store.problem).toBeNull()
+  })
+
+  test('nor once the version that was on its way is back', async () => {
+    const draw = () => onScreen([h(WikiPageScreen, { key: 'page', title: 'Hours' }), h(WikiHistoryScreen, { key: 'history', title: 'Hours' })])
+    draw()
+    await settled()
+    held = true
+    draw().filter((p) => p.type === 'YouRow')[1]!.props.onClick!()
+    call(find(draw(), 'Sheet'), 'onConfirm')
+    ;(draw().find((p) => p.type === 'Screen')!.props as unknown as Bar).actions.props.items.find((item) => item.title === 'Apagar página')!.onClick()
+    const ask = find(draw(), 'Confirm')
+    call(ask, 'onConfirm')
+    call(ask, 'onDismiss')
+    await settled()
+    expect(phone.store.problem).toBe(second)
+    answers[0]!()
+    await settled()
+    expect(sent.map(([method]) => method)).toEqual(['wikiRestore'])
+    expect(phone.store.problem).toBeNull()
+  })
+
+  test('a problem of something else stays when the change is done', async () => {
+    both()
+    await settled()
+    held = true
+    remove(0)
+    phone.store.problem = 'Something else'
+    answers[0]!()
+    await settled()
+    expect(page).toBeNull()
+    expect(phone.store.problem).toBe('Something else')
+  })
+
   test('a version asked for while the page is being deleted says so in its sheet, which closes', async () => {
     const draw = () => onScreen([h(WikiPageScreen, { key: 'page', title: 'Hours' }), h(WikiHistoryScreen, { key: 'history', title: 'Hours' })])
     draw()
@@ -293,4 +338,9 @@ test.each([
   const body = code.slice(start, code.indexOf('\n}\n', start))
   expect(body).toContain(close)
   expect(body).not.toContain('dismiss()')
+})
+
+test.each(['WikiScreens.swift', 'WikiMore.swift'])('on the iPhone (%s), that a change is on its way is said no more once it is done', (file) => {
+  const code = readFileSync(new URL(`../../../../ios/Tucano/${file}`, import.meta.url), 'utf8')
+  expect(code).toMatch(/if end == \.busy \{[^\n]*\}\n\s+if store\.problem == \S*onItsWay \{ store\.problem = nil \}/)
 })
