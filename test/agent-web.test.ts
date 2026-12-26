@@ -461,8 +461,9 @@ describe("a page an agent asks to open", () => {
       },
       undefined,
     ]);
-    // Said as what it is, and not as a page that did not open.
+    // Said as what it is: not as a page that did not open, nor as one that led elsewhere.
     expect(refused?.output).toContain("destination_not_allowed");
+    expect(refused?.output).toContain("this address, or a place it leads to");
   });
 
   it("opens where every place it was led through is allowed", async () => {

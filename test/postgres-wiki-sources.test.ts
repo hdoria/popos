@@ -193,15 +193,17 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     await sql.query(`INSERT INTO allowed_destinations (restricted, domains, revision) VALUES (true, '["example.com"]', 4)`)
     try {
       await expect(store.addLink(member, link)).rejects.toThrow(L('core.destinations.blocked', { place: 'other.example' }))
+      // One already left out asks nothing of a reader, and so waits for none.
+      await expect(store.addLink(member, { url: 'https://third.example/' })).rejects.toThrow(L('core.destinations.blocked', { place: 'third.example' }))
     } finally {
       await sql.query('DELETE FROM allowed_destinations')
     }
     await expect(store.addLink(member, link)).rejects.toBeInstanceOf(Refusal)
     expect(seen).toStrictEqual([{ restricted: true, domains: ['example.com'], revision: 4 }, ANY_DESTINATION])
     await expect(wiki.list(owner)).resolves.toStrictEqual(before)
-    const { rows } = await sql.query("SELECT person_id AS who, target, detail::json AS detail FROM activity WHERE kind = 'destination.refused'")
+    const { rows } = await sql.query("SELECT person_id AS who, target, detail::json AS detail FROM activity WHERE kind = 'destination.refused' ORDER BY activity.detail")
     const refused = { who: member, target: 'wiki', detail: { destination: 'other.example' } }
-    expect(rows).toStrictEqual([refused, refused])
+    expect(rows).toStrictEqual([refused, refused, { ...refused, detail: { destination: 'third.example' } }])
   })
 
   it('rechecks roles when saving the instructions and removing a file, keeping pages and their history', async () => {

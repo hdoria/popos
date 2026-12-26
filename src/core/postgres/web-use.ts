@@ -326,7 +326,7 @@ export class WebUse {
       // Where it led is the page's word, so the model doesn't hear it. The history has it.
       return {
         output: failure("destination_not_allowed", {
-          fix: `${NOT_ALLOWED} the place this address leads to. Nothing was read. ${ASK_ADMIN}`,
+          fix: `${NOT_ALLOWED} this address, or a place it leads to. Nothing was read. ${ASK_ADMIN}`,
         }),
       };
     }

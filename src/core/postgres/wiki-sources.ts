@@ -236,15 +236,15 @@ export class PostgresWikiSources extends PostgresWiki {
       const rules = await this.read(actorId, destinationRules, askedAt)
       return leftOut(rules, url) === undefined ? rules : undefined
     }
-    // Whoever is not here is told so now, and not once their turn comes. The connection is released before the reader
-    // starts, and write() checks them and the list again.
-    await reach()
+    // Whoever is not here, or asks for a place left out, is told so now and not once their turn comes. The connection is
+    // released before the reader starts, and write() checks them and the list again.
+    const list = await reach()
     if (this.readingLinks.has(actorId)) return refuse(L('core.postgresWiki.linksBusy'))
     const reading: LinkReading = { reach, stop: new AbortController() }
     this.readingLinks.set(actorId, reading)
     let page: LinkRead | undefined
     try {
-      page = await readWithin(reach, async (asked) => await this.pageAt(url, asked, reading.stop.signal, actorId))
+      page = list && (await readWithin(reach, async (asked) => await this.pageAt(url, asked, reading.stop.signal, actorId)))
       reading.stop.signal.throwIfAborted()
     } finally {
       this.readingLinks.delete(actorId)

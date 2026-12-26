@@ -76,6 +76,6 @@ A remoção recusa propostas pendentes ou em conflito ligadas à fonte. O histó
 Os testes usam conteúdo fictício. O primeiro comando dispensa banco. O segundo cria instalações descartáveis em Docker e também compara o esquema Drizzle com o catálogo migrado.
 
 ```sh
-NODE_OPTIONS=--no-experimental-sqlite npx vitest run test/postgres-wiki-sources-rules.test.ts test/postgres-wiki-sources-ui.test.tsx test/wiki-extract.test.ts test/safe-fetch.test.ts test/postgres-document-reader.test.ts
-POSTGRES_PROOF=1 npx vitest run test/postgres-wiki-sources.test.ts test/postgres-wiki-messages.test.ts test/postgres-documents-wiki.test.ts test/postgres-drizzle-schema.test.ts
+NODE_OPTIONS=--no-experimental-sqlite npx vitest run test/postgres-wiki-sources-rules.test.ts test/postgres-wiki-sources-ui.test.tsx test/wiki-extract.test.ts test/safe-fetch.test.ts test/read-document.test.ts test/slow-links.test.ts test/postgres-document-reader.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-wiki-sources.test.ts test/postgres-wiki-link-access.test.ts test/postgres-wiki-messages.test.ts test/postgres-documents-wiki.test.ts test/postgres-drizzle-schema.test.ts
 ```
