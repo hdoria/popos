@@ -18,6 +18,8 @@ import { PostgresPeople } from '../src/core/postgres/people'
 import { skipFirstSetup } from './helpers/first-setup'
 import { openPage } from './helpers/postgres-page'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
+import { watchRefusals } from './helpers/restart-refusals'
+import type { PageRefusals } from './helpers/restart-refusals'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
@@ -48,21 +50,12 @@ function png(side: number): Buffer {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', pixels), chunk('IEND', Buffer.alloc(0))])
 }
 
-interface Watch {
-  failed: string[]
+interface Watch extends PageRefusals {
   errors: string[]
 }
 
-// A server that is stopping refuses what its pages still ask (postgres-chat.ts), and they ask again of the next one.
-let restarting = false
-
 function watch(page: Page): Watch {
-  const w: Watch = { failed: [], errors: [] }
-  page.on('response', (r) => {
-    const path = new URL(r.url()).pathname
-    const refused = restarting && r.status() === 503 && path === '/rpc'
-    if (r.status() >= 400 && path !== '/favicon.ico' && !refused) w.failed.push(`${r.status()} ${path}`)
-  })
+  const w: Watch = { ...watchRefusals(page), errors: [] }
   page.on('pageerror', (e) => w.errors.push(e.message))
   return w
 }
@@ -289,11 +282,16 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
 
     // Keep both tabs open. They must reconnect to the replacement without
     // manual navigation, then show the same pictures and files.
+    const watches = [ownerWatch, memberWatch]
     const restart = async () => {
-      restarting = true
+      for (const w of watches) {
+        w.serverStops()
+      }
       expect(await stop()).toBe(0)
       await start()
-      restarting = false
+      for (const w of watches) {
+        w.serverAnswers()
+      }
     }
     await Promise.all([
       owner.waitForEvent('load', { timeout: 30_000 }),
