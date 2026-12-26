@@ -12,6 +12,7 @@ struct TodayScreen: View {
     @State private var answering: Question?
     @State private var current: String? // the card on screen, by its need's id
     @State private var busy: String? // a question being answered with one tap
+    @State private var standing = Standing() // of the questions answered here
     @State private var ask = ""
     @State private var selected: String?
     @State private var sending = false
@@ -50,6 +51,7 @@ struct TodayScreen: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
+        .stands($standing, among: among)
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.bg)
         .toolbar(.hidden, for: .navigationBar)
@@ -148,12 +150,15 @@ struct TodayScreen: View {
     // MARK: what needs you, one card at a time
 
     private enum Need: Identifiable {
-        case approval(Approval), ask(Question), document(WaitingDocument)
-        var id: String { switch self { case .document(let d): "d" + d.id; case .approval(let a): "a" + a.id; case .ask(let q): "k" + q.id } }
+        case approval(Approval), ask(Question), document(WaitingDocument), proposal(AgentReply)
+        var id: String { switch self { case .document(let d): "d" + d.id; case .approval(let a): "a" + a.id; case .ask(let q): "k" + q.id; case .proposal(let r): "m" + r.id } }
     }
 
     // Questions first: an agent is paused until someone answers.
-    private var needs: [Need] { store.asked.map(Need.ask) + store.pendingApprovals.map(Need.approval) + store.waitingDocuments.map(Need.document) }
+    private var needs: [Need] { store.asked.map(Need.ask) + store.pendingApprovals.map(Need.approval) + store.proposals().map(Need.proposal) + store.waitingDocuments.map(Need.document) }
+
+    /// What each card is in the list with.
+    private var among: String { needs.map(\.id).joined(separator: ",") }
 
     private var index: Int { needs.firstIndex { $0.id == current } ?? 0 }
 
@@ -199,9 +204,14 @@ struct TodayScreen: View {
 
     @ViewBuilder private func card(_ n: Need) -> some View {
         switch n {
-        case .document(let d): shell { DocumentReview(item: d) }
+        case .document(let d): shell { DocumentReview(item: d, among: among) }
         case .ask(let q): questionCard(q)
         case .approval(let a): approvalCard(a)
+        case .proposal(let r):
+            shell {
+                ProposalView(reply: r, among: among)
+                softButton(String(localized: "Abrir a conversa")) { openConversation = r.conversationId }.padding(.top, 8)
+            }
         }
     }
 
@@ -295,6 +305,7 @@ struct TodayScreen: View {
     }
 
     private func answer(_ q: Question, _ text: String) {
+        guard standing.takes else { return }
         busy = q.id
         Task {
             do { try await store.answer(q, text); UINotificationFeedbackGenerator().notificationOccurred(.success) } catch { store.problem = error.localizedDescription }
@@ -304,6 +315,7 @@ struct TodayScreen: View {
 
     /// The one decision's option, sent as the answer (the card's way: kept, then sent).
     private func choose(_ q: Question, _ option: Int) {
+        guard standing.takes else { return }
         busy = q.id
         Task {
             do {
@@ -316,6 +328,7 @@ struct TodayScreen: View {
     }
 
     private func dismiss(_ q: Question) {
+        guard standing.takes else { return }
         busy = q.id
         Task {
             do { try await store.dismiss(q) } catch { store.problem = error.localizedDescription }
@@ -480,14 +493,16 @@ enum QuickAnswers {
 struct InboxScreen: View {
     @Environment(Store.self) private var store
     @State private var answering: Question?
+    private var among: String { (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + store.pendingApprovals.map(\.id) + store.proposals().map(\.id)).joined(separator: ",") }
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
                 ForEach(store.asked) { q in
                     Button { answering = q } label: { AskedRow(question: q).card() }.buttonStyle(.plain)
                 }
-                ForEach(store.waitingDocuments) { DocumentReview(item: $0).card() }
+                ForEach(store.waitingDocuments) { DocumentReview(item: $0, among: among).card() }
                 ForEach(store.pendingApprovals) { ApprovalCard(approval: $0) }
+                ForEach(store.proposals()) { ProposalView(reply: $0, among: among).card() }
             }
             .padding(20)
             .animation(.spring(duration: 0.35), value: store.approvals)

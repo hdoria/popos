@@ -29,7 +29,7 @@ export type Route =
   | { readonly kind: 'people' }
   | { readonly kind: 'autonomy' }
   | { readonly kind: 'actionRules' }
-  | { readonly kind: 'browser'; readonly agentId: string }
+  | { readonly kind: 'computers' }
 
 /** Kotlin's constructors: `Route.Chat(id)`, `Route.Org`… */
 export const Route = {
@@ -57,7 +57,7 @@ export const Route = {
   People: { kind: 'people' } as Route,
   Autonomy: { kind: 'autonomy' } as Route,
   ActionRules: { kind: 'actionRules' } as Route,
-  Browser: (agentId: string): Route => ({ kind: 'browser', agentId }),
+  Computers: { kind: 'computers' } as Route,
 
   /** A conversation or a thread: their own bottom (the composer), no tab bar. */
   isConversation(r: Route | null | undefined): boolean {
@@ -128,6 +128,14 @@ export class Nav {
     this._stacks[this._tab] = stack.slice(0, -1)
     this.changed()
     return true
+  }
+
+  /** What it shows is gone: out of the tab it is in, and every other screen stays where it is, the one shown too. */
+  close(route: Route): void {
+    const left = this._stacks.map((stack) => stack.filter((e) => !Route.equals(e.route, route)))
+    if (left.every((stack, i) => stack.length === this._stacks[i].length)) return
+    this._stacks = left
+    this.changed()
   }
 
   /** A tab's top: its own first screen. */

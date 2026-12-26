@@ -232,13 +232,20 @@ struct RootView: View {
         }
         // [[Wiki]] links, in a reply or a page, open that page in this tab.
         .environment(\.openURL, OpenURLAction { url in
-            // A site an agent runs on the server: through the server, signed in.
-            if let page = store.reachable(url) { store.page = page; return .handled }
-            if url.host == store.server.origin.host { store.page = url; return .handled }
-            guard url.scheme == "tucano-wiki" else { return .systemAction }
-            open(.wiki(url.absoluteString.dropFirst("tucano-wiki:".count).removingPercentEncoding ?? ""), in: i)
+            switch TextLink.decide(url, server: store.server.origin) {
+            case .wiki(let title): open(.wiki(title), in: i)
+            case .chat(let id): if store.conversation(id) != nil { open(.chat(id), in: i) }
+            case .agent(let id): if store.agent(id) != nil { open(.agent(id), in: i) }
+            case .server: store.page = url
+            case .outside: return .systemAction
+            case .refuse: return .discarded
+            }
             return .handled
         })
+        // What a screen shows is gone: out of the tab it is in, and every other screen stays where it is.
+        .environment(\.closeRoute) { gone in
+            for t in paths.indices where paths[t].contains(gone) { paths[t].removeAll { $0 == gone } }
+        }
     }
 
     /// The app's own bar (TabBar.swift), part of each screen's layout so lists end above it and it
@@ -276,6 +283,7 @@ struct RootView: View {
         case .wikiReview: WikiReviewScreen()
         case .advanced: AdvancedScreen()
         case .people: PeopleScreen()
+        case .computers: ComputersScreen()
         case .wikiSources: WikiSourcesScreen()
         case .wikiSchema: WikiSchemaScreen()
         case .wikiHistory(let t): WikiHistoryScreen(title: t)
@@ -308,8 +316,8 @@ private extension View {
     }
 }
 
-/// You: who you are on this Tucano, and the rest of it (people, routines, memory, approvals, the
-/// admins' connectors, skills and settings, this phone's look and language, help, the servers).
+/// You: who you are on this Tucano, and the rest of it (people, routines, memory, skills, approvals,
+/// the admins' connectors and settings, this phone's look and language, help, the servers).
 struct MoreScreen: View {
     @Environment(Store.self) private var store
     let switchServer: () -> Void
@@ -329,10 +337,12 @@ struct MoreScreen: View {
                 }
                 group {
                     link(.routines, String(localized: "Rotinas"), "clock.arrow.circlepath", String(localized: "\(store.routines.filter(\.enabled).count) ligadas"))
-                    link(.memory, String(localized: "Memória"), "brain.head.profile", store.serves("decideMemory") && store.memories.contains { $0.state == "pending" } ? String(localized: "\(store.memories.filter { $0.state == "pending" }.count) esperando") : "\(store.memories.filter { $0.state == "active" }.count)")
-                    link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", store.pendingApprovals.isEmpty ? "" : String(localized: "\(store.pendingApprovals.count) esperando"))
+                    link(.memory, String(localized: "Memória"), "brain.head.profile", "\(store.memories.filter { $0.state == "active" }.count)")
+                    link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.library.active.count)")
+                    let approvals = store.pendingApprovals.count + store.proposals().count
+                    link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", approvals == 0 ? "" : String(localized: "\(approvals) esperando"))
                 }
-                // The Tucano itself (its connectors, skills, settings, the wiki's decisions) is the admins'.
+                // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.
                 if store.isAdmin {
                     VStack(alignment: .leading, spacing: 8) {
                         GroupLabel(text: String(localized: "O Tucano")).padding(.horizontal, 6)
@@ -340,8 +350,8 @@ struct MoreScreen: View {
                             if store.managesConnections {
                                 link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
                             }
-                            link(.skills, String(localized: "Skills"), "wand.and.stars", store.serves("decideSkill") && store.skills.contains { $0.state == "pending" } ? String(localized: "\(store.skills.filter { $0.state == "pending" }.count) esperando") : "\(store.skills.filter { $0.state == "active" }.count)")
                             link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")
+                            if store.managesComputers { link(.computers, String(localized: "Computador dos agentes"), "desktopcomputer", "") }
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
                             if store.serves("updateSettings") { link(.settings, String(localized: "Configurações"), "gearshape.fill", "") }
                             if AdvancedSections(store).any { link(.advanced, String(localized: "Contas e integrações"), "key.fill", "") }

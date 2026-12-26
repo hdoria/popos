@@ -1,4 +1,5 @@
 import { type JSON, Author, type Conversation, Decodable, type Message, arr, at, keyed, listOf, obj, str } from './Models'
+import { ToolProposal } from './Proposals'
 
 /** Whether agents answer on this server, and whether someone paused them. */
 export interface ReplyAccess {
@@ -53,6 +54,8 @@ export class AgentReply {
     /** The message that asked for it: each agent it called has a reply of its own. */
     readonly requestId: string,
     readonly threadId: string | null,
+    /** The agent's message, once written. */
+    readonly answerId: string | null,
     /** pending | running | done | failed | refused | cancelled */
     readonly status: string,
     /** lead | auto | choosing: who answers a message that named no agent; "choosing" is the choice itself. */
@@ -68,16 +71,18 @@ export class AgentReply {
     readonly searching: boolean,
     private readonly truncated: boolean,
     private readonly unavailable: boolean,
+    /** What its answer proposed, for this person to decide. */
+    readonly proposal: ToolProposal | null,
     /** What it is reading or writing now, and all the rest of it, as they came: only to tell news apart. */
     readonly now: string,
     readonly rest: string,
   ) {}
 
-  with(p: { readonly draft?: string; readonly status?: string }): AgentReply {
+  with(p: { readonly draft?: string; readonly status?: string; readonly proposal?: null }): AgentReply {
     return new AgentReply(
-      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, p.status ?? this.status, this.picked, this.reason,
+      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
-      this.now, this.rest,
+      p.proposal === undefined ? this.proposal : p.proposal, this.now, this.rest,
     )
   }
 
@@ -111,6 +116,7 @@ export class AgentReply {
       c.str('conversationId', ''),
       c.str('requestId', ''),
       c.str('threadId'),
+      c.str('answerId'),
       c.str('status', ''),
       c.str('picked'),
       c.str('reason'),
@@ -120,6 +126,7 @@ export class AgentReply {
       str(at(obj(c.maybe('step', Decodable.json)), 'kind')) === 'web',
       c.bool('truncated', false),
       c.bool('attemptUnavailable', false),
+      c.maybe('proposal', ToolProposal),
       JSON.stringify([step, draft]),
       JSON.stringify(rest),
     )
@@ -141,6 +148,8 @@ export class ReplyBook {
   private atOpening: readonly AtWork[] = []
   // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
   private readonly heardWords = new Map<string, Map<string, string>>()
+  // The proposals seen waiting, until their end was read.
+  private readonly watched = new Set<string>()
 
   /** A new snapshot: what was here is from before it. */
   open(access: ReplyAccess, atWork: readonly AtWork[] = []): void {
@@ -178,6 +187,7 @@ export class ReplyBook {
 
   private keep(conversationId: string, list: readonly AgentReply[]): void {
     const heard = this.heardWords.get(conversationId)
+    for (const r of list) if (r.proposal?.waits === true) this.watched.add(r.proposal.id)
     // One without words may be from after this person lost them: it is taken as it came.
     this.lists.set(conversationId, list.map((r) => (r.draft === null ? r : r.with({ draft: heard?.get(r.id) }))))
   }
@@ -253,6 +263,54 @@ export class ReplyBook {
     const own = this.shown(conversationId).filter((r) => !r.leadOut)
     const last = own.find((r) => !r.considering)
     return own.filter((r) => r.requestId === last?.requestId && r.attempt !== null && (r.choosing || !archived(r.agentId)) && (threadId === null || r.threadId === threadId))
+  }
+
+  /**
+   * What agents propose and this person hasn't decided, the oldest first: of a conversation, of a thread, or everywhere.
+   * Agents paused or not, each can still be refused.
+   */
+  proposed(conversationId: string | null = null, threadId: string | null = null): AgentReply[] {
+    const lists = conversationId === null ? [...this.lists.values()] : [this.lists.get(conversationId) ?? []]
+    return lists
+      .flat()
+      .filter((r) => r.proposal?.waits === true && (threadId === null || r.threadId === threadId))
+      .reverse()
+      .sort((a, b) => (a.proposal?.createdAt ?? 0) - (b.proposal?.createdAt ?? 0))
+  }
+
+  /** Whether what an agent proposed with this message still waits for this person. */
+  waitsOver(messageId: string): boolean {
+    return this.proposed().some((r) => r.answerId === messageId)
+  }
+
+  /** The latest one here that ended after this phone saw it wait, until it is closed: decided here or anywhere else, or out of time. */
+  ended(conversationId: string, threadId: string | null = null): AgentReply | null {
+    const last = this.lists.get(conversationId)?.find((r) => r.proposal !== null && (threadId === null || r.threadId === threadId))
+    return last?.proposal != null && !last.proposal.waits && this.watched.has(last.proposal.id) ? last : null
+  }
+
+  close(proposalId: string): void {
+    this.watched.delete(proposalId)
+  }
+
+  /** Every one that ended, of the conversations read so far, the newest first. */
+  allEnded(): AgentReply[] {
+    return [...this.lists.values()]
+      .flat()
+      .filter((r) => r.proposal?.waits === false)
+      .sort((a, b) => (b.proposal?.createdAt ?? 0) - (a.proposal?.createdAt ?? 0))
+  }
+
+  /** The server took a decision, on this reply's proposal when it is given: a read already on its way is from before it. */
+  decided(conversationId: string, replyId: string | null = null): void {
+    this.told.set(conversationId, ++this.clock)
+    const list = this.lists.get(conversationId)
+    if (list !== undefined) this.lists.set(conversationId, list.map((r) => (r.id === replyId ? r.with({ proposal: null }) : r)))
+  }
+
+  /** How a proposal is now, when it is here. */
+  proposal(conversationId: string, id: string): ToolProposal | null {
+    return this.lists.get(conversationId)?.find((r) => r.proposal?.id === id)?.proposal ?? null
   }
 
   /** The latest one, when it ended badly and there is nothing to try: only said, by the page's rule (PostgresAgents.tsx ReplyLines). */

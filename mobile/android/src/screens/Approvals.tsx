@@ -12,6 +12,7 @@ import { t } from '../ui/L10n';
 import { Screen, Sheet } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
+import { Proposal } from './Proposals';
 
 // An agent's request to act: the card that shows it (Components.swift's ApprovalCard), the sheet that
 // decides it (ApprovalSheet.swift), and the list of all of them (Screens.swift's ApprovalsScreen).
@@ -392,15 +393,22 @@ function ArgsCard({ all, expanded, toggle, style }: { all: Arg[]; expanded: bool
   );
 }
 
-/** Every approval this Tucano has seen, newest first, and how each ended. */
+/** What agents propose and waits for a yes, then every approval and proposal this phone has seen, newest first, and how each ended. */
 export function ApprovalsScreen() {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
   const all = [...store.approvals].sort((a, b) => b.createdAt - a.createdAt);
+  const proposals = [...store.proposals(), ...store.endedProposals()];
+  const among = proposals.map((r) => r.id).join();
   return (
     <Screen title={t('Aprovações')} onBack={() => nav.back()}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12 }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 14 }}>
+        {proposals.map((r) => (
+          <View key={'m' + r.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
+            <Proposal reply={r} among={among} />
+          </View>
+        ))}
         {all.length > 0 ? (
           <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 22 }}>
             {all.map((a, i) => (

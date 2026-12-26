@@ -47,7 +47,7 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
   let member: PhoneLink;
 
   const phone = (key: string): PhoneLink => {
-    const link = new app.Link(server.url, key);
+    const link = new app.Link(server.url, key, null, undefined, app.fetchHttp);
     links.push(link);
     link.incoming((incoming) => {
       if (incoming.event) {

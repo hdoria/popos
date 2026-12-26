@@ -10,7 +10,7 @@ describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_MANAGE'))('LiveMan
   test('wiki changes, channel, routine, skill, agent, settings', async () => {
     const [link, events] = await liveLink()
     const snap = await link.call('snapshot', Snapshot)
-    console.log(`skills: ${snap.skills.length}, isolated computers: ${snap.isolatedComputers}, settings fields: ${Object.keys(snap.settings.raw).length}`)
+    console.log(`skills: ${snap.skills.length}, settings fields: ${Object.keys(snap.settings.raw).length}`)
     expect(Object.keys(snap.agents[0].raw).length).toBeGreaterThan(0)
 
     // the wiki's pending changes, read only
@@ -44,7 +44,7 @@ describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_MANAGE'))('LiveMan
     const skill = await link.call('saveSkill', { skill: { name: 'teste-android-app', description: 'teste', body: '# teste', agents: [] } }, Skill)
     const versions = await link.call('skillVersions', { skillId: skill.id }, SkillVersion.list)
     console.log(`skill versions: ${versions.length}`)
-    await link.call('removeSkill', { id: skill.id })
+    await link.call('removeSkill', { id: skill.id, expectedAt: skill.updatedAt })
 
     // an agent whose role is set to what it already is
     if (snap.agentAccess.manage) await link.call('updateAgent', { id: agent.id, role: agent.role })

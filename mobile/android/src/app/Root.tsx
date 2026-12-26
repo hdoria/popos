@@ -4,7 +4,7 @@ import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Pressable, 
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ActionRulesScreen, AutonomyScreen } from '../screens/Autonomy'
 import { AdvancedScreen } from '../screens/Advanced'
-import { BrowserScreen } from '../screens/AgentPanels'
+import { ComputersScreen } from '../screens/Computers'
 import { ApprovalsScreen } from '../screens/Approvals'
 import { ServerPage } from '../screens/Artifacts'
 import { ChatScreen } from '../screens/Chat'
@@ -18,6 +18,7 @@ import { OnboardingFlow } from '../screens/Onboarding'
 import { PeopleScreen } from '../screens/People'
 import { SettingsScreen } from '../screens/Settings'
 import { SkillScreen, SkillsScreen } from '../screens/Skills'
+import { TextLink } from '../core/TextLink'
 import { AgentScreen, RoutinesScreen, TeamScreen } from '../screens/Team'
 import { InboxScreen, TodayScreen } from '../screens/Today'
 import {
@@ -220,17 +221,15 @@ function Tabs({ switchServer }: { switchServer: () => void }) {
 
   const openUrl = useCallback(
     (url: string) => {
-      const reach = store.reachable(url)
-      let host: string | null = null
-      let serverHost: string | null = null
-      try {
-        host = new URL(url).hostname
-        serverHost = new URL(store.server.origin).hostname
-      } catch {}
-      if (reach !== null) store.page = reach
-      else if (host !== null && host === serverHost) store.page = url
-      else if (url.startsWith('tucano-wiki:')) nav.open(Route.Wiki(decodeURIComponent(url.slice('tucano-wiki:'.length))))
-      else void Linking.openURL(url).catch(() => {})
+      const to = TextLink.decide(url, store.server.origin)
+      switch (to.kind) {
+        case 'wiki': nav.open(Route.Wiki(to.title)); break
+        case 'chat': if (store.conversation(to.id) !== null) nav.open(Route.Chat(to.id)); break
+        case 'agent': if (store.agent(to.id) !== null) nav.open(Route.Agent(to.id)); break
+        case 'server': store.page = url; break
+        case 'outside': void Linking.openURL(url).catch(() => {}); break
+        case 'refuse': break
+      }
     },
     [store, nav],
   )
@@ -356,7 +355,7 @@ function Destination({ entry }: { entry: Entry }) {
     case 'wikiHistory': return <WikiHistoryScreen title={route.title} />
     case 'autonomy': return <AutonomyScreen />
     case 'actionRules': return <ActionRulesScreen />
-    case 'browser': return <BrowserScreen agentId={route.agentId} />
+    case 'computers': return <ComputersScreen />
   }
 }
 

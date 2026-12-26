@@ -43,12 +43,17 @@ final class Store {
                 artifacts = []
                 connectors = []
                 forgetConnections()
-                skills = []
+                skillBook.left()
+                computers.left()
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
                 // The same book: a new one starts its clock over, and a read from before would pass for a later one.
                 replyBook.open(ReplyAccess(available: false, paused: false))
+                for shelf in shelves.allObjects { shelf.forget() }
+                ownWords = [:]
+                typedWords = [:]
+                visit += 1
                 lives.removeAll()
                 replyNews += 1
                 conversations = []
@@ -71,11 +76,7 @@ final class Store {
     private(set) var connectionsUnread = false // the last read of them failed
     private var connectionWork = ConnectionWork() // what is under way with them now
     private(set) var refusedSignIn: RefusedSignIn? // the last one the server refused to finish, for the form that waits for it
-    var skills: [Skill] = []
     var artifacts: [Artifact] = []
-    var computers: [String: ComputerInfo] = [:] // by agent
-    var browsers: [String: BrowserView] = [:] // by agent
-    var isolatedComputers = false // agents can have an isolated Linux computer (Docker is there)
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
     var people: [Person] = []
@@ -86,6 +87,8 @@ final class Store {
     // through `replyNews`: the words of one being written change its own LiveText (live(_:)), and nothing else redraws.
     @ObservationIgnored private var replyBook = ReplyBook()
     private var replyNews = 0 // goes up with every change to the replies but their words
+    private let deciding = Turns() // proposals with a decision on its way
+    @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxReads = Reread()
     var inbox: Inbox? // nil: an older server
@@ -281,11 +284,8 @@ final class Store {
             routines = snap.routines
             memories = snap.memories
             connectors = snap.connectors
-            skills = snap.skills
-            isolatedComputers = snap.isolatedComputers
+            skillBook.opened(snap.skills)
             artifacts = snap.artifacts
-            computers = Dictionary(snap.computers.map { ($0.agentId, $0) }, uniquingKeysWith: { $1 })
-            browsers = Dictionary(snap.browsers.map { ($0.agentId, $0) }, uniquingKeysWith: { $1 })
             var fresh = Dictionary(snap.messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             // A revived thread can predate the continuous window by years.
             var bounds = snap.since ?? [:]
@@ -313,8 +313,10 @@ final class Store {
             former = snap.former
             you = snap.you
             needsName = snap.needsName
+            computers.doubt()
             inboxReads.told()
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
+            serverZone = snap.serverZone
             replyBook.open(snap.replies, snap.atWork)
             lives.removeAll()
             replyNews += 1
@@ -322,7 +324,7 @@ final class Store {
             invitesRevision += 1
             loaded = true
             phase = .live
-            loadOpenReplies()
+            loadOpenReplies(snap.proposedIn)
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
             try? offline.cache(snap)
             flushQueue()
@@ -336,6 +338,7 @@ final class Store {
     }
 
     private func apply(_ e: Event) {
+        if case .agent(let a) = e { skillBook.heard(e, was: agent(a.id)) } else { skillBook.heard(e) }
         switch e {
         case .message(let m):
             index.put(m)
@@ -359,6 +362,7 @@ final class Store {
             conversations.removeAll { $0.id == id }
             replyBook.forget(id)
             repliesChanged(id)
+            if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
         case .messagesRemoved(let ids):
             index.remove(ids)
             bump()
@@ -369,11 +373,8 @@ final class Store {
         case .memoryRemoved(let id): memories.removeAll { $0.id == id }
         case .connector(let c): upsert(&connectors, c)
         case .connectorRemoved(let id): connectors.removeAll { $0.id == id }
-        case .skill(let k): upsert(&skills, k)
-        case .skillRemoved(let id): skills.removeAll { $0.id == id }
         case .artifact(let a): upsert(&artifacts, a)
-        case .computer(let c): computers[c.agentId] = c
-        case .browser(let b): browsers[b.agentId] = b
+        case .agentComputers: computers.news()
         case .settings(let s): settings = s
         case .wiki: wikiRevision += 1
         case .invites: invitesRevision += 1
@@ -384,6 +385,7 @@ final class Store {
             if let me, !me.name.isEmpty { needsName = false }
             // A role that changed says so only here.
             if !managesConnections { forgetConnections() } else if connections == nil { Task { await readConnections() } }
+            computers.doubt()
         case .inbox(let i?):
             inboxReads.told()
             inbox = i
@@ -404,6 +406,8 @@ final class Store {
         case .agentsPaused(let paused):
             replyBook.access.paused = paused
             replyNews += 1
+            computers.doubt()
+        case .skillsChanged: break // the SkillBook heard it
         case .other: break
         }
     }
@@ -520,7 +524,7 @@ final class Store {
 
     /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count }
+    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count + proposals().count }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
     var working: [AtWork] {
@@ -634,17 +638,20 @@ final class Store {
         replyNews += 1
     }
 
-    private func loadReplies(_ conversationId: String) async {
-        guard phase == .live, replyBook.access.available, serves("agentReplies") else { return }
+    /// False when they couldn't be read.
+    @discardableResult
+    private func loadReplies(_ conversationId: String) async -> Bool {
+        guard phase == .live, replyBook.access.available, serves("agentReplies") else { return false }
         let since = replyBook.reading()
         // Without it, the news of each reply still comes down the stream.
-        guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return }
+        guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return false }
         replyBook.read(conversationId, since: since, list)
         repliesChanged(conversationId)
+        return true
     }
 
-    private func loadOpenReplies() {
-        for id in Set(onScreen) { Task { await loadReplies(id) } }
+    private func loadOpenReplies(_ others: [String] = []) {
+        for id in Set(onScreen + others) { Task { await loadReplies(id) } }
     }
 
     /// The inbox again, when the server only says it changed.
@@ -671,6 +678,83 @@ final class Store {
         } else {
             try await request("retryAgentReply", reply.again(direction))
         }
+    }
+
+    /// The time zone a proposed routine's times are in.
+    private(set) var serverZone: String?
+
+    private var showsProposals: Bool { phase == .live && serves("decideApproval") }
+
+    /// What agents propose, waiting for this person: in a conversation, in a thread, or everywhere.
+    func proposals(_ conversationId: String? = nil, thread: String? = nil) -> [AgentReply] {
+        _ = replyNews
+        return showsProposals ? replyBook.proposed(conversationId, thread: thread) : []
+    }
+
+    func waitsOver(_ messageId: String) -> Bool {
+        _ = replyNews
+        return showsProposals && replyBook.waitsOver(messageId)
+    }
+
+    /// The latest one in a conversation that ended while this phone had it waiting, until it is closed.
+    func endedProposal(_ conversationId: String, thread: String?) -> AgentReply? {
+        _ = replyNews
+        return showsProposals ? replyBook.ended(conversationId, thread: thread) : nil
+    }
+
+    func closeProposal(_ id: String) {
+        replyBook.close(id)
+        replyNews += 1
+    }
+
+    /// How the ones of the conversations read so far ended, the newest first.
+    var endedProposals: [AgentReply] {
+        _ = replyNews
+        return showsProposals ? replyBook.allEnded : []
+    }
+
+    /// What this person wrote over a proposal and hasn't approved, by proposal: every card of it shows the same.
+    var ownWords: [String: [String: String]] = [:]
+    /// What is still in the editor of each: the card, and the editor with it, go while the line is down.
+    var typedWords: [String: [String: String]] = [:]
+
+    @ObservationIgnored private var visit = 0 // goes up when this phone is signed out
+
+    /// The memories a screen shows, of every agent or of one: what it read goes when this person may no longer read it.
+    func memoryShelf(agentId: String?) -> MemoryShelf {
+        let shelf = MemoryShelf(self, agentId: agentId)
+        shelves.add(shelf)
+        return shelf
+    }
+
+    func isDeciding(_ reply: AgentReply) -> Bool { deciding.has(reply.proposal?.id ?? "") }
+
+    enum Decided { case ended(ToolProposal), unconfirmed }
+
+    /// Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
+    /// showed them. Returns the proposal as it ended, unconfirmed when the server took it, or may have, but this phone
+    /// couldn't read how it ended, or nil when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
+    /// what the server refused.
+    func decide(_ reply: AgentReply, approve: Bool, texts: [String: String] = [:]) async throws -> Decided? {
+        guard let p = reply.proposal, let decision = p.decision(approve: approve, texts: texts) else { return nil }
+        let visit = visit
+        let ended = try await deciding.run(p.id) { () async throws -> Decided? in
+            var refused: Error?
+            do { try await request("decideApproval", decision) } catch { refused = error }
+            guard visit == self.visit else { return nil }
+            replyBook.decided(reply.conversationId, reply: refused == nil ? reply.id : nil)
+            repliesChanged(reply.conversationId)
+            let read = await loadReplies(reply.conversationId)
+            guard visit == self.visit else { return nil }
+            let now = replyBook.proposal(reply.conversationId, p.id)
+            // Its answer was lost, and it may have been decided: how it is now says so, when it could be read.
+            let lost = (refused as? Refusal)?.offline == true && (!read || now?.waits != true)
+            if let refused, !lost { throw refused }
+            let ended = now.flatMap { $0.waits ? nil : $0 }
+            if refused == nil || ended != nil { ownWords[p.id] = nil }
+            return ended.map(Decided.ended) ?? .unconfirmed
+        }
+        return ended ?? nil
     }
 
     /// Throws the server's refusal (or no connection), for the sheet to show and keep what was typed.
@@ -755,14 +839,6 @@ final class Store {
 
     func upload(_ file: URL) async throws -> String {
         do { return try await link.upload(file: file, forMessage: true) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch { throw Refusal(String(localized: "Não consegui enviar o arquivo.")) }
-    }
-
-    /// A page an agent serves on the server (http://127.0.0.1:<port>/…), at the address the phone reaches it by.
-    func reachable(_ url: URL) -> URL? {
-        guard url.scheme == "http", url.host == "127.0.0.1" || url.host == "localhost", let port = url.port else { return nil }
-        var path = url.path.isEmpty ? "/" : url.path
-        if let q = url.query { path += "?" + q }
-        return URL(string: "preview/\(port)\(path)", relativeTo: server.origin.appendingPathComponent(""))?.absoluteURL
     }
 
     /// The page of the server's to open in the app (an artifact, a preview), or nil.
@@ -977,8 +1053,40 @@ final class Store {
     }
 
     // skills
-    func saveSkill(_ skill: [String: JSON]) async throws { try await request("saveSkill", ["skill": .object(skill)]) }
-    func skillVersions(_ id: String) async throws -> [SkillVersion] { try await request("skillVersions", ["skillId": .string(id)], as: [SkillVersion].self) }
+    @ObservationIgnored private lazy var skillBook = SkillBook { [weak self] method, params in try await self?.request(method, params) }
+    /// The skills as this person may see and change them.
+    var library: SkillLibrary { SkillLibrary(skillBook.skills, admin: isAdmin) }
+    func readSkills() async { await skillBook.read() }
+    /// Throws the server's words, for the form.
+    func saveSkill(_ form: SkillForm) async throws { try await skillBook.save(form) }
+    func skillVersions(_ id: String) async throws -> [SkillVersion] { try await skillBook.versions(id, admin: isAdmin) }
+    func archiveSkill(_ s: Skill, _ archived: Bool) async -> Bool { said(await skillBook.archive(s, archived), failed: String(localized: "Não consegui arquivar.")) }
+    func removeSkill(_ s: Skill) async -> Bool { said(await skillBook.remove(s), failed: String(localized: "Não consegui apagar.")) }
+    func restoreSkill(_ s: Skill, _ v: SkillVersion) async -> Bool { said(await skillBook.restore(s, v), failed: String(localized: "Não consegui voltar.")) }
+
+    // the agents' computers (Computers.swift)
+    @ObservationIgnored private(set) lazy var computers = ComputerBook(self)
+    /// May say which agents use one, on a Tucano that has them.
+    var managesComputers: Bool { isAdmin && serves("agentComputers", "setComputerAccess") }
+    func allowComputer(_ agentId: String, _ allowed: Bool) async -> Bool {
+        let failed = String(localized: "Não consegui mudar o acesso.")
+        switch await computers.allow(agentId, allowed) {
+        case .done: return said(.done, failed: failed)
+        case .busy, .stale: return false
+        case .failed(let error): return said(.failed(error), failed: failed)
+        }
+    }
+
+    /// Whether it went through; what the server refused goes to the banner.
+    private func said(_ end: SkillChange, failed: String) -> Bool {
+        switch end {
+        case .done: return true
+        case .busy: return false
+        case .failed(let error):
+            if let no = error as? Refusal, !no.offline { problem = "\(failed) \(no.why)" } else { problem = failed }
+            return false
+        }
+    }
 
     // settings
     func updateSettings(_ patch: [String: JSON]) async { await act("updateSettings", ["patch": .object(patch)], failed: String(localized: "Não consegui salvar a configuração.")) }

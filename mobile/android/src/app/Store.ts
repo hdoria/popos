@@ -12,8 +12,6 @@ import {
   WaitingDocument,
   Artifact,
   Author,
-  BrowserView,
-  ComputerInfo,
   Connector,
   Conversation,
   type DecodableLike,
@@ -27,7 +25,8 @@ import {
   Question,
   Routine,
   Settings,
-  Skill,
+  type Skill,
+  type SkillVersion,
   Snapshot,
   WikiChange,
   WikiHit,
@@ -38,10 +37,15 @@ import {
   plain,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
+import type { OwnTexts, ToolProposal } from '../core/Proposals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
+import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
+import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
+import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
+import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import {
@@ -155,11 +159,7 @@ export class Store {
     connectionsUnread: false, // the last read of them failed
     refusedSignIn: null as RefusedSignIn | null, // the last one the server refused to finish, for the form that waits for it
     changingConnections: new Set<string>() as ReadonlySet<string>, // what is being done to them now
-    skills: [] as Skill[],
     artifacts: [] as Artifact[],
-    computers: {} as Record<string, ComputerInfo>, // by agent
-    browsers: {} as Record<string, BrowserView>, // by agent
-    isolatedComputers: false,
     // People: who has access, who this phone is, and what waits on them. An older server sends none of this.
     people: [] as Person[],
     former: [] as Person[],
@@ -200,13 +200,18 @@ export class Store {
       this.s.conversations = []
       this.s.routines = []
       this.s.memories = []
-      this.s.skills = []
+      this.skillBook.left()
+      this.computers.left()
       this.s.people = []
       this.s.connectors = []
       this.forgetConnections()
       this.s.artifacts = []
       this.s.revision++
       this.replyBook.open({ available: false, paused: false })
+      this.ownWords.clear()
+      this.typedWords.clear()
+      this.visit++
+      for (const shelf of this.shelves) shelf.forget()
       this.loaded = false
       this.index=new MessageIndex()
       this.drafts.clear()
@@ -229,14 +234,6 @@ export class Store {
   get connections(): Connections | null { return this.s.connections }
   get connectionsUnread(): boolean { return this.s.connectionsUnread }
   get refusedSignIn(): RefusedSignIn | null { return this.s.refusedSignIn }
-  get skills(): Skill[] { return this.s.skills }
-  set skills(v: Skill[]) { this.set('skills', v) }
-  get computers(): Record<string, ComputerInfo> { return this.s.computers }
-  set computers(v: Record<string, ComputerInfo>) { this.set('computers', v) }
-  get browsers(): Record<string, BrowserView> { return this.s.browsers }
-  set browsers(v: Record<string, BrowserView>) { this.set('browsers', v) }
-  get isolatedComputers(): boolean { return this.s.isolatedComputers }
-  set isolatedComputers(v: boolean) { this.set('isolatedComputers', v) }
   get people(): Person[] { return this.s.people }
   set people(v: Person[]) { this.set('people', v) }
   get former(): Person[] { return this.s.former }
@@ -532,11 +529,8 @@ export class Store {
       this.s.routines = snap.routines
       this.s.memories = snap.memories
       this.s.connectors = snap.connectors
-      this.s.skills = snap.skills
-      this.s.isolatedComputers = snap.isolatedComputers
+      this.skillBook.opened(snap.skills)
       this.s.artifacts = snap.artifacts
-      this.s.computers = Object.fromEntries(snap.computers.map((c) => [c.agentId, c]))
-      this.s.browsers = Object.fromEntries(snap.browsers.map((b) => [b.agentId, b]))
       const fresh = new Map<string, Message>()
       for (const m of snap.messages) fresh.set(m.id, m)
       // Only the continuous window is a cursor. Older active threads are outliers.
@@ -562,6 +556,7 @@ export class Store {
       this.s.needsName = snap.needsName
       this.inboxReads.told()
       this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
+      this.serverZone = snap.serverZone
       this.replyBook.open(snap.replies, snap.atWork)
       this.lives.clear()
       this.s.revision++
@@ -569,7 +564,8 @@ export class Store {
       this.loaded = true
       this.s.phase = 'live'
       this.changed()
-      this.loadOpenReplies()
+      this.computers.doubt()
+      this.loadOpenReplies(snap.proposedIn)
       if (this.managesConnections) void this.readConnections()
       else this.forgetConnections()
       try { this.offline.cache(snap) } catch { /* The connection remains usable without disk space. */ }
@@ -586,6 +582,7 @@ export class Store {
   }
 
   private apply(e: Event): void {
+    this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
     switch (e.kind) {
       case 'message': {
         const m = e.message
@@ -613,6 +610,7 @@ export class Store {
       case 'conversationRemoved':
         this.conversations = this.conversations.filter((c) => c.id !== e.id)
         this.replyBook.forget(e.id)
+        if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(e.id)
         break
       case 'messagesRemoved':
         this.index.remove(e.ids)
@@ -625,11 +623,8 @@ export class Store {
       case 'memoryRemoved': this.memories = this.memories.filter((m) => m.id !== e.id); break
       case 'connector': this.connectors = upsert(this.connectors, e.connector, (x) => x.id); break
       case 'connectorRemoved': this.connectors = this.connectors.filter((c) => c.id !== e.id); break
-      case 'skill': this.skills = upsert(this.skills, e.skill, (x) => x.id); break
-      case 'skillRemoved': this.skills = this.skills.filter((s) => s.id !== e.id); break
       case 'artifact': this.s.artifacts = upsert(this.s.artifacts, e.artifact, (x) => x.id); this.changed(); break
-      case 'computer': this.computers = { ...this.computers, [e.computer.agentId]: e.computer }; break
-      case 'browser': this.browsers = { ...this.browsers, [e.view.agentId]: e.view }; break
+      case 'agentComputers': this.computers.news(); break
       case 'settings': this.settings = e.settings; break
       case 'wiki': this.wikiRevision = this.wikiRevision + 1; break
       case 'invites': this.set('invitesRevision', this.s.invitesRevision + 1); break
@@ -640,6 +635,7 @@ export class Store {
         // A role that changed says so only here.
         if (!this.managesConnections) this.forgetConnections()
         else if (this.connections === null) void this.readConnections()
+        this.computers.doubt()
         break
       case 'inbox':
         if (e.inbox === null) void this.readInbox()
@@ -665,7 +661,8 @@ export class Store {
         this.changed()
         this.loadOpenReplies()
         break
-      case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); break
+      case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); this.computers.doubt(); break
+      case 'skillsChanged': break // the SkillBook heard it
       case 'other': break
     }
   }
@@ -774,7 +771,7 @@ export class Store {
   }
 
   /** Everything that waits on this person. */
-  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length }
+  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length + this.proposals().length }
 
   /** Who is at work on what this person asked. Without the line, nobody knows. */
   get working(): AtWork[] {
@@ -891,17 +888,21 @@ export class Store {
     this.changed()
   }
 
-  private async loadReplies(conversationId: string): Promise<void> {
-    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies')) return
+  /** False when they couldn't be read. */
+  private async loadReplies(conversationId: string): Promise<boolean> {
+    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies')) return false
     const since = this.replyBook.reading()
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
       if (this.replyBook.read(conversationId, since, list)) this.repliesChanged(conversationId)
-    } catch { /* The news of each reply still comes down the stream. */ }
+      return true
+    } catch { // The news of each reply still comes down the stream.
+      return false
+    }
   }
 
-  private loadOpenReplies(): void {
-    for (const id of new Set(this._onScreen)) void this.loadReplies(id)
+  private loadOpenReplies(others: readonly string[] = []): void {
+    for (const id of new Set([...this._onScreen, ...others])) void this.loadReplies(id)
   }
 
   private readonly inboxReads = new Reread()
@@ -932,6 +933,100 @@ export class Store {
       else await this.request('retryAgentReply', { id: reply.id, ...(note.length > 0 ? { note } : {}) })
     } finally {
       void this.loadReplies(reply.conversationId)
+    }
+  }
+
+  /** The time zone a proposed routine's times are in. */
+  serverZone: string | null = null
+
+  private get showsProposals(): boolean { return this.phase === 'live' && this.serves('decideApproval') }
+
+  /** What agents propose, waiting for this person: in a conversation, in a thread, or everywhere. */
+  proposals(conversationId: string | null = null, threadId: string | null = null): AgentReply[] {
+    return this.showsProposals ? this.replyBook.proposed(conversationId, threadId) : []
+  }
+
+  waitsOver(messageId: string): boolean { return this.showsProposals && this.replyBook.waitsOver(messageId) }
+
+  /** The latest one in a conversation that ended while this phone had it waiting, until it is closed. */
+  endedProposal(conversationId: string, threadId: string | null): AgentReply | null {
+    return this.showsProposals ? this.replyBook.ended(conversationId, threadId) : null
+  }
+
+  closeProposal(id: string): void {
+    this.replyBook.close(id)
+    this.changed()
+  }
+
+  /** How the ones of the conversations read so far ended, the newest first. */
+  endedProposals(): AgentReply[] {
+    return this.showsProposals ? this.replyBook.allEnded() : []
+  }
+
+  // What this person wrote over a proposal and hasn't approved, by proposal: every card of it shows the same.
+  private readonly ownWords = new Map<string, OwnTexts>()
+  wordsOver(id: string): OwnTexts | null { return this.ownWords.get(id) ?? null }
+  writeOver(id: string, texts: OwnTexts | null): void {
+    if (texts === null) this.ownWords.delete(id)
+    else this.ownWords.set(id, texts)
+    this.changed()
+  }
+
+  // What is still in the editor of each: the card, and the editor with it, go while the line is down.
+  private readonly typedWords = new Map<string, OwnTexts>()
+  wordsTyped(id: string): OwnTexts | null { return this.typedWords.get(id) ?? null }
+  /** Redraws nothing: only the editor, which knows it already, shows it. */
+  typeOver(id: string, texts: OwnTexts | null): void {
+    if (texts === null) this.typedWords.delete(id)
+    else this.typedWords.set(id, texts)
+  }
+
+  private readonly shelves = new Set<MemoryShelf>()
+  /** A screen with agents' memories: what it read goes when this person may no longer read it. Returns how to end it. */
+  shows(shelf: MemoryShelf): () => void {
+    this.shelves.add(shelf)
+    return () => { this.shelves.delete(shelf) }
+  }
+
+  private readonly deciding = new Turns()
+  private visit = 0 // goes up when this phone is signed out
+  isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
+
+  /**
+   * Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
+   * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it, or may have, but this phone
+   * couldn't read how it ended, or null when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
+   * what the server refused.
+   */
+  async decideProposal(reply: AgentReply, approve: boolean, texts: OwnTexts | null = null): Promise<ToolProposal | 'unconfirmed' | null> {
+    const p = reply.proposal
+    if (p === null || !p.decidable) return null
+    const visit = this.visit
+    try {
+      return await this.deciding.run(p.id, async () => {
+        this.changed()
+        const params: Record<string, JSON> = { id: p.id, decision: approve ? 'approved' : 'refused' }
+        if (approve && texts !== null && Object.keys(texts).length > 0) params.texts = { ...texts }
+        let failed: unknown = null
+        try {
+          await this.request('decideApproval', params)
+        } catch (e) {
+          failed = e
+        }
+        if (visit !== this.visit) return null
+        this.replyBook.decided(reply.conversationId, failed === null ? reply.id : null)
+        const read = await this.loadReplies(reply.conversationId)
+        if (visit !== this.visit) return null
+        const now = this.replyBook.proposal(reply.conversationId, p.id)
+        // Its answer was lost, and it may have been decided: how it is now says so, when it could be read.
+        const lost = failed instanceof Refusal && failed.offline && (!read || now?.waits !== true)
+        if (failed !== null && !lost) throw failed
+        const ended = now?.waits === false ? now : null
+        if (failed === null || ended !== null) this.ownWords.delete(p.id)
+        return ended ?? 'unconfirmed'
+      })
+    } finally {
+      this.changed()
     }
   }
 
@@ -1034,17 +1129,6 @@ export class Store {
       if (e instanceof Link.Failure.Refused) throw new Refusal(e.why)
       throw new Refusal(t('Não consegui enviar o arquivo.'))
     }
-  }
-
-  /** A page an agent serves on the server (http://127.0.0.1:<port>/…), at the address the phone reaches it by. */
-  reachable(url: string): string | null {
-    let u: URL
-    try { u = new URL(url) } catch { return null }
-    const port = Number(u.port)
-    if (u.protocol !== 'http:' || (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') || !(port > 0)) return null
-    let path = u.pathname.length === 0 ? '/' : u.pathname
-    if (u.search.length > 0) path += u.search
-    return this.server.origin.replace(/\/+$/, '') + `/preview/${port}${path}`
   }
 
   // MARK: what the "Tucano completo" did, now here: the same calls its page makes
@@ -1276,7 +1360,28 @@ export class Store {
   }
 
   // skills
-  async saveSkill(skill: Record<string, JSON>): Promise<void> { await this.request('saveSkill', { skill }) }
+  private readonly skillBook = new SkillBook((method, params) => this.request(method, params), () => this.changed())
+  /** The skills as this person may see and change them. */
+  get library(): SkillLibrary { return new SkillLibrary(this.skillBook.skills, this.isAdmin) }
+  readSkills(): Promise<void> { return this.skillBook.read() }
+  /** Throws the server's words, for the form. */
+  saveSkill(form: SkillForm): Promise<void> { return this.skillBook.save(form) }
+  skillVersions(id: string): Promise<SkillVersion[]> { return this.skillBook.versions(id, this.isAdmin) }
+  archiveSkill(s: Skill, archived: boolean): Promise<boolean> { return this.said(this.skillBook.archive(s, archived), t('Não consegui arquivar.')) }
+  removeSkill(s: Skill): Promise<boolean> { return this.said(this.skillBook.remove(s), t('Não consegui apagar.')) }
+  restoreSkill(s: Skill, v: SkillVersion): Promise<boolean> { return this.said(this.skillBook.restore(s, v), t('Não consegui voltar.')) }
+  /** Whether it went through; what the server refused goes to the banner. */
+  private async said(change: Promise<SkillChange | ComputerChange>, failed: string): Promise<boolean> {
+    const end = await change
+    if (end.kind === 'failed') this.problem = end.error instanceof Refusal && !end.error.offline ? `${failed} ${end.error.why}` : failed
+    return end.kind === 'done'
+  }
+
+  // the agents' computers
+  readonly computers = new ComputerBook(this, () => this.changed())
+  /** Shows the computers, and changes which agents may use one. */
+  get managesComputers(): boolean { return this.isAdmin && this.serves('agentComputers', 'setComputerAccess') }
+  allowComputer(agentId: string, allowed: boolean): Promise<boolean> { return this.said(this.computers.allow(agentId, allowed), t('Não consegui mudar o acesso.')) }
 
   // settings
   updateSettings(patch: Record<string, JSON>): Promise<void> { return this.act('updateSettings', { patch }, t('Não consegui salvar a configuração.')) }

@@ -15,14 +15,11 @@ import { describe, expect, it } from 'vitest'
  * absent method fails here, and so does one that no longer belongs: each issue takes its own out.
  */
 const EXCEPTIONS: Record<string, string[]> = {
-  '#488 memories': ['decideMemory'],
-  '#489 skills': ['decideSkill', 'linkSkill', 'localSkills'],
   '#491 settings': ['updateSettings'],
   '#492 AI accounts': [
     'addAccount', 'installEngine', 'loginAccount', 'loginEngine', 'loginInput', 'loginScreen', 'refreshEngines',
     'removeAccount', 'stopLogin', 'testEngine',
   ],
-  '#493 computers and browsers': ['browserAction', 'browserInput', 'computerAction', 'stopService'],
   '#494 import and export': ['exportTeam', 'harnessMcps', 'importAgents', 'importHarnessMcp', 'importTeam', 'localPath'],
   '#495 integrations': ['checkTrigger', 'setGithubToken', 'setJevKey', 'setTelegramToken', 'unpairTelegram'],
   '#150 push notifications': ['setPush'],
@@ -36,14 +33,10 @@ const UNGATED: Record<string, string[]> = {
 /** The exceptions with a way in from more than one file: each of these files has to ask. */
 const WAYS_IN: Record<string, Record<string, string[]>> = {
   iPhone: {
-    decideMemory: ['MemoryUsage.swift', 'Root.swift'],
-    decideSkill: ['Root.swift', 'SkillScreens.swift'],
     setPush: ['Chat.swift', 'FirstSteps.swift', 'Root.swift', 'Store.swift'],
     updateSettings: ['Onboarding.swift', 'Root.swift'],
   },
   Android: {
-    decideMemory: ['MemoryUsage.tsx', 'More.tsx'],
-    decideSkill: ['More.tsx', 'Skills.tsx'],
     setPush: ['Chat.tsx', 'More.tsx', 'StartFirstSteps.tsx', 'Store.ts', 'Today.tsx'],
     updateSettings: ['More.tsx', 'Onboarding.tsx'],
   },
@@ -57,11 +50,11 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
     'Advanced.swift: request(method)', 'Link.swift: call(method)', 'LoginSheet.swift: request(method)', 'Store.swift: act(method)',
-    'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
+    'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: request(method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
   ],
   Android: [
     'Advanced.tsx: request(method)', 'Advanced.tsx: request(method)', 'Store.ts: act(method)', 'Store.ts: call(method)',
-    'Store.ts: call(method)',
+    'Store.ts: call(method)', 'Store.ts: request(method)',
   ],
 }
 
@@ -104,8 +97,6 @@ function read(files: string[]) {
     // A gate names a method without calling it.
     const code = text.replace(GATE, '')
     for (const call of code.matchAll(CALL)) {
-      // `act` is the Store's own; a screen has another, for its browser.
-      if (call[1] === 'act' && !/^Store\.\w+$/.test(file)) continue
       const before = code.slice(Math.max(0, call.index - 30), call.index)
       const after = code.slice(call.index + call[0].length)
       if ([ELSEWHERE, DEFINED].some((other) => other.before.test(before) || other.after.test(after))) continue

@@ -3,7 +3,7 @@
 // server tells it is now. Being in one is call-room.ts.
 import type { Call } from "../../shared/calls";
 import type { Conversation } from "../../shared/types";
-import { onPostgres, serves } from "./served";
+import { agentsSpeak, onPostgres, serves } from "./served";
 import { watched } from "./watched";
 
 const underWay = watched<readonly Call[]>([]);
@@ -43,5 +43,5 @@ export const isRung = (call: Call, personId: string): boolean =>
 export const offersCalls = (conversation: Conversation): boolean =>
   onPostgres() &&
   serves("startCall", "joinCall", "leaveCall", "declineCall") &&
-  conversation.kind === "channel" &&
+  (conversation.kind === "channel" || agentsSpeak()) &&
   conversation.archived !== true;

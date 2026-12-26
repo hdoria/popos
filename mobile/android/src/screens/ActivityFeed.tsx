@@ -19,7 +19,8 @@ type Entry = { readonly id: string; readonly work: AtWork } | { readonly id: str
 function status(store: Store, e: Entry): Filter {
   if ('work' in e) return 'Em andamento'
   if (e.message.failed) return 'Interrompido'
-  return e.message.asked && store.asked.some((q) => q.id === e.message.id) ? 'Aguardando' : 'Concluído'
+  const waits = (e.message.asked && store.asked.some((q) => q.id === e.message.id)) || store.waitsOver(e.message.id)
+  return waits ? 'Aguardando' : 'Concluído'
 }
 
 function useActivity(): Entry[] {

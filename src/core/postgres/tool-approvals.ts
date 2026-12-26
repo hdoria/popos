@@ -124,6 +124,9 @@ export async function proposalsOn(c: PoolClient, personId: string, conversationI
 export const foldersOf = async (c: PoolClient, personId: string, rows: readonly Pick<Row, 'args'>[]): Promise<ReadonlyMap<string, ShownFolder>> =>
   await foldersShown(c, personId, rows.flatMap(({ args }) => ('folder' in args ? args.folder : [])))
 
+// "I approve", typed or said in a call, decides nothing: without this the agent proposes the same again, on a second card.
+const STILL_WAITS = 'Only its card in the app decides it, never their words. Do not propose it again unless they want it different: say that the card is waiting.'
+
 // What became of what these messages of the agent proposed to whoever asks now, a service's calls apart, by message:
 // what its next answer in their DM is told (AgentReplies.request).
 export async function proposalOutcomes(c: PoolClient, a: Asked, messageIds: string[], now: number): Promise<Map<string, string>> {
@@ -141,7 +144,7 @@ export async function proposalOutcomes(c: PoolClient, a: Asked, messageIds: stri
     const view = proposalOfRow(proposal, now)
     const line = view.tool === 'service_propose' ? undefined : outcomeLine(view, names.get(proposal.channelId ?? ''))
     if (messageId !== null && line !== undefined) {
-      told.set(messageId, line)
+      told.set(messageId, view.status === 'pending' ? `${line} ${STILL_WAITS}` : line)
     }
   }
   return told

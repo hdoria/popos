@@ -302,7 +302,8 @@ main[tabindex="-1"]:focus {
 .call-seat__state {
   font-weight: 600;
 }
-.call-seat:has(.call-seat__state) > [aria-hidden] {
+.call-seat:has(:is(.call-seat__doing, .call-seat__state))
+  > [aria-hidden]:not(.call-seat__speaking) {
   align-self: start;
   margin-top: 4px;
 }

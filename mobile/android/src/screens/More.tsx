@@ -24,8 +24,8 @@ import { YouDropdownItem, YouMenuAnchor, youOpenOutside } from './YouForms'
 const toucan = require('../../assets/toucan.png')
 
 /**
- * You: who you are on this Tucano, and the rest of it (people, routines, memory, approvals, the
- * admins' connectors, skills and settings, this phone's look and language, help, the servers).
+ * You: who you are on this Tucano, and the rest of it (people, routines, memory, skills, approvals,
+ * the admins' connectors and settings, this phone's look and language, help, the servers).
  * (MoreScreen, Root.swift)
  */
 export function MoreScreen({ switchServer }: { switchServer: () => void }) {
@@ -50,9 +50,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
   }, [])
 
   const out = Icons.AutoMirrored.Rounded.OpenInNew
-  const pending = store.serves('decideMemory') ? store.memories.filter((m) => m.state === 'pending').length : 0
-  const approvals = store.pendingApprovals.length
-  const skillsPending = store.serves('decideSkill') ? store.skills.filter((s) => s.state === 'pending').length : 0
+  const approvals = store.pendingApprovals.length + store.proposals().length
 
   return (
     <>
@@ -74,12 +72,13 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
           <Link
             title={t('Memória')}
             icon={Icons.Psychology}
-            detail={pending > 0 ? t('%lld esperando', pending) : `${store.memories.filter((m) => m.state === 'active').length}`}
+            detail={`${store.memories.filter((m) => m.state === 'active').length}`}
             onClick={() => nav.open(Route.Memory)}
           />
+          <Link title={t('Skills')} icon={Icons.AutoFixHigh} detail={`${store.library.active.length}`} onClick={() => nav.open(Route.Skills)} />
           <Link title={t('Aprovações')} icon={Icons.VerifiedUser} detail={approvals === 0 ? '' : t('%lld esperando', approvals)} onClick={() => nav.open(Route.Approvals)} />
         </Group>
-        {/* The Tucano itself (its connectors, skills, settings, the wiki's decisions) is the admins'. */}
+        {/* The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'. */}
         {store.isAdmin ? (
           <View style={{ gap: 8 }}>
             <GroupLabel text={t('O Tucano')} style={{ paddingHorizontal: 6 }} />
@@ -92,13 +91,8 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
                   onClick={() => nav.open(Route.Connectors)}
                 />
               ) : null}
-              <Link
-                title={t('Skills')}
-                icon={Icons.AutoFixHigh}
-                detail={skillsPending > 0 ? t('%lld esperando', skillsPending) : `${store.skills.filter((s) => s.state === 'active').length}`}
-                onClick={() => nav.open(Route.Skills)}
-              />
               <Link title={t('Mudanças na wiki')} icon={Icons.Inbox} detail="" onClick={() => nav.open(Route.WikiChanges)} />
+              {store.managesComputers ? <Link title={t('Computador dos agentes')} icon={Icons.DesktopWindows} detail="" onClick={() => nav.open(Route.Computers)} /> : null}
               <Link title={t('Uso')} icon={Icons.BarChart} detail="" onClick={() => nav.open(Route.Usage)} />
               {store.serves('updateSettings') ? <Link title={t('Configurações')} icon={Icons.Settings} detail="" onClick={() => nav.open(Route.Settings)} /> : null}
               {advancedSections(store).any ? <Link title={t('Contas e integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}

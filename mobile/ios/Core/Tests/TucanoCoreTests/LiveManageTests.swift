@@ -13,7 +13,7 @@ struct LiveManageTests {
         var events = await link.incoming().makeAsyncIterator()
         guard case .hello = await events.next() else { Issue.record("no hello"); return }
         let snap = try await link.call("snapshot", as: Snapshot.self)
-        print("skills: \(snap.skills.count), isolated computers: \(snap.isolatedComputers), settings fields: \(snap.settings.raw.count)")
+        print("skills: \(snap.skills.count), settings fields: \(snap.settings.raw.count)")
         #expect(!snap.agents.first!.raw.isEmpty)
 
         // the wiki's pending changes, read only
@@ -45,7 +45,7 @@ struct LiveManageTests {
         let skill = try await link.call("saveSkill", ["skill": .object(["name": .string("teste-ios-app"), "description": .string("teste"), "body": .string("# teste"), "agents": .array([])])], as: Skill.self)
         let versions = try await link.call("skillVersions", ["skillId": .string(skill.id)], as: [SkillVersion].self)
         print("skill versions: \(versions.count)")
-        try await link.call("removeSkill", ["id": .string(skill.id)])
+        try await link.call("removeSkill", ["id": .string(skill.id), "expectedAt": .number(skill.updatedAt)])
 
         // an agent whose role is set to what it already is
         if snap.agentAccess.manage { try await link.call("updateAgent", ["id": .string(agent.id), "role": .string(agent.role)]) }

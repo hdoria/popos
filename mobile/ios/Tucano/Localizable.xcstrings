@@ -3,6 +3,291 @@
   "strings": {
     "%@ foi conectado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ is connected."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ foi conectado."}}}},
     "%@ respondeu e as ferramentas estão atualizadas.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ answered, and its tools are up to date."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ respondeu e as ferramentas estão atualizadas."}}}},
+    "Agentes que podem usar": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents that may use it"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentes que podem usar"
+          }
+        }
+      }
+    },
+    "Ainda não há agentes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no agents yet."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não há agentes."
+          }
+        }
+      }
+    },
+    "Altera": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Writes"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Altera"}}}},
+    "Bloqueado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Blocked"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Bloqueado"}}}},
+    "Buscar conectores": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Search connectors"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Buscar conectores"}}}},
+    "Cada serviço é conectado uma vez, para todos, e cada agente só tem o acesso que receber.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each service is connected once, for everyone, and each agent has only the access it's given."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Cada serviço é conectado uma vez, para todos, e cada agente só tem o acesso que receber."}}}},
+    "Computador dos agentes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents' computer"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computador dos agentes"
+          }
+        }
+      }
+    },
+    "Nenhum agente pode até você ligar. Quem pede também precisa da permissão “Usar o computador dos agentes”.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No agent may until you turn it on. Whoever asks also needs the “Use the agents' computer” permission."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum agente pode até você ligar. Quem pede também precisa da permissão “Usar o computador dos agentes”."
+          }
+        }
+      }
+    },
+    "Nenhum ambiente pronto": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No environment ready"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum ambiente pronto"
+          }
+        }
+      }
+    },
+    "Nenhum computador está conectado ainda.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No computer is connected yet."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum computador está conectado ainda."
+          }
+        }
+      }
+    },
+    "Não consegui mudar o acesso.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't change the access."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não consegui mudar o acesso."
+          }
+        }
+      }
+    },
+    "Não consegui mudar o nome.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't change the name."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui mudar o nome."}}}},
+    "O programa não está rodando ou não alcança este servidor.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The program isn't running or can't reach this server."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O programa não está rodando ou não alcança este servidor."
+          }
+        }
+      }
+    },
+    "Pelo menos um agente usa a skill.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At least one agent uses the skill."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pelo menos um agente usa a skill."
+          }
+        }
+      }
+    },
+    "%@ · Arquivado": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Archived"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Arquivado"
+          }
+        }
+      }
+    },
+    "%lld ambientes não passaram na conferência de isolamento e não são usados.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environment didn't pass the isolation check and isn't used."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environments didn't pass the isolation check and aren't used."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambiente não passou na conferência de isolamento e não é usado."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambientes não passaram na conferência de isolamento e não são usados."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld ambientes não responderam à conferência. Eles são conferidos de novo a cada minuto.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environment didn't answer the check. It is checked again every minute."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environments didn't answer the check. They are checked again every minute."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambiente não respondeu à conferência. Ele é conferido de novo a cada minuto."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambientes não responderam à conferência. Eles são conferidos de novo a cada minuto."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld ambientes prontos": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environment ready"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environments ready"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambiente pronto"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambientes prontos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "5 horas": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "5 hours"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "5 horas"}}}},
     "A chave do próprio servidor mudou e a entrada salva não pode ser lida. Nenhum agente usa o conector até você conectar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The server's own key changed, and the saved sign-in can't be read. No agent uses it until you connect it again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A chave do próprio servidor mudou e a entrada salva não pode ser lida. Nenhum agente usa o conector até você conectar de novo."}}}},
     "A entrada deste conector é renovada em %@, fora dos destinos permitidos. Os agentes usam o conector até a entrada precisar ser renovada.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This connector's sign-in is renewed at %@, which isn't among the allowed destinations. Agents use it until the sign-in has to be renewed."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A entrada deste conector é renovada em %@, fora dos destinos permitidos. Os agentes usam o conector até a entrada precisar ser renovada."}}}},
@@ -106,11 +391,6 @@
     "Abrir a página de entrada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open the sign-in page"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abrir a página de entrada"}}}},
     "Agentes com acesso: %lld": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents with access: %lld"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Agentes com acesso: %lld"}}}},
     "Aguardando conferência": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Waiting for a check"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Aguardando conferência"}}}},
-    "Ainda não há agentes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There are no agents yet."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ainda não há agentes."}}}},
-    "Altera": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Writes"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Altera"}}}},
-    "Bloqueado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Blocked"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Bloqueado"}}}},
-    "Buscar conectores": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Search connectors"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Buscar conectores"}}}},
-    "Cada serviço é conectado uma vez, para todos, e cada agente só tem o acesso que receber.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each service is connected once, for everyone, and each agent has only the access it's given."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Cada serviço é conectado uma vez, para todos, e cada agente só tem o acesso que receber."}}}},
     "Cancelar convite": {
       "localizations": {
         "en": {
@@ -481,8 +761,6 @@
     "Não consegui carregar as ferramentas.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't load the tools."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui carregar as ferramentas."}}}},
     "Não consegui carregar os conectores.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't load the connectors."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui carregar os conectores."}}}},
     "Não consegui conferir.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't check it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui conferir."}}}},
-    "Não consegui mudar o acesso.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't change the access."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui mudar o acesso."}}}},
-    "Não consegui mudar o nome.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't change the name."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui mudar o nome."}}}},
     "Não deu pra carregar agora.": {
       "localizations": {
         "en": {
@@ -659,6 +937,54 @@
     "Preencha o Client ID do aplicativo para continuar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Fill in the app's Client ID to go on."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Preencha o Client ID do aplicativo para continuar."}}}},
     "Renovação bloqueada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Renewal blocked"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Renovação bloqueada"}}}},
     "Sem acesso": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No access"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Sem acesso"}}}},
+    "Pra conectar, testar ou remover um computador, abra o Tucano completo, em Pessoas e papéis.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To connect, test or remove a computer, open the full Tucano, under People and roles."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pra conectar, testar ou remover um computador, abra o Tucano completo, em Pessoas e papéis."
+          }
+        }
+      }
+    },
+    "Sem conexão": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem conexão"
+          }
+        }
+      }
+    },
+    "Sem isolamento": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not isolated"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem isolamento"
+          }
+        }
+      }
+    },
     "Sem seleção, o membro fica sem acesso a agentes e canais abertos.": {
       "localizations": {
         "en": {
@@ -765,7 +1091,22 @@
     "Tudo o que os agentes fizerem lá sai na conta usada para entrar. O que dá acesso a ela fica criptografado e não aparece de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Everything agents do there is done with the account you sign in with. What signs in to it is kept encrypted and never shown again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Tudo o que os agentes fizerem lá sai na conta usada para entrar. O que dá acesso a ela fica criptografado e não aparece de novo."}}}},
     "Um aplicativo da sua empresa": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "An app of your company's"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Um aplicativo da sua empresa"}}}},
     "Uma ferramenta só conta como leitura quando o serviço declara isso ou quando o catálogo já sabe. Todo o resto conta como escrita.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "A tool counts as reading only when the service says so, or when the catalog knows it does. Everything else counts as writing."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Uma ferramenta só conta como leitura quando o serviço declara isso ou quando o catálogo já sabe. Todo o resto conta como escrita."}}}},
-    "Use a memória pessoal para preferências como “responda em português”. Escolha um agente para instruções do trabalho dele. Guarde referências do time na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use personal memory for preferences like “reply in English”. Choose an agent for instructions about its work. Keep team references in the wiki."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Use a memória pessoal para preferências como “responda em português”. Escolha um agente para instruções do trabalho dele. Guarde referências do time na wiki."}}}},
+    "Um lugar isolado, sem rede, para os agentes executarem código e trabalharem em arquivos. Ele roda em um programa separado e fica desligado até você conectar um.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An isolated place, with no network, for agents to run code and work on files. It runs in a separate program, and it is off until you connect one."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um lugar isolado, sem rede, para os agentes executarem código e trabalharem em arquivos. Ele roda em um programa separado e fica desligado até você conectar um."
+          }
+        }
+      }
+    },
     "Vencido": {
       "localizations": {
         "en": {
@@ -1828,22 +2169,6 @@
         }
       }
     },
-    "%@ propôs": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ proposed"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ propôs"
-          }
-        }
-      }
-    },
     "%@ quer %@": {
       "localizations": {
         "en": {
@@ -1856,22 +2181,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ quer %@"
-          }
-        }
-      }
-    },
-    "%@ quer mudar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ wants to change"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ quer mudar"
           }
         }
       }
@@ -3501,22 +3810,6 @@
         }
       }
     },
-    "Antes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Before"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Antes"
-          }
-        }
-      }
-    },
     "Apaga as mensagens e as rotinas que postam nele. Não dá pra desfazer.": {
       "localizations": {
         "en": {
@@ -3641,54 +3934,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Apagar de vez?"
-          }
-        }
-      }
-    },
-    "Apagar logins e histórico": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear logins and history"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apagar logins e histórico"
-          }
-        }
-      }
-    },
-    "Apagar o computador de %@?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete %@'s computer?"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apagar o computador de %@?"
-          }
-        }
-      }
-    },
-    "Apagar os logins e o histórico do navegador de %@?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erase %@'s browser logins and history?"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apagar os logins e o histórico do navegador de %@?"
           }
         }
       }
@@ -3979,22 +4224,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Arraste pro lado pra ver a próxima"
-          }
-        }
-      }
-    },
-    "Assumir o navegador": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Take over the browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Assumir o navegador"
           }
         }
       }
@@ -4737,22 +4966,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Computador"
-          }
-        }
-      }
-    },
-    "Computador e navegador": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Computer and browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Computador e navegador"
           }
         }
       }
@@ -5654,22 +5867,6 @@
         }
       }
     },
-    "Descer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Down"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Descer"
-          }
-        }
-      }
-    },
     "Desconectar": {
       "localizations": {
         "en": {
@@ -5766,22 +5963,6 @@
         }
       }
     },
-    "Devolver": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hand back"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Devolver"
-          }
-        }
-      }
-    },
     "Dia": {
       "localizations": {
         "en": {
@@ -5794,22 +5975,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dia"
-          }
-        }
-      }
-    },
-    "Digitar na página": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Type on the page"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Digitar na página"
           }
         }
       }
@@ -6050,22 +6215,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ele está no seu computador, com seus agentes."
-          }
-        }
-      }
-    },
-    "Ele sai de todos os sites em que entrou e vai precisar entrar de novo.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "It's signed out of every site and will have to sign in again."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ele sai de todos os sites em que entrou e vai precisar entrar de novo."
           }
         }
       }
@@ -6481,22 +6630,6 @@
         }
       }
     },
-    "Escrever uma": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Write one"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Escrever uma"
-          }
-        }
-      }
-    },
     "Preto OLED": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "OLED black"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Preto OLED"}}}},
     "Escuro": {
       "localizations": {
@@ -6782,22 +6915,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Este Tucano é seu: ele não tem como sair de você. Pra apagar tudo, desligue o servidor e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor."
-          }
-        }
-      }
-    },
-    "Este computador": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This computer"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este computador"
           }
         }
       }
@@ -7262,22 +7379,6 @@
         }
       }
     },
-    "Guardar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Guardar"
-          }
-        }
-      }
-    },
     "Guardar na wiki": {
       "localizations": {
         "en": {
@@ -7721,54 +7822,6 @@
         }
       }
     },
-    "Ligada a uma skill do Claude Code ou do Codex: muda lá, não aqui.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Linked to a Claude Code or Codex skill: change it there, not here."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ligada a uma skill do Claude Code ou do Codex: muda lá, não aqui."
-          }
-        }
-      }
-    },
-    "Ligar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn on"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ligar"
-          }
-        }
-      }
-    },
-    "Ligar do Claude Code ou Codex": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Link from Claude Code or Codex"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ligar do Claude Code ou Codex"
-          }
-        }
-      }
-    },
     "Ligar uma ferramenta: Gmail, Drive, Agenda": {
       "localizations": {
         "en": {
@@ -7893,22 +7946,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Link pra wiki"
-          }
-        }
-      }
-    },
-    "Linux isolado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Isolated Linux"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Linux isolado"
           }
         }
       }
@@ -8782,6 +8819,112 @@
         }
       }
     },
+    "O que os agentes guardam": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What agents keep"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que os agentes guardam"}}}},
+    "Cada memória foi aprovada por uma pessoa e só vale na conversa em que nasceu.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each memory was approved by a person and is used only in the conversation it came from."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Cada memória foi aprovada por uma pessoa e só vale na conversa em que nasceu."}}}},
+    "Nenhuma memória ainda. Quando alguém conta uma decisão ou corrige o agente, ele pode propor guardar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No memories yet. When someone tells the agent a decision or corrects it, it may propose to keep it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhuma memória ainda. Quando alguém conta uma decisão ou corrige o agente, ele pode propor guardar."}}}},
+    "Não consegui ler as memórias dos agentes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't read the agents' memories."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui ler as memórias dos agentes."}}}},
+    "Há memórias mais antigas que não aparecem aqui.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There are older memories that aren't shown here."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Há memórias mais antigas que não aparecem aqui."}}}},
+    "Fora de uso: nem todo mundo que lê a conversa hoje estava lá quando isto foi dito.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Not in use: not everyone who reads the conversation now was there when this was said."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Fora de uso: nem todo mundo que lê a conversa hoje estava lá quando isto foi dito."}}}},
+    "Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "To use it again, edit and save it: whoever reads the conversation now will be able to read this memory."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória."}}}},
+    "na conversa privada com %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "in the private conversation with %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "na conversa privada com %@"}}}},
+    "aprovada por %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "approved by %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "aprovada por %@"}}}},
+    "mudada por %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "changed by %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "mudada por %@"}}}},
+    "Apagar esta memória?": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Delete this memory?"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Apagar esta memória?"}}}},
+    "Texto da memória": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The memory's text"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Texto da memória"}}}},
+    "Guardar na memória de %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Keep in %@'s memory"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Guardar na memória de %@"}}}},
+    "Vale só para as próximas respostas nesta conversa, e quem lê a conversa pode ler esta memória. Nada é guardado antes da sua aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It is only for later answers in this conversation, and whoever reads the conversation can read this memory. Nothing is kept until you approve."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Vale só para as próximas respostas nesta conversa, e quem lê a conversa pode ler esta memória. Nada é guardado antes da sua aprovação."}}}},
+    "Guardado. Você pode mudar ou apagar na página Memória.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Kept. You can change or delete it on the Memory page."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Guardado. Você pode mudar ou apagar na página Memória."}}}},
+    "Você recusou. Nada foi guardado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You refused it. Nothing was kept."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você recusou. Nada foi guardado."}}}},
+    "Expirou sem decisão. Nada foi guardado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It expired with no decision. Nothing was kept."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Expirou sem decisão. Nada foi guardado."}}}},
+    "Nada foi guardado: seu acesso mudou antes da aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was kept: your access changed before you approved it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi guardado: seu acesso mudou antes da aprovação."}}}},
+    "Nada foi guardado: este agente já guarda o máximo de memórias desta conversa. Apague uma na página Memória e peça de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was kept: this agent already keeps as many memories of this conversation as it can. Delete one on the Memory page and ask again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi guardado: este agente já guarda o máximo de memórias desta conversa. Apague uma na página Memória e peça de novo."}}}},
+    "Use a memória pessoal para preferências como “responda em português”. Guarde referências do time na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use personal memory for preferences like “reply in English”. Keep team references in the wiki."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Use a memória pessoal para preferências como “responda em português”. Guarde referências do time na wiki."}}}},
+    "Não dá pra desfazer.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This can't be undone."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não dá pra desfazer."}}}},
+    "%@ responde aqui, por conta própria, nesses horários. A cada vez, lê só este pedido, e não a conversa.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ answers here on its own at those times. Each time it reads only this request, not the conversation."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ responde aqui, por conta própria, nesses horários. A cada vez, lê só este pedido, e não a conversa."}}}},
+    "%@ às %@, pelo relógio do servidor (%@)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ at %@, by the server's clock (%@)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ às %@, pelo relógio do servidor (%@)"}}}},
+    "Ação": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Action"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ação"}}}},
+    "Canal criado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Channel created."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Canal criado."}}}},
+    "Criar a página da wiki": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Create the wiki page"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Criar a página da wiki"}}}},
+    "Criar o canal fechado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Create the closed channel"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Criar o canal fechado"}}}},
+    "Desfazer minhas mudanças": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Undo my changes"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desfazer minhas mudanças"}}}},
+    "Detalhes (opcional)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Details (optional)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Detalhes (opcional)"}}}},
+    "Editar o texto": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Edit the text"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Editar o texto"}}}},
+    "Este pedido espera a sua decisão, mas esta versão do app não mostra tudo o que ele faria. Decida no computador.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This request waits for your decision, but this version of the app can't show all it would do. Decide on the computer."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este pedido espera a sua decisão, mas esta versão do app não mostra tudo o que ele faria. Decida no computador."}}}},
+    "Este pedido terminou, mas esta versão do app não mostra como. Confira no computador.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This request ended, but this version of the app can't show how. Check on the computer."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este pedido terminou, mas esta versão do app não mostra como. Confira no computador."}}}},
+    "Este texto é obrigatório, ou passou do tamanho.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This text is required, or it is too long."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este texto é obrigatório, ou passou do tamanho."}}}},
+    "Está ligada, nas suas rotinas.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It is on, in your routines."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Está ligada, nas suas rotinas."}}}},
+    "Está na pasta.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It is in the folder."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Está na pasta."}}}},
+    "Está na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It is in the wiki."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Está na wiki."}}}},
+    "Está no seu quadro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It is on your board."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Está no seu quadro."}}}},
+    "Executando no serviço agora.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Running in the service now."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Executando no serviço agora."}}}},
+    "Executar em um serviço": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Run in a service"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Executar em um serviço"}}}},
+    "Expirou sem decisão. Nada foi criado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It expired before a decision. Nothing was created."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Expirou sem decisão. Nada foi criado."}}}},
+    "Expirou sem decisão. Nada foi enviado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It expired before a decision. Nothing was sent."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Expirou sem decisão. Nada foi enviado."}}}},
+    "Expirou sem decisão. Nada foi salvo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It expired before a decision. Nothing was saved."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Expirou sem decisão. Nada foi salvo."}}}},
+    "Fim de semana": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Weekends"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Fim de semana"}}}},
+    "Foi para a pasta, onde o que você salva aguarda a aprovação de um administrador.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It went to the folder, where what you save waits for an administrator to approve it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Foi para a pasta, onde o que você salva aguarda a aprovação de um administrador."}}}},
+    "Mudar a página da wiki": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Change the wiki page"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mudar a página da wiki"}}}},
+    "Nada foi criado: esse agente já tem todas as rotinas que pode rodar, ou a data já passou.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was created: this agent already has all the routines it may run, or that date has passed."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi criado: esse agente já tem todas as rotinas que pode rodar, ou a data já passou."}}}},
+    "Nada foi criado: esse nome já é de um canal que você lê.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was created: that name is taken by a channel you read."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi criado: esse nome já é de um canal que você lê."}}}},
+    "Nada foi criado: seu acesso mudou antes da aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was created: your access changed before you approved."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi criado: seu acesso mudou antes da aprovação."}}}},
+    "Nada foi enviado: alguém entrou de novo neste serviço depois da proposta, talvez com outra conta. Peça de novo ao agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was sent: someone signed in to this service again after it was proposed, maybe with another account. Ask the agent again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi enviado: alguém entrou de novo neste serviço depois da proposta, talvez com outra conta. Peça de novo ao agente."}}}},
+    "Nada foi enviado: este serviço, ou o endereço que renova a entrada dele, não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir, e aí é só pedir de novo ao agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was sent: this service, or the address that renews its sign-in, isn't one of the destinations your team allows. An owner or administrator can add it, and then ask the agent again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi enviado: este serviço, ou o endereço que renova a entrada dele, não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir, e aí é só pedir de novo ao agente."}}}},
+    "Nada foi enviado: o acesso a este serviço mudou antes da execução.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was sent: the access to this service changed before it ran."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi enviado: o acesso a este serviço mudou antes da execução."}}}},
+    "Nada foi enviado: o serviço mudou esta ferramenta depois da proposta. Peça de novo ao agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was sent: the service changed this tool after it was proposed. Ask the agent again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi enviado: o serviço mudou esta ferramenta depois da proposta. Peça de novo ao agente."}}}},
+    "Nada foi salvo: a página mudou depois que o agente leu. Peça de novo, e ele parte da página como está agora.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was saved: the page changed after the agent read it. Ask again, and it starts from the page as it is now."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi salvo: a página mudou depois que o agente leu. Peça de novo, e ele parte da página como está agora."}}}},
+    "Nada foi salvo: a wiki já tem uma página com esse título ou não tem espaço para mais páginas.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was saved: the wiki already has a page with that title, or no room for more pages."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi salvo: a wiki já tem uma página com esse título ou não tem espaço para mais páginas."}}}},
+    "Nada foi salvo: a wiki não aceitou essa mudança. Peça de novo ao agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was saved: the wiki didn't take this change. Ask the agent again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi salvo: a wiki não aceitou essa mudança. Peça de novo ao agente."}}}},
+    "Nada foi salvo: depois da proposta, a pasta foi movida, renomeada ou apagada, ou mudou quem a vê, quem pode mudá-la ou quais agentes a leem. Peça de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was saved: after the agent proposed it, the folder was moved, renamed or deleted, or who sees it, who may change it or which agents read it changed. Ask again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi salvo: depois da proposta, a pasta foi movida, renomeada ou apagada, ou mudou quem a vê, quem pode mudá-la ou quais agentes a leem. Peça de novo."}}}},
+    "Nada foi salvo: não há espaço para mais um arquivo, ou a pasta não aceitou este.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was saved: there's no room for one more file, or the folder didn't take it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi salvo: não há espaço para mais um arquivo, ou a pasta não aceitou este."}}}},
+    "Nada foi salvo: o seu acesso, ou o do agente, mudou antes da aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was saved: your access, or the agent's, changed before you approved."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi salvo: o seu acesso, ou o do agente, mudou antes da aprovação."}}}},
+    "Nada foi salvo: seu quadro está cheio. Tire uma tarefa e peça de novo ao agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was saved: your board is full. Remove a to-do and ask the agent again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi salvo: seu quadro está cheio. Tire uma tarefa e peça de novo ao agente."}}}},
+    "Nada: esse trecho sai da página.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing: this part goes from the page."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada: esse trecho sai da página."}}}},
+    "Nessa pasta, o que você salva aguarda a aprovação de um administrador.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In this folder, what you save waits for an administrator to approve it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nessa pasta, o que você salva aguarda a aprovação de um administrador."}}}},
+    "Ninguém foi escolhido para fazer. Você escolhe no quadro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nobody is picked to do it yet. You choose on the board."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ninguém foi escolhido para fazer. Você escolhe no quadro."}}}},
+    "Nome do canal": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Name of the channel"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nome do canal"}}}},
+    "Não deu certo: não foi possível falar com o serviço, ou ele respondeu com um erro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It didn't go through: the service couldn't be reached or answered with an error."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu certo: não foi possível falar com o serviço, ou ele respondeu com um erro."}}}},
+    "O nome do canal precisa de pelo menos uma letra de A a Z, ou um número.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The channel's name needs at least one letter from A to Z, or a number."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O nome do canal precisa de pelo menos uma letra de A a Z, ou um número."}}}},
+    "O que a página diz": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What the page says"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que a página diz"}}}},
+    "O que o documento diz": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What the document says"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que o documento diz"}}}},
+    "O que será enviado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What will be sent"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que será enviado"}}}},
+    "O que será guardado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What it will keep"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que será guardado"}}}},
+    "O que é para fazer": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What is to be done"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que é para fazer"}}}},
+    "O que é pedido a cada vez": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What it is asked each time"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que é pedido a cada vez"}}}},
+    "O resto da página fica como está.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The rest of the page stays as it is."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O resto da página fica como está."}}}},
+    "O resultado é desconhecido: foi enviado, mas o serviço não confirmou. Confira lá antes de pedir de novo. Não será enviado outra vez.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The result is unknown: it was sent, but the service didn't confirm it. Check there before asking again. It won't be sent twice."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O resultado é desconhecido: foi enviado, mas o serviço não confirmou. Confira lá antes de pedir de novo. Não será enviado outra vez."}}}},
+    "O serviço confirmou.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The service confirmed it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O serviço confirmou."}}}},
+    "Pasta": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Folder"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Pasta"}}}},
+    "Prazo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Due"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Prazo"}}}},
+    "Pôr nas suas rotinas": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add to your routines"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Pôr nas suas rotinas"}}}},
+    "Pôr no seu quadro": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add to your board"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Pôr no seu quadro"}}}},
+    "Quem faz: %@, quando você começar a tarefa no quadro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Who does it: %@, once you start it from the board."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Quem faz: %@, quando você começar a tarefa no quadro."}}}},
+    "Quem vê essa pasta pode ler o documento. Nada é salvo antes da sua aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Whoever sees this folder can read it. Nothing is saved until you approve."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Quem vê essa pasta pode ler o documento. Nada é salvo antes da sua aprovação."}}}},
+    "Salvar o documento": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Save the document"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Salvar o documento"}}}},
+    "Seg a sex": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Weekdays"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Seg a sex"}}}},
+    "Serviço": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Service"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Serviço"}}}},
+    "Sua decisão foi enviada, mas não consegui ver como terminou. Confira antes de pedir de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Your decision was sent, but I couldn't see how it ended. Check before you ask again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Sua decisão foi enviada, mas não consegui ver como terminou. Confira antes de pedir de novo."}}}},
+    "Só os textos mudam, mas um endereço, uma data ou uma opção podem ser um deles. Confira para onde vai antes de aprovar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Only the texts change, but an address, a date or an option can be one of them. Check where it goes before you approve."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Só os textos mudam, mas um endereço, uma data ou uma opção podem ser um deles. Confira para onde vai antes de aprovar."}}}},
+    "Só você lê o seu quadro, e nada é salvo antes da sua aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Only you read your board, and nothing is saved until you approve."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Só você lê o seu quadro, e nada é salvo antes da sua aprovação."}}}},
+    "Só você vai estar nele, e nada é criado antes da sua aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Only you will be in it, and nothing is created until you approve."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Só você vai estar nele, e nada é criado antes da sua aprovação."}}}},
+    "Só você vê a sua rotina, e nada roda até você aprovar. Você pode mudá-la ou desligá-la em Rotinas.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Only you see your routine, and nothing runs until you approve. You can change it or turn it off in Routines."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Só você vê a sua rotina, e nada roda até você aprovar. Você pode mudá-la ou desligá-la em Rotinas."}}}},
+    "Tema": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Topic"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Tema"}}}},
+    "Tema (opcional)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Topic (optional)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Tema (opcional)"}}}},
+    "Toda a equipe lê a wiki. Nada é salvo antes da sua aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The whole team reads the wiki. Nothing is saved until you approve."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Toda a equipe lê a wiki. Nada é salvo antes da sua aprovação."}}}},
+    "Todo dia": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Every day"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Todo dia"}}}},
+    "Todo dia %lld do mês": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Every month on day %lld"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Todo dia %lld do mês"}}}},
+    "Um agente pode ter lido uma imagem, um PDF ou uma página da web nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "An agent may have read a picture, a PDF or a web page in this conversation before this request. Something written there can change what the agent asks for, so check the details."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Um agente pode ter lido uma imagem, um PDF ou uma página da web nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados."}}}},
+    "Um agente pode ter rodado código e lido arquivos ou páginas da web nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "An agent may have run code and read files or web pages in this conversation before this request. Something written there can change what the agent asks for, so check the details."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Um agente pode ter rodado código e lido arquivos ou páginas da web nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados."}}}},
+    "Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Code may have run in this conversation before this request, and read files sent here. Something written in a file can change what the agent asks for, so check the details."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados."}}}},
+    "Uma vez, %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Once, %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Uma vez, %@"}}}},
+    "Usar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Usar"}}}},
+    "Vai com a conta conectada a este serviço, que é a mesma para todos aqui.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It goes with the account connected to this service, which is the same for everyone here."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Vai com a conta conectada a este serviço, que é a mesma para todos aqui."}}}},
+    "Você mudou o texto antes de aprovar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You changed the text before approving."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você mudou o texto antes de aprovar."}}}},
+    "Você mudou o texto. Se aprovar, ele vai exatamente como está aqui.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You changed the text. If you approve, it goes exactly as it reads here."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você mudou o texto. Se aprovar, ele vai exatamente como está aqui."}}}},
+    "Você não vê mais a pasta em que ele entraria.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You no longer see the folder it would go in."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você não vê mais a pasta em que ele entraria."}}}},
+    "Você recusou. Nada foi criado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You refused it. Nothing was created."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você recusou. Nada foi criado."}}}},
+    "Você recusou. Nada foi enviado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You refused it. Nothing was sent."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você recusou. Nada foi enviado."}}}},
+    "Você recusou. Nada foi salvo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You refused it. Nothing was saved."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você recusou. Nada foi salvo."}}}},
+    "É exatamente isto que vai para o serviço, uma vez, e só se você aprovar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This is exactly what goes to the service, once, and only if you approve."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "É exatamente isto que vai para o serviço, uma vez, e só se você aprovar."}}}},
     "Nada guardado ainda": {
       "localizations": {
         "en": {
@@ -8842,54 +8985,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nada precisa de você agora"
-          }
-        }
-      }
-    },
-    "Navegador": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Navegador"
-          }
-        }
-      }
-    },
-    "Navegador de %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@'s browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Navegador de %@"
-          }
-        }
-      }
-    },
-    "Navegador próprio": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Its own browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Navegador próprio"
           }
         }
       }
@@ -9022,22 +9117,6 @@
         }
       }
     },
-    "Nenhuma skill no servidor": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No skills on the server"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nenhuma skill no servidor"
-          }
-        }
-      }
-    },
     "Neste aparelho a câmera não está disponível. Use Colar um link.": {
       "localizations": {
         "en": {
@@ -9050,22 +9129,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Neste aparelho a câmera não está disponível. Use Colar um link."
-          }
-        }
-      }
-    },
-    "Ninguém marcado: o time todo.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No one checked: the whole team."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ninguém marcado: o time todo."
           }
         }
       }
@@ -9646,22 +9709,6 @@
         }
       }
     },
-    "Não consegui aprovar.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't approve it."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui aprovar."
-          }
-        }
-      }
-    },
     "Não consegui arquivar.": {
       "localizations": {
         "en": {
@@ -9674,22 +9721,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui arquivar."
-          }
-        }
-      }
-    },
-    "Não consegui assumir o navegador.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't take over the browser."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui assumir o navegador."
           }
         }
       }
@@ -9770,22 +9801,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui desligar a rotina."
-          }
-        }
-      }
-    },
-    "Não consegui devolver o navegador.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't hand back the browser."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui devolver o navegador."
           }
         }
       }
@@ -9886,22 +9901,6 @@
         }
       }
     },
-    "Não consegui guardar.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't keep it."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui guardar."
-          }
-        }
-      }
-    },
     "Não consegui ler %@.": {
       "localizations": {
         "en": {
@@ -9930,22 +9929,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui ler o arquivo."
-          }
-        }
-      }
-    },
-    "Não consegui ligar %@. %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't link %@. %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui ligar %@. %@"
           }
         }
       }
@@ -10266,22 +10249,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não guarda"
-          }
-        }
-      }
-    },
-    "Não guardar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Don't keep"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não guardar"
           }
         }
       }
@@ -10718,22 +10685,6 @@
         }
       }
     },
-    "O navegador não recebeu. %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The browser didn't get that. %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O navegador não recebeu. %@"
-          }
-        }
-      }
-    },
     "O que achou": {
       "localizations": {
         "en": {
@@ -10954,22 +10905,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "O servidor não tem tela: rode este comando no terminal dele (ssh) e volte aqui.\n\n%@"
-          }
-        }
-      }
-    },
-    "O time todo (sobre você)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The whole team (about you)"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O time todo (sobre você)"
           }
         }
       }
@@ -12191,22 +12126,6 @@
         }
       }
     },
-    "Pra quem": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For whom"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pra quem"
-          }
-        }
-      }
-    },
     "Precisa de você": {
       "localizations": {
         "en": {
@@ -12363,22 +12282,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pronto: o %@ está conectado."
-          }
-        }
-      }
-    },
-    "Propostas pelos agentes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Proposed by the agents"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Propostas pelos agentes"
           }
         }
       }
@@ -12847,22 +12750,6 @@
         }
       }
     },
-    "Querem guardar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Want to keep"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Querem guardar"
-          }
-        }
-      }
-    },
     "Recusar": {
       "localizations": {
         "en": {
@@ -12907,22 +12794,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Refazer"
-          }
-        }
-      }
-    },
-    "Reiniciar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restart"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reiniciar"
           }
         }
       }
@@ -13663,22 +13534,6 @@
         }
       }
     },
-    "Sem imagem da página ainda": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No picture of the page yet"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sem imagem da página ainda"
-          }
-        }
-      }
-    },
     "Sem travas": {
       "localizations": {
         "en": {
@@ -13967,22 +13822,6 @@
         }
       }
     },
-    "Subir": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Up"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subir"
-          }
-        }
-      }
-    },
     "Subir commits (push)": {
       "localizations": {
         "en": {
@@ -14107,22 +13946,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Só você por enquanto."
-          }
-        }
-      }
-    },
-    "Tab": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tab"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tab"
           }
         }
       }
@@ -14797,22 +14620,6 @@
         }
       }
     },
-    "Tudo o que está nele some; ele começa do zero na próxima vez.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Everything on it goes away; it starts from scratch next time."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tudo o que está nele some; ele começa do zero na próxima vez."
-          }
-        }
-      }
-    },
     "Título (opcional)": {
       "localizations": {
         "en": {
@@ -15129,22 +14936,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ver %@"
-          }
-        }
-      }
-    },
-    "Ver a receita": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "See the recipe"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ver a receita"
           }
         }
       }
@@ -15773,38 +15564,6 @@
         }
       }
     },
-    "com erro": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "error"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "com erro"
-          }
-        }
-      }
-    },
-    "com você": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "with you"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "com você"
-          }
-        }
-      }
-    },
     "conectada": {
       "localizations": {
         "en": {
@@ -15897,22 +15656,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "desligada"
-          }
-        }
-      }
-    },
-    "desligado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "off"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "desligado"
           }
         }
       }
@@ -16196,38 +15939,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "há %lld min"
-          }
-        }
-      }
-    },
-    "ligado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "running"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ligado"
-          }
-        }
-      }
-    },
-    "ligando": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "starting"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ligando"
           }
         }
       }
@@ -16681,22 +16392,6 @@
         }
       }
     },
-    "porta %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "port %lld"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "porta %lld"
-          }
-        }
-      }
-    },
     "página faltando": {
       "localizations": {
         "en": {
@@ -16789,22 +16484,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "rm -r, apagar branch, git reset --hard, apagar num conector"
-          }
-        }
-      }
-    },
-    "sem Docker": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "no Docker"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "sem Docker"
           }
         }
       }

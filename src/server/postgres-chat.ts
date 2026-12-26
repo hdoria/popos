@@ -164,7 +164,10 @@ interface Read {
 // Restoring a channel isn't one: only a closed channel is ever set aside, and no team gives those.
 const CHANGES_WHO_SEES: ReadonlySet<string> = new Set<Method>(['archiveAgent', 'deleteAgent', 'releaseAgent', 'createChannel', 'importAgentFile', 'setChannelPeople', 'deleteConversation'])
 
-// Of these, the ones that add to the caller's own selection. From whoever sees everything they change nothing a page shows.
+// After these an agent answers nobody, or fewer people: whoever is in a call with it may have to leave.
+const SILENCES_AGENTS: ReadonlySet<string> = new Set<Method>(['archiveAgent', 'deleteAgent', 'pauseAgents'])
+
+// Of CHANGES_WHO_SEES, the ones that add to the caller's own selection. From whoever sees everything they change nothing a page shows.
 const ADDS_TO_OWN: ReadonlySet<string> = new Set<Method>(['createChannel', 'importAgentFile'])
 
 // Whose own access a call changed, for their page says who sees each agent, themself among them: an import adds to the
@@ -234,6 +237,9 @@ export class PostgresChatPages {
   private readonly goneDevices = new Set<string>()
   // Told after each commit that may have taken someone's access away (onAccess).
   private readonly watching = new Set<() => void>()
+  // Told of each conversation where a reply was queued, began or ended (onReplies).
+  private readonly followingReplies = new Set<(conversationId: string) => void>()
+  private agentVoice = false
   private accessRevision = 0
   // The latest news of access and of teams on their way out, so the older of the two never arrives last.
   private accessNews: Promise<void> = Promise.resolve()
@@ -281,7 +287,12 @@ export class PostgresChatPages {
       actionFailed: (e) => {
         this.log('service-action', e)
       },
-      changed: (personId, conversationId) => agentPages?.changed(personId, conversationId),
+      changed: (personId, conversationId) => {
+        agentPages?.changed(personId, conversationId)
+        for (const told of this.followingReplies) {
+          told(conversationId)
+        }
+      },
       wikiChanged: () => {
         this.tell({ type: 'wiki' })
       },
@@ -356,6 +367,10 @@ export class PostgresChatPages {
   // change of teams, roles or people, a removal, a suspension or a disconnected device. It asks the database what.
   onAccess(fn: () => void): void {
     this.watching.add(fn)
+  }
+
+  onReplies(fn: (conversationId: string) => void): void {
+    this.followingReplies.add(fn)
   }
 
   private accessMoved(): void {
@@ -437,6 +452,11 @@ export class PostgresChatPages {
     clearInterval(this.pruning)
     for (const line of this.lines.values()) line.end()
     await Promise.all([this.clock.stop(), this.replies.stop(), this.tools.stop(), Promise.allSettled(this.active)])
+  }
+
+  // Agents have a voice in calls here (docs/adr/0019): every opening from now on says so.
+  offerAgentVoice(): void {
+    this.agentVoice = true
   }
 
   // The methods that answer, in a fixed order.
@@ -885,6 +905,9 @@ export class PostgresChatPages {
     try {
       const result = await pending
       const changesWhoSees = CHANGES_WHO_SEES.has(method) && (!ADDS_TO_OWN.has(method) || restricted(person))
+      if (SILENCES_AGENTS.has(method)) {
+        this.accessMoved()
+      }
       if (changesWhoSees || SHOWS_OTHERS.has(method)) void this.teamsChanged(changesWhoSees, ownAccess(method, person, params))
       return result
     } finally {
@@ -928,6 +951,9 @@ export class PostgresChatPages {
       if (setup) {
         snap.postgres.firstSetup = setup
       }
+    }
+    if (snap.postgres && this.agentVoice) {
+      snap.postgres.agentVoice = true
     }
     if (snap.postgres && guestOf(prefs) !== null) {
       const received = await this.replies.arrival(person.id)

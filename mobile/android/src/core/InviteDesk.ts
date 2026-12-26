@@ -8,7 +8,7 @@ export interface InviteLine {
 }
 
 /** The server's no: what was asked wasn't done. Anything else (no answer, or one that can't be read) leaves it in doubt. */
-const refused = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === false
+export const refused = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === false
 
 /** An invite just made or renewed, for the sheet that sends it. Its link lives only there. */
 export class MadeInvite {
