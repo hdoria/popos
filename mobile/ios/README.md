@@ -27,6 +27,12 @@ colado, ou aberto pelo sistema. O link de acesso do navegador (`https://…/?tok
 | `Tucano/WebView.swift` | "Tucano completo": a tela do servidor, sem nenhuma ponte do app, presa no servidor |
 | `Tucano/Servers.swift` | Os servidores pareados; cada token no Keychain, só deste aparelho |
 
+`scripts/typecheck.sh` confere os tipos do app inteiro (a Store e as telas, com o Core), em Swift 6
+com concorrência estrita, para o simulador e o iOS mínimo de `project.yml`. Só precisa do Xcode:
+nem simulador aberto, nem `xcodegen`. Rode antes de abrir um PR que mexe em `Tucano/` ou no Core;
+o CI roda o mesmo script no job "iPhone (Core)", depois do `swift test`. Ele compila como um build
+Debug, então o que só existe num build de Release fica de fora.
+
 Testes contra um servidor de verdade: `TUCANO_TEST_LINK=<link de pareamento> swift test` (lê);
 com `TUCANO_TEST_SEND=<nome de um agente>` também manda uma mensagem e acompanha a resposta;
 com `TUCANO_TEST_MANAGE=1` cria e apaga um canal, uma rotina e uma skill de teste;

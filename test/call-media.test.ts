@@ -47,9 +47,10 @@ class Track {
 }
 
 const made: Track[] = [];
-type Listener = (news?: { track: Track }) => void;
+type Told = { track: Track } | { attach: () => void; kind: string };
+type Listener = (news?: Told) => void;
 const heard = new Map<string, Listener[]>();
-const says = (event: string, news?: { track: Track }): void => {
+const says = (event: string, news?: Told): void => {
   for (const listener of heard.get(event) ?? []) {
     listener(news);
   }
@@ -100,6 +101,17 @@ const unarrived = (id: string): void => {
   others.set(id, {
     getTrackPublication: vi.fn<() => undefined>(),
     identity: `u:${id}`,
+    isMicrophoneEnabled: true,
+    isSpeaking: false,
+  });
+};
+
+// An agent in the call, by what it says it is doing.
+const agentDoes = (state?: string): void => {
+  others.set("lia", {
+    attributes: state === undefined ? {} : { state },
+    getTrackPublication: vi.fn<() => undefined>(),
+    identity: "a:lia",
     isMicrophoneEnabled: true,
     isSpeaking: false,
   });
@@ -319,6 +331,28 @@ describe("the devices of a call", () => {
     await media.turn("camera", true);
     media.leave();
     expect(made.map((track) => track.stopped)).toStrictEqual([true, true]);
+  });
+
+  it("tells what an agent in the call says it is doing", async () => {
+    await come();
+    const told = (state?: string) => {
+      agentDoes(state);
+      says("ParticipantAttributesChanged");
+      return news?.agents.get("lia");
+    };
+    // It says nothing until its first change.
+    expect(told()).toBe("listening");
+    expect(
+      ["listening", "addressed", "thinking", "speaking", "working"].map(told)
+    ).toStrictEqual([
+      "listening",
+      "thinking",
+      "thinking",
+      "speaking",
+      "working",
+    ]);
+    // No person sits where it does.
+    expect([...(news?.seats.keys() ?? [])]).toStrictEqual(["me"]);
   });
 
   it("turns off every device when LiveKit gives up on the call", async () => {

@@ -7,7 +7,6 @@ import UIKit
 struct ConnectorsScreen: View {
     @Environment(Store.self) private var store
     @State private var adding = false
-    @State private var importing = false
     @State private var shopping = false
 
     /// This Tucano takes connectors: without it, nothing leads to the screen.
@@ -49,14 +48,12 @@ struct ConnectorsScreen: View {
                 Menu {
                     Button("Conectar um serviço", systemImage: "square.grid.2x2") { shopping = true }
                     Button("Pelo endereço", systemImage: "link") { adding = true }
-                    if store.serves("harnessMcps", "importHarnessMcp") { Button("Trazer do Claude Code ou Codex", systemImage: "square.and.arrow.down") { importing = true } }
                 } label: { Image(systemName: "plus") } primaryAction: { shopping = true }
                 .accessibilityLabel("Conectar um serviço")
             }
         }
         .sheet(isPresented: $adding) { AddConnectorSheet() }
         .sheet(isPresented: $shopping) { ConnectorStoreSheet() }
-        .sheet(isPresented: $importing) { HarnessMcpsSheet() }
     }
 }
 

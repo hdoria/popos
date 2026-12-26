@@ -57,6 +57,7 @@ struct AgentEditor: View {
         ("amber", String(localized: "Âmbar")), ("green", String(localized: "Verde")), ("teal", String(localized: "Verde-água")), ("graphite", String(localized: "Grafite")),
     ]
     private static let efforts: [(id: String, label: String)] = [("low", String(localized: "Baixo")), ("medium", String(localized: "Médio")), ("high", String(localized: "Alto"))]
+    static func effortName(_ id: String) -> String { efforts.first { $0.id == id }?.label ?? id }
 
     // Keep the original swatch selectable, even when it overrides the same named preset.
     private var custom: String? { was?.look.customColor }

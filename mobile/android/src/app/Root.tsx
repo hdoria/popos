@@ -4,7 +4,7 @@ import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Pressable, 
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ActionRulesScreen, AutonomyScreen } from '../screens/Autonomy'
 import { AdvancedScreen } from '../screens/Advanced'
-import { BrowserScreen } from '../screens/AgentPanels'
+import { ComputersScreen } from '../screens/Computers'
 import { ApprovalsScreen } from '../screens/Approvals'
 import { ServerPage } from '../screens/Artifacts'
 import { ChatScreen } from '../screens/Chat'
@@ -199,11 +199,6 @@ function Tabs({ switchServer }: { switchServer: () => void }) {
 
   const openUrl = useCallback(
     (url: string) => {
-      const reach = store.reachable(url)
-      if (reach !== null) {
-        store.page = reach
-        return
-      }
       const to = TextLink.decide(url, store.server.origin)
       switch (to.kind) {
         case 'wiki': nav.open(Route.Wiki(to.title)); break
@@ -338,7 +333,7 @@ function Destination({ entry }: { entry: Entry }) {
     case 'wikiHistory': return <WikiHistoryScreen title={route.title} />
     case 'autonomy': return <AutonomyScreen />
     case 'actionRules': return <ActionRulesScreen />
-    case 'browser': return <BrowserScreen agentId={route.agentId} />
+    case 'computers': return <ComputersScreen />
   }
 }
 

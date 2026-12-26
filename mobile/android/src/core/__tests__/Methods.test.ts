@@ -24,8 +24,6 @@ const EXCEPTIONS: Record<string, string[]> = {
     'addAccount', 'installEngine', 'loginAccount', 'loginEngine', 'loginInput', 'loginScreen', 'refreshEngines',
     'removeAccount', 'stopLogin', 'testEngine',
   ],
-  '#493 computers and browsers': ['browserAction', 'browserInput', 'computerAction', 'stopService'],
-  '#494 import and export': ['exportTeam', 'harnessMcps', 'importAgents', 'importHarnessMcp', 'importTeam', 'localPath'],
   '#495 integrations': ['checkTrigger', 'setGithubToken', 'setJevKey', 'setTelegramToken', 'unpairTelegram'],
   '#150 push notifications': ['setPush'],
 }
@@ -106,8 +104,6 @@ function read(files: string[]) {
     // A gate names a method without calling it.
     const code = text.replace(GATE, '')
     for (const call of code.matchAll(CALL)) {
-      // `act` is the Store's own; a screen has another, for its browser.
-      if (call[1] === 'act' && !/^Store\.\w+$/.test(file)) continue
       const before = code.slice(Math.max(0, call.index - 30), call.index)
       const after = code.slice(call.index + call[0].length)
       if ([ELSEWHERE, DEFINED].some((other) => other.before.test(before) || other.after.test(after))) continue
@@ -210,6 +206,80 @@ describe.each([
     expect(Object.keys(WIRED[app]).filter((what) => !WIRED[app][what].test(files[0]))).toEqual([])
     expect(GUESSED.exec(files[0])?.[0]).toBeUndefined()
   })
+})
+
+const FILING = ['exportAgents', 'importAgentFile', 'previewAgentFile']
+
+/** What each screen of agents in a file asks of the core, or must not lose. */
+const FILED: Record<string, Record<string, RegExp>> = {
+  iPhone: {
+    'out of the right or signed out, both sheets go with what they held':
+      /phase == \.signedOut \|\| !allowed, initial: true\)[\s\S]*\.leaves\(store, allowed: store\.exportsAgents\) \{\s+desk\.close\(\)[\s\S]*ExportFile\.erase\(\)\s+dismiss\(\)[\s\S]*\.leaves\(store, allowed: store\.importsAgents\) \{\s+desk\.close\(\)[\s\S]*?dismiss\(\)/,
+    'nothing is picked while an import is on its way': /\{ picking = true \}\.disabled\(desk\.sending\)/,
+    'nothing is confirmed while a file is read': /desk\.confirm\(\)(?:(?!Button)[\s\S])*\.disabled\(desk\.sending \|\| desk\.reading\)/,
+    'what the server found shows': /if !file\.findings\.isEmpty \{\s+Section \{\s+ForEach\(Array\(file\.findings\.enumerated\(\)\)[\s\S]*Quoted\(text: f\.text/,
+    'the skills show, whole': /ForEach\(Array\(preview\.skills\.enumerated\(\)\)[\s\S]*coming\(s\)[\s\S]*if !a\.skills\.isEmpty \{ Said[\s\S]*Quoted\(text: s\.about[\s\S]*Quoted\(text: s\.body/,
+    'what stays out shows': /if !preview\.left\.isEmpty \{\s+Section \{ ForEach\(preview\.left, id: \\\.self\) \{ Text\(verbatim: leftName/,
+    'the file shared is taken out when that ends': /onDismiss: \{ ExportFile\.erase\(\) \}\) \{ ShareSheet/,
+    'nothing is saved but by the button': /^(?:(?!desk\.confirm\(\))[\s\S])*Button \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'the news of the team settles a doubt': /onChange\(of: store\.agents\) \{ desk\.look\(\) \}/,
+    'a cut text says so, and opens whole': /if start\.more \{ Button\("Continua: abrir o texto inteiro"\) \{ open = true \}[\s\S]*Whole\(text: text/,
+    'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|AttributedString|\bLink\())[\s\S]*Text\(verbatim: oneLine\(text\)\)/,
+  },
+  Android: {
+    'out of the right or signed out, both sheets go with what they held':
+      /const out = !allowed \|\| phase === 'signedOut'[\s\S]*desk\.close\(\)\s+onDismiss\(\)[\s\S]*if \(useLeaving\(store\.exportsAgents, desk, onDismiss\)\) return null[\s\S]*if \(useLeaving\(store\.importsAgents, desk, onDismiss\)\) return null/,
+    'nothing is picked while an import is on its way': /enabled=\{!sending\} onClick=\{pick\}/,
+    'nothing is confirmed while a file is read': /enabled=\{!sending && !reading\}\s+busy=\{sending\}\s+onClick=\{\(\) => run\(desk\.confirm\(\)\)\}/,
+    'what the server found shows': /file\.findings\.length > 0 \? \([\s\S]*file\.findings\.map\([\s\S]*<Quoted text=\{f\.text\}/,
+    'the skills show, whole': /preview\.skills\.map\(\(s\) => <SkillComing[\s\S]*a\.skills\.length > 0 \? <Said[\s\S]*<Quoted text=\{s\.description\}[\s\S]*<Quoted text=\{s\.body\}/,
+    'what stays out shows': /preview\.left\.length > 0 \? \([\s\S]*preview\.left\.map\(\(x\) => <Text/,
+    'the file shared is taken out when that ends': /await shareExport\(file\.name, file\.text, \(out\) => shareFiles\(\[out\]\)\)/,
+    'nothing is saved but by the button': /^(?:(?!desk\.confirm\(\))[\s\S])*onClick=\{\(\) => run\(desk\.confirm\(\)\)\}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'the news of the team settles a doubt': /useEffect\(\(\) => desk\.look\(\), \[desk, agents\]\)/,
+    'a cut text says so, and opens whole': /start\.more \? <SmallButton title=\{t\('Continua: abrir o texto inteiro'\)\}[\s\S]*<Whole text=\{text\}/,
+    'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|TalkText|Linking|dataDetectorType))[\s\S]*\{oneLine\(text\)\}/,
+  },
+}
+
+it('only who may sees the ways to export and to import agents', () => {
+  const [team, screens] = ['android/src/screens/Team.tsx', 'ios/Tucano/Screens.swift'].map((path) => readFileSync(join(mobile, path), 'utf8'))
+  expect(team).toMatch(/\{store\.importsAgents \? <MenuChoice title=\{t\('Importar de um arquivo'\)\}/)
+  expect(team).toMatch(/\{store\.exportsAgents && !a\.archived && !a\.deleted \? <HeroAction icon=\{Icons\.IosShare\}/)
+  expect(screens).toMatch(/if store\.importsAgents \{ Button\("Importar de um arquivo"/)
+  expect(screens).toMatch(/if store\.exportsAgents && !a\.archived && !a\.deleted \{\s+ToolbarItem\(placement: \.primaryAction\) \{ Button \{ exporting = true \}/)
+  for (const opens of [/setImporting\(true\)/g, /setExporting\(true\)/g]) expect(team.match(opens)).toHaveLength(1)
+  for (const opens of [/importing = true/g, /exporting = true/g]) expect(screens.match(opens)).toHaveLength(1)
+})
+
+it('the iPhone takes out a file of agents when the app opens and when a server is forgotten', () => {
+  const [app, offline] = ['TucanoApp.swift', 'Offline.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
+  expect(app).toMatch(/servers: Servers = \{\s+(?:\/\/.*\s+)*ExportFile\.erase\(\)/)
+  expect(offline).toMatch(/static func erase\(_ id: UUID\) \{[^}]*ExportFile\.erase\(\)/)
+})
+
+describe.each([
+  ['iPhone', 'ios/Tucano/AgentTransfer.swift', 'ios/Core/Sources/TucanoCore/AgentTransfer.swift', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
+  ['Android', 'android/src/screens/AgentTransfer.tsx', 'android/src/core/AgentTransfer.ts', /\bconsole\s*\./],
+] as const)('agents in a file, in the %s app', (app, screen, core, log) => {
+  const [drawn, ruled] = [screen, core].map((path) => readFileSync(join(mobile, path), 'utf8'))
+
+  it('asks about each method it leads to', () => {
+    expect(FILING.filter((name) => !apps[app].gates.has(name))).toEqual([])
+  })
+
+  it('writes to no log', () => {
+    expect([log.test(drawn), log.test(ruled)]).toEqual([false, false])
+  })
+
+  it('does what the core decides', () => {
+    expect(Object.keys(FILED[app]).filter((what) => !FILED[app][what].test(drawn))).toEqual([])
+  })
+})
+
+it('no app asks for what only a program on the server could give', () => {
+  const gone = ['exportTeam', 'harnessMcps', 'importAgents', 'importHarnessMcp', 'importTeam', 'localPath']
+  for (const { called, gates } of Object.values(apps)) expect(gone.filter((name) => called.has(name) || gates.has(name))).toEqual([])
 })
 
 it('the iPhone hears that the invites or the people changed', () => {

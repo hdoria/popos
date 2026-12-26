@@ -407,7 +407,6 @@ struct MessageRow: View, Equatable {
                 }
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
-                if text.contains("`/") { CitedFiles(message: message) }
                 threadChip
             }
             Spacer(minLength: 28)

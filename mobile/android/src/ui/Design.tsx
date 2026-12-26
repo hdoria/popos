@@ -44,14 +44,14 @@ const rounded = {
   GppMaybe: 'gpp-maybe', Group: 'group', Groups: 'groups', Help: 'help', History: 'history', Image: 'image',
   Inbox: 'inbox', Info: 'info', InsertDriveFile: 'insert-drive-file', IosShare: 'ios-share', Key: 'key',
   KeyOff: 'key-off', KeyboardArrowLeft: 'keyboard-arrow-left', KeyboardArrowRight: 'keyboard-arrow-right',
-  KeyboardReturn: 'keyboard-return', KeyboardTab: 'keyboard-tab', Language: 'language', Layers: 'layers',
+  KeyboardReturn: 'keyboard-return', Language: 'language', Layers: 'layers',
   LibraryBooks: 'library-books', Link: 'link', LinkOff: 'link-off', ListAlt: 'list-alt', Lock: 'lock',
   MailOutline: 'mail-outline', ManageAccounts: 'manage-accounts', ManageSearch: 'manage-search', MenuBook: 'menu-book',
   Mic: 'mic', MicOff: 'mic-off', MonitorHeart: 'monitor-heart', MoreHoriz: 'more-horiz', MoreTime: 'more-time',
   NorthEast: 'north-east', Notes: 'notes', Notifications: 'notifications', NotificationsActive: 'notifications-active',
   PushPin: 'push-pin', NotificationsNone: 'notifications-none', NotificationsOff: 'notifications-off', OpenInNew: 'open-in-new', PanTool: 'pan-tool', PauseCircle: 'pause-circle',
   Person: 'person', PersonAdd: 'person-add', PersonOff: 'person-off', PersonRemove: 'person-remove',
-  PhotoLibrary: 'photo-library', PlayArrow: 'play-arrow', PowerSettingsNew: 'power-settings-new',
+  PhotoLibrary: 'photo-library', PlayArrow: 'play-arrow',
   PriorityHigh: 'priority-high', Psychology: 'psychology', QrCodeScanner: 'qr-code-scanner',
   QuestionMark: 'question-mark', RadioButtonUnchecked: 'radio-button-unchecked', Refresh: 'refresh', Remove: 'remove',
   Save: 'save', Schedule: 'schedule', Search: 'search', Send: 'send', SentimentSatisfied: 'sentiment-satisfied',
@@ -220,7 +220,7 @@ export function BigButton({
 }
 
 /** A second way out under the big one: no fill, quieter text. */
-export function QuietButton({ title, style, color, enabled = true, onClick, testID }: { title: string; style?: StyleProp<ViewStyle>; color?: Color; enabled?: boolean; onClick: () => void; testID?: string }) {
+export function QuietButton({ title, style, color, enabled = true, onClick, testID, label }: { title: string; style?: StyleProp<ViewStyle>; color?: Color; enabled?: boolean; onClick: () => void; testID?: string; label?: string }) {
   const T = useTheme();
   const c = color ?? T.text2;
   return (
@@ -230,6 +230,7 @@ export function QuietButton({ title, style, color, enabled = true, onClick, test
       dim={0.6}
       shrink={false}
       testID={testID}
+      label={label}
       outer={[{ alignSelf: 'stretch', minHeight: 48 }, style]}
       inner={{ justifyContent: 'center', alignItems: 'center' }}
     >
