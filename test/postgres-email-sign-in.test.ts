@@ -2365,7 +2365,7 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           await expect(read()).resolves.toMatchObject(says);
         } finally {
           gate.open();
-          // Once the first ended, and what became of it was written.
+          // Back once the first ended too, with nothing left to write.
           await slow.stop();
         }
         await expect(read()).resolves.toMatchObject(says);

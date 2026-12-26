@@ -266,9 +266,9 @@ export class EmailOutbox {
   }
 
   // Only of an invite, or of a code someone signed in waits for: the page before
-  // signing in says the same whatever becomes of a message. A code that takes the
-  // place of another has the same id, and the message of the one before is out of
-  // the queue by then: what became of it is written nowhere.
+  // signing in says the same whatever becomes of a message. Asking for another
+  // code in settings keeps the id (my-email.ts), so a code is found through the
+  // message that carries it: a replaced one's left the queue with it.
   private async mark(row: Row, unsent: boolean): Promise<void> {
     if (row.kind === "invite") {
       await this.pool.query("UPDATE invites SET emailed = $2 WHERE hash = $1", [
