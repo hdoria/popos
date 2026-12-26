@@ -434,6 +434,22 @@
         }
       }
     },
+    "Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was cancelled: this invite is no longer open. If someone made another link for it, cancel the new one in the list."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista."
+          }
+        }
+      }
+    },
     "Nenhum convite pendente.": {
       "localizations": {
         "en": {
@@ -795,6 +811,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "vale até %@"
+          }
+        }
+      }
+    },
+    "vê só o que você escolheu": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sees only what you picked"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vê só o que você escolheu"
           }
         }
       }
