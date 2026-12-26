@@ -334,6 +334,8 @@ it('only an admin sees the button that pauses everything, and each step of the o
   expect(readFileSync(join(screens, 'Onboarding.tsx'), 'utf8')).toMatch(/store\.leftStep\(step, later\)/)
   const iphone = (file: string): string => readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')
   expect(iphone('Root.swift')).toMatch(/\n( *)if store\.isAdmin \{(?:(?!\n\1\}\n)[\s\S])*Pausar tudo/)
+  // The Android's is drawn in Paused.test.ts.
+  expect(iphone('Paused.swift')).toMatch(/if store\.isAdmin, store\.serves\("pauseAgents"\) \{\s+Button \{ Task \{ await store\.setPaused\(false\)/)
   expect(iphone('Onboarding.swift')).toMatch(/store\.leftStep\(step, later: later\)/)
 })
 
