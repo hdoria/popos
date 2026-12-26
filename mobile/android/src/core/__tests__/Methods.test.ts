@@ -21,7 +21,6 @@ const EXCEPTIONS: Record<string, string[]> = {
     'addCatalogConnector', 'addConnector', 'authorizeConnector', 'connectorCatalog', 'finishConnectorAuth', 'ownApp',
     'ownAppGuide', 'reconnectConnector', 'removeConnector', 'setConnectorToken', 'setOwnApp', 'updateTool',
   ],
-  '#491 settings': ['updateSettings'],
   '#492 AI accounts': [
     'addAccount', 'installEngine', 'loginAccount', 'loginEngine', 'loginInput', 'loginScreen', 'refreshEngines',
     'removeAccount', 'stopLogin', 'testEngine',
@@ -47,13 +46,11 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
     decideMemory: ['MemoryUsage.swift', 'Root.swift'],
     decideSkill: ['Root.swift', 'SkillScreens.swift'],
     setPush: ['Chat.swift', 'FirstSteps.swift', 'Root.swift', 'Store.swift'],
-    updateSettings: ['Onboarding.swift', 'Root.swift'],
   },
   Android: {
     decideMemory: ['MemoryUsage.tsx', 'More.tsx'],
     decideSkill: ['More.tsx', 'Skills.tsx'],
     setPush: ['Chat.tsx', 'More.tsx', 'StartFirstSteps.tsx', 'Store.ts', 'Today.tsx'],
-    updateSettings: ['More.tsx', 'Onboarding.tsx'],
   },
 }
 
@@ -192,4 +189,18 @@ it('the iPhone reads the invites and the rights again when the server says so', 
 it('the iPhone drops the rights, and the open invites with them, when the person signs out', () => {
   const reader = /struct InviteAccessReader[\s\S]*?\n}\n/.exec(readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8'))?.[0]
   expect(reader).toMatch(/\.onChange\(of: store\.me\) \{ show\(\) \}/)
+})
+
+// The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's
+// test/postgres-mobile-preferences.test.ts). The iPhone's isn't, so what it writes in the call is read here.
+const PREFERENCES = {
+  setMyTheme: 'theme', setMyLanguage: 'language', pauseAgents: 'paused', setMyPicture: 'picture', putOffFirstSetup: 'later', endArrival: undefined,
+}
+
+describe.each([['iPhone', 'ios/Tucano/Store.swift'], ['Android', 'android/src/app/Store.ts']])('the preferences in the %s Store', (_, store) => {
+  it.each(Object.entries(PREFERENCES))('%s says what the server reads: %s', (method, param) => {
+    const code = readFileSync(join(mobile, store), 'utf8')
+    const sent = [...code.matchAll(new RegExp(`["']${method}["'], [[{]:?\\s*["']?(\\w+)?`, 'g'))].map((call) => call[1])
+    expect(sent).toEqual([param])
+  })
 })

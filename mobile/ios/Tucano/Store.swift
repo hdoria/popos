@@ -35,6 +35,13 @@ final class Store {
                 muted = []
                 pushTask?.cancel()
                 pushReady = false
+                settings = Settings()
+                picks = Picks()
+                sessions += 1
+                firstSetup = nil
+                arrival = nil
+                needsName = false
+                former = []
                 inbox = nil
                 approvals = []
                 memories = []
@@ -59,6 +66,10 @@ final class Store {
     var settings = Settings()
     private(set) var served = Served() // the methods this Tucano answers
     private(set) var agentAccess = AgentAccess() // what this person may do with agents
+    private(set) var firstSetup: FirstSetup? // what the installation still lacks, for its owner
+    private(set) var arrival: Arrival? // what receives who an invite just brought
+    private var picks = Picks() // what the person picked here and the server hasn't confirmed yet
+    @ObservationIgnored private var sessions = 0 // goes up when the access ends: an answer from before changes nothing
     var agents: [Agent] = []
     var conversations: [Conversation] = []
     var approvals: [Approval] = []
@@ -267,6 +278,9 @@ final class Store {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, phase != .signedOut else { return }
             settings = snap.settings
+            for (key, value) in snap.settings.raw { picks.reread(key, value) }
+            firstSetup = snap.firstSetup
+            arrival = snap.arrival
             served = snap.served
             agentAccess = snap.agentAccess
             agents = snap.agents
@@ -367,7 +381,9 @@ final class Store {
         case .artifact(let a): upsert(&artifacts, a)
         case .computer(let c): computers[c.agentId] = c
         case .browser(let b): browsers[b.agentId] = b
-        case .settings(let s): settings = s
+        case .settings(let s):
+            for (key, value) in s.raw { picks.heard(key, value) }
+            settings = s.after(settings)
         case .wiki: wikiRevision += 1
         case .invites: invitesRevision += 1
         case .people(let list, let gone):
@@ -375,6 +391,8 @@ final class Store {
             peopleRevision += 1
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
+        case .personPicture(let id, let picture):
+            if let i = people.firstIndex(where: { $0.id == id }) { people[i].picture = picture }
         case .inbox(let i?):
             inboxReads.told()
             inbox = i
@@ -392,8 +410,8 @@ final class Store {
             replyNews += 1
             loadOpenReplies()
         case .agentsPaused(let paused):
-            replyBook.access.paused = paused
-            replyNews += 1
+            picks.heard("paused", .bool(paused))
+            said("paused", .bool(paused))
         case .other: break
         }
     }
@@ -695,10 +713,17 @@ final class Store {
     func submitDecisions(_ messageId: String) async throws { try await request("submitDecisions", ["messageId": .string(messageId)]) }
     /// The open question of the inbox a reply asked, when it's this person's to answer (or waits for their yes).
     func asked(by messageId: String) -> Question? { asked.first { $0.id == messageId } }
-    func setMyName(_ name: String, about: String) async throws {
-        try await request("setMyName", ["name": .string(name), "about": .string(about)])
+    /// Without `about`, what they said they do stays as it is.
+    func setMyName(_ name: String, about: String? = nil) async throws {
+        var p: [String: JSON] = ["name": .string(name)]
+        if let about { p["about"] = .string(about) }
+        try await request("setMyName", p)
         needsName = false
     }
+    /// What someone said they do when they joined, saved behind the screens: a banner when it fails.
+    func tellAbout(_ name: String, _ about: String) async { await act("setMyName", ["name": .string(name), "about": .string(about)], failed: String(localized: "Não consegui salvar o que você faz.")) }
+    /// Nil takes it off.
+    func setMyPicture(_ picture: String?) async throws { try await request("setMyPicture", ["picture": picture.map(JSON.string) ?? .null]) }
     /// Leaving this Tucano for good: access ends, and what was mine alone (DMs, memories, my routines) goes now.
     func leave() async throws { try await request("leave") }
     func watch(_ r: Routine, _ on: Bool) async { await act("watchRoutine", ["id": .string(r.id), "on": .bool(on)], failed: String(localized: "Não consegui mudar o aviso.")) }
@@ -793,8 +818,9 @@ final class Store {
     // agents
     /// Makes the agent and puts it in its channels: its id, or nil when this person doesn't see it.
     /// Made, it stays, even when a channel doesn't take it.
-    func createAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String? {
-        let id = try await makeAgent(f, handleTyped: handleTyped)
+    func createAgent(_ f: AgentFields, handleTyped: Bool, first: Bool = false) async throws -> String? {
+        let id = try await makeAgent(f, handleTyped: handleTyped, first: first)
+        if first { firstSetup = FirstSetup(agentId: id, later: false) }
         let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if agent(id) == nil { await reload() }
         guard agent(id) != nil else {
@@ -812,7 +838,7 @@ final class Store {
     /// The agent with this name that a creation made though its answer never came.
     func madeBefore(_ name: String) -> Agent? { lostCreation?.made(named: name, among: agents) }
     /// Makes the agent; asked again after an answer that never came, goes on with the one it made.
-    private func makeAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String {
+    private func makeAgent(_ f: AgentFields, handleTyped: Bool, first: Bool) async throws -> String {
         if let lost = lostCreation {
             if madeBefore(f.name) == nil { await reload() }
             if let made = madeBefore(f.name) {
@@ -825,7 +851,9 @@ final class Store {
         }
         let before = Set(agents.map(\.id))
         do {
-            return try await request("createAgent", f.creation(handleTyped: handleTyped), as: Agent.self).id
+            var p = f.creation(handleTyped: handleTyped)
+            if first { p["first"] = .bool(true) }
+            return try await request("createAgent", p, as: Agent.self).id
         } catch let r as Refusal where r.offline {
             lostCreation = LostCreation(asked: f, before: before)
             throw r
@@ -880,7 +908,44 @@ final class Store {
     func skillVersions(_ id: String) async throws -> [SkillVersion] { try await request("skillVersions", ["skillId": .string(id)], as: [SkillVersion].self) }
 
     // settings
-    func updateSettings(_ patch: [String: JSON]) async { await act("updateSettings", ["patch": .object(patch)], failed: String(localized: "Não consegui salvar a configuração.")) }
+    var theme: String { if case .string(let s)? = picks.shown("theme", .string(settings.theme)) { s } else { "system" } }
+    var language: String? { if case .string(let s)? = picks.shown("language", settings.raw["language"]) { s } else { nil } }
+    /// No agent starts to work, for the whole installation.
+    var paused: Bool { picks.shown("paused", settings.raw["paused"]) == .bool(true) }
+
+    func setTheme(_ theme: String) async { if theme != self.theme { await choose("theme", .string(theme)) { try await self.link.call("setMyTheme", ["theme": $0]) } } }
+    func setLanguage(_ language: String) async { await choose("language", .string(language)) { try await self.link.call("setMyLanguage", ["language": $0]) } }
+    func setPaused(_ paused: Bool) async { await choose("paused", .bool(paused)) { try await self.link.call("pauseAgents", ["paused": $0]) } }
+
+    /// A preference picked here: it shows at once, the last pick stays, and one refused gives way to what was there.
+    private func choose(_ key: String, _ value: JSON, _ write: @MainActor (JSON) async throws -> Void) async {
+        let session = sessions
+        var next: JSON? = picks.pick(key, value) ? value : nil
+        while let sending = next {
+            var refused: String?
+            do { try await write(sending) } catch {
+                if case Link.Failure.refused(let why) = error { refused = why } else { refused = "" }
+            }
+            // A state asked for before this answer may be from before the change.
+            await reloading?.value
+            guard session == sessions else { return }
+            let end = picks.ended(key, accepted: refused == nil)
+            if let keep = end.keep { said(key, keep) }
+            if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
+            next = end.next
+        }
+    }
+
+    /// The server's word on one of the settings.
+    private func said(_ key: String, _ value: JSON) {
+        settings = settings.having(key, value)
+        if key == "paused" { replyBook.access.paused = value == .bool(true); replyNews += 1 }
+    }
+
+    /// The app opens without what is missing. A failure is only said: nothing waits on it.
+    func putOffFirstSetup() async { await act("putOffFirstSetup", ["later": .bool(true)], failed: String(localized: "Não consegui salvar a configuração.")) }
+    /// The team was met: nothing receives this person again.
+    func endArrival() async { await act("endArrival", [:], failed: String(localized: "Não consegui salvar a configuração.")) }
 
     private func act(_ method: String, _ params: [String: JSON], failed: String) async {
         do { try await link.call(method, params) } catch {

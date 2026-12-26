@@ -17,7 +17,7 @@ const directory = (id: string) => new Directory(Paths.document, 'tucano-offline'
 export function eraseOffline(id: string) {
   const folder = directory(id)
   if (folder.exists) folder.delete()
-  void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id]).catch(() => {})
+  void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id, 'app:language-' + id]).catch(() => {})
 }
 
 // One file per outgoing message. A crash after the network request is ambiguous:

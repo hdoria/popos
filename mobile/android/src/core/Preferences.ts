@@ -1,0 +1,150 @@
+import { type JSON, deepEqual, obj } from "./Models";
+
+interface Pick {
+  // What the person wants now, and what is on its way to the server.
+  wanted: JSON;
+  sending: JSON;
+  // The server already said that what is on its way is in place.
+  told: boolean;
+}
+
+/** What the end of a write leaves to do. */
+export interface Ended {
+  /** Accepted, and the server's word of it hasn't come: take it as said. */
+  readonly keep?: JSON;
+  /** Picked while the other was on its way: send this one now. */
+  readonly next?: JSON;
+  /** Refused, with nothing newer: what the server had shows again. */
+  readonly failed: boolean;
+}
+
+/**
+ * The preferences a person changes here, each on its own: what they picked shows at once, over
+ * what the server last said, and one write goes at a time, so the last pick is the one that stays.
+ * (Preferences.swift)
+ */
+export class Picks {
+  private readonly picks = new Map<string, Pick>();
+
+  /** Picked here. True: send it now. False: one is on its way, and this one follows it. */
+  pick(key: string, value: JSON): boolean {
+    const going = this.picks.get(key);
+    if (going !== undefined) {
+      going.wanted = value;
+      return false;
+    }
+    this.picks.set(key, { sending: value, told: false, wanted: value });
+    return true;
+  }
+
+  /** What to show, over what the server said. */
+  shown(key: string, said: JSON): JSON {
+    return this.picks.get(key)?.wanted ?? said;
+  }
+
+  /** The server said the value of one of them. */
+  heard(key: string, said: JSON): void {
+    const going = this.picks.get(key);
+    if (going !== undefined && deepEqual(said, going.sending)) {
+      going.told = true;
+    }
+  }
+
+  /** The whole state was read: it may be from before what is on its way. */
+  reread(key: string, said: JSON): void {
+    const going = this.picks.get(key);
+    if (going !== undefined) {
+      going.told = deepEqual(said, going.sending);
+    }
+  }
+
+  /** The write on its way ended. */
+  ended(key: string, accepted: boolean): Ended {
+    const going = this.picks.get(key);
+    if (going === undefined) {
+      return { failed: false };
+    }
+    const keep = accepted && !going.told ? { keep: going.sending } : {};
+    if (deepEqual(going.wanted, going.sending)) {
+      this.picks.delete(key);
+      return { ...keep, failed: !accepted };
+    }
+    going.sending = going.wanted;
+    going.told = false;
+    return { ...keep, failed: false, next: going.sending };
+  }
+}
+
+export type Look = "system" | "light" | "dark" | "oled";
+
+/** The account's theme as this phone draws it: `black` is the phone's own choice of dark. */
+export const lookOf = (theme: string, black: boolean): Look => {
+  if (theme === "dark") {
+    return black ? "oled" : "dark";
+  }
+  return theme === "light" ? "light" : "system";
+};
+
+/** The account's language, when the app has its words. Null: the phone's. */
+export const appLanguage = (language: JSON | undefined): "en" | "pt" | null =>
+  language === "en" || language === "pt" ? language : null;
+
+const text = (value: JSON | undefined): string | null =>
+  typeof value === "string" && value.length > 0 ? value : null;
+
+/** What a new installation still lacks, for its owner (src/shared/first-setup.ts). */
+export interface FirstSetup {
+  readonly agentId: string | null;
+  readonly later: boolean;
+}
+
+export const firstSetupOf = (postgres: JSON | undefined): FirstSetup | null => {
+  const setup = obj(obj(postgres)?.firstSetup);
+  return typeof setup?.later === "boolean"
+    ? { agentId: text(setup.agentId), later: setup.later }
+    : null;
+};
+
+/** The first agent of all is still to be made, and it is this person who makes it. */
+export const lacksFirstAgent = (setup: FirstSetup | null): boolean =>
+  setup !== null && setup.agentId === null;
+
+/** What receives someone an invite brought (src/shared/arrival.ts): who answers them, and who invited them. */
+export interface Arrival {
+  readonly agentIds: readonly string[];
+  readonly byId: string | null;
+}
+
+export const arrivalOf = (postgres: JSON | undefined): Arrival | null => {
+  const arrival = obj(obj(postgres)?.arrival);
+  const agentIds = arrival?.agentIds;
+  return Array.isArray(agentIds)
+    ? {
+        agentIds: agentIds.filter((id) => typeof id === "string"),
+        byId: text(arrival?.byId),
+      }
+    : null;
+};
+
+export type OpeningStep = "found" | "deal" | "you" | "firstAgent" | "team";
+
+/** The first minutes on an installation, by what the server says is missing. */
+export const openingSteps = (of: {
+  /** Came by an invite, and isn't an admin: the invite was their first step. */
+  readonly joined: boolean;
+  readonly named: boolean;
+  readonly setup: FirstSetup | null;
+  readonly arrival: Arrival | null;
+}): OpeningStep[] => {
+  const steps: OpeningStep[] = of.joined ? ["deal"] : ["found", "deal"];
+  if (!of.named) {
+    steps.push("you");
+  }
+  if (lacksFirstAgent(of.setup) && of.setup?.later === false) {
+    steps.push("firstAgent");
+  }
+  if (of.arrival !== null) {
+    steps.push("team");
+  }
+  return steps;
+};

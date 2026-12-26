@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { Routine, Skill, SkillVersion, Snapshot, WikiChange, at, plain } from '../Models'
+import { Routine, Skill, SkillVersion, Snapshot, WikiChange, plain } from '../Models'
 import { assertNotNullOf, env, liveLink } from './live'
 
 /**
@@ -50,8 +50,7 @@ describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_MANAGE'))('LiveMan
     if (snap.agentAccess.manage) await link.call('updateAgent', { id: agent.id, role: agent.role })
 
     // a setting set to what it already is
-    const ttl = at(snap.settings.raw, 'approvalTtlHours')
-    if (ttl !== undefined) await link.call('updateSettings', { patch: { approvalTtlHours: ttl } })
+    await link.call('setMyTheme', { theme: snap.settings.theme })
 
     // a connector's tool list decodes
     console.log('connectors: ' + snap.connectors.map((x) => `${x.name}(${x.auth}, ${x.tools.length})`).join(', '))

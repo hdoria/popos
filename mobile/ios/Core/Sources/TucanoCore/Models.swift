@@ -478,7 +478,6 @@ public struct WikiOp: Decodable, Hashable, Sendable {
 public struct Settings: Decodable, Hashable, Sendable {
     public var workspaceName: String
     public var theme: String
-    public var defaultLimit: Double { raw["defaultLimit"].flatMap { if case .number(let n) = $0 { n } else { nil } } ?? 20_000_000 }
     /// Everything the server sent, kept so a save sends back the fields the app doesn't show.
     public var raw: [String: JSON] = [:]
     enum K: String, CodingKey { case workspaceName, theme }
@@ -516,6 +515,8 @@ public struct Snapshot: Decodable, Sendable {
     public var atWork: [AtWork]
     public var served: Served // the methods it answers: an older one sends no list at all
     public var agentAccess: AgentAccess // what this person may do with agents
+    public var firstSetup: FirstSetup? // what the installation still lacks, for its owner
+    public var arrival: Arrival? // what receives this person, whom an invite just brought
 
     enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres }
     public init(from d: Decoder) throws {
@@ -542,6 +543,8 @@ public struct Snapshot: Decodable, Sendable {
         let postgres: JSON? = c.maybe(.postgres)
         served = postgres.map { Served($0) } ?? Served()
         agentAccess = AgentAccess(postgres?["agents"])
+        firstSetup = FirstSetup(postgres)
+        arrival = Arrival(postgres)
         replies = ReplyAccess(available: agentAccess.answers, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(postgres, conversations)
     }
@@ -559,9 +562,10 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
     public var delegateUntil: Double? // …until then
     public var seenAt: Double?
     public var devices: Int?
+    public var picture: String? // a data URL
     public var limited = false // a member who sees only what was picked for them (src/shared/access.ts restricted)
 
-    enum K: String, CodingKey { case id, name, role, about, delegateTo, delegateUntil, seenAt, devices, access }
+    enum K: String, CodingKey { case id, name, role, about, delegateTo, delegateUntil, seenAt, devices, picture, access }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -572,6 +576,7 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
         delegateUntil = c.maybe(.delegateUntil)
         seenAt = c.maybe(.seenAt)
         devices = c.maybe(.devices)
+        picture = c.maybe(.picture)
         if role == "member", case .object(let access)? = c.maybe(.access) as JSON? { limited = access["mode"] == .string("picked") }
     }
 

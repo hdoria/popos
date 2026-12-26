@@ -46,6 +46,7 @@ final class Offline {
         try? FileManager.default.removeItem(at: path(id))
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
+        UserDefaults.standard.removeObject(forKey: Spoken.key(id))
     }
     init(_ id: UUID) {
         folder = Self.path(id)

@@ -26,6 +26,7 @@ enum Characters {
 struct AgentEditor: View {
     var existing: Agent?
     var job = "" // what the person said the new agent will do: a draft is made of it at once
+    var first = false // the installation's first agent
     var created: (String?) -> Void = { _ in } // made: its id, or nil when this person doesn't see it yet
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -315,7 +316,7 @@ struct AgentEditor: View {
         busy = true
         defer { busy = false }
         do {
-            if let a = existing { try await store.updateAgent(a.id, from: was, to: f) } else { created(try await store.createAgent(f, handleTyped: handleTyped)) }
+            if let a = existing { try await store.updateAgent(a.id, from: was, to: f) } else { created(try await store.createAgent(f, handleTyped: handleTyped, first: first)) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch { self.error = error.localizedDescription }

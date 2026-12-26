@@ -4,6 +4,7 @@ import * as Haptics from 'expo-haptics';
 import Svg, { Rect } from 'react-native-svg';
 import { AgentLimits, clip, freeHandle, formProblem, handleFrom, newAgent } from '../core/AgentForm';
 import type { Agent } from '../core/Models';
+import { lacksFirstAgent } from '../core/Preferences';
 import { useStore } from '../app/Store';
 import { BigButton, Field, Icon, Icons, QuietButton, type IconName } from '../ui/Design';
 import { t } from '../ui/L10n';
@@ -62,10 +63,12 @@ export const FirstAgentBack = createContext<((back: (() => void) | null) => void
 /**
  * An owner with an empty team (or anyone making one more agent): the first agent, chosen with the
  * Tuca by picking what it should take off their hands, not by filling a form. Calls `done` once the
- * agent exists (or the owner chose to do it later). (FirstAgent.swift)
+ * agent exists, and `later` when they chose to do it later (without it, `done` too). (FirstAgent.swift)
  */
-export function FirstAgentFlow({ done }: { done: () => void }) {
+export function FirstAgentFlow({ done, later = done }: { done: () => void; later?: () => void }) {
   const store = useStore();
+  // Asked again as the first, the server answers the one it made. Decided once: making it changes what the server says.
+  const [first] = useState(() => lacksFirstAgent(store.firstSetup) && store.agents.length === 0);
   const T = useTheme();
   const [born, setBorn] = useState<AgentPlan | null>(null); // a template, ready: the agent being born
   const [picked, setPicked] = useState<AgentTemplateKind | null>(null);
@@ -117,7 +120,7 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
       <AnimatedContent targetState={born} contentKey={(b) => (b != null ? 'birth' : 'choosing')} transitionSpec={transition} style={{ backgroundColor: T.bg }}>
         {(plan) =>
           plan != null ? (
-            <AgentBirth plan={plan} change={setBorn} back={() => setBorn(null)} done={() => doneRef.current()} />
+            <AgentBirth plan={plan} first={first} change={setBorn} back={() => setBorn(null)} done={() => doneRef.current()} />
           ) : (
             <Choosing
               picked={picked}
@@ -132,7 +135,7 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
               tell={openForm}
               later={() => {
                 dictation.stop();
-                doneRef.current();
+                later();
               }}
             />
           )
@@ -141,6 +144,7 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
       {editing != null ? (
         <AgentEditor
           existing={null}
+          first={first}
           job={editing.job}
           onDismiss={() => setEditing(null)}
           created={() => doneRef.current()}
@@ -461,7 +465,7 @@ export class AgentPlan {
   }
 }
 
-function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p: AgentPlan) => void; back: () => void; done: () => void }) {
+function AgentBirth({ plan, first, change, back, done }: { plan: AgentPlan; first: boolean; change: (p: AgentPlan) => void; back: () => void; done: () => void }) {
   const store = useStore();
   const T = useTheme();
   const [naming, setNaming] = useState(false);
@@ -489,7 +493,7 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
     setBusy(true);
     void (async () => {
       try {
-        await store.createAgent({ ...newAgent, name, handle, role: tpl.role, look: { color: plan.color }, instructions: tpl.instructions }, true);
+        await store.createAgent({ ...newAgent, name, handle, role: tpl.role, look: { color: plan.color }, instructions: tpl.instructions }, true, first);
         if (!alive.current) return;
         haptic('confirm');
         done();

@@ -55,7 +55,7 @@ const reply = (id: string, status: string, more: Record<string, Json> = {}): Rec
 const question = (id: string): Json => ({ id, conversationId: 'c', agentId: 'a', text: id, state: 'open', createdAt: 1 })
 const inbox = (...ids: string[]): Json => ({ approvals: [], questions: ids.map(question) })
 
-let server: { replies: Json; inbox: Json; methods: string[] | undefined; calls: [string, unknown][] }
+let server: { replies: Json; inbox: Json; methods: string[] | undefined; calls: [string, unknown][]; settings: Record<string, Json>; postgres: Record<string, Json> }
 let store: Store
 
 const asked = (method: string): unknown[] => server.calls.filter(([name]) => name === method).map(([, params]) => params)
@@ -79,6 +79,8 @@ beforeEach(async () => {
     inbox: inbox('q1'),
     methods: ['agentReplies', 'cancelAgentReply', 'cancelQuestion', 'continueAgentReply', 'inbox', 'retryAgentReply'],
     calls: [],
+    settings: { workspaceName: 'Me', theme: 'light', language: 'pt', paused: false, workspacePicture: 'data:image/png;base64,CC' },
+    postgres: {},
   }
   line.call = (method, params) => {
     server.calls.push([method, params])
@@ -89,7 +91,8 @@ beforeEach(async () => {
         agents: [{ id: 'a', name: 'Ana' }],
         conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }],
         inbox: server.inbox,
-        postgres: { ...(server.methods && { methods: server.methods }), agents: { service: 'available', manage: false } },
+        settings: { ...server.settings },
+        postgres: { ...server.postgres, ...(server.methods && { methods: server.methods }), agents: { service: 'available', manage: false } },
       }
     }
     if (method === 'agentReplies') return server.replies
@@ -412,5 +415,167 @@ describe('the invites', () => {
     expect([desk.unsure, asked('openInvites')]).toEqual([true, [{}]])
     const sent = { role: 'member', access: { mode: 'picked', sectors: [], agents: [], channels: [] } }
     expect(asked('invitePerson')).toEqual([sent, sent])
+  })
+})
+
+/** The answers of one method, each given when the test says; `null` refuses. */
+function held(method: string): ((accepted: boolean) => Promise<void>)[] {
+  const answers: ((accepted: boolean) => Promise<void>)[] = []
+  const others = line.call
+  line.call = (name, params) => {
+    const answer = others(name, params)
+    if (name !== method) return answer
+    return new Promise((done, fail) => answers.push(async (accepted) => {
+      if (accepted) done(null)
+      else fail(new Refused('no'))
+      await settled()
+    }))
+  }
+  return answers
+}
+
+describe('the preferences', () => {
+  /** A person's own settings, as the server sends them: without the installation's. */
+  const told = (more: Record<string, Json>): Promise<void> => news({ type: 'settings', settings: { workspaceName: 'Me', theme: 'light', language: 'pt', ...more } })
+
+  test('go up each by its own method, with nothing of the others', async () => {
+    await store.setTheme('dark')
+    await store.setLanguage('en')
+    await store.setPaused(true)
+    await store.setMyPicture('data:image/jpeg;base64,AA')
+    await store.setMyPicture(null)
+    expect(server.calls.filter(([name]) => /^(set|pause|update)/.test(name))).toEqual([
+      ['setMyTheme', { theme: 'dark' }],
+      ['setMyLanguage', { language: 'en' }],
+      ['pauseAgents', { paused: true }],
+      ['setMyPicture', { picture: 'data:image/jpeg;base64,AA' }],
+      ['setMyPicture', { picture: null }],
+    ])
+    expect([store.theme, store.language, store.paused]).toEqual(['dark', 'en', true])
+    expect(store.problem).toBeNull()
+  })
+
+  test('changed on another device show here, and keep the ones that did not come', async () => {
+    await told({ theme: 'dark', language: 'en' })
+    expect([store.theme, store.language]).toEqual(['dark', 'en'])
+    expect(store.settings.raw.workspacePicture).toBe('data:image/png;base64,CC')
+    await news({ type: 'agents_paused', paused: true })
+    expect(store.paused).toBe(true)
+    await told({ theme: 'system' })
+    expect([store.theme, store.paused]).toEqual(['system', true])
+  })
+
+  test('refused go back to what was there, and say so', async () => {
+    const answers = held('setMyTheme')
+    void store.setTheme('dark')
+    expect(store.theme).toBe('dark')
+    await answers[0]!(false)
+    expect(store.theme).toBe('light')
+    expect(store.problem).toContain('no')
+  })
+
+  test('picked twice in a row end in the last one, one write at a time', async () => {
+    const answers = held('setMyTheme')
+    void store.setTheme('dark')
+    void store.setTheme('system')
+    expect(asked('setMyTheme')).toEqual([{ theme: 'dark' }])
+    await told({ theme: 'dark' })
+    await answers[0]!(true)
+    expect(asked('setMyTheme')).toEqual([{ theme: 'dark' }, { theme: 'system' }])
+    expect(store.theme).toBe('system')
+    await answers[1]!(false)
+    expect(store.theme).toBe('dark')
+  })
+
+  test('one refused leaves the other on its way', async () => {
+    const themes = held('setMyTheme')
+    const languages = held('setMyLanguage')
+    void store.setTheme('dark')
+    void store.setLanguage('en')
+    await languages[0]!(false)
+    expect([store.theme, store.language]).toEqual(['dark', 'pt'])
+    await themes[0]!(true)
+    expect(store.theme).toBe('dark')
+  })
+
+  test('accepted while an older state was on its way stay', async () => {
+    let bring = (): void => {}
+    const others = line.call
+    line.call = (name, params) => {
+      const answer = others(name, params)
+      return name === 'snapshot' ? new Promise((done) => { bring = () => done(answer) }) : answer
+    }
+    const reading = store.reload()
+    await settled()
+    const picking = store.setTheme('dark')
+    await told({ theme: 'dark' })
+    bring()
+    await reading
+    await picking
+    expect(store.theme).toBe('dark')
+  })
+
+  test('the app speaks the language the server confirmed, not the one being asked for', async () => {
+    const answers = held('setMyLanguage')
+    void store.setLanguage('en')
+    expect([store.language, store.settings.raw.language]).toEqual(['en', 'pt'])
+    await answers[0]!(true)
+    expect(store.settings.raw.language).toBe('en')
+  })
+
+  test('leave the screen with the access, and an answer from before changes nothing', async () => {
+    const answers = held('setMyTheme')
+    void store.setTheme('dark')
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect([store.theme, store.language, store.settings.workspaceName, store.arrival, store.firstSetup]).toEqual(['system', null, '', null, null])
+    await answers[0]!(false)
+    expect([store.theme, store.problem]).toEqual(['system', null])
+  })
+
+  test('a name goes without the about when only it changed', async () => {
+    await store.setMyName('Mia')
+    await store.setMyName('Mia', '')
+    expect(asked('setMyName')).toEqual([{ name: 'Mia' }, { name: 'Mia', about: '' }])
+  })
+
+  test('a picture put on or taken off, by anyone, shows', async () => {
+    await news({ type: 'person_picture', id: 'me', picture: 'data:image/png;base64,AA' })
+    expect(store.me?.picture).toBe('data:image/png;base64,AA')
+    await news({ type: 'person_picture', id: 'me', picture: null })
+    expect(store.me?.picture).toBeNull()
+  })
+})
+
+describe('the first opening', () => {
+  test('comes from the server, for the owner and for who was invited', async () => {
+    expect([store.firstSetup, store.arrival]).toEqual([null, null])
+    server.postgres = { firstSetup: { later: false }, arrival: { agentIds: ['a'], byId: 'p' } }
+    await store.reload()
+    expect(store.firstSetup).toEqual({ agentId: null, later: false })
+    expect(store.arrival).toEqual({ agentIds: ['a'], byId: 'p' })
+  })
+
+  test('is put off, and closed, by its own methods', async () => {
+    await store.putOffFirstSetup()
+    await store.endArrival()
+    expect(asked('putOffFirstSetup')).toEqual([{ later: true }])
+    expect(asked('endArrival')).toEqual([{}])
+  })
+
+  test('that could not be put off says so, and goes on', async () => {
+    const answers = held('putOffFirstSetup')
+    const putting = store.putOffFirstSetup()
+    await answers[0]!(false)
+    await expect(putting).resolves.toBeUndefined()
+    expect(store.problem).toContain('no')
+  })
+
+  test('asks for the first agent as the first, and any other as any other', async () => {
+    const others = line.call
+    line.call = (name, params) => (others(name, params), name === 'createAgent' ? { id: 'a', name: 'Ana' } : others(name, params))
+    const { newAgent } = await import('../../core/AgentForm')
+    await store.createAgent({ ...newAgent, name: 'Ana' }, false, true)
+    await store.createAgent({ ...newAgent, name: 'Bia' }, false)
+    expect(asked('createAgent').map((p) => (p as { first?: boolean }).first)).toEqual([true, undefined])
   })
 })

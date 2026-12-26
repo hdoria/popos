@@ -36,9 +36,11 @@ import {
   num,
   obj,
   plain,
+  str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
+import { type Arrival, type FirstSetup, Picks } from '../core/Preferences'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
 import { AgentAccess } from '../core/AgentAccess'
@@ -140,6 +142,8 @@ export class Store {
     settings: new Settings({}),
     served: new Served(), // the methods this Tucano answers
     agentAccess: new AgentAccess(), // what this person may do with agents
+    firstSetup: null as FirstSetup | null, // what the installation still lacks, for its owner
+    arrival: null as Arrival | null, // what receives who an invite just brought
     agents: [] as Agent[],
     conversations: [] as Conversation[],
     approvals: [] as Approval[],
@@ -185,6 +189,12 @@ export class Store {
       this.muted = []
       this.pushJob?.abort()
       this.registeredToken = null
+      this.s.settings = new Settings({})
+      this.picks = new Picks()
+      this.s.firstSetup = null
+      this.s.arrival = null
+      this.s.needsName = false
+      this.s.former = []
       this.s.inbox = null
       this.s.approvals = []
       this.s.agents = []
@@ -204,6 +214,14 @@ export class Store {
   }
   get settings(): Settings { return this.s.settings }
   set settings(v: Settings) { this.set('settings', v) }
+  /** What the person picked here and the server hasn't confirmed yet. */
+  private picks = new Picks()
+  get theme(): string { return str(this.picks.shown('theme', this.settings.theme)) ?? 'system' }
+  get language(): string | null { return str(this.picks.shown('language', this.settings.raw.language ?? null)) ?? null }
+  /** No agent starts to work, for the whole installation. */
+  get paused(): boolean { return this.picks.shown('paused', this.settings.raw.paused ?? false) === true }
+  get firstSetup(): FirstSetup | null { return this.s.firstSetup }
+  get arrival(): Arrival | null { return this.s.arrival }
   get agents(): Agent[] { return this.s.agents }
   set agents(v: Agent[]) { this.set('agents', v) }
   get conversations(): Conversation[] { return this.s.conversations }
@@ -511,6 +529,9 @@ export class Store {
       const snap = await this.link.call('snapshot', Snapshot)
       if (this.closed || this.phase === 'signedOut') return
       this.s.settings = snap.settings
+      for (const [key, value] of Object.entries(snap.settings.raw)) this.picks.reread(key, value)
+      this.s.firstSetup = snap.firstSetup
+      this.s.arrival = snap.arrival
       this.s.served = snap.served
       this.s.agentAccess = snap.agentAccess
       this.s.agents = snap.agents
@@ -615,7 +636,10 @@ export class Store {
       case 'artifact': this.s.artifacts = upsert(this.s.artifacts, e.artifact, (x) => x.id); this.changed(); break
       case 'computer': this.computers = { ...this.computers, [e.computer.agentId]: e.computer }; break
       case 'browser': this.browsers = { ...this.browsers, [e.view.agentId]: e.view }; break
-      case 'settings': this.settings = e.settings; break
+      case 'settings':
+        for (const [key, value] of Object.entries(e.settings.raw)) this.picks.heard(key, value)
+        this.settings = e.settings.after(this.settings)
+        break
       case 'wiki': this.wikiRevision = this.wikiRevision + 1; break
       case 'invites': this.set('invitesRevision', this.s.invitesRevision + 1); break
       case 'people':
@@ -623,6 +647,7 @@ export class Store {
         if (e.former.length > 0) this.former = e.former
         if ((this.me?.name ?? '').length > 0) this.needsName = false
         break
+      case 'personPicture': this.people = this.people.map((p) => (p.id === e.id ? p.copy({ picture: e.picture }) : p)); break
       case 'inbox':
         if (e.inbox === null) void this.readInbox()
         else {
@@ -646,7 +671,10 @@ export class Store {
         this.changed()
         this.loadOpenReplies()
         break
-      case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); break
+      case 'agentsPaused':
+        this.picks.heard('paused', e.paused)
+        this.said('paused', e.paused)
+        break
       case 'other': break
     }
   }
@@ -955,10 +983,15 @@ export class Store {
     return this.act('answerDecision', { messageId, index, answer: answer?.json ?? null }, t('Não consegui guardar a resposta.'))
   }
   submitDecisions(messageId: string): Promise<void> { return this.act('submitDecisions', { messageId }, t('Não consegui enviar as respostas.')) }
-  async setMyName(name: string, about: string): Promise<void> {
-    await this.request('setMyName', { name, about })
+  /** Without `about`, what they said they do stays as it is. */
+  async setMyName(name: string, about?: string): Promise<void> {
+    await this.request('setMyName', { name, ...(about !== undefined && { about }) })
     this.needsName = false
   }
+  /** What someone said they do when they joined, saved behind the screens: a banner when it fails. */
+  tellAbout(name: string, about: string): Promise<void> { return this.act('setMyName', { name, about }, t('Não consegui salvar o que você faz.')) }
+  /** Null takes it off. */
+  async setMyPicture(picture: string | null): Promise<void> { await this.request('setMyPicture', { picture }) }
   /** Leaving this Tucano for good. */
   async leave(): Promise<void> { await this.request('leave') }
   watch(r: Routine, on: boolean): Promise<void> { return this.act('watchRoutine', { id: r.id, on }, t('Não consegui mudar o aviso.')) }
@@ -1079,8 +1112,9 @@ export class Store {
    * Makes the agent and puts it in its channels: its id, or null when this person doesn't see it.
    * Made, it stays, even when a channel doesn't take it.
    */
-  async createAgent(f: AgentFields, handleTyped: boolean): Promise<string | null> {
-    const id = await this.makeAgent(f, handleTyped)
+  async createAgent(f: AgentFields, handleTyped: boolean, first = false): Promise<string | null> {
+    const id = await this.makeAgent(f, handleTyped, first)
+    if (first) this.set('firstSetup', { agentId: id, later: false })
     if (this.agent(id) === null) await this.reload()
     if (this.agent(id) === null) {
       // The server would leave it out of the channels too, and say nothing.
@@ -1098,7 +1132,7 @@ export class Store {
   /** The agent with this name that a creation made though its answer never came. */
   madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
   /** Makes the agent; asked again after an answer that never came, goes on with the one it made. */
-  private async makeAgent(f: AgentFields, handleTyped: boolean): Promise<string> {
+  private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean): Promise<string> {
     const lost = this.lostCreation
     if (lost !== null && this.madeBefore(f.name) === null) await this.reload()
     const made = this.madeBefore(f.name)
@@ -1110,7 +1144,7 @@ export class Store {
     }
     const before = new Set(this.agents.map((a) => a.id))
     try {
-      return (await this.request('createAgent', creation(f, handleTyped), Agent)).id
+      return (await this.request('createAgent', { ...creation(f, handleTyped), ...(first && { first }) }, Agent)).id
     } catch (e) {
       if (e instanceof Refusal && e.offline) this.lostCreation = { asked: f, before }
       throw e
@@ -1164,7 +1198,45 @@ export class Store {
   async saveSkill(skill: Record<string, JSON>): Promise<void> { await this.request('saveSkill', { skill }) }
 
   // settings
-  updateSettings(patch: Record<string, JSON>): Promise<void> { return this.act('updateSettings', { patch }, t('Não consegui salvar a configuração.')) }
+  async setTheme(theme: string): Promise<void> { if (theme !== this.theme) await this.choose('theme', theme, (value) => this.link.call('setMyTheme', { theme: value })) }
+  setLanguage(language: string): Promise<void> { return this.choose('language', language, (value) => this.link.call('setMyLanguage', { language: value })) }
+  setPaused(paused: boolean): Promise<void> { return this.choose('paused', paused, (value) => this.link.call('pauseAgents', { paused: value })) }
+
+  /** A preference picked here: it shows at once, the last pick stays, and one refused gives way to what was there. */
+  private async choose(key: string, value: JSON, write: (value: JSON) => Promise<unknown>): Promise<void> {
+    const picks = this.picks
+    const now = picks.pick(key, value)
+    this.changed()
+    let next: JSON | undefined = now ? value : undefined
+    while (next !== undefined) {
+      let refused: string | null = null
+      try {
+        await write(next)
+      } catch (e) {
+        refused = e instanceof Link.Failure.Refused ? e.why : ''
+      }
+      // A state asked for before this answer may be from before the change.
+      await this.reloading
+      if (picks !== this.picks || this.closed) return
+      const end = picks.ended(key, refused === null)
+      if (end.keep !== undefined) this.said(key, end.keep)
+      if (end.failed) this.problem = `${t('Não consegui salvar a configuração.')} ${refused ?? ''}`.trim()
+      this.changed()
+      next = end.next
+    }
+  }
+
+  /** The server's word on one of the settings. */
+  private said(key: string, value: JSON): void {
+    this.settings = this.settings.having(key, value)
+    if (key === 'paused') this.replyBook.paused(value === true)
+    this.changed()
+  }
+
+  /** The app opens without what is missing. A failure is only said: nothing waits on it. */
+  putOffFirstSetup(): Promise<void> { return this.act('putOffFirstSetup', { later: true }, t('Não consegui salvar a configuração.')) }
+  /** The team was met: nothing receives this person again. */
+  endArrival(): Promise<void> { return this.act('endArrival', {}, t('Não consegui salvar a configuração.')) }
 
   private async act(method: string, params: Record<string, JSON>, failed: string): Promise<void> {
     try {

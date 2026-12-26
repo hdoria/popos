@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+
+import { Settings } from "../Models";
+import {
+  Picks,
+  appLanguage,
+  arrivalOf,
+  firstSetupOf,
+  lookOf,
+  openingSteps,
+} from "../Preferences";
+
+describe("preferences picked here", () => {
+  it("show at once, and give way to the server's when refused", () => {
+    const picks = new Picks();
+    expect(picks.pick("theme", "dark")).toBe(true);
+    expect(picks.shown("theme", "light")).toBe("dark");
+    expect(picks.ended("theme", false)).toStrictEqual({ failed: true });
+    expect(picks.shown("theme", "light")).toBe("light");
+  });
+
+  it("go one at a time, and the last one stays", () => {
+    const picks = new Picks();
+    picks.pick("theme", "dark");
+    expect(picks.pick("theme", "light")).toBe(false);
+    expect(picks.pick("theme", "system")).toBe(false);
+    expect(picks.shown("theme", "x")).toBe("system");
+    expect(picks.ended("theme", false)).toStrictEqual({
+      failed: false,
+      next: "system",
+    });
+    picks.heard("theme", "system");
+    expect(picks.ended("theme", true)).toStrictEqual({ failed: false });
+  });
+
+  it("aren't sent twice when the person comes back to the one on its way", () => {
+    const picks = new Picks();
+    picks.pick("theme", "dark");
+    picks.pick("theme", "light");
+    picks.pick("theme", "dark");
+    expect(picks.ended("theme", false)).toStrictEqual({ failed: true });
+  });
+
+  it("don't touch one another", () => {
+    const picks = new Picks();
+    picks.pick("theme", "dark");
+    expect(picks.pick("language", "en")).toBe(true);
+    expect(picks.ended("language", false).failed).toBe(true);
+    expect(picks.shown("theme", "light")).toBe("dark");
+    expect(picks.pick("theme", "system")).toBe(false);
+  });
+
+  it("are taken as said when accepted before the server's word, or after a state from before", () => {
+    const picks = new Picks();
+    picks.pick("theme", "dark");
+    expect(picks.ended("theme", true).keep).toBe("dark");
+    picks.pick("theme", "light");
+    picks.heard("theme", "light");
+    picks.reread("theme", "dark");
+    expect(picks.ended("theme", true).keep).toBe("light");
+  });
+
+  it("leave what another device said after them", () => {
+    const picks = new Picks();
+    picks.pick("theme", "dark");
+    picks.heard("theme", "dark");
+    picks.heard("theme", "light");
+    expect(picks.ended("theme", true)).toStrictEqual({ failed: false });
+  });
+});
+
+describe("what the apps draw of them", () => {
+  it("takes black for dark only on this phone", () => {
+    expect(
+      ["system", "light", "dark", "?"].map((theme) => [
+        lookOf(theme, false),
+        lookOf(theme, true),
+      ])
+    ).toStrictEqual([
+      ["system", "system"],
+      ["light", "light"],
+      ["dark", "oled"],
+      ["system", "system"],
+    ]);
+  });
+
+  it("follows the phone's language when the app has no words in the account's", () => {
+    expect(["pt", "en", "tr", undefined].map(appLanguage)).toStrictEqual([
+      "pt",
+      "en",
+      null,
+      null,
+    ]);
+  });
+});
+
+it("a person's settings keep what they come without", () => {
+  const was = Settings.decode({
+    language: "pt",
+    paused: true,
+    workspacePicture: "data:image/png;base64,AA",
+  });
+  const now = Settings.decode({ language: "en", theme: "dark" }).after(was);
+  expect(now.raw).toStrictEqual({
+    language: "en",
+    paused: true,
+    theme: "dark",
+    workspacePicture: "data:image/png;base64,AA",
+  });
+  expect(now.theme).toBe("dark");
+  expect(Settings.decode({ paused: false }).after(was).raw.paused).toBe(false);
+  expect(was.having("theme", "light").theme).toBe("light");
+  expect(was.having("paused", false).raw.paused).toBe(false);
+});
+
+describe("the first opening", () => {
+  const plan = (postgres: Parameters<typeof firstSetupOf>[0], more = {}) =>
+    openingSteps({
+      arrival: arrivalOf(postgres),
+      joined: false,
+      named: true,
+      setup: firstSetupOf(postgres),
+      ...more,
+    });
+
+  it("asks an owner for the first agent while the server says it is missing", () => {
+    expect(plan({ firstSetup: { later: false } })).toStrictEqual([
+      "found",
+      "deal",
+      "firstAgent",
+    ]);
+    expect(plan({ firstSetup: { later: false } }, { named: false })).toContain(
+      "you"
+    );
+    const opened = ["found", "deal"];
+    expect(plan({ firstSetup: { later: true } })).toStrictEqual(opened);
+    expect(
+      plan({ firstSetup: { agentId: "a", later: false } })
+    ).toStrictEqual(opened);
+    expect(plan({})).toStrictEqual(opened);
+  });
+
+  it("shows who an invite brought the agents that answer them, or that none does", () => {
+    const arrival = { agentIds: ["b", 1, "a"], byId: "p" };
+    expect(arrivalOf({ arrival })).toStrictEqual({
+      agentIds: ["b", "a"],
+      byId: "p",
+    });
+    expect(arrivalOf({ arrival: { agentIds: [] } })).toStrictEqual({
+      agentIds: [],
+      byId: null,
+    });
+    expect(arrivalOf({})).toBeNull();
+    expect(plan({ arrival }, { joined: true })).toStrictEqual(["deal", "team"]);
+    expect(plan({ arrival })).toStrictEqual(["found", "deal", "team"]);
+    expect(plan({}, { joined: true })).toStrictEqual(["deal"]);
+  });
+});
