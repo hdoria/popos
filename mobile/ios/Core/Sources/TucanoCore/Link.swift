@@ -225,6 +225,9 @@ public actor Link {
     @discardableResult
     public func call(_ method: String, _ params: [String: JSON] = [:]) async throws -> JSON? {
         do { return try await post(method, params) } catch Failure.gone {
+            // Files a person let some agents have wait for the new line's state, which says who the message calls now:
+            // whoever sent it checks it again.
+            if params["shareFiles"] == .bool(true) { throw Failure.gone }
             // The line it named was gone (the app slept): it never reached the core, so once more
             // on the new line is safe.
             do { return try await post(method, params) } catch Failure.gone { throw Failure.offline }
@@ -232,6 +235,8 @@ public actor Link {
     }
 
     private func post(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
+        // Files a person let some agents have go only on the line whose state said who the message calls.
+        if client == nil, params["shareFiles"] == .bool(true) { throw Failure.gone }
         for _ in 0..<50 where client == nil { try await Task.sleep(nanoseconds: 100_000_000) }
         guard let client else { throw Failure.offline }
         seq += 1

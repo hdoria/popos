@@ -49,6 +49,18 @@ export interface PhoneSummary {
 export interface PhoneProposal {
   decidable: boolean;
   id: string;
+  status: string;
+}
+
+export interface PhoneReply {
+  conversationId: string;
+  id: string;
+  proposal: PhoneProposal | null;
+}
+
+export interface PhoneMessage {
+  id: string;
+  text: string;
 }
 
 export interface PhoneShelf {
@@ -104,6 +116,55 @@ export interface PhoneAgent {
   raw: Record<string, unknown>;
 }
 
+export interface PhoneSkill {
+  agents: string[];
+  body: string;
+  description: string;
+  id: string;
+  name: string;
+  updatedAt: number;
+}
+
+interface PhoneSkillForm {
+  body: string;
+  excess: number;
+  with: (written: Partial<PhoneSkill>) => PhoneSkillForm;
+}
+
+/** A form open on a phone, for a skill or for a new one. */
+export interface PhoneSkillDesk {
+  edit: (write: (form: PhoneSkillForm) => PhoneSkillForm) => void;
+  form: PhoneSkillForm;
+  notice: { kind: string; now?: PhoneSkill } | null;
+  save: () => Promise<boolean>;
+  saveOver: () => Promise<boolean>;
+}
+
+/** A file attached to a message: its bytes in base64. */
+export interface PhoneFile {
+  data: string;
+  mime: string;
+  name: string;
+  size: number;
+}
+
+export interface PhoneMedia {
+  docs: PhoneFile[];
+  images: PhoneFile[];
+}
+
+/** The person let the agents a message calls have its files. */
+export interface PhoneLeave {
+  any: boolean;
+  to: readonly string[];
+}
+
+export interface PhoneSend extends PhoneMedia {
+  id: string;
+  state: "failed" | "queued" | "sending";
+  text: string;
+}
+
 export interface PhoneReleases {
   release: (id: string) => Promise<boolean>;
 }
@@ -131,8 +192,24 @@ export interface PhoneStore {
     handleTyped: boolean,
     first: boolean
   ) => Promise<string | null>;
+  decideProposal: (
+    reply: PhoneReply,
+    approve: boolean
+  ) => Promise<PhoneProposal | "unconfirmed" | null>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
+  enqueue: (
+    conversationId: string,
+    thread: string | null,
+    text: string,
+    media: PhoneMedia,
+    leave: PhoneLeave | null
+  ) => boolean;
+  fileOffer: (
+    text: string,
+    conversationId: string,
+    files: readonly PhoneFile[]
+  ) => { leave: PhoneLeave | null } | null;
   firstSetup: { agentId: string | null; later: boolean } | null;
   isAdmin: boolean;
   keepDraft: (
@@ -140,23 +217,32 @@ export interface PhoneStore {
     conversationId: string,
     thread: string | null
   ) => void;
+  keepInWiki: (message: PhoneMessage) => Promise<boolean>;
+  keepsInWiki: (message: PhoneMessage) => boolean;
   lacksFirstAgent: boolean;
   language: string | null;
   leftStep: (step: string, later?: boolean) => Promise<void>;
+  library: { active: readonly PhoneSkill[]; standing: string };
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
+  messageById: (id: string) => PhoneMessage | null;
   messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  notice: string | null;
+  offline: { pending: PhoneSend[] };
   paused: boolean;
   pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
   problem: string | null;
+  proposals: (conversationId?: string) => PhoneReply[];
   putOffFirstSetup: () => Promise<void>;
   reload: () => Promise<void>;
+  removeSkill: (skill: PhoneSkill) => Promise<boolean>;
   request: (
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
+  retryPending: (item: PhoneSend) => void;
   setLanguage: (language: string) => Promise<void>;
   setLook: (look: string, keepBlack: (black: boolean) => void) => Promise<void>;
   setMyName: (name: string) => Promise<void>;
@@ -164,6 +250,8 @@ export interface PhoneStore {
   setPaused: (paused: boolean) => Promise<void>;
   servesSources: boolean;
   settings: { raw: Record<string, unknown> };
+  skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;
+  skillVersions: (id: string) => Promise<{ body: string }[]>;
   /** Reads it now, and again with the news. Returns how to end it. */
   showsSources: (shelf: PhoneSourcesShelf) => () => void;
   start: () => void;
@@ -175,7 +263,7 @@ export interface PhoneStore {
 
 export interface PhoneApp {
   Agent: { decode: (json: unknown) => PhoneAgent };
-  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  AgentReply: { list: (json: unknown) => PhoneReply[] };
   AgentReleases: new (
     server: { request: PhoneLink["call"] },
     changed: () => void

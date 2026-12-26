@@ -40,22 +40,26 @@ import {
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import type { OwnTexts, ToolProposal } from '../core/Proposals'
+import { type Reading, Told, readBack } from '../core/Decision'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, lacksFirstAgent, lookOf, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
 import type { SourcesShelf } from '../core/RoutineSources'
 import { Served } from '../core/Served'
+import { SkillBook, type SkillChange, SkillDesk, SkillLibrary } from '../core/Skills'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
-import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
 import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
+import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, newAgent } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
+import { wikiTakes } from '../core/WikiMessages'
 import { t } from '../ui/L10n'
+import { endingWords, endsWell } from '../ui/ProposalEnding'
 import { Route } from './Nav'
 import { Notifications } from './Notifications'
 import type { Server } from './Servers'
@@ -213,7 +217,9 @@ export class Store {
       this.s.connectors = []
       this.s.artifacts = []
       this.s.revision++
-      this.replyBook.open({ available: false, paused: false })
+      this.replyBook.left()
+      this.toldWell = new Told()
+      this.toldBadly = new Told()
       this.ownWords.clear()
       this.typedWords.clear()
       this.visit++
@@ -321,10 +327,10 @@ export class Store {
 
   readonly offline: Offline
   private flushingQueue = false
-  enqueue(chat:string,thread:string|null,text:string,media:MediaDraft):boolean {
+  enqueue(chat:string,thread:string|null,text:string,media:MediaDraft,leave:FileLeave|null=null):boolean {
     if (this.phase === 'signedOut' || this.history.gone(chat)) return false
     try {
-      this.offline.enqueue(chat,thread,text,media)
+      this.offline.enqueue(chat,thread,text,media,leave)
       this.changed()
       void this.flushQueue()
       return true
@@ -348,6 +354,7 @@ export class Store {
     if(this.flushingQueue || this.closed) return
     this.flushingQueue=true
     try {
+      let checked:string|null=null
       while(this.phase==='live' && !this.closed) {
         const item=this.offline.pending.find(p=>p.state==='queued')
         if(!item) break
@@ -356,13 +363,28 @@ export class Store {
           this.changed()
           continue
         }
+        // While it waited, a channel's agents or its people may have changed: its files go to no one else.
+        if(item.leave && !sameAgents(item.leave, this.calledBy(item.text,item.conversation))){
+          this.offline.setState(item,'failed')
+          this.problem=t('A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.')
+          this.changed()
+          continue
+        }
         this.offline.setState(item,'sending')
         this.changed()
         const ok=await this.send(item.text,item.conversation,item.thread,
-          item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})))
+          item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})),{clientId:item.id,...leaveParams(item.leave??null)})
         if(this.closed || !this.offline.pending.includes(item)) return
         if(ok || this.history.gone(item.conversation)) this.offline.discard(item)
-        else this.offline.setState(item,'failed')
+        else if(ok===null && checked!==item.id){
+          checked=item.id
+          this.offline.setState(item,'queued')
+          await this.reload()
+          continue
+        } else {
+          if(ok===null) this.problem=t('Não consegui enviar a mensagem.')
+          this.offline.setState(item,'failed')
+        }
         this.changed()
       }
     } catch {this.problem=t('Não consegui guardar o envio neste aparelho.')}
@@ -478,11 +500,17 @@ export class Store {
     }
     this.registerPush()
     void (async () => {
-      if (Link.stale(away, this.link.quiet())) return this.link.reconnect()
+      if (Link.stale(away, this.link.quiet())) return this.startOver()
       const top = this.openConversation
       if (top !== null) this.markRead(top)
-      if (!(await this.link.viewing(top, true))) this.link.reconnect()
+      if (!(await this.link.viewing(top, true))) this.startOver()
     })()
+  }
+
+  /** A new line. What is here may be old until its state comes: nothing waiting goes before that. */
+  private startOver(): void {
+    if (this.phase === 'live') this.phase = 'connecting'
+    this.link.reconnect()
   }
 
   /** The app went away: nothing is on screen for the server. */
@@ -943,9 +971,11 @@ export class Store {
   /**
    * True once the server has it. A line that broke mid-way may have delivered it anyway: then it
    * shows up in the conversation in a few seconds, and that counts as sent (no double).
+   * `more`: the send's own id, and the leave for the agents to have the files (leaveParams). With a leave, null when the
+   * line went before the message did: nothing was written, and who it calls has to be checked again.
    */
-  async send(text: string, conversationId: string, thread: string | null = null, images: Record<string, JSON>[] = [], files: Record<string, JSON>[] = []): Promise<boolean> {
-    const p: Record<string, JSON> = { conversationId, text }
+  async send(text: string, conversationId: string, thread: string | null = null, images: Record<string, JSON>[] = [], files: Record<string, JSON>[] = [], more: Record<string, JSON> = {}): Promise<boolean | null> {
+    const p: Record<string, JSON> = { conversationId, text, ...more }
     if (thread !== null) p.threadId = thread
     if (images.length > 0) p.images = images
     // Files that aren't photos go with the message: the server keeps them with it and reads them for the agents.
@@ -959,6 +989,7 @@ export class Store {
         this.problem = t('Não consegui enviar a mensagem.') + ' ' + e.why
         return false
       }
+      if (more.shareFiles === true && e instanceof Link.Failure.Gone) return null
       for (let i = 0; i < 20; i++) {
         for (const m of this.stored.values()) if (outgoing.matches(m) && this.isMine(m.author)) return true
         await delay(500)
@@ -966,6 +997,16 @@ export class Store {
       this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
       return false
     }
+  }
+
+  private calledBy(text: string, conversationId: string): Agent[] {
+    return calledBy(text, this.conversation(conversationId), this.agents, this.isShared)
+  }
+
+  /** The option to send a message's files to the agents it calls: only once the server said that they answer. */
+  fileOffer(text: string, conversationId: string, files: readonly AttachedFile[]): FileOffer | null {
+    if (!this.loaded || !this.replyBook.active) return null
+    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => !this.computers.lost && this.computers.standing(a) === 'ready')
   }
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
@@ -1035,24 +1076,44 @@ export class Store {
 
   private repliesChanged(conversationId: string): void {
     this.showWords(conversationId)
+    this.tellCleared()
     this.changed()
   }
 
-  /** False when they couldn't be read. */
-  private async loadReplies(conversationId: string): Promise<boolean> {
-    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies') || this.history.gone(conversationId)) return false
+  /** Decisions whose answer was lost: how they ended, now that it is here. */
+  private tellCleared(): void {
+    const ended = this.replyBook.cleared()
+    for (const p of ended) this.ownWords.delete(p.id)
+    const endings = [...new Set(ended.map((p) => p.ending ?? 'unseen'))]
+    const [well, badly] = [true, false].map((asAsked) => endings.filter((e) => endsWell(e) === asAsked).map(endingWords).join(' '))
+    if (well) this.tell(well, true, true)
+    if (badly) this.tell(badly, false, true)
+  }
+
+  private toldWell = new Told()
+  private toldBadly = new Told()
+  /** Says how a decision ended, over what was said of another unless that one's answer was `lost`. */
+  tell(words: string, well: boolean, lost = false): void {
+    if (well) this.notice = this.toldWell.next(this.notice, words, lost)
+    else this.problem = this.toldBadly.next(this.problem, words, lost)
+  }
+
+  /** With the AI service out too: what waits for this person can still be decided. */
+  private async loadReplies(conversationId: string): Promise<Reading> {
+    if (this.phase !== 'live' || !this.serves('agentReplies') || this.history.gone(conversationId)) return 'failed'
     const since = this.replyBook.reading()
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
-      if (this.replyBook.read(conversationId, since, list)) this.repliesChanged(conversationId)
-      return true
+      if (!this.replyBook.read(conversationId, since, list)) return 'overtaken'
+      this.repliesChanged(conversationId)
+      return 'taken'
     } catch { // The news of each reply still comes down the stream.
-      return false
+      return 'failed'
     }
   }
 
   private loadOpenReplies(others: readonly string[] = []): void {
-    for (const id of new Set([...this._onScreen, ...others])) void this.loadReplies(id)
+    for (const id of new Set([...this._onScreen, ...others, ...this.replyBook.doubtful])) void this.loadReplies(id)
   }
 
   private readonly inboxReads = new Reread()
@@ -1206,8 +1267,8 @@ export class Store {
   /**
    * Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
    * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it, or may have, but this phone
-   * couldn't read how it ended, or null when there is nothing to say: it was already deciding it, or was signed out or
-   * lost the conversation meanwhile. Throws what the server refused.
+   * couldn't read how it ended (it is told once it is read: tellCleared), or null when there is nothing to say: it was
+   * already deciding it, or was signed out or lost the conversation meanwhile. Throws what the server refused.
    */
   async decideProposal(reply: AgentReply, approve: boolean, texts: OwnTexts | null = null): Promise<ToolProposal | 'unconfirmed' | null> {
     const p = reply.proposal
@@ -1217,6 +1278,7 @@ export class Store {
     try {
       return await this.deciding.run(p.id, async () => {
         this.changed()
+        const doubted = this.replyBook.trust(p.id)
         const params: Record<string, JSON> = { id: p.id, decision: approve ? 'approved' : 'refused' }
         if (approve && texts !== null && Object.keys(texts).length > 0) params.texts = { ...texts }
         let failed: unknown = null
@@ -1227,15 +1289,22 @@ export class Store {
         }
         if (left()) return null
         this.replyBook.decided(reply.conversationId, failed === null ? reply.id : null)
-        const read = await this.loadReplies(reply.conversationId)
+        const { known, proposal: now } = await readBack(
+          failed === null,
+          async () => (left() ? 'failed' : this.loadReplies(reply.conversationId)),
+          () => this.replyBook.proposal(reply.conversationId, p.id),
+        )
         if (left()) return null
-        const now = this.replyBook.proposal(reply.conversationId, p.id)
-        // Its answer was lost, and it may have been decided: how it is now says so, when it could be read.
-        const lost = failed instanceof Refusal && failed.offline && (!read || now?.waits !== true)
-        if (failed !== null && !lost) throw failed
-        const ended = now?.waits === false ? now : null
-        if (failed === null || ended !== null) this.ownWords.delete(p.id)
-        return ended ?? 'unconfirmed'
+        const lost = failed instanceof Refusal && failed.offline
+        // The answer to this one was lost, or to one before it: it may have been decided, and how it is now says so.
+        if (now?.waits === false && (failed === null || lost || doubted)) {
+          this.ownWords.delete(p.id)
+          return now
+        }
+        if (failed === null || lost || doubted) this.replyBook.doubt(reply.conversationId, p.id)
+        if (failed !== null && (!lost || (known && now?.waits === true))) throw failed
+        if (failed === null) this.ownWords.delete(p.id)
+        return 'unconfirmed'
       })
     } finally {
       this.changed()
@@ -1331,6 +1400,20 @@ export class Store {
     return null
   }
 
+  private readonly keeping = new Turns()
+  /** The wiki takes this message: elsewhere the server always says no. */
+  keepsInWiki(m: Message): boolean { return this.serves('wikiKeepMessage') && wikiTakes(m, this.conversation(m.conversationId)) }
+  /** Copies a message's text to the wiki, for everyone. False when it is on its way already. Throws what the server refused. */
+  async keepInWiki(m: Message): Promise<boolean> {
+    const visit = this.visit
+    const kept = await this.keeping.run(m.id, async () => {
+      // The answer counts the pages it changed: always none, for the text alone is kept.
+      await this.request('wikiKeepMessage', { messageId: m.id })
+      if (visit === this.visit) this.notice = t('Mensagem guardada na wiki')
+      return true
+    })
+    return kept === true
+  }
   wiki(): Promise<WikiIndex> { return this.request('wiki', {}, WikiIndex) }
   wikiPage(title: string): Promise<WikiPage> { return this.request('wikiPage', { title }, WikiPage) }
   wikiSearch(q: string): Promise<WikiHit[]> { return this.request('wikiSearch', { q }, WikiHit.list) }
@@ -1424,8 +1507,6 @@ export class Store {
   ingestAgain(source: string): Promise<void> { return this.act('wikiIngestAgain', { id: source }, t('Não consegui.')) }
   runWikiReview(): Promise<void> { return this.act('wikiRunReview', {}, t('Não consegui começar a revisão.')) }
   dismissFinding(id: string): Promise<void> { return this.act('wikiDismissFinding', { id }, t('Não consegui.')) }
-  /** Hands a message to the wiki's curator: how many changes came of it. */
-  async keepInWiki(messageId: string): Promise<string | null> { return plain(await this.request('wikiKeepMessage', { messageId })) ?? null }
 
   // agents
   /** An AI service answers for them. */
@@ -1580,10 +1661,10 @@ export class Store {
   // skills
   private readonly skillBook = new SkillBook((method, params) => this.request(method, params), () => this.changed())
   /** The skills as this person may see and change them. */
-  get library(): SkillLibrary { return new SkillLibrary(this.skillBook.skills, this.isAdmin) }
-  readSkills(): Promise<void> { return this.skillBook.read() }
-  /** Throws the server's words, for the form. */
-  saveSkill(form: SkillForm): Promise<void> { return this.skillBook.save(form) }
+  get library(): SkillLibrary { return new SkillLibrary(this.skillBook.skills, this.isAdmin, this.skillBook.standing) }
+  async readSkills(): Promise<void> { await this.skillBook.read() }
+  /** A form for a skill, or for a new one. */
+  skillDesk(existing: Skill | null, changed?: () => void): SkillDesk { return new SkillDesk(this.skillBook, existing, changed) }
   skillVersions(id: string): Promise<SkillVersion[]> { return this.skillBook.versions(id, this.isAdmin) }
   archiveSkill(s: Skill, archived: boolean): Promise<boolean> { return this.said(this.skillBook.archive(s, archived), t('Não consegui arquivar.')) }
   removeSkill(s: Skill): Promise<boolean> { return this.said(this.skillBook.remove(s), t('Não consegui apagar.')) }
