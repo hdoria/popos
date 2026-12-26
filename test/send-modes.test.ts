@@ -20,6 +20,7 @@ import { Gateway } from '../src/core/gateway'
 import { chimeSystem, handoffSystem, routerSystem } from '../src/core/router'
 import { MAX_CONCURRENT_URGENT, Runner } from '../src/core/runs'
 import { plainCipher, Secrets } from '../src/core/secrets'
+import { latch } from './helpers/latch'
 
 // These drive the real runner with engines that take real time (a reply held for a second, a step every
 // 120 ms, a few messages past the session limit at once), so several take seconds on this box and more on
@@ -57,6 +58,10 @@ const agent = (grant?: GrantLevel): Agent => ({
 })
 
 const agentMessages = (): Message[] => db.messages().filter((m) => m.author.kind === 'agent')
+// Until this many replies are running.
+const running = async (n: number): Promise<void> => {
+  await expect.poll(() => agentMessages().filter((m) => m.run?.status === 'working').length, { timeout: 8000 }).toBe(n)
+}
 const mine = (): Message[] => db.messages().filter((m) => m.author.kind === 'person')
 
 // Every text the agent gets back from the call, the steer handed over with it included.
@@ -318,6 +323,7 @@ describe('the limit of sessions running at once', () => {
 describe('two replies of one agent in the same DM', () => {
   it("a steer from one reply's pill reaches that reply alone", async () => {
     const results: { reply: number; text: string }[] = []
+    const written = latch() // each reply stops after its first call until the steer is in
     let turns = 0
     const engine: Engine = {
       id: 'claude',
@@ -328,7 +334,7 @@ describe('two replies of one agent in the same DM', () => {
           await client.connect(new StreamableHTTPClientTransport(new URL(turn.mcpUrl)))
           const list = (await client.listTools()).tools.map((t) => t.name).find((n) => n.endsWith('__list_tasks'))!
           results.push({ reply: me, text: allText(await client.callTool({ name: list, arguments: {} })) })
-          await new Promise((res) => setTimeout(res, 500))
+          await written.opened
           results.push({ reply: me, text: allText(await client.callTool({ name: list, arguments: {} })) })
           await client.close()
         }
@@ -343,9 +349,10 @@ describe('two replies of one agent in the same DM', () => {
     await r.send('d1', 'quais tarefas?')
     await r.send('d1', 'e as de ontem?')
     // Two sessions of the same agent, running side by side in one DM.
-    await expect.poll(() => agentMessages().filter((m) => m.run?.status === 'working').length, { timeout: 8000 }).toBe(2)
+    await running(2)
     const first = agentMessages().find((m) => m.run?.status === 'working')!
     await r.send('d1', 'mude de plano: só as abertas', [], undefined, undefined, { mode: 'steer', steerTo: first.id })
+    written.open()
     await r.idle()
     const told = results.filter((x) => x.text.includes('mude de plano'))
     expect(told).toHaveLength(1) // handed to the reply the pill belongs to, and not to the other one
@@ -384,8 +391,10 @@ describe('a queued prompt outlives a restart', () => {
 
 describe('a steer reaches the agent between two tool calls', () => {
   it('hands it over with the next tool result, and its row in the chain turns done', async () => {
-    // Two calls, with a pause between them: the person writes during the pause.
+    // Two calls, with a pause between them: the person writes during the pause, however long the first call takes.
     const results: unknown[] = []
+    const called = latch()
+    const written = latch()
     const engine: Engine = {
       id: 'claude',
       async *run(turn: Turn) {
@@ -395,7 +404,8 @@ describe('a steer reaches the agent between two tool calls', () => {
           await client.connect(new StreamableHTTPClientTransport(new URL(turn.mcpUrl)))
           const list = (await client.listTools()).tools.map((t) => t.name).find((n) => n.endsWith('__list_tasks'))!
           results.push(await client.callTool({ name: list, arguments: {} }))
-          await new Promise((res) => setTimeout(res, 400))
+          called.open()
+          await written.opened
           results.push(await client.callTool({ name: list, arguments: {} }))
           await client.close()
           reply = 'vi as tarefas'
@@ -408,8 +418,9 @@ describe('a steer reaches the agent between two tool calls', () => {
     db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] })
     const r = runnerWith(engine)
     await r.send('d1', 'quais tarefas?')
-    await new Promise((res) => setTimeout(res, 150)) // inside the pause between the two calls
+    await called.opened
     await r.send('d1', 'mude de plano: só as abertas', [], undefined, undefined, { mode: 'steer' })
+    written.open()
     await r.idle()
     expect(results).toHaveLength(2)
     expect(allText(results[0])).not.toContain('mude de plano')
@@ -442,7 +453,7 @@ describe('a steer the reply ended without taking', () => {
     const rec: string[] = []
     const r = runnerWith(told(rec))
     await r.send('d1', 'conte uma história, demore 1 s')
-    await new Promise((res) => setTimeout(res, 120)) // the reply is running, with no tool call ahead of it
+    await running(1) // with no tool call ahead of it
     await r.send('d1', 'mude de plano', [], undefined, undefined, { mode: 'steer' })
     expect(mine()).toHaveLength(1) // nothing of it is posted
     await r.idle()
@@ -459,7 +470,7 @@ describe('a steer the reply ended without taking', () => {
     db.createConversation({ id: 'd1', kind: 'channel', name: 'time', members: ['a1'], threads: true })
     const r = runnerWith(fakeEngine('claude', { delayMs: 1 }))
     await r.send('d1', 'comece uma thread, demore 1 s')
-    await new Promise((res) => setTimeout(res, 120)) // a reply is running, inside that thread
+    await running(1) // inside that thread
     await r.send('d1', 'outra coisa, no canal', [], undefined, undefined, { mode: 'steer' })
     const second = mine()[1]!
     expect(second.sendMode).toBeUndefined() // not handed over: it isn't the reply's place

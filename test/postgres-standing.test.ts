@@ -4,6 +4,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
@@ -36,6 +37,14 @@ function seen(list: AccessList, person: string): string[] {
   if (!who || who.removed) return []
   if (!restricted({ role: who.role, access: who.access ?? undefined })) return all
   return [who.access!, ...list.teams.filter((t) => t.people.includes(person))].flatMap((x) => [...x.agents, ...x.channels])
+}
+
+// For the lists made at random, which ask it over a hundred thousand times. An `expect` costs far more than the rule it
+// checks, so only what may be wrong gets to one, and that decides and says it.
+const same = (got: unknown, wanted: unknown, where: number | string): void => {
+  if (!isDeepStrictEqual(got, wanted)) {
+    expect(got, `lists ${where}`).toStrictEqual(wanted)
+  }
 }
 
 describe('what a restore takes away', () => {
@@ -81,29 +90,29 @@ describe('what a restore takes away', () => {
       const now = lesser(here, later)
       for (const { id } of here.people) {
         const [was, then, is] = [here, later, now].map((l) => l.people.find((p) => p.id === id)!.suspended)
-        expect(is).toBe(was || then)
-        if (is) expect(permissionsOf(now, id)).toEqual([])
+        same(is, was || then, n)
+        if (is) same(permissionsOf(now, id), [], n)
         const may = permissionsOf(now, id)
-        for (const p of may) expect(permissionsOf(here, id).includes(p) && permissionsOf(later, id).includes(p)).toBe(true)
+        for (const p of may) same(permissionsOf(here, id).includes(p) && permissionsOf(later, id).includes(p), true, n)
         cuts += Number(may.length < permissionsOf(here, id).length)
-        for (const what of seen(now, id)) expect(seen(here, id).includes(what) && seen(later, id).includes(what)).toBe(true)
+        for (const what of seen(now, id)) same(seen(here, id).includes(what) && seen(later, id).includes(what), true, n)
         // The owner sees every team folder, whatever the grants say.
-        if (id !== 'olga') for (const f of here.folders) expect(level(now, id, f.id), `${n} ${id} ${f.id}`).toBe(Math.min(level(here, id, f.id), level(later, id, f.id)))
+        if (id !== 'olga') for (const f of here.folders) same(level(now, id, f.id), Math.min(level(here, id, f.id), level(later, id, f.id)), `${n} ${id} ${f.id}`)
       }
       for (const f of here.folders) {
         const needs = approvalNeeded(shared(here), f.id) || (later.folders.some((x) => x.id === f.id) && approvalNeeded(shared(later), f.id))
-        if (needs) expect(approvalNeeded(shared(now), f.id)).toBe(true)
+        if (needs) same(approvalNeeded(shared(now), f.id), true, n)
       }
-      expect(now.agents).toEqual(here.agents.filter((a) => later.agents.includes(a)))
-      expect(JSON.stringify(now)).not.toContain('nova')
+      same(now.agents, here.agents.filter((a) => later.agents.includes(a)), n)
+      same(JSON.stringify(now).includes('nova'), false, n)
       for (const t of now.teams) {
         const [was, then] = [here, later].map((l) => l.teams.find((x) => x.id === t.id)!)
         const promoted = (id: string): boolean => later.people.find((p) => p.id === id)!.role === 'admin'
-        for (const id of was!.managers) expect(t.managers.includes(id)).toBe(then!.people.includes(id) && (then!.managers.includes(id) || promoted(id)))
-        for (const id of t.managers) expect(t.people.includes(id) && was!.managers.includes(id)).toBe(true)
+        for (const id of was!.managers) same(t.managers.includes(id), then!.people.includes(id) && (then!.managers.includes(id) || promoted(id)), n)
+        for (const id of t.managers) same(t.people.includes(id) && was!.managers.includes(id), true, n)
       }
-      expect(lesser(now, later)).toEqual(now)
-      expect(lesser(here, structuredClone(here))).toEqual(here)
+      same(lesser(now, later), now, n)
+      same(lesser(here, structuredClone(here)), here, n)
     }
     expect(cuts).toBeGreaterThan(500)
   })
