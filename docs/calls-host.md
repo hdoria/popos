@@ -138,7 +138,7 @@ npm run calls-host -- acme --agents https://popos.example.com
 
 4. `popos.env` now has a fourth line, `TUCANO_VOICE_BRIDGE_TOKEN`. Give it to PopOS like the others, and run the command again: it says whether PopOS answers.
 
-The calls start first, and PopOS gets its three lines. Only then the command asks both companies whether they take their keys and starts the agents' program, so nothing about it keeps people from calling each other. Turning it on or off, or changing a key, restarts the voice service and not LiveKit: calls between people go on.
+The calls start first, and PopOS gets its three lines. Only then the command asks both companies whether they take their keys and starts the agents' program, so nothing about it keeps people from calling each other. Port 443 comes after, and neither needs the other: if one fails, the other is still tried, and the command says at the end what failed. Turning it on or off, or changing a key, restarts the voice service and not LiveKit: calls between people go on.
 
 The program gets 2 processors and 2 GB, in `POPOS_CALLS_AGENTS_CPUS` and `POPOS_CALLS_AGENTS_MEMORY` of `settings.env`. It takes some 600 MB with nobody in a call. Each call is heard in the language of the person's PopOS. Where everybody speaks one language whatever their PopOS is in, name it in `POPOS_CALLS_AGENTS_LANGUAGE`, such as `pt-BR`.
 

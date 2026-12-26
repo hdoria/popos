@@ -743,6 +743,26 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     expect(calls.some((args) => args.at(-1) === "agents")).toBeFalsy();
   });
 
+  it("gives agents a voice even when port 443 fails, and says all that failed", async () => {
+    giveKeys(GOOD);
+    lost = true;
+    const both = [...NAMED, "--agents", POPOS];
+    await expect(run(...both)).rejects.toThrow(
+      /^The calls work, but not through port 443: address already in use/u
+    );
+    expect(calls.some((args) => args.at(-1) === "agents")).toBeTruthy();
+    expect(forPopos()?.bridge).toMatch(/^[0-9a-f]{64}$/u);
+    refusal = "Deepgram answered 401 to its key";
+    await expect(run("acme")).rejects.toThrow(
+      /no voice in them: Deepgram answered 401[^]+\n[^]+not through port 443: address already in use/u
+    );
+    expect(forPopos()?.bridge).toBeUndefined();
+    // Nor does what agents lack keep port 443 from being tried.
+    lost = false;
+    await expect(run("acme")).rejects.toThrow(/Deepgram answered 401/u);
+    expect(said.at(-1)).toContain("Port 443 answers as turn.example.com");
+  });
+
   it("clears what a run that was killed left half written", async () => {
     await run(...FIRST);
     const { dir } = files();

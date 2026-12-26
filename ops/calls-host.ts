@@ -984,14 +984,30 @@ TUCANO_LIVEKIT_URL='${reach.livekit}'
   say(
     `Browsers have to reach ${plan.publicIp} on ${plan.ports.POPOS_CALLS_TCP_PORT}/tcp and ${plan.ports.POPOS_CALLS_UDP_PORT}/udp. That was not tried from here`
   );
-  if (plan.turnDomain !== "") {
-    await turnAnswered(slug, plan, deps);
-    say(
-      `Port 443 answers as ${plan.turnDomain}, with a certificate of its own. Whether the internet reaches it was not tried from here`
-    );
-  }
+  // Neither needs the other, so both are tried, and what failed is said at the end.
+  const failed: unknown[] = [];
+  const attempt = async (part: () => Promise<void>): Promise<void> => {
+    try {
+      await part();
+    } catch (error) {
+      failed.push(error);
+    }
+  };
   if (plan.agentsUrl !== "") {
-    await giveVoice(slug, plan, deps, given);
+    await attempt(async () => {
+      await giveVoice(slug, plan, deps, given);
+    });
+  }
+  if (plan.turnDomain !== "") {
+    await attempt(async () => {
+      await turnAnswered(slug, plan, deps);
+      say(
+        `Port 443 answers as ${plan.turnDomain}, with a certificate of its own. Whether the internet reaches it was not tried from here`
+      );
+    });
+  }
+  if (failed.length > 0) {
+    throw new AggregateError(failed, failed.map(message).join("\n"));
   }
 }
 
