@@ -5,6 +5,7 @@ import { Agent, Conversation } from '../../core/Models'
 import { AgentEditor } from '../AgentEditor'
 import { AgentInTest, TestBadge } from '../AgentTest'
 import { AgentTemplate, FirstAgentFlow } from '../StartFirstAgent'
+import { TeamMeeting } from '../TeamPending'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => {
@@ -12,9 +13,9 @@ const phone = vi.hoisted(() => {
   return { store: {} as Record<string, unknown>, Refusal, NameTaken: class extends Refusal {}, back: (): void => {} }
 })
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
-vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks, useContext: () => null }))
+vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({
-  ...named('ActivityIndicator', 'Pressable', 'ScrollView', 'Text', 'TextInput', 'View'),
+  ...named('ActivityIndicator', 'Modal', 'Pressable', 'ScrollView', 'Text', 'TextInput', 'View'),
   Animated: { View: 'View', createAnimatedComponent: () => 'View', Value: class { interpolate = () => ''; addListener = () => ''; removeListener() {} setValue() {} } },
   BackHandler: { addEventListener: (_: string, back: () => void) => { phone.back = back; return { remove: () => {} } } }, Keyboard: { dismiss: () => {} }, Platform: { OS: 'android' }, StyleSheet: { create: (x: unknown) => x },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
@@ -35,6 +36,7 @@ vi.mock('../StartPieces', () => ({
   AnimatedContent: ({ targetState, children }: { targetState: unknown; children: (state: unknown) => unknown }) => children(targetState),
 }))
 vi.mock('../TalkDictation', () => ({ rememberDictation: () => ({ problem: null, stop: () => {} }) }))
+vi.mock('../Wiki', () => named('WikiAddMenu', 'WikiScreen'))
 vi.mock('../TeamKit', () => ({
   ...named('FormButton', 'FormColumn', 'FormField', 'FormPicker', 'FormSection', 'FormSheet', 'FormToggle', 'SmallButton'),
   rememberHaptics: () => ({ selection: () => {}, success: () => {} }),
@@ -433,11 +435,11 @@ describe('an agent made with the Tuca', () => {
   const done = vi.fn()
   beforeEach(() => done.mockReset())
   const flow = (): ReactElement => h(FirstAgentFlow, { done })
-  const pick = (): Piece[] => {
-    const all = onScreen(flow())
+  const pick = (place = flow()): Piece[] => {
+    const all = onScreen(place)
     const { choice } = AgentTemplate.all[0]!
     all.find((p) => p.type === 'Text' && p.props.children === choice)!.within.findLast((p) => p.props.onPress)!.props.onPress!()
-    return onScreen(flow())
+    return onScreen(place)
   }
   const call = async (): Promise<unknown[]> => {
     find(onScreen(flow()), 'BigButton')!.onClick!()
@@ -518,6 +520,35 @@ describe('an agent made with the Tuca', () => {
     pick()
     phone.back()
     expect(find(onScreen(flow()), 'BigButton')).toBeUndefined()
+  })
+
+  // Android gives a Modal's back to the Modal alone: BackHandler hears nothing of it.
+  test('on the Time tab, the back waits for the agent being made, and its refusal is said there', async () => {
+    let refuse: (e: Error) => void = () => {}
+    answer = () => new Promise((_, no) => { refuse = no })
+    const meeting = h(TeamMeeting, { done })
+    const back = (): void => (find(onScreen(meeting), 'Modal') as { onRequestClose: () => void }).onRequestClose()
+    const birth = (): Shown | undefined => find(onScreen(meeting), 'BigButton')
+    pick(meeting)
+    birth()!.onClick!()
+    back()
+    birth()!.onClick!()
+    back()
+    expect([birth() !== undefined, sent.length]).toEqual([true, 1])
+    expect(done).not.toHaveBeenCalled()
+
+    refuse(new phone.Refusal('no'))
+    await vi.waitFor(() => expect(onScreen(meeting).some((p) => p.props.children === 'no')).toBe(true))
+    back()
+    expect(birth()).toBeUndefined()
+    expect(done).not.toHaveBeenCalled()
+    back()
+    expect(done).toHaveBeenCalledOnce()
+  })
+
+  test('on the Time tab, the back closes it while there is only the choosing', () => {
+    ;(find(onScreen(h(TeamMeeting, { done })), 'Modal') as { onRequestClose: () => void }).onRequestClose()
+    expect(done).toHaveBeenCalledOnce()
   })
 
   test('the first of all is for the team: the test is not offered', async () => {
