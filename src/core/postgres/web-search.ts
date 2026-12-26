@@ -82,6 +82,14 @@ const TELL: Record<SearchProblem, { error: string; fix: string }> = {
   },
 };
 
+// The same, to who puts or checks the key.
+const NOT_CHECKED: Record<SearchProblem, string> = {
+  credit: "core.webSearch.credit",
+  limit: "core.webSearch.limit",
+  refused: "core.webSearch.refused",
+  unavailable: "core.webSearch.unavailable",
+};
+
 const NOTHING_FOUND = failure("nothing_found", {
   fix: "The search found no page. Say so. Don't guess what it would have found.",
 });
@@ -527,11 +535,8 @@ export class PostgresWebSearch {
       throw blockedRefusal(place);
     }
     const found = await checkExa(this.fetch, key);
-    if (found === "refused") {
-      throw new Refusal(L("core.ai.keyRefused"));
-    }
-    if (found === "unreachable") {
-      throw new Refusal(L("core.ai.checkFailed"));
+    if (found !== "ok") {
+      throw new Refusal(L(NOT_CHECKED[found], { service: SEARCH_SERVICE }));
     }
   }
 
