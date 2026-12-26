@@ -58,6 +58,31 @@ export interface PhoneAgent {
   name: string;
 }
 
+/** A file attached to a message: its bytes in base64. */
+export interface PhoneFile {
+  data: string;
+  mime: string;
+  name: string;
+  size: number;
+}
+
+export interface PhoneMedia {
+  docs: PhoneFile[];
+  images: PhoneFile[];
+}
+
+/** The person let the agents a message calls have its files. */
+export interface PhoneLeave {
+  any: boolean;
+  to: readonly string[];
+}
+
+export interface PhoneSend extends PhoneMedia {
+  id: string;
+  state: "failed" | "queued" | "sending";
+  text: string;
+}
+
 /** What the tests look at of the Store: the root's types don't reach the phone's packages. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
@@ -72,13 +97,27 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
+  enqueue: (
+    conversationId: string,
+    thread: string | null,
+    text: string,
+    media: PhoneMedia,
+    leave: PhoneLeave | null
+  ) => boolean;
+  fileOffer: (
+    text: string,
+    conversationId: string,
+    files: readonly PhoneFile[]
+  ) => { leave: PhoneLeave | null } | null;
   managesComputers: boolean;
+  offline: { pending: PhoneSend[] };
   phase: string;
   problem: string | null;
   request: (
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
+  retryPending: (item: PhoneSend) => void;
   start: () => void;
   stop: () => void;
 }
@@ -118,10 +157,15 @@ const EMPTY: Record<string, string> = {
       pending = []
       cache() {}
       chatPins() { return new Set() }
+      discard(item) { this.pending = this.pending.filter((kept) => kept !== item) }
+      enqueue(conversation, thread, text, media, leave) {
+        this.pending.push({ id: crypto.randomUUID(), conversation, thread, text, ...media, ...(leave && { leave }), created: Date.now(), state: "queued" })
+      }
       favorites() { return [] }
       muted() { return [] }
       recent() { return null }
       reset() {}
+      setState(item, state) { item.state = state }
     }`,
   "@react-native-async-storage/async-storage":
     "export default { getItem: async () => null, setItem: async () => {} }",
