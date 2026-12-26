@@ -348,6 +348,13 @@
   top: 14px;
   right: 4px;
 }
+/* In "For you" (components/Pages.tsx), as wide as the cards there, which start at the top. */
+.stack-list .tool-proposals__item {
+  max-width: 640px;
+}
+.stack-list .tool-proposals__close {
+  top: 4px;
+}
 /* The lines of a wiki page that go and those that come in their place (components/ProposedPage.tsx). */
 .approval__passage {
   margin: 0 0 10px;
