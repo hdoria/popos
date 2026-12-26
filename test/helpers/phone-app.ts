@@ -31,7 +31,9 @@ export interface PhoneStore {
   ) => Promise<string | null>;
   endArrival: () => Promise<void>;
   firstSetup: { agentId: string | null; later: boolean } | null;
+  lacksFirstAgent: boolean;
   language: string | null;
+  leftStep: (step: string, later?: boolean) => Promise<void>;
   me: { about: string; name: string; picture: string | null } | null;
   paused: boolean;
   phase: string;

@@ -7,7 +7,10 @@ import {
   arrivalOf,
   arrivalPeople,
   firstSetupOf,
+  limited,
   lookOf,
+  openingGoes,
+  openingLeaves,
   openingSteps,
 } from "../Preferences";
 
@@ -30,7 +33,7 @@ describe("preferences picked here", () => {
       failed: false,
       next: "system",
     });
-    picks.heard("theme", "system");
+    picks.heard("theme");
     expect(picks.ended("theme", true)).toStrictEqual({ failed: false });
   });
 
@@ -56,7 +59,7 @@ describe("preferences picked here", () => {
     picks.pick("theme", "dark");
     expect(picks.ended("theme", true).keep).toBe("dark");
     picks.pick("theme", "light");
-    picks.heard("theme", "light");
+    picks.heard("theme");
     picks.reread("theme", "dark");
     expect(picks.ended("theme", true).keep).toBe("light");
   });
@@ -64,9 +67,40 @@ describe("preferences picked here", () => {
   it("leave what another device said after them", () => {
     const picks = new Picks();
     picks.pick("theme", "dark");
-    picks.heard("theme", "dark");
-    picks.heard("theme", "light");
+    picks.heard("theme");
+    picks.heard("theme");
     expect(picks.ended("theme", true)).toStrictEqual({ failed: false });
+  });
+
+  it("give way to a later one the server says instead of them", () => {
+    const picks = new Picks();
+    picks.pick("theme", "dark");
+    // Changed again elsewhere before the word of this one went out: only the later one comes.
+    picks.heard("theme");
+    expect(picks.ended("theme", true)).toStrictEqual({ failed: false });
+    expect(picks.shown("theme", "light")).toBe("light");
+  });
+});
+
+describe("a text with a limit", () => {
+  const saved = "s".repeat(320);
+
+  it("stays whole when it was saved longer, until the person changes it", () => {
+    expect(limited("", saved, { max: 200, saved })).toBe(saved);
+    expect(limited(saved, `${saved}x`, { max: 200, saved })).toBe(saved);
+    expect(limited(saved, `x${saved}`, { max: 200, saved })).toBe(saved);
+    const shorter = saved.slice(1);
+    expect(limited(saved, shorter, { max: 200, saved })).toBe(shorter);
+    expect(limited(shorter, saved, { max: 200, saved })).toBe(saved);
+  });
+
+  it("is cut only where it grows past the limit", () => {
+    const typed = (before: string, now: string) =>
+      limited(before, now, { max: 5, saved: "" });
+    expect(typed("abcd", "abcde")).toBe("abcde");
+    expect(typed("abcde", "abXcde")).toBe("abcde");
+    expect(typed("ab", "abcdefgh")).toBe("abcde");
+    expect(typed("abcde", "abc")).toBe("abc");
   });
 });
 
@@ -117,6 +151,7 @@ it("a person's settings keep what they come without", () => {
 describe("the first opening", () => {
   const plan = (postgres: Parameters<typeof firstSetupOf>[0], more = {}) =>
     openingSteps({
+      agents: [],
       arrival: arrivalOf(postgres),
       joined: false,
       named: true,
@@ -139,6 +174,38 @@ describe("the first opening", () => {
       plan({ firstSetup: { agentId: "a", later: false } })
     ).toStrictEqual(opened);
     expect(plan({})).toStrictEqual(opened);
+  });
+
+  it("doesn't ask for an agent someone already made", () => {
+    const agents = [{ id: "a" }];
+    expect(plan({ firstSetup: { later: false } }, { agents })).toStrictEqual([
+      "found",
+      "deal",
+    ]);
+  });
+
+  it("goes past the first agent, both ways, once there is one", () => {
+    const steps = ["found", "deal", "firstAgent", "team"] as const;
+    expect(openingGoes(steps, 1, 1, true)).toBe(2);
+    expect(openingGoes(steps, 1, 1, false)).toBe(3);
+    expect(openingGoes(steps, 3, -1, false)).toBe(1);
+    expect(openingGoes(steps, 3, -1, true)).toBe(2);
+    expect(openingGoes(steps, 0, -1, true)).toBeNull();
+    expect(openingGoes(steps, 3, 1, true)).toBeNull();
+    expect(openingGoes(["found", "deal", "firstAgent"], 1, 1, false)).toBeNull();
+  });
+
+  it("tells the server only of a team met and of an agent left for later", () => {
+    const leaves = (
+      step: Parameters<typeof openingLeaves>[0],
+      later: boolean,
+      lacksAgent: boolean
+    ) => openingLeaves(step, { lacksAgent, later });
+    expect(leaves("team", false, false)).toBe("endArrival");
+    expect(leaves("firstAgent", true, true)).toBe("putOffFirstSetup");
+    expect(leaves("firstAgent", true, false)).toBeNull();
+    expect(leaves("firstAgent", false, true)).toBeNull();
+    expect(leaves("deal", false, true)).toBeNull();
   });
 
   it("shows who an invite brought the agents that answer them, or that none does", () => {

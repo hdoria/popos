@@ -21,7 +21,7 @@ struct PreferencesTests {
         #expect(!second && !third && picks.shown("theme", nil) == .string("system"))
         let first = picks.ended("theme", accepted: false)
         #expect(first == .init(next: .string("system")))
-        picks.heard("theme", .string("system"))
+        picks.heard("theme")
         let end = picks.ended("theme", accepted: true)
         #expect(end == .init())
     }
@@ -45,14 +45,83 @@ struct PreferencesTests {
         _ = picks.pick("theme", .string("dark"))
         let early = picks.ended("theme", accepted: true)
         _ = picks.pick("theme", .string("light"))
-        picks.heard("theme", .string("light"))
+        picks.heard("theme")
         picks.reread("theme", .string("dark"))
         let older = picks.ended("theme", accepted: true)
         _ = picks.pick("theme", .string("dark"))
-        picks.heard("theme", .string("dark"))
-        picks.heard("theme", .string("light")) // another device, after it
+        picks.heard("theme")
+        picks.heard("theme") // another device, after it
         let elsewhere = picks.ended("theme", accepted: true)
         #expect(early.keep == .string("dark") && older.keep == .string("light") && elsewhere.keep == nil)
+    }
+
+    @Test("give way to a later one the server says instead of them")
+    func overtaken() {
+        var picks = Picks()
+        _ = picks.pick("theme", .string("dark"))
+        picks.heard("theme") // changed again elsewhere before the word of this one went out
+        let end = picks.ended("theme", accepted: true)
+        #expect(end == .init() && picks.shown("theme", .string("light")) == .string("light"))
+    }
+
+    @Test("a saved text longer than the limit stays whole, and only what grows is cut")
+    func limit() {
+        let saved = String(repeating: "s", count: 320), shorter = String(saved.dropFirst())
+        #expect(limited("", saved, max: 200, saved: saved) == saved)
+        #expect(limited(saved, saved + "x", max: 200, saved: saved) == saved && limited(saved, "x" + saved, max: 200, saved: saved) == saved)
+        #expect(limited(saved, shorter, max: 200, saved: saved) == shorter && limited(shorter, saved, max: 200, saved: saved) == saved)
+        #expect(limited("abcd", "abcde", max: 5, saved: "") == "abcde" && limited("abcde", "abXcde", max: 5, saved: "") == "abcde")
+        #expect(limited("ab", "abcdefgh", max: 5, saved: "") == "abcde" && limited("abcde", "abc", max: 5, saved: "") == "abc")
+    }
+
+    private func opened(_ json: String = #"{"theme":"light","language":"pt","paused":false}"#) throws -> Preferences {
+        var preferences = Preferences()
+        preferences.opened(try settings(json))
+        return preferences
+    }
+
+    @Test("accepted before the server's word, are taken as said; refused, leave what was there")
+    func written() throws {
+        var preferences = try opened()
+        let access = preferences.access
+        _ = preferences.pick("theme", .string("dark"))
+        #expect(preferences.theme == "dark" && preferences.settings.theme == "light")
+        let kept = preferences.ended("theme", accepted: true, under: access)
+        #expect(kept?.keep == .string("dark") && preferences.settings.theme == "dark")
+        _ = preferences.pick("language", .string("en"))
+        let refused = preferences.ended("language", accepted: false, under: access)
+        #expect(refused?.failed == true && preferences.language == "pt")
+    }
+
+    @Test("leave the phone with the access, and an answer from before changes nothing")
+    func signedOut() throws {
+        var preferences = try opened()
+        let before = preferences.access
+        _ = preferences.pick("theme", .string("dark"))
+        _ = preferences.pick("paused", .bool(true))
+        preferences.left()
+        #expect(preferences.theme == "system" && preferences.language == nil && !preferences.paused && preferences.settings.raw.isEmpty)
+        // The next access picks the same one, and the answer of the first comes after it.
+        _ = preferences.pick("theme", .string("light"))
+        let late = preferences.ended("theme", accepted: true, under: before)
+        #expect(late == nil && preferences.theme == "light" && preferences.settings.raw.isEmpty)
+        let own = preferences.ended("theme", accepted: true, under: preferences.access)
+        #expect(own?.keep == .string("light"))
+    }
+
+    @Test("follow the pause of the installation, and keep it when a person's own settings come")
+    func pause() throws {
+        guard case .event(.agentsPaused(let paused))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agents_paused","paused":true}}"#) else { Issue.record("agents_paused"); return }
+        var preferences = try opened()
+        preferences.heard(paused: paused)
+        #expect(preferences.paused && preferences.settings.raw["paused"] == .bool(true))
+        preferences.heard(try settings(#"{"theme":"dark","language":"en"}"#))
+        #expect(preferences.paused && preferences.theme == "dark" && preferences.language == "en")
+        // Paused elsewhere while it was being resumed here: the server's last word stays.
+        _ = preferences.pick("paused", .bool(false))
+        preferences.heard(paused: true)
+        _ = preferences.ended("paused", accepted: true, under: preferences.access)
+        #expect(preferences.paused)
     }
 
     @Test("black is dark only on this phone, and a language without words is the phone's")
@@ -82,9 +151,9 @@ struct PreferencesTests {
         #expect(try JSONDecoder().decode(Person.self, from: Data(#"{"id":"p","picture":"data:x"}"#.utf8)).picture == "data:x")
     }
 
-    private func plan(_ postgres: String, joined: Bool = false, named: Bool = true) throws -> [OpeningStep] {
+    private func plan(_ postgres: String, joined: Bool = false, named: Bool = true, agents: Bool = false) throws -> [OpeningStep] {
         let snap = try JSONDecoder().decode(Snapshot.self, from: Data(#"{"postgres":\#(postgres)}"#.utf8))
-        return OpeningStep.plan(joined: joined, named: named, setup: snap.firstSetup, arrival: snap.arrival)
+        return OpeningStep.plan(joined: joined, named: named, setup: snap.firstSetup, agents: agents, arrival: snap.arrival)
     }
 
     @Test("the first opening asks an owner for the first agent while the server says it is missing")
@@ -94,6 +163,24 @@ struct PreferencesTests {
         for postgres in [#"{"firstSetup":{"later":true}}"#, #"{"firstSetup":{"agentId":"a","later":false}}"#, "{}"] {
             #expect(try plan(postgres) == [.found, .deal])
         }
+    }
+
+    @Test("the first opening doesn't ask for an agent someone already made, and goes past it both ways")
+    func made() throws {
+        #expect(try plan(#"{"firstSetup":{"later":false}}"#, agents: true) == [.found, .deal])
+        let steps: [OpeningStep] = [.found, .deal, .firstAgent, .team]
+        #expect(OpeningStep.goes(steps, from: 1, by: 1, lacksAgent: true) == 2 && OpeningStep.goes(steps, from: 1, by: 1, lacksAgent: false) == 3)
+        #expect(OpeningStep.goes(steps, from: 3, by: -1, lacksAgent: true) == 2 && OpeningStep.goes(steps, from: 3, by: -1, lacksAgent: false) == 1)
+        #expect(OpeningStep.goes(steps, from: 0, by: -1, lacksAgent: true) == nil && OpeningStep.goes(steps, from: 3, by: 1, lacksAgent: true) == nil)
+        #expect(OpeningStep.goes([.found, .deal, .firstAgent], from: 1, by: 1, lacksAgent: false) == nil)
+    }
+
+    @Test("the first opening tells the server only of a team met and of an agent left for later")
+    func left() {
+        #expect(OpeningStep.team.leaves(later: false, lacksAgent: false) == .endArrival)
+        #expect(OpeningStep.firstAgent.leaves(later: true, lacksAgent: true) == .putOffFirstSetup)
+        #expect(OpeningStep.firstAgent.leaves(later: true, lacksAgent: false) == nil)
+        #expect(OpeningStep.firstAgent.leaves(later: false, lacksAgent: true) == nil && OpeningStep.deal.leaves(later: false, lacksAgent: true) == nil)
     }
 
     @Test("the first opening shows who an invite brought the agents that answer them, or that none does")

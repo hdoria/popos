@@ -4,7 +4,6 @@ import * as Haptics from 'expo-haptics';
 import Svg, { Rect } from 'react-native-svg';
 import { AgentLimits, clip, freeHandle, formProblem, handleFrom, newAgent } from '../core/AgentForm';
 import type { Agent } from '../core/Models';
-import { lacksFirstAgent } from '../core/Preferences';
 import { useStore } from '../app/Store';
 import { BigButton, Field, Icon, Icons, QuietButton, type IconName } from '../ui/Design';
 import { t } from '../ui/L10n';
@@ -68,7 +67,7 @@ export const FirstAgentBack = createContext<((back: (() => void) | null) => void
 export function FirstAgentFlow({ done, later = done }: { done: () => void; later?: () => void }) {
   const store = useStore();
   // Asked again as the first, the server answers the one it made. Decided once: making it changes what the server says.
-  const [first] = useState(() => lacksFirstAgent(store.firstSetup) && store.agents.length === 0);
+  const [first] = useState(() => store.lacksFirstAgent);
   const T = useTheme();
   const [born, setBorn] = useState<AgentPlan | null>(null); // a template, ready: the agent being born
   const [picked, setPicked] = useState<AgentTemplateKind | null>(null);

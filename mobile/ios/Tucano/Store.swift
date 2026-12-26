@@ -35,9 +35,7 @@ final class Store {
                 muted = []
                 pushTask?.cancel()
                 pushReady = false
-                settings = Settings()
-                picks = Picks()
-                sessions += 1
+                preferences.left()
                 firstSetup = nil
                 arrival = nil
                 needsName = false
@@ -65,13 +63,12 @@ final class Store {
             }
         }
     }
-    var settings = Settings()
+    private var preferences = Preferences() // what the server said, and over it what was picked here
+    var settings: Settings { preferences.settings }
     private(set) var served = Served() // the methods this Tucano answers
     private(set) var agentAccess = AgentAccess() // what this person may do with agents
     private(set) var firstSetup: FirstSetup? // what the installation still lacks, for its owner
     private(set) var arrival: Arrival? // what receives who an invite just brought
-    private var picks = Picks() // what the person picked here and the server hasn't confirmed yet
-    @ObservationIgnored private var sessions = 0 // goes up when the access ends: an answer from before changes nothing
     var agents: [Agent] = []
     var conversations: [Conversation] = []
     var approvals: [Approval] = []
@@ -280,8 +277,7 @@ final class Store {
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, phase != .signedOut else { return }
-            settings = snap.settings
-            for (key, value) in snap.settings.raw { picks.reread(key, value) }
+            preferences.opened(snap.settings)
             firstSetup = snap.firstSetup
             arrival = snap.arrival
             served = snap.served
@@ -385,8 +381,7 @@ final class Store {
         case .computer(let c): computers[c.agentId] = c
         case .browser(let b): browsers[b.agentId] = b
         case .settings(let s):
-            for (key, value) in s.raw { picks.heard(key, value) }
-            settings = s.after(settings)
+            preferences.heard(s)
         case .wiki: wikiRevision += 1
         case .invites: invitesRevision += 1
         case .people(let list, let gone):
@@ -413,8 +408,8 @@ final class Store {
             replyNews += 1
             loadOpenReplies()
         case .agentsPaused(let paused):
-            picks.heard("paused", .bool(paused))
-            settle("paused", .bool(paused))
+            preferences.heard(paused: paused)
+            pauseReplies()
         case .skillsChanged: break // the SkillBook heard it
         case .other: break
         }
@@ -434,6 +429,8 @@ final class Store {
     /// May change the Tucano itself (agents, connectors, skills, its settings, the wiki's decisions):
     /// an admin, or anyone on an older server, where the one person is the owner.
     var isAdmin: Bool { you == nil || me?.isAdmin == true }
+    /// The installation's first agent is still to be made, by this person.
+    var lacksFirstAgent: Bool { firstSetup?.lacksAgent(agents: !team.isEmpty) == true }
     var isOwner: Bool { you == nil || me?.role == "owner" }
 
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
@@ -961,10 +958,10 @@ final class Store {
     }
 
     // settings
-    var theme: String { if case .string(let s)? = picks.shown("theme", .string(settings.theme)) { s } else { "system" } }
-    var language: String? { if case .string(let s)? = picks.shown("language", settings.raw["language"]) { s } else { nil } }
+    var theme: String { preferences.theme }
+    var language: String? { preferences.language }
     /// No agent starts to work, for the whole installation.
-    var paused: Bool { picks.shown("paused", settings.raw["paused"]) == .bool(true) }
+    var paused: Bool { preferences.paused }
 
     func setTheme(_ theme: String) async { if theme != self.theme { await choose("theme", .string(theme)) { try await self.link.call("setMyTheme", ["theme": $0]) } } }
     func setLanguage(_ language: String) async { await choose("language", .string(language)) { try await self.link.call("setMyLanguage", ["language": $0]) } }
@@ -972,8 +969,8 @@ final class Store {
 
     /// A preference picked here: it shows at once, the last pick stays, and one refused gives way to what was there.
     private func choose(_ key: String, _ value: JSON, _ write: @MainActor (JSON) async throws -> Void) async {
-        let session = sessions
-        var next: JSON? = picks.pick(key, value) ? value : nil
+        let access = preferences.access
+        var next: JSON? = preferences.pick(key, value) ? value : nil
         while let sending = next {
             var refused: String?
             do { try await write(sending) } catch {
@@ -981,24 +978,32 @@ final class Store {
             }
             // A state asked for before this answer may be from before the change.
             await reloading?.value
-            guard session == sessions else { return }
-            let end = picks.ended(key, accepted: refused == nil)
-            if let keep = end.keep { settle(key, keep) }
+            guard let end = preferences.ended(key, accepted: refused == nil, under: access) else { return }
+            if end.keep != nil, key == "paused" { pauseReplies() }
             if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
             next = end.next
         }
     }
 
-    /// The server's word on one of the settings.
-    private func settle(_ key: String, _ value: JSON) {
-        settings = settings.having(key, value)
-        if key == "paused" { replyBook.access.paused = value == .bool(true); replyNews += 1 }
+    /// The replies follow the pause the server confirmed.
+    private func pauseReplies() {
+        replyBook.access.paused = settings.raw["paused"] == .bool(true)
+        replyNews += 1
     }
 
     /// The app opens without what is missing. A failure is only said: nothing waits on it.
     func putOffFirstSetup() async { await act("putOffFirstSetup", ["later": .bool(true)], failed: String(localized: "Não consegui salvar a configuração.")) }
     /// The team was met: nothing receives this person again.
     func endArrival() async { await act("endArrival", [:], failed: String(localized: "Não consegui salvar a configuração.")) }
+
+    /// A step of the first opening was left: what the server has to know of it.
+    func leftStep(_ step: OpeningStep, later: Bool) async {
+        switch step.leaves(later: later, lacksAgent: lacksFirstAgent) {
+        case .endArrival: await endArrival()
+        case .putOffFirstSetup: await putOffFirstSetup()
+        case nil: break
+        }
+    }
 
     private func act(_ method: String, _ params: [String: JSON], failed: String) async {
         do { try await link.call(method, params) } catch {

@@ -33,7 +33,7 @@ struct FirstAgentFlow: View {
             }
         }
         .background(Theme.bg.ignoresSafeArea())
-        .onAppear { if first == nil { first = store.firstSetup?.lacksAgent == true && store.agents.isEmpty } }
+        .onAppear { if first == nil { first = store.lacksFirstAgent } }
         .onDisappear { dictation.stop() }
         .onChange(of: dictation.problem) { if let p = dictation.problem { problem = p; dictation.problem = nil } }
         .sheet(item: $form, onDismiss: { if made { done() } }) {

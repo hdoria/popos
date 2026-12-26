@@ -53,11 +53,11 @@ struct AgentEditor: View {
     private var testing: Bool { current?.inTest == true }
 
     /// The team's colors, each by its name.
-    private static let colors: [(id: String, name: String)] = [
+    private static var colors: [(id: String, name: String)] { [
         ("sky", String(localized: "Azul")), ("indigo", String(localized: "Índigo")), ("violet", String(localized: "Violeta")), ("rose", String(localized: "Rosa")),
         ("amber", String(localized: "Âmbar")), ("green", String(localized: "Verde")), ("teal", String(localized: "Verde-água")), ("graphite", String(localized: "Grafite")),
-    ]
-    private static let efforts: [(id: String, label: String)] = [("low", String(localized: "Baixo")), ("medium", String(localized: "Médio")), ("high", String(localized: "Alto"))]
+    ] }
+    private static var efforts: [(id: String, label: String)] { [("low", String(localized: "Baixo")), ("medium", String(localized: "Médio")), ("high", String(localized: "Alto"))] }
 
     // Keep the original swatch selectable, even when it overrides the same named preset.
     private var custom: String? { was?.look.customColor }

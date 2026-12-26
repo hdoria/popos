@@ -42,6 +42,8 @@ const ready =
 const PICTURE =
   "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
 
+const ROUNDS = 40;
+
 describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
   let app: PhoneApp;
   let root = "";
@@ -201,6 +203,38 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     ]);
   }, 60_000);
 
+  it("ends the same on every phone when they change it at once", async () => {
+    const all = [
+      await phone(ownerKey),
+      await phone(ownerKey),
+      await phone(ownerKey),
+    ];
+    const themes = ["dark", "light", "system"];
+    // What a phone ends on by its own is there to stay: nothing else tells it the theme.
+    const round = async (turn: number): Promise<void> => {
+      await Promise.all(
+        all.map(async (store, i) => {
+          await store.setTheme(themes[(turn + i) % 3] ?? "system");
+        })
+      );
+      const saved = await sql?.query<{ theme: string }>(
+        "SELECT prefs->>'theme' AS theme FROM people WHERE id = $1",
+        [ownerId]
+      );
+      const theme = saved?.rows[0]?.theme;
+      await waitFor(
+        `every phone to end round ${String(turn)} on ${String(theme)}`,
+        () => all.every((store) => store.theme === theme),
+        5000
+      );
+    };
+    for (let turn = 0; turn < ROUNDS; turn += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- the phones race inside a round, not the rounds
+      await round(turn);
+    }
+    expect(all.map((store) => store.problem)).toStrictEqual([null, null, null]);
+  }, 60_000);
+
   it("opens for the owner until there is a first agent", async () => {
     const one = await phone(ownerKey);
     expect(one.firstSetup).toStrictEqual({ agentId: null, later: false });
@@ -208,6 +242,8 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     expect(one.problem).toBeNull();
     const later = await phone(ownerKey);
     expect(later.firstSetup).toStrictEqual({ agentId: null, later: true });
+    const other = await phone(ownerKey);
+    expect(other.lacksFirstAgent).toBeTruthy();
 
     const id = await later.createAgent(
       { ...app.newAgent, handle: "tuca", name: "Tuca" },
@@ -218,8 +254,24 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
       expect.objectContaining({ id, name: "Tuca" })
     );
     const opened = await phone(ownerKey);
-    expect(opened.firstSetup?.agentId ?? id).toBe(id);
+    expect(opened.firstSetup).toStrictEqual({ agentId: id, later: false });
     expect(opened.team.map((agent) => agent.id)).toContain(id);
+
+    // The owner's other phone was at the same step: nothing is left to make or to put off there.
+    await waitFor("the agent to arrive", () => !other.lacksFirstAgent);
+    await other.leftStep("firstAgent", true);
+    const twice = await other.createAgent(
+      { ...app.newAgent, handle: "tuca-dois", name: "Tuca Dois" },
+      false,
+      true
+    );
+    expect([twice, other.team.length, other.problem]).toStrictEqual([
+      id,
+      1,
+      null,
+    ]);
+    const still = await phone(ownerKey);
+    expect(still.firstSetup).toStrictEqual({ agentId: id, later: false });
   }, 60_000);
 
   it("receives who an invite brought, once", async () => {

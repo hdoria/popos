@@ -41,7 +41,7 @@ import {
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
-import { type Arrival, type FirstSetup, Picks } from '../core/Preferences'
+import { type Arrival, type FirstSetup, type OpeningStep, Picks, lacksFirstAgent, openingLeaves } from '../core/Preferences'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
 import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
@@ -226,6 +226,8 @@ export class Store {
   get paused(): boolean { return this.picks.shown('paused', this.settings.raw.paused ?? false) === true }
   get firstSetup(): FirstSetup | null { return this.s.firstSetup }
   get arrival(): Arrival | null { return this.s.arrival }
+  /** The installation's first agent is still to be made, by this person. */
+  get lacksFirstAgent(): boolean { return lacksFirstAgent(this.firstSetup, this.team) }
   get agents(): Agent[] { return this.s.agents }
   set agents(v: Agent[]) { this.set('agents', v) }
   get conversations(): Conversation[] { return this.s.conversations }
@@ -639,7 +641,7 @@ export class Store {
       case 'computer': this.computers = { ...this.computers, [e.computer.agentId]: e.computer }; break
       case 'browser': this.browsers = { ...this.browsers, [e.view.agentId]: e.view }; break
       case 'settings':
-        for (const [key, value] of Object.entries(e.settings.raw)) this.picks.heard(key, value)
+        for (const key of Object.keys(e.settings.raw)) this.picks.heard(key)
         this.settings = e.settings.after(this.settings)
         break
       case 'wiki': this.wikiRevision = this.wikiRevision + 1; break
@@ -674,7 +676,7 @@ export class Store {
         this.loadOpenReplies()
         break
       case 'agentsPaused':
-        this.picks.heard('paused', e.paused)
+        this.picks.heard('paused')
         this.settle('paused', e.paused)
         break
       case 'skillsChanged': break // the SkillBook heard it
@@ -1296,6 +1298,12 @@ export class Store {
   putOffFirstSetup(): Promise<void> { return this.act('putOffFirstSetup', { later: true }, t('Não consegui salvar a configuração.')) }
   /** The team was met: nothing receives this person again. */
   endArrival(): Promise<void> { return this.act('endArrival', {}, t('Não consegui salvar a configuração.')) }
+
+  /** A step of the first opening was left: what the server has to know of it. */
+  async leftStep(step: OpeningStep, later = false): Promise<void> {
+    const tells = openingLeaves(step, { lacksAgent: this.lacksFirstAgent, later })
+    if (tells !== null) await this[tells]()
+  }
 
   private async act(method: string, params: Record<string, JSON>, failed: string): Promise<void> {
     try {

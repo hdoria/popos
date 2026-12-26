@@ -7,6 +7,7 @@ import type { Server, Servers } from '../app/Servers'
 import { redeemErrorWords } from '../app/Servers'
 import { useStore } from '../app/Store'
 import { Person } from '../core/Models'
+import { limited } from '../core/Preferences'
 import { Pairing } from '../core/Pairing'
 import { PersonFace } from '../ui/Components'
 import { BigButton, BigField, Chip, Field, Flow, Icon, Icons, QuietButton } from '../ui/Design'
@@ -296,9 +297,9 @@ export function NameSheet({ onDismiss }: { onDismiss: () => void }) {
           </View>
         ) : null}
         <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 16 }}>
-          <FormField placeholder={t('Seu nome')} value={name} onChange={(v) => setName(v.slice(0, 60))} capitalization="words" singleLine />
+          <FormField placeholder={t('Seu nome')} value={name} onChange={(v) => setName((typed) => limited(typed, v, { max: 60, saved: me?.name ?? '' }))} capitalization="words" singleLine />
           <View style={{ height: 1, marginLeft: 16, backgroundColor: T.border }} />
-          <FormField placeholder={t('O que você faz (opcional)')} value={about} onChange={(v) => setAbout(v.slice(0, 200))} capitalization="sentences" singleLine={false} />
+          <FormField placeholder={t('O que você faz (opcional)')} value={about} onChange={(v) => setAbout((typed) => limited(typed, v, { max: 200, saved: was }))} capitalization="sentences" singleLine={false} />
         </View>
         <Text style={[body(13), { color: T.text3, paddingHorizontal: 16, paddingVertical: 8 }]}>
           {t('É como as pessoas e os agentes vão te chamar. "O que você faz" ajuda os agentes a saber quando perguntar pra você.')}

@@ -21,7 +21,7 @@ struct InviteSheet: View {
     @FocusState private var focus: Field?
     private enum Field { case name, other }
 
-    private static let roles = [String(localized: "Atendimento"), String(localized: "Vendas"), String(localized: "Marketing"), String(localized: "Financeiro")]
+    private static var roles: [String] { [String(localized: "Atendimento"), String(localized: "Vendas"), String(localized: "Marketing"), String(localized: "Financeiro")] }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -184,9 +184,9 @@ struct NameSheet: View {
                 }
                 Section {
                     TextField("Seu nome", text: $name).textContentType(.name)
-                        .onChange(of: name) { if name.count > 60 { name = String(name.prefix(60)) } }
+                        .onChange(of: name) { before, now in name = limited(before, now, max: 60, saved: store.me?.name ?? "") }
                     TextField("O que você faz (opcional)", text: $about, axis: .vertical)
-                        .onChange(of: about) { if about.count > 200 { about = String(about.prefix(200)) } }
+                        .onChange(of: about) { before, now in about = limited(before, now, max: 200, saved: was ?? "") }
                 } footer: {
                     Text("É como as pessoas e os agentes vão te chamar. \"O que você faz\" ajuda os agentes a saber quando perguntar pra você.")
                 }

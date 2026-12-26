@@ -4,7 +4,7 @@ interface Pick {
   // What the person wants now, and what is on its way to the server.
   wanted: JSON;
   sending: JSON;
-  // The server already said that what is on its way is in place.
+  // The server spoke of it since: its last word is this one, or a later one.
   told: boolean;
 }
 
@@ -42,10 +42,13 @@ export class Picks {
     return this.picks.get(key)?.wanted ?? said;
   }
 
-  /** The server said the value of one of them. */
-  heard(key: string, said: JSON): void {
+  /**
+   * The server said the value of one of them. Whichever it is: a change overtaken by a later one
+   * from another device may come only as the later one, and what is said last is what the server has.
+   */
+  heard(key: string): void {
     const going = this.picks.get(key);
-    if (going !== undefined && deepEqual(said, going.sending)) {
+    if (going !== undefined) {
       going.told = true;
     }
   }
@@ -92,6 +95,21 @@ export const appLanguage = (language: JSON | undefined): "en" | "pt" | null =>
 const text = (value: JSON | undefined): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
 
+/**
+ * What a field with a limit takes. A text saved when more fitted stays whole until the person changes
+ * it, and only gets shorter: what doesn't fit is what they add. (Preferences.swift)
+ */
+export const limited = (
+  before: string,
+  now: string,
+  { max, saved }: { readonly max: number; readonly saved: string }
+): string => {
+  if (now === saved || now.length <= Math.max(max, before.length)) {
+    return now;
+  }
+  return before.length < max ? now.slice(0, max) : before;
+};
+
 /** What a new installation still lacks, for its owner (src/shared/first-setup.ts). */
 export interface FirstSetup {
   readonly agentId: string | null;
@@ -106,8 +124,11 @@ export const firstSetupOf = (postgres: JSON | undefined): FirstSetup | null => {
 };
 
 /** The first agent of all is still to be made, and it is this person who makes it. */
-export const lacksFirstAgent = (setup: FirstSetup | null): boolean =>
-  setup !== null && setup.agentId === null;
+export const lacksFirstAgent = (
+  setup: FirstSetup | null,
+  /** The ones here now: one may have been made on another device since the server said it. */
+  agents: readonly unknown[]
+): boolean => setup !== null && setup.agentId === null && agents.length === 0;
 
 /** What receives someone an invite brought (src/shared/arrival.ts): who answers them, and who invited them. */
 export interface Arrival {
@@ -154,17 +175,45 @@ export const openingSteps = (of: {
   readonly joined: boolean;
   readonly named: boolean;
   readonly setup: FirstSetup | null;
+  readonly agents: readonly unknown[];
   readonly arrival: Arrival | null;
 }): OpeningStep[] => {
   const steps: OpeningStep[] = of.joined ? ["deal"] : ["found", "deal"];
   if (!of.named) {
     steps.push("you");
   }
-  if (lacksFirstAgent(of.setup) && of.setup?.later === false) {
+  if (lacksFirstAgent(of.setup, of.agents) && of.setup?.later === false) {
     steps.push("firstAgent");
   }
   if (of.arrival !== null) {
     steps.push("team");
   }
   return steps;
+};
+
+/** Where the opening goes from here, past an agent that is no longer missing. Null: out of its steps. */
+export const openingGoes = (
+  steps: readonly OpeningStep[],
+  from: number,
+  by: 1 | -1,
+  lacksAgent: boolean
+): number | null => {
+  let to = from + by;
+  while (steps[to] === "firstAgent" && !lacksAgent) {
+    to += by;
+  }
+  return to in steps ? to : null;
+};
+
+/** What the server has to know of a step left: `later` is the first agent's "Depois". */
+export const openingLeaves = (
+  step: OpeningStep,
+  of: { readonly later: boolean; readonly lacksAgent: boolean }
+): "endArrival" | "putOffFirstSetup" | null => {
+  if (step === "team") {
+    return "endArrival";
+  }
+  return step === "firstAgent" && of.later && of.lacksAgent
+    ? "putOffFirstSetup"
+    : null;
 };

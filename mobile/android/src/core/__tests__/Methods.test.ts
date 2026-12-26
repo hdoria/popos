@@ -228,3 +228,13 @@ describe.each([['iPhone', 'ios/Tucano/Store.swift'], ['Android', 'android/src/ap
     expect(sent).toEqual([param])
   })
 })
+
+// No test draws the screens, so what decides these two is read in them.
+it('only an admin sees the button that pauses everything, and each step of the opening is told as it is left', () => {
+  const screens = join(mobile, 'android/src/screens')
+  expect(readFileSync(join(screens, 'More.tsx'), 'utf8')).toMatch(/\n( *)\{store\.isAdmin \? \((?:(?!\n\1\) : null\})[\s\S])*Pausar tudo/)
+  expect(readFileSync(join(screens, 'Onboarding.tsx'), 'utf8')).toMatch(/store\.leftStep\(step, later\)/)
+  const iphone = (file: string): string => readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')
+  expect(iphone('Root.swift')).toMatch(/\n( *)if store\.isAdmin \{(?:(?!\n\1\}\n)[\s\S])*Pausar tudo/)
+  expect(iphone('Onboarding.swift')).toMatch(/store\.leftStep\(step, later: later\)/)
+})

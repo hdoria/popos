@@ -6,7 +6,7 @@ public struct Picks: Sendable {
     private struct Pick: Sendable {
         var wanted: JSON // what the person wants now…
         var sending: JSON // …and what is on its way to the server
-        var told = false // the server already said that what is on its way is in place
+        var told = false // the server spoke of it since: its last word is this one, or a later one
     }
     private var picks: [String: Pick] = [:]
     public init() {}
@@ -31,10 +31,9 @@ public struct Picks: Sendable {
     /// What to show, over what the server said.
     public func shown(_ key: String, _ said: JSON?) -> JSON? { picks[key]?.wanted ?? said }
 
-    /// The server said the value of one of them.
-    public mutating func heard(_ key: String, _ said: JSON) {
-        if picks[key]?.sending == said { picks[key]?.told = true }
-    }
+    /// The server said the value of one of them. Whichever it is: a change overtaken by a later one
+    /// from another device may come only as the later one, and what is said last is what the server has.
+    public mutating func heard(_ key: String) { picks[key]?.told = true }
 
     /// The whole state was read: it may be from before what is on its way.
     public mutating func reread(_ key: String, _ said: JSON) {
@@ -56,6 +55,64 @@ public struct Picks: Sendable {
         }
         return end
     }
+}
+
+/// The preferences as this phone has them: what the server said, and over it what was picked here.
+public struct Preferences: Sendable {
+    /// What the server said last.
+    public private(set) var settings = Settings()
+    private var picks = Picks()
+    /// Goes up when the access ends: a write asked for under an older one changes nothing.
+    public private(set) var access = 0
+    public init() {}
+
+    public var theme: String { if case .string(let s)? = picks.shown("theme", .string(settings.theme)) { s } else { "system" } }
+    public var language: String? { if case .string(let s)? = picks.shown("language", settings.raw["language"]) { s } else { nil } }
+    /// No agent starts to work, for the whole installation.
+    public var paused: Bool { picks.shown("paused", settings.raw["paused"]) == .bool(true) }
+
+    /// The whole state was read.
+    public mutating func opened(_ said: Settings) {
+        settings = said
+        for (key, value) in said.raw { picks.reread(key, value) }
+    }
+
+    /// The person's own changed, here or on another device.
+    public mutating func heard(_ said: Settings) {
+        for key in said.raw.keys { picks.heard(key) }
+        settings = said.after(settings)
+    }
+
+    /// Someone paused the installation, or let it go on.
+    public mutating func heard(paused: Bool) {
+        picks.heard("paused")
+        settings = settings.having("paused", .bool(paused))
+    }
+
+    /// Picked here. True: send it now. False: one is on its way, and this one follows it.
+    public mutating func pick(_ key: String, _ value: JSON) -> Bool { picks.pick(key, value) }
+
+    /// The write on its way ended. Nil: the access it was asked under ended before it, and nothing changes.
+    public mutating func ended(_ key: String, accepted: Bool, under access: Int) -> Picks.Ended? {
+        guard access == self.access else { return nil }
+        let end = picks.ended(key, accepted: accepted)
+        if let keep = end.keep { settings = settings.having(key, keep) }
+        return end
+    }
+
+    /// The access ended: nothing of who was here stays.
+    public mutating func left() {
+        settings = Settings()
+        picks = Picks()
+        access += 1
+    }
+}
+
+/// What a field with a limit takes. A text saved when more fitted stays whole until the person changes
+/// it, and only gets shorter: what doesn't fit is what they add.
+public func limited(_ before: String, _ now: String, max: Int, saved: String) -> String {
+    if now == saved || now.count <= Swift.max(max, before.count) { return now }
+    return before.count < max ? String(now.prefix(max)) : before
 }
 
 public enum Look: String, Sendable {
@@ -103,8 +160,9 @@ public struct FirstSetup: Equatable, Sendable {
         self.init(agentId: setup["agentId"]?.words, later: later)
     }
 
-    /// The first agent of all is still to be made, and it is this person who makes it.
-    public var lacksAgent: Bool { agentId == nil }
+    /// The first agent of all is still to be made, and it is this person who makes it. `agents`: there
+    /// is one here now, maybe made on another device since the server said this.
+    public func lacksAgent(agents: Bool) -> Bool { agentId == nil && !agents }
 }
 
 /// What receives someone an invite brought (src/shared/arrival.ts): who answers them, and who invited them.
@@ -138,11 +196,29 @@ public enum OpeningStep: Hashable, Sendable {
 
     /// The first minutes on an installation, by what the server says is missing. `joined`: came by
     /// an invite, and isn't an admin: the invite was their first step.
-    public static func plan(joined: Bool, named: Bool, setup: FirstSetup?, arrival: Arrival?) -> [OpeningStep] {
+    public static func plan(joined: Bool, named: Bool, setup: FirstSetup?, agents: Bool, arrival: Arrival?) -> [OpeningStep] {
         var steps: [OpeningStep] = joined ? [.deal] : [.found, .deal]
         if !named { steps.append(.you) }
-        if let setup, setup.lacksAgent, !setup.later { steps.append(.firstAgent) }
+        if let setup, setup.lacksAgent(agents: agents), !setup.later { steps.append(.firstAgent) }
         if arrival != nil { steps.append(.team) }
         return steps
+    }
+
+    /// Where the opening goes from here, past an agent that is no longer missing. Nil: out of its steps.
+    public static func goes(_ steps: [OpeningStep], from: Int, by: Int, lacksAgent: Bool) -> Int? {
+        var to = from + by
+        while steps.indices.contains(to), steps[to] == .firstAgent, !lacksAgent { to += by }
+        return steps.indices.contains(to) ? to : nil
+    }
+
+    public enum Tells: Sendable { case endArrival, putOffFirstSetup }
+
+    /// What the server has to know of a step left: `later` is the first agent's "Depois".
+    public func leaves(later: Bool, lacksAgent: Bool) -> Tells? {
+        switch self {
+        case .team: .endArrival
+        case .firstAgent where later && lacksAgent: .putOffFirstSetup
+        default: nil
+        }
     }
 }

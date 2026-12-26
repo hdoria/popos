@@ -47,15 +47,15 @@ struct OnboardingFlow: View {
     @ViewBuilder private func screen(_ step: Step) -> some View {
         switch step {
         case .found:
-            FoundStep(next: next, notThis: notThis, back: leave)
+            FoundStep(next: { next() }, notThis: notThis, back: leave)
         case .deal:
             DealStep(back: at > 0 ? { back() } : nil, step: dot(of: .deal), of: dots, agree: agreed, decline: leave)
         case .you:
-            YouStep(back: back, step: dot(of: .you), of: dots, next: next)
+            YouStep(back: back, step: dot(of: .you), of: dots, next: { next() })
         case .firstAgent:
-            FirstAgentFlow(done: next, later: { Task { await store.putOffFirstSetup() }; next() })
+            FirstAgentFlow(done: { next() }, later: { next(later: true) })
         case .team:
-            TeamStep(step: dot(of: .team), of: dots, done: met)
+            TeamStep(step: dot(of: .team), of: dots, done: { next() })
         }
     }
 
@@ -65,7 +65,7 @@ struct OnboardingFlow: View {
         guard steps.isEmpty, store.phase == .live else { return }
         invited = OnboardingMemo.invited(store.server)
         let named = store.you == nil || (!store.needsName && store.me?.name.trimmingCharacters(in: .whitespaces).isEmpty == false)
-        steps = Step.plan(joined: invited && !store.isAdmin, named: named, setup: store.firstSetup, arrival: store.arrival)
+        steps = Step.plan(joined: invited && !store.isAdmin, named: named, setup: store.firstSetup, agents: !store.team.isEmpty, arrival: store.arrival)
     }
 
     /// The steps with dots: all but "Achamos"; for the invitee, the invite was the first.
@@ -82,8 +82,15 @@ struct OnboardingFlow: View {
         Task { @MainActor in at = to }
     }
 
-    private func next() { if at + 1 < steps.count { go(at + 1) } else { finish() } }
-    private func back() { go(at - 1) }
+    /// The app goes on even when what the server has to know of the step isn't saved.
+    private func next(later: Bool = false) {
+        if steps.indices.contains(at) {
+            let step = steps[at]
+            Task { await store.leftStep(step, later: later) }
+        }
+        if let to = Step.goes(steps, from: at, by: 1, lacksAgent: store.lacksFirstAgent) { go(to) } else { finish() }
+    }
+    private func back() { if let to = Step.goes(steps, from: at, by: -1, lacksAgent: store.lacksFirstAgent) { go(to) } }
 
     /// "Combinado, continuar". What an invitee said they do is saved now, as their "about".
     private func agreed() {
@@ -91,12 +98,6 @@ struct OnboardingFlow: View {
             Task { await store.tellAbout(me.name, about) }
         }
         OnboardingMemo.clearAbout(store.server)
-        next()
-    }
-
-    /// The team was met: nothing receives this person again. The app opens even when that isn't saved.
-    private func met() {
-        Task { await store.endArrival() }
         next()
     }
 
@@ -303,7 +304,7 @@ private struct FoundStep: View {
     }
     private var teamDetail: String {
         if store.team.isEmpty {
-            if let setup = store.firstSetup, setup.lacksAgent, !setup.later { return String(localized: "A gente monta o primeiro junto, em 1 minuto") }
+            if store.lacksFirstAgent, store.firstSetup?.later == false { return String(localized: "A gente monta o primeiro junto, em 1 minuto") }
             return store.managesAgents ? String(localized: "Você cria o primeiro quando quiser") : String(localized: "Quem cuida do Tucano cria os agentes")
         }
         return store.team.prefix(4).map(\.name).formatted(.list(type: .and))
@@ -399,7 +400,7 @@ private struct YouStep: View {
                         .focused($typing)
                         .textContentType(.name).autocorrectionDisabled().submitLabel(.continue)
                         .onSubmit(save)
-                        .onChange(of: name) { if name.count > 60 { name = String(name.prefix(60)) } }
+                        .onChange(of: name) { before, now in name = limited(before, now, max: 60, saved: store.me?.name ?? "") }
                         .padding(.top, 8)
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle.fill")

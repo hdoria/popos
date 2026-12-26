@@ -56,7 +56,7 @@ const reply = (id: string, status: string, more: Record<string, Json> = {}): Rec
 const question = (id: string): Json => ({ id, conversationId: 'c', agentId: 'a', text: id, state: 'open', createdAt: 1 })
 const inbox = (...ids: string[]): Json => ({ approvals: [], questions: ids.map(question) })
 
-let server: { replies: Json; inbox: Json; methods: string[] | undefined; calls: [string, unknown][]; settings: Record<string, Json>; postgres: Record<string, Json> }
+let server: { agents: Json; replies: Json; inbox: Json; methods: string[] | undefined; calls: [string, unknown][]; settings: Record<string, Json>; postgres: Record<string, Json> }
 let store: Store
 
 const asked = (method: string): unknown[] => server.calls.filter(([name]) => name === method).map(([, params]) => params)
@@ -76,6 +76,7 @@ async function live(): Promise<void> {
 
 beforeEach(async () => {
   server = {
+    agents: [{ id: 'a', name: 'Ana' }],
     replies: [],
     inbox: inbox('q1'),
     methods: ['agentReplies', 'cancelAgentReply', 'cancelQuestion', 'continueAgentReply', 'inbox', 'retryAgentReply'],
@@ -89,7 +90,7 @@ beforeEach(async () => {
       return {
         you: 'me',
         people: [{ id: 'me', name: 'Me' }],
-        agents: [{ id: 'a', name: 'Ana' }],
+        agents: server.agents,
         conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }],
         inbox: server.inbox,
         settings: { ...server.settings },
@@ -625,7 +626,40 @@ describe('the preferences', () => {
     expect(store.settings.raw.language).toBe('en')
   })
 
+  test('overtaken by another device end in the last one the server says', async () => {
+    const answers = held('setMyTheme')
+    void store.setTheme('dark')
+    await told({ theme: 'system' })
+    await answers[0]!(true)
+    expect(store.theme).toBe('system')
+  })
+
+  test('paused, here or elsewhere, nobody shows at work', async () => {
+    await news({ type: 'agent_replies', conversationId: 'c', replies: [reply('r1', 'running')] })
+    const going = (): string[] => store.goingReplies('c', null).map((r) => r.id)
+    expect(going()).toEqual(['r1'])
+    await news({ type: 'agents_paused', paused: true })
+    expect(going()).toEqual([])
+    await news({ type: 'agents_paused', paused: false })
+    expect(going()).toEqual(['r1'])
+    await store.setPaused(true)
+    expect(going()).toEqual([])
+  })
+
+  test('the owner and the admins look after the installation, and a member does not', async () => {
+    const as = (role: string): Promise<void> => news({ type: 'people', people: [{ id: 'me', name: 'Me', role }], former: [] })
+    const admins: boolean[] = []
+    for (const role of ['owner', 'admin', 'member']) {
+      await as(role)
+      admins.push(store.isAdmin)
+    }
+    expect(admins).toEqual([true, true, false])
+  })
+
   test('leave the screen with the access, and an answer from before changes nothing', async () => {
+    server.postgres = { firstSetup: { later: false }, arrival: { agentIds: ['a'], byId: 'p' } }
+    await store.reload()
+    expect([store.firstSetup, store.arrival]).not.toContain(null)
     const answers = held('setMyTheme')
     void store.setTheme('dark')
     await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
@@ -662,6 +696,25 @@ describe('the first opening', () => {
     await store.endArrival()
     expect(asked('putOffFirstSetup')).toEqual([{ later: true }])
     expect(asked('endArrival')).toEqual([{}])
+  })
+
+  test('tells the server of each step left, and of no agent put off once there is one', async () => {
+    server.agents = []
+    server.postgres = { firstSetup: { later: false }, arrival: { agentIds: [], byId: 'p' } }
+    await store.reload()
+    await store.leftStep('deal')
+    await store.leftStep('firstAgent')
+    expect([asked('putOffFirstSetup'), asked('endArrival')]).toEqual([[], []])
+    await store.leftStep('firstAgent', true)
+    await store.leftStep('team')
+    expect([asked('putOffFirstSetup'), asked('endArrival')]).toEqual([[{ later: true }], [{}]])
+
+    // Made on the owner's other phone, while this one was asking.
+    expect(store.lacksFirstAgent).toBe(true)
+    await news({ type: 'agent', agent: { id: 'b', name: 'Bia' } })
+    expect(store.lacksFirstAgent).toBe(false)
+    await store.leftStep('firstAgent', true)
+    expect(asked('putOffFirstSetup')).toHaveLength(1)
   })
 
   test('that could not be put off says so, and goes on', async () => {

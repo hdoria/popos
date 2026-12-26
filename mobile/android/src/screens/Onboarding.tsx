@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Agent, Person } from '../core/Models';
-import { arrivalPeople, type OpeningStep, lacksFirstAgent, openingSteps } from '../core/Preferences';
+import { arrivalPeople, type OpeningStep, limited, openingGoes, openingSteps } from '../core/Preferences';
 import { parseURI } from '../core/URI';
 import { Help } from '../app/Help';
 import { type Phase, useStore } from '../app/Store';
@@ -99,7 +99,7 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
       const wasInvited = await OnboardingMemo.invited(store.server);
       setInvited(wasInvited);
       const named = store.you == null || (!store.needsName && (store.me?.name ?? '').trim().length > 0);
-      setSteps(openingSteps({ joined: wasInvited && !store.isAdmin, named, setup: store.firstSetup, arrival: store.arrival }));
+      setSteps(openingSteps({ joined: wasInvited && !store.isAdmin, named, setup: store.firstSetup, agents: store.team, arrival: store.arrival }));
     })();
   };
   useEffect(() => {
@@ -117,19 +117,17 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
     setForward(to > at);
     setAt(to);
   };
-  const next = () => {
-    if (at + 1 < steps.length) go(at + 1);
+  // The app goes on even when what the server has to know of the step isn't saved.
+  const next = (later = false) => {
+    if (step !== null) store.launch(() => store.leftStep(step, later));
+    const to = openingGoes(steps, at, 1, store.lacksFirstAgent);
+    if (to !== null) go(to);
     else {
       OnboardingMemo.clear(store.server);
       done();
     }
   };
-  const back = () => go(at - 1);
-  // The team was met: nothing receives this person again. The app opens even when that isn't saved.
-  const met = () => {
-    store.launch(() => store.endArrival());
-    next();
-  };
+  const back = () => go(openingGoes(steps, at, -1, store.lacksFirstAgent) ?? at);
   // "Combinado, continuar". What an invitee said they do is saved now, as their "about".
   // One tap at a time, and none once the step is on its way out: coming back to it, it goes on again.
   const saying = useRef(false);
@@ -196,23 +194,15 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
             case null:
               return <OnboardingWait phase={store.phase} home={store.server.pin != null} leave={leave} />;
             case 'found':
-              return <FoundStep next={next} notThis={notThis} back={leave} />;
+              return <FoundStep next={() => next()} notThis={notThis} back={leave} />;
             case 'deal':
               return <DealStep back={steps.indexOf('deal') > 0 ? () => back() : null} step={dot('deal')} of={dots} agree={agreed} decline={leave} />;
             case 'you':
-              return <YouStep back={back} step={dot('you')} of={dots} next={next} />;
+              return <YouStep back={back} step={dot('you')} of={dots} next={() => next()} />;
             case 'firstAgent':
-              return (
-                <FirstAgentFlow
-                  done={next}
-                  later={() => {
-                    store.launch(() => store.putOffFirstSetup());
-                    next();
-                  }}
-                />
-              );
+              return <FirstAgentFlow done={() => next()} later={() => next(true)} />;
             case 'team':
-              return <TeamStep step={dot('team')} of={dots} done={met} />;
+              return <TeamStep step={dot('team')} of={dots} done={() => next()} />;
           }
         }}
       </AnimatedContent>
@@ -328,7 +318,7 @@ function FoundStep({ next, notThis, back }: { next: () => void; notThis: () => v
   const teamTitle = team.length === 0 ? t('Nenhum agente ainda') : team.length === 1 ? t('1 agente no time') : t('%lld agentes no time', team.length);
   const teamDetail =
     team.length === 0
-      ? lacksFirstAgent(store.firstSetup) && store.firstSetup?.later === false
+      ? store.lacksFirstAgent && store.firstSetup?.later === false
         ? t('A gente monta o primeiro junto, em 1 minuto')
         : store.managesAgents ? t('Você cria o primeiro quando quiser') : t('Quem cuida do Tucano cria os agentes')
       : listAnd(team.slice(0, 4).map((it) => it.name));
@@ -551,7 +541,7 @@ function YouStep({ back, step, of, next }: { back: () => void; step: number; of:
       <View style={{ paddingHorizontal: 24 }}>
         <Headline title={t('Primeiro, você')} subtitle={t('Os agentes usam isso pra saber com quem falam e pra quem trabalham.')} style={{ marginTop: 26 }} />
         <FieldLabel text={t('Como te chamam?')} style={{ marginTop: 26 }} />
-        <StepField placeholder={t('Seu nome')} value={name} onValueChange={(v) => setName(v.slice(0, 60))} style={{ marginTop: 8 }} inputRef={nameField} imeAction="go" onDone={save} />
+        <StepField placeholder={t('Seu nome')} value={name} onValueChange={(v) => setName((typed) => limited(typed, v, { max: 60, saved: store.me?.name ?? '' }))} style={{ marginTop: 8 }} inputRef={nameField} imeAction="go" onDone={save} />
         {problem != null ? <ProblemLine text={problem} style={{ marginTop: 18 }} /> : null}
       </View>
     </StepFrame>
