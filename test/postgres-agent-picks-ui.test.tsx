@@ -9,6 +9,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NoAnswer } from "../src/renderer/src/rpc-errors";
 import { setServed } from "../src/renderer/src/served";
 import { toAgent } from "../src/shared/agents";
+import { agentsAfter } from "../src/shared/channel-agents";
+import type { AgentsChange } from "../src/shared/channel-agents";
 import { L, setLang } from "../src/shared/lang";
 import type { CoreEvent, Method } from "../src/shared/rpc";
 import { lastFollowerError } from "../src/shared/types";
@@ -208,10 +210,10 @@ const saveSkill = (p: { expectedAt?: number; skill: Skill }): Skill => {
   heard(saved.id);
   return structuredClone(saved);
 };
-const setMembers = (p: { agentIds: string[]; id: string }): void => {
+const setMembers = (p: AgentsChange & { id: string }): void => {
   takes(p.id);
   db.channels = db.channels.map((c) =>
-    c.id === p.id ? { ...c, members: p.agentIds } : c
+    c.id === p.id ? { ...c, members: agentsAfter(c.members, p, () => true) } : c
   );
   heard(p.id);
   const now = db.channels.find((c) => c.id === p.id);
@@ -490,8 +492,8 @@ describe("the channels and skills on an agent's page", () => {
     expect(unsaved()).toBeTruthy();
     await save();
     expect(sent).toStrictEqual([
-      ["setChannelMembers", { agentIds: ["books", "desk"], id: "money" }],
-      ["setChannelMembers", { agentIds: [], id: "buying" }],
+      ["setChannelMembers", { add: ["desk"], id: "money" }],
+      ["setChannelMembers", { id: "buying", remove: ["desk"] }],
       ["saveSkill", recipe("report", ["books", "desk"])],
       ["saveSkill", recipe("shared", ["books"])],
     ]);
@@ -515,7 +517,7 @@ describe("the channels and skills on an agent's page", () => {
     await save();
     expect(sent).toStrictEqual([
       ["updateAgent", { id: "desk", wiki: "read" }],
-      ["setChannelMembers", { agentIds: [], id: "buying" }],
+      ["setChannelMembers", { id: "buying", remove: ["desk"] }],
     ]);
   });
 
@@ -607,10 +609,23 @@ describe("the channels and skills on an agent's page", () => {
     await membersNow("money", ["books", "third"]);
     await save();
     expect(sent).toStrictEqual([
-      [
-        "setChannelMembers",
-        { agentIds: ["books", "third", "desk"], id: "money" },
-      ],
+      ["setChannelMembers", { add: ["desk"], id: "money" }],
+    ]);
+  });
+
+  it("keeps the agent someone else put in the channel while the save was on its way", async () => {
+    await others();
+    await flip("#money");
+    before = () => {
+      db.channels = db.channels.map((c) =>
+        c.id === "money" ? { ...c, members: ["books", "third"] } : c
+      );
+    };
+    await save();
+    expect(db.channels.find((c) => c.id === "money")?.members).toStrictEqual([
+      "books",
+      "third",
+      "desk",
     ]);
   });
 
