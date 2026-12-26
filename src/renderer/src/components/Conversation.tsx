@@ -772,6 +772,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     // Still on the way: where someone goes on scrolling to meanwhile is the place to keep.
     const was = before.current
     if (was) {
+      was.height = el.scrollHeight
       was.top = el.scrollTop
       if (was.y !== undefined && was.row?.isConnected === true) {
         was.y = was.row.getBoundingClientRect().top

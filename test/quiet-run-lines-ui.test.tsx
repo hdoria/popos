@@ -168,6 +168,21 @@ const scroll = async (top: number): Promise<HTMLElement> => {
   });
   return list;
 };
+// The page before, on its way until the test lets it end.
+const slowPage = (): (() => Promise<void>) => {
+  let arrived: (() => void) | undefined;
+  loadOlder.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+  });
+  return async () => {
+    await act(async () => {
+      arrived?.();
+      await Promise.resolve();
+    });
+  };
+};
 const head = (): Element | null => document.querySelector(".no-news__head");
 const expanded = (element: Element | null | undefined): string | null =>
   element?.getAttribute("aria-expanded") ?? null;
@@ -296,22 +311,30 @@ describe("the line of a routine's runs with nothing new, on the screen", () => {
   });
 
   it("keeps the place someone went on scrolling to while the page before was coming", async () => {
-    let arrived: (() => void) | undefined;
-    loadOlder.mockImplementationOnce(async () => {
-      await new Promise<void>((resolve) => {
-        arrived = resolve;
-      });
-    });
+    const end = slowPage();
     await render([c, d], { focus: "c", older: true });
     await scroll(200);
     const list = await scroll(50);
     await render([a, b, c, d], { focus: "c", older: true });
     expect(list.scrollTop).toBe(50 + 2 * ROW);
     expect(loadOlder).toHaveBeenCalledOnce();
-    await act(async () => {
-      arrived?.();
-      await Promise.resolve();
+    await end();
+  });
+
+  it("counts only what came above when the end of the conversation grew meanwhile", async () => {
+    const end = slowPage();
+    await render([c, d], { older: true });
+    // With no place of its own on the screen, what came is told by how much the list grew.
+    Object.assign(document.querySelector(".no-news") ?? {}, {
+      offsetHeight: 0,
     });
+    const list = await scroll(200);
+    Object.assign(list, { scrollHeight: 2100 });
+    await scroll(150);
+    Object.assign(list, { scrollHeight: 2100 + 2 * ROW });
+    await render([a, b, c, d], { older: true });
+    expect(list.scrollTop).toBe(150 + 2 * ROW);
+    await end();
   });
 
   it("does not bring the run back into view when its line is drawn again after scrolling away", async () => {
