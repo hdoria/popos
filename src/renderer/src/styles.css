@@ -12646,6 +12646,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
   width: min(220px, 45%);
 }
 .conn-actions {
+  flex-wrap: wrap;
   gap: 8px;
 }
 .conn-grid {
@@ -19141,8 +19142,14 @@ button.agent-card__now:hover {
     font-size: 26px;
     flex-basis: 100%;
   }
+  /* No wider than the page, so what doesn't fit beside the rest goes to a line of its own. In a hub, all of it
+     stays at the right. */
   .phead__actions {
+    flex-shrink: 1;
     flex-wrap: wrap;
+  }
+  .phead--hub .phead__actions {
+    justify-content: flex-end;
   }
   /* The menu's button stays over the page's top, so the tabs, and the groups of the settings, stop below it,
      and a band of the page's own color hides what scrolls by beside it. In a hub and in Leve, a page starts
