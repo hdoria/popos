@@ -58,7 +58,7 @@ const PASSED_ON: Record<string, string[]> = {
   ],
   Android: [
     'Advanced.tsx: request(method)', 'Advanced.tsx: request(method)', 'Store.ts: act(method)', 'Store.ts: call(method)',
-    'Store.ts: call(method)', 'Store.ts: request(method)',
+    'Store.ts: call(method)', 'Store.ts: request(method)', 'Store.ts: request(method)',
   ],
 }
 

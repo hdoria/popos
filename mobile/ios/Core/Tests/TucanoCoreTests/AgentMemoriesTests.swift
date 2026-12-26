@@ -171,6 +171,25 @@ struct AgentMemoriesTests {
         #expect(changed.at > 1)
     }
 
+    @Test("only the one changed gets the new words")
+    func editingOne() async throws {
+        let (server, shelf) = try await shelf(memory("m1"), memory("m2"))
+        let m2 = try one(shelf, "m2")
+        let editing = Task { try await shelf.edit(m2, "other words") }
+        try await server.answer(1)
+        try await server.refuse(2, "offline")
+        _ = try await editing.value
+        #expect(shelf.list?.memories.map(\.text) == ["words of m1", "other words"])
+        #expect(shelf.list?.memories.map(\.edited) == [false, true])
+    }
+
+    @Test("each is told from another by its words, on one line")
+    func brief() async throws {
+        let long = String(repeating: "x", count: 81)
+        let (_, shelf) = try await shelf(#"{"id":"m1","text":"We open\n  at nine "}"#, #"{"id":"m2","text":"\#(long)"}"#)
+        #expect(shelf.list?.memories.map(\.brief) == ["We open at nine", long.dropLast() + "…"])
+    }
+
     @Test("what the server refuses is said, and the list goes back to what it has")
     func refused() async throws {
         let (server, shelf) = try await shelf(memory("m1"), memory("m2"))

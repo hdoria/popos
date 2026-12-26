@@ -1132,7 +1132,14 @@
     "Filtro local salvo. Confira o registro em Notificações.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Local filter saved. Check registration under Notifications."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Filtro local salvo. Confira o registro em Notificações."}}}},
     "Interrompido": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Interrupted"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Interrompido"}}}},
     "Limite mensal atingido. Ver uso": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Monthly limit reached. View usage"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Limite mensal atingido. Ver uso"}}}},
+    "Agentes pausados": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents paused"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Agentes pausados"}}}},
+    "Retomar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Resume"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Retomar"}}}},
+    "Os agentes estão pausados agora.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents are paused right now."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os agentes estão pausados agora."}}}},
+    "Os agentes estão pausados. Suas mensagens para %@ ficam salvas, mas não vai ter resposta.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents are paused. Your messages to %@ are saved, but no reply will come."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os agentes estão pausados. Suas mensagens para %@ ficam salvas, mas não vai ter resposta."}}}},
+    "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The server's answer didn't arrive, so I can't tell whether the setting was saved. Check it when the connection is back."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar."}}}},
+    "A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The server's answer didn't arrive, so I can't tell whether your profile was saved. Check it when the connection is back."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar."}}}},
     "Mensagem apagada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Message deleted"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mensagem apagada"}}}},
+    "Mensagem guardada na wiki": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Message kept in the wiki"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mensagem guardada na wiki"}}}},
     "Mensagem indisponível. Atualize a conversa.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Message unavailable. Refresh the conversation."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mensagem indisponível. Atualize a conversa."}}}},
     "Menção inválida. Escolha o destino": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unknown mention. Choose a recipient"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Menção inválida. Escolha o destino"}}}},
     "Na fila": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Queued"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Na fila"}}}},
@@ -1142,6 +1149,16 @@
     "Não consegui buscar na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t search the wiki."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui buscar na wiki."}}}},
     "Não consegui carregar o resumo. %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t load the summary. %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui carregar o resumo. %@"}}}},
     "Não consegui carregar as versões. Tentar novamente": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t load versions. Try again"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui carregar as versões. Tentar novamente"}}}},
+    "Esta skill não está mais aqui": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This skill is no longer here"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esta skill não está mais aqui"}}}},
+    "Ela pode ter sido apagada ou arquivada, ou você não tem mais acesso a ela.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It may have been deleted or archived, or you no longer have access to it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ela pode ter sido apagada ou arquivada, ou você não tem mais acesso a ela."}}}},
+    "Esta skill mudou depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima troca a versão atual pela sua.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This skill changed after you opened the form. Nothing was saved, and your text is still here. Saving over it replaces the current version with yours."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esta skill mudou depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima troca a versão atual pela sua."}}}},
+    "Esta skill foi arquivada depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima também coloca a skill de novo em uso.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This skill was archived after you opened the form. Nothing was saved, and your text is still here. Saving over it also puts the skill back in use."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esta skill foi arquivada depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima também coloca a skill de novo em uso."}}}},
+    "Esta skill foi apagada depois que você abriu o formulário. Nada foi salvo. Copie o seu texto se quiser guardar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This skill was deleted after you opened the form. Nothing was saved. Copy your text if you want to keep it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esta skill foi apagada depois que você abriu o formulário. Nada foi salvo. Copie o seu texto se quiser guardar."}}}},
+    "A conexão caiu e a skill não foi salva. Tente de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The connection dropped and the skill wasn’t saved. Try again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A conexão caiu e a skill não foi salva. Tente de novo."}}}},
+    "A conexão caiu, e não consegui conferir se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The connection dropped, and I couldn’t check whether the skill was saved. Save again: before sending, the app checks what the server has."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A conexão caiu, e não consegui conferir se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor."}}}},
+    "Ver a versão atual": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "See the current version"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ver a versão atual"}}}},
+    "Salvar por cima": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Save over it"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Salvar por cima"}}}},
+    "Receita longa: %@ caracteres, %@ acima do recomendado de %@. Recomendamos encurtar; a receita inteira será mantida.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Long recipe: %@ characters, %@ over the %@-character recommendation. Consider shortening it; the full recipe will be kept."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Receita longa: %@ caracteres, %@ acima do recomendado de %@. Recomendamos encurtar; a receita inteira será mantida."}}}},
     "Não consegui guardar o envio neste aparelho.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t save the outgoing message on this device."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui guardar o envio neste aparelho."}}}},
     "Não consegui guardar os anexos neste aparelho.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t save attachments on this device."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui guardar os anexos neste aparelho."}}}},
     "Não consegui ler a mensagem em voz alta.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t read this message aloud."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui ler a mensagem em voz alta."}}}},
@@ -3035,34 +3052,6 @@
         }
       }
     },
-    "%lld mudanças na wiki esperando você": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld wiki change waiting for you"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld wiki changes waiting for you"
-                }
-              }
-            }
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld mudanças na wiki esperando você"
-          }
-        }
-      }
-    },
     "%lld novas": {
       "localizations": {
         "en": {
@@ -3399,22 +3388,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 hora"
-          }
-        }
-      }
-    },
-    "1 mudança na wiki esperando você": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 wiki change waiting for you"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 mudança na wiki esperando você"
           }
         }
       }
@@ -10859,22 +10832,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "O curador"
-          }
-        }
-      }
-    },
-    "O curador não achou nada novo pra guardar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The curator found nothing new to keep"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O curador não achou nada novo pra guardar"
           }
         }
       }

@@ -90,6 +90,9 @@ struct AgentMemoryRows: View {
         if list?.more == true { Text("Há memórias mais antigas que não aparecem aqui.").font(.footnote).foregroundStyle(Theme.text3) }
     }
 
+    /// Which one a button is for, to who hears it.
+    private func named(_ title: String, _ m: AgentMemory) -> Text { Text(verbatim: "\(title). \(m.brief)") }
+
     private func row(_ m: AgentMemory) -> some View {
         let agent = store.agent(m.agentId)?.name ?? String(localized: "O agente")
         let place = store.conversation(m.conversationId).map { $0.isChannel ? String(localized: "em #\($0.name)") : String(localized: "na conversa privada com \(agent)") }
@@ -107,8 +110,8 @@ struct AgentMemoryRows: View {
             }
             if m.canEdit {
                 HStack(spacing: 8) {
-                    Button("Editar") { desk.shelf?.editing = m }
-                    Button("Apagar", role: .destructive) { desk.shelf?.removing = m }
+                    Button("Editar") { desk.shelf?.editing = m }.accessibilityLabel(named(String(localized: "Editar"), m))
+                    Button("Apagar", role: .destructive) { desk.shelf?.removing = m }.accessibilityLabel(named(String(localized: "Apagar"), m))
                 }
                 .buttonStyle(.bordered).controlSize(.small)
                 .disabled(desk.shelf?.busy(m.id) == true)

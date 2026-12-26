@@ -259,9 +259,7 @@ struct RootView: View {
             return .handled
         })
         // What a screen shows is gone: out of the tab it is in, and every other screen stays where it is.
-        .environment(\.closeRoute) { gone in
-            for t in paths.indices where paths[t].contains(gone) { paths[t].removeAll { $0 == gone } }
-        }
+        .environment(\.closeRoute, CloseRoute(paths: $paths))
     }
 
     /// The app's own bar (TabBar.swift), part of each screen's layout so lists end above it and it

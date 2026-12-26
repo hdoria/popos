@@ -49,6 +49,20 @@ export interface PhoneSummary {
 export interface PhoneProposal {
   decidable: boolean;
   id: string;
+  status: string;
+}
+
+export interface PhoneReply {
+  attempt: "continue" | "retry" | null;
+  conversationId: string;
+  id: string;
+  proposal: PhoneProposal | null;
+  refusal: "access" | "routine" | "unknown" | null;
+}
+
+export interface PhoneMessage {
+  id: string;
+  text: string;
 }
 
 export interface PhoneShelf {
@@ -104,6 +118,30 @@ export interface PhoneAgent {
   raw: Record<string, unknown>;
 }
 
+export interface PhoneSkill {
+  agents: string[];
+  body: string;
+  description: string;
+  id: string;
+  name: string;
+  updatedAt: number;
+}
+
+interface PhoneSkillForm {
+  body: string;
+  excess: number;
+  with: (written: Partial<PhoneSkill>) => PhoneSkillForm;
+}
+
+/** A form open on a phone, for a skill or for a new one. */
+export interface PhoneSkillDesk {
+  edit: (write: (form: PhoneSkillForm) => PhoneSkillForm) => void;
+  form: PhoneSkillForm;
+  notice: { kind: string; now?: PhoneSkill } | null;
+  save: () => Promise<boolean>;
+  saveOver: () => Promise<boolean>;
+}
+
 /** A file attached to a message: its bytes in base64. */
 export interface PhoneFile {
   data: string;
@@ -133,13 +171,6 @@ export interface PhoneReleases {
   release: (id: string) => Promise<boolean>;
 }
 
-/** A reply this person asked for, as the phone offers another go at it or says how it ended. */
-export interface PhoneReply {
-  attempt: "continue" | "retry" | null;
-  id: string;
-  refusal: "access" | "routine" | "unknown" | null;
-}
-
 /** What the app holds and shows, live. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
@@ -157,12 +188,16 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
-  conversations: { id: string }[];
+  conversations: { id: string; isChannel: boolean; name: string }[];
   createAgent: (
     fields: Record<string, unknown>,
     handleTyped: boolean,
     first: boolean
   ) => Promise<string | null>;
+  decideProposal: (
+    reply: PhoneReply,
+    approve: boolean
+  ) => Promise<PhoneProposal | "unconfirmed" | null>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
   enqueue: (
@@ -178,25 +213,35 @@ export interface PhoneStore {
     files: readonly PhoneFile[]
   ) => { leave: PhoneLeave | null } | null;
   firstSetup: { agentId: string | null; later: boolean } | null;
+  isAdmin: boolean;
   keepDraft: (
     text: string,
     conversationId: string,
     thread: string | null
   ) => void;
+  keepInWiki: (message: PhoneMessage) => Promise<boolean>;
+  keepsInWiki: (message: PhoneMessage) => boolean;
   lacksFirstAgent: boolean;
   language: string | null;
   leftStep: (step: string, later?: boolean) => Promise<void>;
+  library: { active: readonly PhoneSkill[]; standing: string };
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
+  messageById: (id: string) => PhoneMessage | null;
   messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  notice: string | null;
   offline: { pending: PhoneSend[] };
   /** This conversation came on screen. */
   opened: (conversationId: string) => void;
   paused: boolean;
+  pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
   problem: string | null;
+  proposals: (conversationId?: string) => PhoneReply[];
   putOffFirstSetup: () => Promise<void>;
+  reload: () => Promise<void>;
+  removeSkill: (skill: PhoneSkill) => Promise<boolean>;
   /** What shows a button to try again or to go on. */
   replyAttempts: (
     conversationId: string,
@@ -219,6 +264,8 @@ export interface PhoneStore {
   setPaused: (paused: boolean) => Promise<void>;
   servesSources: boolean;
   settings: { raw: Record<string, unknown> };
+  skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;
+  skillVersions: (id: string) => Promise<{ body: string }[]>;
   /** Reads it now, and again with the news. Returns how to end it. */
   showsSources: (shelf: PhoneSourcesShelf) => () => void;
   start: () => void;
@@ -230,7 +277,7 @@ export interface PhoneStore {
 
 export interface PhoneApp {
   Agent: { decode: (json: unknown) => PhoneAgent };
-  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  AgentReply: { list: (json: unknown) => PhoneReply[] };
   AgentReleases: new (
     server: { request: PhoneLink["call"] },
     changed: () => void

@@ -527,4 +527,21 @@ struct RepliesTests {
         #expect(try !message("Pronto.", #""deletedAt":9"#).isAnswer)
         #expect(try !JSONDecoder().decode(Message.self, from: Data(#"{"id":"m","author":{"kind":"person","id":"p"},"text":"Oi"}"#.utf8)).isAnswer)
     }
+
+    @Test("the pause is said over the field to who talks to an agent alone, and in a channel to who has a reply it stopped")
+    func pausedOver() throws {
+        var b = book(try reply("r1", "cancelled", #""threadId":"t""#))
+        func over(_ thread: String? = nil, alone: Bool = false) -> Bool { b.pausedOver("c", thread: thread, alone: alone) }
+        #expect(!over() && !over(alone: true))
+        b.access.paused = true
+        #expect(over() && over("t") && !over("other") && over(alone: true))
+        b.heard("c", [try reply("r2", "done", request: "m2"), try reply("r1", "cancelled")])
+        #expect(!over() && over(alone: true))
+        // Without an AI service it isn't the pause that stops a reply there.
+        b.heard("c", [try reply("r1", "cancelled")])
+        b.access.available = false
+        #expect(!over() && over(alone: true))
+        b.access.paused = false
+        #expect(!over(alone: true))
+    }
 }

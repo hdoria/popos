@@ -539,7 +539,7 @@ export const Author = {
   },
 }
 
-export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer'>
+export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer' | 'written'>
 
 export class Message {
   readonly id: string
@@ -551,7 +551,8 @@ export class Message {
   readonly deleted: boolean
   readonly conversationId: string
   readonly author: Author
-  readonly text: string
+  /** The words it came with. `text` is what shows. */
+  readonly written: string
   readonly at: number
   readonly threadId: string | null
   /** A note left in place of an answer: the reply failed. */
@@ -568,12 +569,17 @@ export class Message {
     this.deleted = f.deleted ?? false
     this.conversationId = f.conversationId ?? ''
     this.author = f.author ?? Author.System
-    this.text = f.text ?? ''
+    this.written = f.text ?? ''
     this.at = f.at ?? 0
     this.threadId = f.threadId ?? null
     this.failed = f.failed ?? false
     this.asked = f.asked ?? false
     this.noNews = f.noNews ?? false
+  }
+
+  /** One taken back comes without words: every place that shows a message says so, in the app's language now. */
+  get text(): string {
+    return this.deleted ? L.t('Mensagem apagada') : this.written
   }
 
   get date(): Date {
@@ -586,7 +592,7 @@ export class Message {
   }
 
   copy(p: Partial<MessageInit> = {}): Message {
-    return new Message({ ...this, ...p })
+    return new Message({ ...this, text: this.written, ...p })
   }
 
   equals(other: unknown): boolean {
@@ -604,8 +610,7 @@ export class Message {
       deleted,
       conversationId: c.str('conversationId', ''),
       author: c.value('author', Author.System, Author),
-      // It comes without words: every place that shows a message says so.
-      text: deleted ? L.t('Mensagem apagada') : c.str('text', ''),
+      text: c.str('text', ''),
       at: c.dbl('at', 0),
       threadId: c.str('threadId'),
       failed: c.bool('failed', false),
