@@ -16,7 +16,7 @@ final class Dictation {
     /// The problem is a permission said no to: only the iPhone's Settings change it.
     private(set) var needsSettings = false
     // In the language the app is in: English or Portuguese, as the person set it.
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true ? "en-US" : "pt-BR"))
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: Spoken.shared.isEnglish ? "en-US" : "pt-BR"))
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -133,7 +133,7 @@ final class Dictation {
     func read(_ text: String) {
         stop()
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true ? "en-US" : "pt-BR")
+        utterance.voice = AVSpeechSynthesisVoice(language: Spoken.shared.isEnglish ? "en-US" : "pt-BR")
         current = utterance
         synth.delegate = self
         synth.speak(utterance)

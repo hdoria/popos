@@ -25,10 +25,16 @@ struct NoticesTests {
         if case .workspacePicture(let picture)? = event(#"{"type":"workspace_picture","picture":"data:image/png;base64,CC"}"#) { #expect(picture == "data:image/png;base64,CC") } else { Issue.record("workspace_picture") }
         if case .workspacePicture(let picture)? = event(#"{"type":"workspace_picture","picture":null}"#) { #expect(picture == nil) } else { Issue.record("no workspace_picture") }
 
-        var settings = try JSONDecoder().decode(Settings.self, from: Data(#"{"workspaceName":"Acme","workspacePicture":"data:image/png;base64,CC"}"#.utf8))
-        #expect(settings.workspacePicture == "data:image/png;base64,CC")
-        settings.workspacePicture = nil
-        #expect(settings.workspacePicture == nil && settings.raw["workspacePicture"] == nil)
+        func settings(_ json: String) throws -> Settings { try JSONDecoder().decode(Settings.self, from: Data(json.utf8)) }
+        var preferences = Preferences()
+        preferences.opened(try settings(#"{"workspaceName":"Acme","workspacePicture":"data:image/png;base64,CC"}"#))
+        #expect(preferences.settings.workspacePicture == "data:image/png;base64,CC")
+        for picture in [nil, "data:image/png;base64,DD", nil] {
+            preferences.heard(workspacePicture: picture)
+            // A person's own settings come without it, and don't bring back the one before.
+            preferences.heard(try settings(#"{"workspaceName":"Acme","theme":"dark"}"#))
+            #expect(preferences.settings.workspacePicture == picture)
+        }
         let person = try JSONDecoder().decode(Person.self, from: Data(#"{"id":"p","name":"Pat","picture":"data:image/png;base64,AA"}"#.utf8))
         #expect(person.picture == "data:image/png;base64,AA")
     }

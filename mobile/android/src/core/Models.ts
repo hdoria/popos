@@ -1,6 +1,7 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
 import { AgentAccess } from './AgentAccess'
+import { type Arrival, type FirstSetup, arrivalOf, firstSetupOf } from './Preferences'
 import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
 import { Served } from './Served'
@@ -1159,7 +1160,7 @@ export class WikiOp {
   static list: Decodable<WikiOp[]> = (json) => listOf(WikiOp)(json)
 }
 
-export type SettingsInit = Init<Settings, never, 'defaultLimit'>
+export type SettingsInit = Init<Settings, never, 'workspacePicture'>
 
 export class Settings {
   readonly workspaceName: string
@@ -1173,18 +1174,20 @@ export class Settings {
     this.raw = f.raw ?? {}
   }
 
-  get defaultLimit(): number {
-    return num(at(this.raw, 'defaultLimit')) ?? 20_000_000
-  }
-
   /** The company's picture, a data URL. */
   get workspacePicture(): string | null {
     return str(at(this.raw, 'workspacePicture')) ?? null
   }
 
-  withPicture(picture: string | null): Settings {
-    const { workspacePicture: _, ...raw } = this.raw
-    return this.copy({ raw: picture === null ? raw : { ...raw, workspacePicture: picture } })
+  /** A person's own settings come without what is the installation's: that stays as it was. */
+  after(was: Settings): Settings {
+    const kept = Object.fromEntries(['paused', 'workspacePicture'].flatMap((key) => (key in was.raw && !(key in this.raw) ? [[key, was.raw[key]!]] : [])))
+    return this.copy({ raw: { ...this.raw, ...kept } })
+  }
+
+  /** The same, with one of them changed. */
+  having(key: string, value: JSON): Settings {
+    return Settings.decode({ ...this.raw, [key]: value })
   }
 
   copy(p: Partial<SettingsInit> = {}): Settings {
@@ -1233,6 +1236,10 @@ export class Snapshot {
   readonly served: Served
   /** What this person may do with agents. */
   readonly agentAccess: AgentAccess
+  /** What the installation still lacks, for its owner. */
+  readonly firstSetup: FirstSetup | null
+  /** What receives this person, whom an invite just brought. */
+  readonly arrival: Arrival | null
   /** The conversations with a proposal waiting for this person. */
   readonly proposedIn: string[]
   /** When people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did. */
@@ -1261,6 +1268,8 @@ export class Snapshot {
     this.atWork = f.atWork ?? []
     this.served = f.served ?? new Served()
     this.agentAccess = f.agentAccess ?? new AgentAccess()
+    this.firstSetup = f.firstSetup ?? null
+    this.arrival = f.arrival ?? null
     this.proposedIn = f.proposedIn ?? []
     this.summaryFloor = f.summaryFloor ?? 0
     this.serverZone = f.serverZone ?? null
@@ -1302,6 +1311,8 @@ export class Snapshot {
       atWork: atWorkAtOpening(postgres, conversations),
       served: c.maybe('postgres', Served) ?? new Served(),
       agentAccess,
+      firstSetup: firstSetupOf(postgres),
+      arrival: arrivalOf(postgres),
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
       summaryFloor: num(at(obj(postgres), 'summaryFloor')) ?? 0,
       serverZone: str(at(obj(postgres), 'timeZone')) ?? null,
@@ -2104,57 +2115,6 @@ export class WikiReview {
   }
 
   static list: Decodable<WikiReview[]> = (json) => listOf(WikiReview)(json)
-}
-
-// from the server's own Claude Code and Codex
-
-export type HarnessMcpInit = Init<HarnessMcp, 'key' | 'name', 'id'>
-
-export class HarnessMcp {
-  readonly key: string
-  readonly name: string
-  readonly kind: string | null
-  readonly address: string | null
-  readonly harnesses: string[] | null
-  readonly missing: string[] | null
-  readonly added: boolean | null
-
-  constructor(f: HarnessMcpInit) {
-    this.key = f.key
-    this.name = f.name
-    this.kind = f.kind ?? null
-    this.address = f.address ?? null
-    this.harnesses = f.harnesses ?? null
-    this.missing = f.missing ?? null
-    this.added = f.added ?? null
-  }
-
-  get id(): string {
-    return this.key
-  }
-
-  copy(p: Partial<HarnessMcpInit> = {}): HarnessMcp {
-    return new HarnessMcp({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): HarnessMcp {
-    const c = keyed(json, true)
-    return new HarnessMcp({
-      key: c.need('key', Decodable.string),
-      name: c.need('name', Decodable.string),
-      kind: c.str('kind'),
-      address: c.str('address'),
-      harnesses: c.maybe('harnesses', listOf(Decodable.string)),
-      missing: c.maybe('missing', listOf(Decodable.string)),
-      added: c.bool('added'),
-    })
-  }
-
-  static list: Decodable<HarnessMcp[]> = (json) => listOf(HarnessMcp)(json)
 }
 
 export type AccountInit = Init<Account, 'id' | 'engine' | 'name'>

@@ -19,12 +19,10 @@ const EXCEPTIONS: Record<string, string[]> = {
     'addCatalogConnector', 'addConnector', 'authorizeConnector', 'connectorCatalog', 'finishConnectorAuth', 'ownApp',
     'ownAppGuide', 'reconnectConnector', 'removeConnector', 'setConnectorToken', 'setOwnApp', 'updateTool',
   ],
-  '#491 settings': ['updateSettings'],
   '#492 AI accounts': [
     'addAccount', 'installEngine', 'loginAccount', 'loginEngine', 'loginInput', 'loginScreen', 'refreshEngines',
     'removeAccount', 'stopLogin', 'testEngine',
   ],
-  '#494 import and export': ['exportTeam', 'harnessMcps', 'importAgents', 'importHarnessMcp', 'importTeam', 'localPath'],
   '#495 integrations': ['checkTrigger', 'setGithubToken', 'setJevKey', 'setTelegramToken', 'unpairTelegram'],
   '#150 push notifications': ['setPush'],
 }
@@ -42,11 +40,9 @@ const UNGATED: Record<string, string[]> = {
 const WAYS_IN: Record<string, Record<string, string[]>> = {
   iPhone: {
     setPush: ['Chat.swift', 'FirstSteps.swift', 'Root.swift', 'Store.swift'],
-    updateSettings: ['Onboarding.swift', 'Root.swift'],
   },
   Android: {
     setPush: ['Chat.tsx', 'More.tsx', 'StartFirstSteps.tsx', 'Store.ts', 'Today.tsx'],
-    updateSettings: ['More.tsx', 'Onboarding.tsx'],
   },
 }
 
@@ -209,8 +205,142 @@ describe.each([
   })
 })
 
+const FILING = ['exportAgents', 'importAgentFile', 'previewAgentFile']
+
+/** What each screen of agents in a file asks of the core, or must not lose. */
+const FILED: Record<string, Record<string, RegExp>> = {
+  iPhone: {
+    'out of the right or signed out, both sheets go with what they held':
+      /phase == \.signedOut \|\| !allowed, initial: true\)[\s\S]*\.leaves\(store, allowed: store\.exportsAgents\) \{\s+desk\.close\(\)[\s\S]*ExportFile\.erase\(\)\s+dismiss\(\)[\s\S]*\.leaves\(store, allowed: store\.importsAgents\) \{\s+desk\.close\(\)[\s\S]*?dismiss\(\)/,
+    'nothing is picked while an import is on its way': /\{ picking = true \}\.disabled\(desk\.sending\)/,
+    'nothing is confirmed while a file is read': /desk\.confirm\(\)(?:(?!Button)[\s\S])*\.disabled\(desk\.sending \|\| desk\.reading\)/,
+    'what the server found shows': /if !file\.findings\.isEmpty \{\s+Section \{\s+ForEach\(Array\(file\.findings\.enumerated\(\)\)[\s\S]*Quoted\(text: f\.text/,
+    'the skills show, whole': /ForEach\(Array\(preview\.skills\.enumerated\(\)\)[\s\S]*coming\(s\)[\s\S]*if !a\.skills\.isEmpty \{ Said[\s\S]*Quoted\(text: s\.about[\s\S]*Quoted\(text: s\.body/,
+    'what stays out shows': /if !preview\.left\.isEmpty \{\s+Section \{ ForEach\(preview\.left, id: \\\.self\) \{ Text\(verbatim: leftName/,
+    'the file shared is taken out when that ends': /onDismiss: \{ ExportFile\.erase\(\) \}\) \{ ShareSheet/,
+    'nothing is saved but by the button': /^(?:(?!desk\.confirm\(\))[\s\S])*Button \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'the news of the team settles a doubt': /onChange\(of: store\.agents\) \{ desk\.look\(\) \}/,
+    'a cut text says so, and opens whole': /if start\.more \{ Button\("Continua: abrir o texto inteiro"\) \{ open = true \}[\s\S]*Whole\(text: text/,
+    'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|AttributedString|\bLink\())[\s\S]*Text\(verbatim: oneLine\(text\)\)/,
+  },
+  Android: {
+    'out of the right or signed out, both sheets go with what they held':
+      /const out = !allowed \|\| phase === 'signedOut'[\s\S]*desk\.close\(\)\s+onDismiss\(\)[\s\S]*if \(useLeaving\(store\.exportsAgents, desk, onDismiss\)\) return null[\s\S]*if \(useLeaving\(store\.importsAgents, desk, onDismiss\)\) return null/,
+    'nothing is picked while an import is on its way': /enabled=\{!sending\} onClick=\{pick\}/,
+    'nothing is confirmed while a file is read': /enabled=\{!sending && !reading\}\s+busy=\{sending\}\s+onClick=\{\(\) => run\(desk\.confirm\(\)\)\}/,
+    'what the server found shows': /file\.findings\.length > 0 \? \([\s\S]*file\.findings\.map\([\s\S]*<Quoted text=\{f\.text\}/,
+    'the skills show, whole': /preview\.skills\.map\(\(s\) => <SkillComing[\s\S]*a\.skills\.length > 0 \? <Said[\s\S]*<Quoted text=\{s\.description\}[\s\S]*<Quoted text=\{s\.body\}/,
+    'what stays out shows': /preview\.left\.length > 0 \? \([\s\S]*preview\.left\.map\(\(x\) => <Text/,
+    'the file shared is taken out when that ends': /await shareExport\(file\.name, file\.text, \(out\) => shareFiles\(\[out\]\)\)/,
+    'nothing is saved but by the button': /^(?:(?!desk\.confirm\(\))[\s\S])*onClick=\{\(\) => run\(desk\.confirm\(\)\)\}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'the news of the team settles a doubt': /useEffect\(\(\) => desk\.look\(\), \[desk, agents\]\)/,
+    'a cut text says so, and opens whole': /start\.more \? <SmallButton title=\{t\('Continua: abrir o texto inteiro'\)\}[\s\S]*<Whole text=\{text\}/,
+    'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|TalkText|Linking|dataDetectorType))[\s\S]*\{oneLine\(text\)\}/,
+  },
+}
+
+it('only who may sees the ways to export and to import agents', () => {
+  const [team, screens] = ['android/src/screens/Team.tsx', 'ios/Tucano/Screens.swift'].map((path) => readFileSync(join(mobile, path), 'utf8'))
+  expect(team).toMatch(/\{store\.importsAgents \? <MenuChoice title=\{t\('Importar de um arquivo'\)\}/)
+  expect(team).toMatch(/\{store\.exportsAgents && !a\.archived && !a\.deleted \? <HeroAction icon=\{Icons\.IosShare\}/)
+  expect(screens).toMatch(/if store\.importsAgents \{ Button\("Importar de um arquivo"/)
+  expect(screens).toMatch(/if store\.exportsAgents && !a\.archived && !a\.deleted \{\s+ToolbarItem\(placement: \.primaryAction\) \{ Button \{ exporting = true \}/)
+  for (const opens of [/setImporting\(true\)/g, /setExporting\(true\)/g]) expect(team.match(opens)).toHaveLength(1)
+  for (const opens of [/importing = true/g, /exporting = true/g]) expect(screens.match(opens)).toHaveLength(1)
+})
+
+it('the iPhone takes out a file of agents when the app opens and when a server is forgotten', () => {
+  const [app, offline] = ['TucanoApp.swift', 'Offline.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
+  expect(app).toMatch(/servers: Servers = \{\s+(?:\/\/.*\s+)*ExportFile\.erase\(\)/)
+  expect(offline).toMatch(/static func erase\(_ id: UUID\) \{[^}]*ExportFile\.erase\(\)/)
+})
+
+describe.each([
+  ['iPhone', 'ios/Tucano/AgentTransfer.swift', 'ios/Core/Sources/TucanoCore/AgentTransfer.swift', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
+  ['Android', 'android/src/screens/AgentTransfer.tsx', 'android/src/core/AgentTransfer.ts', /\bconsole\s*\./],
+] as const)('agents in a file, in the %s app', (app, screen, core, log) => {
+  const [drawn, ruled] = [screen, core].map((path) => readFileSync(join(mobile, path), 'utf8'))
+
+  it('asks about each method it leads to', () => {
+    expect(FILING.filter((name) => !apps[app].gates.has(name))).toEqual([])
+  })
+
+  it('writes to no log', () => {
+    expect([log.test(drawn), log.test(ruled)]).toEqual([false, false])
+  })
+
+  it('does what the core decides', () => {
+    expect(Object.keys(FILED[app]).filter((what) => !FILED[app][what].test(drawn))).toEqual([])
+  })
+})
+
+it('no app asks for what only a program on the server could give', () => {
+  const gone = ['exportTeam', 'harnessMcps', 'importAgents', 'importHarnessMcp', 'importTeam', 'localPath']
+  for (const { called, gates } of Object.values(apps)) expect(gone.filter((name) => called.has(name) || gates.has(name))).toEqual([])
+})
+
 it('the iPhone hears that the invites or the people changed', () => {
   const store = readFileSync(join(mobile, 'ios/Tucano/Store.swift'), 'utf8')
   expect(store).toMatch(/case \.invites\(let floor\):(?:(?!\n\s+case )[^])*invitesRevision \+= 1/)
   expect(store).toMatch(/case \.people\(let list, let gone\):\s+people = list\s+peopleRevision \+= 1/)
+})
+
+// The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's
+// test/postgres-mobile-preferences.test.ts). The iPhone's isn't, so what it writes in the call is read here.
+const PREFERENCES = {
+  setMyTheme: 'theme', setMyLanguage: 'language', pauseAgents: 'paused', setMyPicture: 'picture', putOffFirstSetup: 'later', endArrival: undefined,
+}
+
+describe.each([['iPhone', 'ios/Tucano/Store.swift'], ['Android', 'android/src/app/Store.ts']])('the preferences in the %s Store', (_, store) => {
+  it.each(Object.entries(PREFERENCES))('%s says what the server reads: %s', (method, param) => {
+    const code = readFileSync(join(mobile, store), 'utf8')
+    const sent = [...code.matchAll(new RegExp(`["']${method}["'], [[{]:?\\s*["']?(\\w+)?`, 'g'))].map((call) => call[1])
+    expect(sent).toEqual([param])
+  })
+})
+
+// No test draws the screens, so what decides these two is read in them.
+it('only an admin sees the button that pauses everything, and each step of the opening is told as it is left', () => {
+  const screens = join(mobile, 'android/src/screens')
+  expect(readFileSync(join(screens, 'More.tsx'), 'utf8')).toMatch(/\n( *)\{store\.isAdmin \? \((?:(?!\n\1\) : null\})[\s\S])*Pausar tudo/)
+  expect(readFileSync(join(screens, 'Onboarding.tsx'), 'utf8')).toMatch(/store\.leftStep\(step, later\)/)
+  const iphone = (file: string): string => readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')
+  expect(iphone('Root.swift')).toMatch(/\n( *)if store\.isAdmin \{(?:(?!\n\1\}\n)[\s\S])*Pausar tudo/)
+  expect(iphone('Onboarding.swift')).toMatch(/store\.leftStep\(step, later: later\)/)
+})
+
+// What the Core decides has its tests there (PreferencesTests.swift). That the app asks it, and when, is read here.
+const KEPT: Record<string, [string, RegExp][]> = {
+  'signed out, the preferences and the look of who was here go': [
+    ['Store.swift', /if phase == \.signedOut \{\s+Offline\.erase\(server\.id\)(?:(?!\n {12}\}\n)[\s\S])*\n {16}preferences\.left\(\)\n/],
+    ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.removeObject\(forKey: Spoken\.key\(id\)\)/],
+    ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.set\(Look\.system\.rawValue, forKey: "appearance"\)/],
+  ],
+  'the preferences hear the whole state and each piece of news': [
+    ['Store.swift', /link\.call\("snapshot"[^\n]*\n[^\n]*\n\s+preferences\.opened\(snap\.settings\)/],
+    ['Store.swift', /case \.settings\(let s\):\s+preferences\.heard\(s\)/],
+  ],
+  'a state asked for again waits for the one on its way': [
+    ['Store.swift', /func reload\(\) async \{\s+await reread\(\)\s+await catchUp\(\)\s+\}/],
+    ['Store.swift', /func reread\(\) async \{ await reloading\?\.value \}/],
+  ],
+  'a pause, told or accepted, reaches the replies, and what is told the computers too': [
+    ['Store.swift', /case \.agentsPaused\(let paused\):\s+preferences\.heard\(paused: paused\)\s+pauseReplies\(\)\s+computers\.doubt\(\)/],
+    ['Store.swift', /"pauseAgents"[^\n]*\n\s+if end\.keep != nil \{ self\.pauseReplies\(\) \}/],
+    ['Store.swift', /func pauseReplies\(\) \{\s+replyBook\.access\.paused = settings\.raw\["paused"\] == \.bool\(true\)/],
+  ],
+  'how dark it was picked shows while it is saved, and is kept': [
+    ['Store.swift', /func look\(black: Bool\) -> Look \{ preferences\.look\(black: black\) \}/],
+    ['Root.swift', /onChange\(of: store\.loaded \? store\.look\(black: black\) : nil, initial: true\)/],
+    ['Root.swift', /store\.setLook\(look\) \{ black = \$0 \}/],
+  ],
+  'a text saved longer than its field stays whole': [
+    ['Join.swift', /onChange\(of: name\) \{ before, now in name = limited\(before, now, max: 60, saved: store\.me\?\.name \?\? ""\) \}/],
+    ['Join.swift', /onChange\(of: about\) \{ before, now in about = limited\(before, now, max: 200, saved: was \?\? ""\) \}/],
+    ['Onboarding.swift', /onChange\(of: name\) \{ before, now in name = limited\(before, now, max: 60, saved: store\.me\?\.name \?\? ""\) \}/],
+  ],
+}
+
+it.each(Object.entries(KEPT))('on the iPhone, %s', (_, asks) => {
+  for (const [file, how] of asks) expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(how)
 })

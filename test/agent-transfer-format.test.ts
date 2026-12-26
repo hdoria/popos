@@ -334,6 +334,17 @@ describe("a file of ours", () => {
     );
   });
 
+  it("names the one that comes twice cleaned and short", () => {
+    const handle = `ana\n\n\u202Ebob\u200B ${"x".repeat(5000)}`;
+    const twice = tucano({
+      agents: ["A", "B"].map((name) => ({ handle, name })),
+      skills: [],
+    });
+    expect(refused(twice)).toBe(
+      L("core.agentTransfer.sameHandle", { name: `anabob ${"x".repeat(33)}` })
+    );
+  });
+
   it("holds a number of agents, of skills and of characters", () => {
     const { agents: most, skills: recipes } = AGENT_FILE;
     const tooMany = L("core.agentTransfer.tooMany", {

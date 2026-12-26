@@ -17,6 +17,7 @@ const { line } = vi.hoisted(() => ({
 vi.mock('@react-native-async-storage/async-storage', () => import('./phone'))
 vi.mock('expo-crypto', () => import('./phone'))
 vi.mock('expo-file-system', () => import('./phone'))
+vi.mock('expo-linking', () => ({}))
 vi.mock('expo-notifications', () => import('./phone'))
 vi.mock('react-native', () => import('./phone'))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))

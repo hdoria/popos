@@ -14,6 +14,7 @@ const PACKAGES = new Set([
   "@react-native-async-storage/async-storage",
   "expo-crypto",
   "expo-file-system",
+  "expo-linking",
   "expo-localization",
   "expo-notifications",
   "react-native",
@@ -56,6 +57,31 @@ export interface PhoneShelf {
   load: () => Promise<void>;
 }
 
+/** Who asks for the desks of agents in a file: the Store, in the app. */
+export interface PhoneTeam {
+  agents: readonly { handle: string; id: string; name: string }[];
+  reload: () => Promise<void>;
+  request: PhoneLink["call"];
+}
+
+export interface PhoneExport {
+  file: { agents: string[]; name: string; text: string } | null;
+  prepare: () => Promise<void>;
+}
+
+export interface PhoneImport {
+  confirm: () => Promise<void>;
+  done: { id: string; name: string }[] | null;
+  pick: (source: {
+    bytes: () => Promise<Uint8Array>;
+    size: number | null;
+  }) => Promise<void>;
+  preview: {
+    agents: { instructions: string; name: string; was: string | null }[];
+    left: string[];
+  } | null;
+}
+
 export interface PhoneAgent {
   id: string;
   name: string;
@@ -67,6 +93,7 @@ export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
   agents: PhoneAgent[];
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
+  arrival: { agentIds: string[]; byId: string | null } | null;
   close: () => void;
   computers: {
     allows: (agentId: string) => boolean;
@@ -79,29 +106,52 @@ export interface PhoneStore {
     } | null;
   };
   conversations: { id: string }[];
+  createAgent: (
+    fields: Record<string, unknown>,
+    handleTyped: boolean,
+    first: boolean
+  ) => Promise<string | null>;
   draft: (conversationId: string, thread: string | null) => string;
+  endArrival: () => Promise<void>;
+  firstSetup: { agentId: string | null; later: boolean } | null;
   keepDraft: (
     text: string,
     conversationId: string,
     thread: string | null
   ) => void;
-  loadOlder: (conversationId: string) => Promise<boolean>;
+  lacksFirstAgent: boolean;
+  language: string | null;
+  leftStep: (step: string, later?: boolean) => Promise<void>;
   managesAgents: boolean;
   managesComputers: boolean;
+  me: { about: string; name: string; picture: string | null } | null;
   messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  paused: boolean;
   phase: string;
   problem: string | null;
+  putOffFirstSetup: () => Promise<void>;
   request: (
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
+  setLanguage: (language: string) => Promise<void>;
+  setLook: (look: string, keepBlack: (black: boolean) => void) => Promise<void>;
+  setMyName: (name: string) => Promise<void>;
+  setMyPicture: (picture: string | null) => Promise<void>;
+  setPaused: (paused: boolean) => Promise<void>;
+  settings: { raw: Record<string, unknown> };
   start: () => void;
   stop: () => void;
+  team: { id: string; name: string }[];
+  tellAbout: (name: string, about: string) => Promise<void>;
+  theme: string;
 }
 
 export interface PhoneApp {
   AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
   ChannelSummary: PhoneDecoder<object>;
+  ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
+  ImportDesk: new (team: PhoneTeam) => PhoneImport;
   Inbox: PhoneDecoder<object> & (new () => object);
   Link: {
     Failure: { Refused: new (why: string) => Error };
@@ -130,6 +180,7 @@ export interface PhoneApp {
   /** Every file the app wrote, by its path. */
   disk: Map<string, string>;
   fetchHttp: PhoneHttp;
+  newAgent: Record<string, unknown>;
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
 }
@@ -137,9 +188,12 @@ export interface PhoneApp {
 const FROM = {
   "app/Store.ts": ["Store"],
   "app/__tests__/phone.ts": ["disk", "storage"],
+  "core/AgentForm.ts": ["newAgent"],
   "core/index.ts": [
     "AgentReply",
     "ChannelSummary",
+    "ExportDesk",
+    "ImportDesk",
     "Inbox",
     "Link",
     "MemoryShelf",

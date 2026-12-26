@@ -19,7 +19,6 @@ export type Route =
   | { readonly kind: 'connectors' }
   | { readonly kind: 'wikiChanges' }
   | { readonly kind: 'skills' }
-  | { readonly kind: 'settings' }
   | { readonly kind: 'inbox' }
   | { readonly kind: 'usage' }
   | { readonly kind: 'wikiReview' }
@@ -27,8 +26,6 @@ export type Route =
   | { readonly kind: 'wikiSchema' }
   | { readonly kind: 'advanced' }
   | { readonly kind: 'people' }
-  | { readonly kind: 'autonomy' }
-  | { readonly kind: 'actionRules' }
   | { readonly kind: 'computers' }
 
 /** Kotlin's constructors: `Route.Chat(id)`, `Route.Org`… */
@@ -47,7 +44,6 @@ export const Route = {
   Connectors: { kind: 'connectors' } as Route,
   WikiChanges: { kind: 'wikiChanges' } as Route,
   Skills: { kind: 'skills' } as Route,
-  Settings: { kind: 'settings' } as Route,
   Inbox: { kind: 'inbox' } as Route,
   Usage: { kind: 'usage' } as Route,
   WikiReview: { kind: 'wikiReview' } as Route,
@@ -55,8 +51,6 @@ export const Route = {
   WikiSchema: { kind: 'wikiSchema' } as Route,
   Advanced: { kind: 'advanced' } as Route,
   People: { kind: 'people' } as Route,
-  Autonomy: { kind: 'autonomy' } as Route,
-  ActionRules: { kind: 'actionRules' } as Route,
   Computers: { kind: 'computers' } as Route,
 
   /** A conversation or a thread: their own bottom (the composer), no tab bar. */

@@ -41,7 +41,7 @@ import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
 import { ChatProposal } from './Proposals';
 import { GoingReplies, ReplyAttempts } from './Replies';
-import { ArtifactStrip, CitedFiles } from './Artifacts';
+import { ArtifactStrip } from './Artifacts';
 import { SummarySheet } from './AgentPanels';
 
 // A conversation (Chat.swift): its messages, live as the agents write, and the field to talk to
@@ -840,7 +840,6 @@ function Theirs({ message, text, grouped, tail, inThread, openThread }: RowProps
         </View>
       ) : null}
       {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
-      {text.includes('`/') ? <CitedFiles message={message} /> : null}
       <ThreadChip message={message} inThread={inThread} openThread={openThread} />
     </View>
   );

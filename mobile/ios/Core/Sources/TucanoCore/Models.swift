@@ -479,7 +479,6 @@ public struct WikiOp: Decodable, Hashable, Sendable {
 public struct Settings: Decodable, Hashable, Sendable {
     public var workspaceName: String
     public var theme: String
-    public var defaultLimit: Double { raw["defaultLimit"].flatMap { if case .number(let n) = $0 { n } else { nil } } ?? 20_000_000 }
     /// Everything the server sent, kept so a save sends back the fields the app doesn't show.
     public var raw: [String: JSON] = [:]
     enum K: String, CodingKey { case workspaceName, theme }
@@ -492,10 +491,7 @@ public struct Settings: Decodable, Hashable, Sendable {
     public init() { workspaceName = ""; theme = "system" }
 
     /// The company's picture, a data URL.
-    public var workspacePicture: String? {
-        get { if case .string(let s)? = raw["workspacePicture"] { s } else { nil } }
-        set { raw["workspacePicture"] = newValue.map(JSON.string) }
-    }
+    public var workspacePicture: String? { if case .string(let s)? = raw["workspacePicture"] { s } else { nil } }
 }
 
 public struct Snapshot: Decodable, Sendable {
@@ -520,6 +516,8 @@ public struct Snapshot: Decodable, Sendable {
     public var atWork: [AtWork]
     public var served: Served // the methods it answers: an older one sends no list at all
     public var agentAccess: AgentAccess // what this person may do with agents
+    public var firstSetup: FirstSetup? // what the installation still lacks, for its owner
+    public var arrival: Arrival? // what receives this person, whom an invite just brought
     public var proposedIn: [String] // the conversations with a proposal waiting for this person
     public var summaryFloor: Double // when people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did
     public var serverZone: String? // the time zone the server's clock is in, which routines run by
@@ -546,6 +544,8 @@ public struct Snapshot: Decodable, Sendable {
         let postgres: JSON? = c.maybe(.postgres)
         served = postgres.map { Served($0) } ?? Served()
         agentAccess = AgentAccess(postgres?["agents"])
+        firstSetup = FirstSetup(postgres)
+        arrival = Arrival(postgres)
         replies = ReplyAccess(available: agentAccess.answers, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(postgres, conversations)
         proposedIn = proposedAtOpening(postgres)
@@ -807,19 +807,6 @@ public struct WikiReview: Decodable, Sendable {
     public var running: Bool?
     public var error: String?
     public var findings: [WikiFinding]?
-}
-
-// MARK: from the server's own Claude Code and Codex
-
-public struct HarnessMcp: Decodable, Identifiable, Hashable, Sendable {
-    public var key: String
-    public var name: String
-    public var kind: String?
-    public var address: String?
-    public var harnesses: [String]?
-    public var missing: [String]?
-    public var added: Bool?
-    public var id: String { key }
 }
 
 public struct Account: Decodable, Identifiable, Hashable, Sendable {

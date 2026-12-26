@@ -38,6 +38,10 @@ export class File {
   get exists(): boolean {
     return disk.has(this.path)
   }
+  create(): void {}
+  write(value: string): void {
+    this.writeSync(value)
+  }
   writeSync(value: string): void {
     disk.set(this.path, value)
   }
@@ -56,7 +60,7 @@ export class File {
   }
 }
 
-export const Paths = { document: 'doc' }
+export const Paths = { cache: 'cache', document: 'doc' }
 
 export const randomUUID = (): string => crypto.randomUUID()
 
