@@ -26,7 +26,7 @@ import {
   usageOf,
 } from '../core/AiAccounts';
 import { type AiCatalog, type AiEntry, choiceKey } from '../core/AiOptions';
-import { signInHost } from '../core/Connections';
+import { signInPage } from '../core/Connections';
 import { SignInDesk, type SignInFailure } from '../core/SignInDesk';
 import aiCatalog from '../generated/ai-catalog.json';
 import { Icon, Icons, Pill } from '../ui/Design';
@@ -515,7 +515,7 @@ function AddSheet({ again, replacing, onDismiss }: { again?: Subscription; repla
     }
   };
 
-  const asksCode = kind === 'plan' && step.kind === 'waiting' && step.userCode === null && signInHost(step.url) !== null;
+  const asksCode = kind === 'plan' && step.kind === 'waiting' && step.userCode === null && signInPage(step.url) !== null;
   const busy = kind === 'key' ? store.changingAi(provider) : desk.finishing;
   const goesBack = again === undefined && replacing === undefined && kind !== 'choose';
   const title =
@@ -622,11 +622,11 @@ function SignIn({ desk, asksCode, typed, onType, isNew, onRetry }: { desk: SignI
       case 'failed': return over(step.said ?? failureWords(step.reason, provider));
       case 'inDoubt': return over(t('Não sei se a entrada foi concluída. Confira a lista antes de começar de novo.'));
       case 'waiting': {
-        const host = signInHost(step.url);
-        if (host === null) return over(t('O servidor deu uma página de entrada que não é um endereço https seguro, então o app não abre. Nada foi conectado.'));
+        const page = signInPage(step.url);
+        if (page === null) return over(t('O servidor deu uma página de entrada que não é um endereço https seguro, então o app não abre. Nada foi conectado.'));
         return (
           <>
-            <YouSection footer={t('Abre no navegador do celular, em %@. A entrada vale por 10 minutos, e fechar esta tela a cancela.', host)}>
+            <YouSection footer={t('Abre no navegador do celular, em %@. A entrada vale por 10 minutos, e fechar esta tela a cancela.', page.host)}>
               <YouText text={step.userCode === null ? t('Entre na sua conta e autorize o acesso. Depois, cole aqui o código que a página mostrar.') : t('Entre na sua conta e digite na página o código abaixo.')} color={T.text} />
               <YouDivider />
               <YouAction title={t('Entrar com %@', plan.name)} icon={Icons.OpenInNew} onClick={() => youOpenOutside(step.url)} />

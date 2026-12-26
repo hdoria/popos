@@ -489,6 +489,16 @@ describe('the connected services', () => {
     expect(store.connectionsUnread).toBe(false)
   })
 
+  test('leave when the server refuses to say them again, before any news of the right', async () => {
+    await as('admin')
+    const reads = held('connections')
+    const again = store.readConnections()
+    reads[0]!.fail('Not yours.')
+    await again
+    expect(store.connections).toBeNull()
+    expect(store.connectionsUnread).toBe(true)
+  })
+
   test('leave with the right to see them, and come back with it', async () => {
     await as('admin')
     const reads = held('connections')
@@ -609,6 +619,30 @@ describe('the connected services', () => {
     }
   })
 
+  test('what was under way before the right was lost, or before signing out, holds nothing back after', async () => {
+    const losses = [() => people('member'), async () => { await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null }) }]
+    for (const lose of losses) {
+      await as('admin')
+      const checks = held('checkConnection')
+      const old = store.checkConnection(found('c1'))
+      await lose()
+      expect(store.changingConnection('c1')).toBe(false)
+      await people('admin')
+      await line.hear({ kind: 'hello', client: 'z' })
+      await settled()
+      const now = store.checkConnection(found('c1'))
+      expect(checks).toHaveLength(2)
+      // The old one ends, and the new one is still under way.
+      checks[0]!.bring(null)
+      expect(await old).toBe(false)
+      expect(store.changingConnection('c1')).toBe(true)
+      expect(await store.checkConnection(found('c1'))).toBe(false)
+      checks[1]!.bring(null)
+      expect(await now).toBe(true)
+      expect(store.changingConnection('c1')).toBe(false)
+    }
+  })
+
   test('a link that comes back to someone who never managed them still gets its answer', async () => {
     await as('member')
     const ends = held('GET connectors/callback')
@@ -629,10 +663,23 @@ describe('the connected services', () => {
     expect(asked('GET connectors/callback')).toEqual([back])
     expect(store.notice).toContain('Linear')
     expect(asked('connections')).toHaveLength(2)
+    expect(store.refusedSignIn).toBeNull()
     await store.finishSignIn(back)
     expect(store.problem).toBe('Too late.')
+    // By its state, for the sheet that waits for it.
+    expect(store.refusedSignIn).toEqual({ state: 's', why: 'Too late.' })
     await store.finishSignIn(back)
     expect(store.problem).not.toBe('Too late.')
+    await people('member')
+    expect(store.refusedSignIn).toBeNull()
+  })
+
+  test('a sign-in that came back to a key that works no more is said as that, and not as a doubt', async () => {
+    store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
+    const others = line.call
+    line.call = (method, params) => { const x = others(method, params); return method.startsWith('GET') ? { kind: 'signedOut' } : x }
+    await store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })
+    expect([store.phase, store.problem, store.notice]).toEqual(['signedOut', null, null])
   })
 })
 
@@ -694,6 +741,33 @@ describe('the AI accounts', () => {
     await news({ type: 'agent', agent: { id: 'a', name: 'Ana Maria', ai: { provider: 'anthropic', model: 'x', account: 's1' } } })
     await settled()
     expect(asked('aiSettings')).toHaveLength(reads + 1)
+  })
+
+  test('news of the people leaves alone what someone is changing in their own', async () => {
+    await as('member')
+    const removes = held('removeAiAccount')
+    const removed = store.removeAiAccount(store.ai!.accounts[0]!)
+    await people('member')
+    expect(store.changingAi('m1')).toBe(true)
+    removes[0]!.bring(null)
+    expect(await removed).toBe(true)
+    expect(store.changingAi('m1')).toBe(false)
+  })
+
+  test('what an older reach was changing holds nothing back, and its end leaves the newer alone', async () => {
+    await as('admin')
+    const removes = held('removeAiAccount')
+    const old = store.removeAiAccount(store.ai!.accounts[0]!)
+    await people('member')
+    await people('admin')
+    await settled()
+    const now = store.removeAiAccount(store.ai!.accounts[0]!)
+    expect(removes).toHaveLength(2)
+    removes[0]!.bring(null)
+    expect(await old).toBe(false)
+    expect(store.changingAi('s1')).toBe(true)
+    removes[1]!.bring(null)
+    expect(await now).toBe(true)
   })
 
   test('two readings end with the newer, and one that fails leaves what is here', async () => {

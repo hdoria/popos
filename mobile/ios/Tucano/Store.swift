@@ -71,9 +71,11 @@ final class Store {
     var connectors: [Connector] = []
     private(set) var connections: Connections? // the services connected here, for who manages them; nil until read
     private(set) var connectionsUnread = false // the last read of them failed
-    private var changingConnections: Set<String> = [] // what is being done to them now
+    private var connectionWork = ConnectionWork() // what is under way with them now
+    private(set) var refusedSignIn: RefusedSignIn? // the last one the server refused to finish, for the form that waits for it
     private(set) var ai: AiHere? // the accounts agents answer through that this person reaches; nil until read
     private(set) var aiUnread = false // the last read of them failed
+    private var aiWork = ConnectionWork() // the same, for them: it starts over when what this person reaches changes
     var artifacts: [Artifact] = []
     var computers: [String: ComputerInfo] = [:] // by agent
     var browsers: [String: BrowserView] = [:] // by agent
@@ -90,10 +92,6 @@ final class Store {
     private var replyNews = 0 // goes up with every change to the replies but their words
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxReads = Reread()
-    @ObservationIgnored private var connectionReads = Reread()
-    @ObservationIgnored private var connectionSession = 0 // goes up with each session, and each time the right to them is lost
-    @ObservationIgnored private var aiReads = Reread()
-    @ObservationIgnored private var aiSession = 0 // goes up with each session, and each time what this person reaches changes
     @ObservationIgnored private var aiFor: AiReach?
     var inbox: Inbox? // nil: an older server
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
@@ -895,38 +893,39 @@ final class Store {
 
     /// Nothing read before this counts any more: an answer to it is let go.
     private func forgetConnections() {
-        connectionSession += 1
-        connectionReads = Reread()
+        connectionWork.forget()
         connections = nil
         connectionsUnread = false
+        refusedSignIn = nil
     }
 
     /// The services as they are now. The news of them says nothing else.
     func readConnections() async {
-        guard phase == .live, managesConnections, connectionReads.ask() else { return }
-        let session = connectionSession
-        // Without an answer, what's here stays, and the screen says that it may be old.
-        let read = try? await link.call("connections", as: Connections.self)
-        guard !stopped, session == connectionSession else { return }
-        let (_, again) = connectionReads.ended()
+        guard phase == .live, managesConnections, connectionWork.read() else { return }
+        let session = connectionWork.session
+        var read: Connections?, refused = false
+        do { read = try await link.call("connections", as: Connections.self) }
+        // A no is about who asks: nothing stays. Without an answer, what's here does, and the screen says that it may be old.
+        catch Link.Failure.refused { refused = true } catch {}
+        // Said to have ended also when the store stopped meanwhile: it may start again.
+        guard let again = connectionWork.ended(in: session), !stopped else { return }
         connectionsUnread = read == nil
-        if let read { connections = read }
+        if read != nil || refused { connections = read }
         if again { await readConnections() }
     }
 
     /// Being changed now: the service itself, or what one agent may do with it.
-    func changingConnection(_ id: String, agent: String? = nil) -> Bool { changingConnections.contains(agent.map { "\(id) \($0)" } ?? id) }
+    func changingConnection(_ id: String, agent: String? = nil) -> Bool { connectionWork.isChanging(agent.map { "\(id) \($0)" } ?? id) }
 
     /// Once at a time for each thing changed. Nil: it is on its way already, or whoever asked has since lost the right or left.
     private func changeConnection<T>(_ key: String, _ change: () async throws -> T) async throws -> T? {
-        guard changingConnections.insert(key).inserted else { return nil }
-        defer { changingConnections.remove(key) }
-        let session = connectionSession
+        guard connectionWork.change(key) else { return nil }
+        let session = connectionWork.session
         do {
             let done = try await change()
-            return session == connectionSession ? done : nil
+            return connectionWork.changed(key, in: session) ? done : nil
         } catch {
-            guard session == connectionSession else { return nil }
+            guard connectionWork.changed(key, in: session) else { return nil }
             throw error
         }
     }
@@ -972,12 +971,17 @@ final class Store {
     func finishes(_ back: SignInReturn) -> Bool { back.isOf(server.origin) }
     /// Ends a sign-in whose page sent the person back to the app (SignInReturn).
     func finishSignIn(_ back: SignInReturn) async {
-        let session = managesConnections ? connectionSession : nil
+        let session = managesConnections ? connectionWork.session : nil
         let end = await link.finishSignIn(back, language: Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true ? "en" : "pt-BR")
-        guard !stopped, phase != .signedOut, session == nil || session == connectionSession else { return }
+        guard !stopped, phase != .signedOut, session == nil || session == connectionWork.session else { return }
         switch end {
         case .connected(let name): notice = String(localized: "\(name) foi conectado.")
-        case .refused(let why): problem = why
+        case .refused(let why):
+            problem = why
+            refusedSignIn = RefusedSignIn(state: back.state, why: why)
+        case .signedOut:
+            phase = .signedOut
+            return
         case .inDoubt: problem = String(localized: "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.")
         }
         await readConnections()
@@ -993,8 +997,7 @@ final class Store {
 
     /// Nothing read before this counts any more: an answer to it is let go.
     private func forgetAi() {
-        aiSession += 1
-        aiReads = Reread()
+        aiWork.forget()
         aiFor = nil
         ai = nil
         aiUnread = false
@@ -1010,16 +1013,15 @@ final class Store {
 
     /// The accounts as they are now. The news of them says nothing else.
     func readAi() async {
-        guard phase == .live, let reach = aiReach, reach == aiFor, aiReads.ask() else { return }
-        let session = aiSession
+        guard phase == .live, let reach = aiReach, reach == aiFor, aiWork.read() else { return }
+        let session = aiWork.session
         var read: AiHere?, refused = false
         do {
             read = reach == .installation ? try AiHere(installation: await link.call("aiSettings") ?? .null) : try AiHere(own: await link.call("myAiAccounts") ?? .null)
         } catch { if case Link.Failure.refused = error { refused = true } }
-        guard !stopped, session == aiSession else { return }
+        guard let again = aiWork.ended(in: session), !stopped else { return }
         // Refused, it isn't this person's to see. With no answer, what's here stays, and the screen says that it may be old.
         if refused { ai = nil }
-        let (_, again) = aiReads.ended()
         aiUnread = read == nil
         if let read { ai = read }
         if again { await readAi() }
@@ -1029,15 +1031,16 @@ final class Store {
     private func chosenAi(_ a: Agent?) -> AiChoice? { a.flatMap { $0.archived ? nil : AiChoice($0.raw["ai"]) } }
 
     /// Being changed now: an account, a provider's key, or the default model (`default`).
-    func changingAi(_ id: String) -> Bool { changingConnections.contains("ai \(id)") }
+    func changingAi(_ id: String) -> Bool { aiWork.isChanging(id) }
     /// False: one is on its way already, or how it ended is no longer this person's to know: they signed out, or lost the right.
     private func changeAi(_ id: String, _ change: () async throws -> Void) async throws -> Bool {
-        let session = aiSession
+        guard aiWork.change(id) else { return false }
+        let session = aiWork.session
         do {
-            let done = try await changeConnection("ai \(id)", change) != nil
-            return done && session == aiSession
+            try await change()
+            return aiWork.changed(id, in: session)
         } catch {
-            guard session == aiSession else { return false }
+            guard aiWork.changed(id, in: session) else { return false }
             throw error
         }
     }

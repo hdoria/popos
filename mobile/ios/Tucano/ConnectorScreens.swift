@@ -19,6 +19,7 @@ private extension Connection {
         case .blocked: String(localized: "Bloqueado")
         case .renewalBlocked: String(localized: "Renovação bloqueada")
         case .signin, .unreadable, .nowSignsIn: String(localized: "Conectar de novo")
+        case .unknown: String(localized: "Estado desconhecido")
         }
     }
 
@@ -32,13 +33,14 @@ private extension Connection {
         case .signin: String(localized: "O serviço não aceita mais esta entrada. Nenhum agente usa o conector até você conectar de novo.")
         case .unreadable: String(localized: "A chave do próprio servidor mudou e a entrada salva não pode ser lida. Nenhum agente usa o conector até você conectar de novo.")
         case .nowSignsIn: String(localized: "O serviço passou a pedir uma entrada, e este conector foi feito sem nenhuma. Remova o conector e conecte o serviço de novo, com um token ou pela página dele.")
+        case .unknown: String(localized: "O servidor diz deste conector algo que esta versão do app não conhece. Atualize o app ou veja o conector pelo navegador.")
         }
     }
 
     var statusColor: Color {
         switch status {
         case .ready: Theme.good
-        case .review, .blocked, .renewalBlocked: Theme.warn
+        case .review, .blocked, .renewalBlocked, .unknown: Theme.warn
         case .signin, .unreadable, .nowSignsIn: Theme.danger
         }
     }

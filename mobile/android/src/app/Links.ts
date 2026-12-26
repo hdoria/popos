@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Linking from 'expo-linking';
 import { useSyncExternalStore } from 'react';
+import { SignInReturn } from '../core/Connections';
 
 export type Appearance = 'system' | 'light' | 'dark' | 'oled';
 
@@ -60,10 +61,15 @@ export const Links = {
         changed();
       }
     } catch {}
+    taken = await signInsTaken();
     const sub = Linking.addEventListener('url', ({ url }) => take(url));
     try {
-      const first = await Linking.getInitialURL();
-      if (first) take(first);
+      // Expo's, and not React Native's `getInitialURL`: that one goes by the intent the activity was made with, and a
+      // link that comes while the system brings the app back (closed behind the browser) arrives after it.
+      const first = Linking.getLinkingURL();
+      Linking.clearInitialURL();
+      const state = first === null ? undefined : SignInReturn.parse(first)?.state;
+      if (first !== null && (state === undefined || !taken.includes(state))) take(first);
     } catch {}
     if (__DEV__) debugFromEnv();
     return () => sub.remove();
@@ -72,8 +78,29 @@ export const Links = {
 
 const APPEARANCE = 'appearance';
 
+/**
+ * The ways back from a service already taken, by their state (never the code). Opened from the recents, the app gets
+ * again the link it was once opened with; the server takes each one once, so a second time would only say it failed.
+ */
+const TAKEN = 'signIns:taken';
+let taken: readonly string[] = [];
+
+async function signInsTaken(): Promise<readonly string[]> {
+  try {
+    const kept: unknown = JSON.parse((await AsyncStorage.getItem(TAKEN)) ?? '[]');
+    return Array.isArray(kept) ? kept.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 function take(url: string): void {
   if (__DEV__ && debugFromLink(url)) return;
+  const state = SignInReturn.parse(url)?.state;
+  if (state !== undefined && !taken.includes(state)) {
+    taken = [...taken, state].slice(-20);
+    void AsyncStorage.setItem(TAKEN, JSON.stringify(taken)).catch(() => {});
+  }
   Links.arrived = url;
 }
 

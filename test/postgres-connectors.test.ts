@@ -411,6 +411,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         refusal(s.connectors.finish(owner, { code: null, iss: null, state }))
       ).resolves.toBe(L("core.remote.signInDenied"));
 
+      // Said by a browser nobody is signed in on: that one ends, and only it.
+      const kept = await signInAt(
+        pageOf(await s.connectors.connect(owner, asked))
+      );
+      const over = await signInAt(
+        pageOf(await s.connectors.connect(owner, asked))
+      );
+      s.connectors.turnedDown("made-up");
+      s.connectors.turnedDown(over.state);
+      await expect(refusal(s.connectors.finish(owner, over))).resolves.toBe(
+        L("core.remote.signInUnknown")
+      );
+      const { name } = await s.connectors.finish(owner, kept);
+      expect(name).toBe("Tracker");
+      const { connections } = await s.connectors.list(owner);
+      await s.connectors.remove(owner, connections[0]?.id);
+
       const late = await signInAt(
         pageOf(await s.connectors.connect(owner, asked))
       );

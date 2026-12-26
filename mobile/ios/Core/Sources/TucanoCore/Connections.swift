@@ -4,17 +4,18 @@ import Foundation
 // (docs/postgres-connectors.md): what the server says of each, what to say of it, and what is sent to
 // connect one. Nothing here keeps a key: what is typed goes up and never comes back.
 
-/// How a service signs in: with nothing, with a token, or at its own page.
-public enum ConnectionAuth: String, Codable, CaseIterable, Sendable { case oauth, token, none }
+/// How a service signs in: with nothing, with a token, or at its own page. `unknown`: a word of a newer server's
+/// that this app hasn't met; it says so of that service, and the others go on.
+public enum ConnectionAuth: String, Sendable { case oauth, token, none, unknown }
 /// What one agent may do with a service.
 public enum ConnectionLevel: String, Codable, CaseIterable, Sendable { case none, read, write }
 
 public struct Connection: Decodable, Identifiable, Equatable, Sendable {
-    public enum State: String, Decodable, Sendable { case ready, review, signin, unreadable }
+    public enum State: String, Sendable { case ready, review, signin, unreadable, unknown } // as in ConnectionAuth
     /// What to say of it. `nowSignsIn`: it was connected with no sign-in and now wants one, so there is
     /// none to do again. `blocked`: the team's list of destinations keeps every agent away from it;
     /// `renewalBlocked`: only from where its sign-in is renewed, so it works until then.
-    public enum Status: Sendable { case ready, review, signin, unreadable, nowSignsIn, blocked, renewalBlocked }
+    public enum Status: Sendable { case ready, review, signin, unreadable, nowSignsIn, blocked, renewalBlocked, unknown }
 
     public let id: String
     public let name: String
@@ -37,8 +38,8 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
         id = try c.decode(String.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
         origin = try c.decode(String.self, forKey: .origin)
-        auth = try c.decode(ConnectionAuth.self, forKey: .auth)
-        state = try c.decode(State.self, forKey: .state)
+        auth = ConnectionAuth(rawValue: try c.decode(String.self, forKey: .auth)) ?? .unknown
+        state = State(rawValue: try c.decode(String.self, forKey: .state)) ?? .unknown
         catalog = c.maybe(.catalog)
         checkedAt = c.value(.checkedAt, 0)
         reads = Int(c.value(.reads, 0.0))
@@ -56,16 +57,19 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
 
     public var status: Status {
         if state == .ready, let blocked { return blocked.contains(place) ? .blocked : .renewalBlocked }
+        // It asks to connect again, and how isn't known here.
+        if auth == .unknown, state == .signin || state == .unreadable { return .unknown }
         switch state {
         case .ready: return .ready
         case .review: return .review
         case .signin: return auth == .none ? .nowSignsIn : .signin
         case .unreadable: return .unreadable
+        case .unknown: return .unknown
         }
     }
 
     /// With no sign-in there is none to do again, and one that can't be read can't be checked.
-    public var reconnects: Bool { auth != .none }
+    public var reconnects: Bool { auth != .none && auth != .unknown }
     public var checks: Bool { state != .unreadable }
 }
 
@@ -85,6 +89,37 @@ public struct Connections: Decodable, Equatable, Sendable {
     }
 
     public func find(_ id: String) -> Connection? { list.first { $0.id == id } }
+}
+
+/// What is under way with the services, or with the AI accounts: one read at a time, and one change at a time to each
+/// thing. It starts over with each session and each time the right to them is lost: an answer to something older is
+/// let go, and holds nothing back.
+public struct ConnectionWork: Sendable {
+    public private(set) var session = 0
+    private var reads = Reread()
+    private var changing: Set<String> = []
+    public init() {}
+
+    public mutating func forget() {
+        session += 1
+        reads = Reread()
+        changing = []
+    }
+
+    /// Asks for a read. False: one is on its way, and another follows it.
+    public mutating func read() -> Bool { reads.ask() }
+    /// The read asked for in that session ended: whether to ask for another now. Nil: it is an older one's.
+    public mutating func ended(in session: Int) -> Bool? { session == self.session ? reads.ended().again : nil }
+
+    public func isChanging(_ key: String) -> Bool { changing.contains(key) }
+    /// False: it is being changed already.
+    public mutating func change(_ key: String) -> Bool { changing.insert(key).inserted }
+    /// The change begun in that session ended. False: it is an older one's.
+    public mutating func changed(_ key: String, in session: Int) -> Bool {
+        guard session == self.session else { return false }
+        changing.remove(key)
+        return true
+    }
 }
 
 /// One of a service's tools.
@@ -130,10 +165,10 @@ public enum ServiceTarget: Equatable, Sendable {
     case address
     case again(Connection, CatalogService?)
 
-    /// The fields of a service (the address has its own): connecting again asks only for the token.
-    public var fields: [ServiceField] {
+    /// The fields of a service: by its address, a token when that is how it signs in; connecting again asks only for the token.
+    public func fields(_ typed: [String: String] = [:]) -> [ServiceField] {
         switch self {
-        case .address: return []
+        case .address: return typed["auth"] == ConnectionAuth.token.rawValue ? [ServiceField(id: "token", secret: true)] : []
         case .service(let s): return s.fields
         case .again(let c, let s):
             guard c.auth == .token else { return [] }
@@ -200,6 +235,63 @@ public struct SignInPage: Equatable, Sendable {
     }
 }
 
+/// A sign-in the form waits for: the service's page, its name on the server, and when it was asked for.
+public struct WaitedSignIn: Equatable, Sendable {
+    public let page: String
+    public let signIn: String
+    public let since: Date
+
+    /// `over`: nothing more comes of it, and it has to start again; with the server's words, or nil when its time passed.
+    public enum Wait: Equatable, Sendable { case waiting, connected, over(String?) }
+
+    /// How long the server keeps a sign-in (docs/postgres-connectors.md).
+    private static let kept: TimeInterval = 10 * 60
+
+    public func wait(now: Date, signedIn: [String], refused: RefusedSignIn?) -> Wait {
+        if signedIn.contains(signIn) { return .connected }
+        // The page carries the state its way back will have: another sign-in's end says nothing of this one.
+        let state = formQuery(page)?["state"] ?? ""
+        if let refused, !state.isEmpty, refused.state == state { return .over(refused.why) }
+        return now.timeIntervalSince(since) >= Self.kept ? .over(nil) : .waiting
+    }
+}
+
+/// One the server refused to finish, by the state it came back with.
+public struct RefusedSignIn: Equatable, Sendable {
+    public let state: String
+    public let why: String
+    public init(state: String, why: String) { self.state = state; self.why = why }
+}
+
+/// The form that connects a service, from the first field to the wait for its page. A key is in it only until it goes up.
+public struct ServiceForm: Equatable, Sendable {
+    public let target: ServiceTarget?
+    public var typed: [String: String] = [:]
+    /// The company's own app is asked for. Kept by the server from the first time, so signing in again asks only if it is refused.
+    public private(set) var asksApp: Bool
+    public private(set) var missingApp = false
+    public private(set) var waited: WaitedSignIn?
+
+    public init(_ target: ServiceTarget?) {
+        self.target = target
+        if case .service(let s)? = target { asksApp = s.app != nil } else { asksApp = false }
+    }
+
+    public mutating func answered(_ out: ConnectOutcome, now: Date) {
+        if out == .needsApp { missingApp = asksApp; asksApp = true; return }
+        typed = [:]
+        missingApp = false
+        if case .page(let page, let id) = out { waited = WaitedSignIn(page: page, signIn: id, since: now) }
+    }
+}
+
+/// An address's query, written as a form ("+" is a space): the first of each name.
+private func formQuery(_ address: String) -> [String: String]? {
+    guard var c = URLComponents(string: address) else { return nil }
+    c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
+    return Dictionary((c.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+}
+
 // MARK: the way back from the service's page
 
 /// Back from a service's page in a browser where nobody is signed in to the server: the page there hands the way
@@ -217,10 +309,8 @@ public struct SignInReturn: Equatable, Sendable {
     }
 
     public init?(_ link: String) {
-        guard Self.claims(link), var c = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
-        // Written as a form: "+" is a space.
-        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
-        func value(_ name: String) -> String { c.queryItems?.first { $0.name == name }?.value ?? "" }
+        guard Self.claims(link), let query = formQuery(link.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        func value(_ name: String) -> String { query[name] ?? "" }
         let address = value("url"), iss = value("iss")
         guard let parts = URLComponents(string: address), let origin = Pairing.origin(of: parts), origin.absoluteString == address else { return nil }
         code = value("code")
@@ -240,11 +330,13 @@ public struct SignInReturn: Equatable, Sendable {
     }
 }
 
-/// How it ended. `inDoubt`: no answer that says so, and the list is who knows.
+/// How it ended. `signedOut`: this phone's key works no more, so nothing was connected. `inDoubt`: no answer that
+/// says so, and the list is who knows.
 public enum SignInEnd: Equatable, Sendable {
-    case connected(String), refused(String), inDoubt
+    case connected(String), refused(String), signedOut, inDoubt
 
     init(status: Int, body: Data) {
+        if status == 401 { self = .signedOut; return }
         let o = try? JSONDecoder().decode(JSON.self, from: body)
         if status == 200, let name = o?["name"]?.text { self = .connected(name) }
         else if status == 400, let why = o?["error"]?.text { self = .refused(why) }
@@ -304,6 +396,15 @@ public struct OwnAppGuide: Decodable, Equatable, Sendable {
     public let secretLabel: String
     public let secretPlaceholder: String
     public let notes: [String]
+
+    /// What the company's own app has to be known by, in the words of its provider's guide.
+    public static func fields(_ guide: OwnAppGuide?) -> [ServiceField] {
+        [
+            ServiceField(id: Typed.appId, label: guide?.idLabel ?? "Client ID", placeholder: guide?.idPlaceholder ?? ""),
+            ServiceField(id: Typed.appSecret, label: guide?.secretLabel ?? "Client Secret", placeholder: guide?.secretPlaceholder ?? "",
+                         hint: guide.flatMap { $0.notes.isEmpty ? nil : $0.notes.joined(separator: "\n\n") }, secret: true),
+        ]
+    }
 }
 
 /// The services the page offers (src/shared/connector-catalog.ts), which the app carries in

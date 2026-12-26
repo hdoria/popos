@@ -1,4 +1,4 @@
-import { type JSON, DecodingError, arr, at, listOf, num, obj, str } from './Models'
+import { type JSON, DecodingError, arr, at, listOf, num, obj, parseJSON, str } from './Models'
 import { Pairing } from './Pairing'
 import { type URI, parseURI } from './URI'
 
@@ -15,6 +15,8 @@ export type ConnectionLevel = 'none' | 'read' | 'write'
 
 const AUTHS = ['none', 'token', 'oauth'] as const
 const STATES = ['ready', 'review', 'signin', 'unreadable'] as const
+/** A word of a newer server's that this app hasn't met: it says so of that service, and the others go on. */
+type Unknown = 'unknown'
 
 export type Connection = {
   readonly id: string
@@ -22,8 +24,8 @@ export type Connection = {
   readonly origin: string
   /** Its id in the catalog; null for one connected by its address. */
   readonly catalog: string | null
-  readonly auth: ConnectionAuth
-  readonly state: (typeof STATES)[number]
+  readonly auth: ConnectionAuth | Unknown
+  readonly state: (typeof STATES)[number] | Unknown
   readonly checkedAt: number
   /** How many of its tools only read, how many change things, and how many were left out. */
   readonly reads: number
@@ -41,11 +43,7 @@ const text = (json: JSON | undefined, name: string): string => {
   return v
 }
 
-const oneOf = <T extends string>(all: readonly T[], v: string): T => {
-  const found = all.find((x) => x === v)
-  if (found === undefined) throw new DecodingError('not one of them')
-  return found
-}
+const oneOf = <T extends string>(all: readonly T[], v: string): T | Unknown => all.find((x) => x === v) ?? 'unknown'
 
 const texts = (json: JSON | undefined): string[] => (arr(json) ?? []).map(str).filter((x) => x !== undefined)
 
@@ -108,11 +106,13 @@ export const connectionPlace = (c: Connection): string => c.origin.replace(/^[a-
 export type ConnectionStatus = Connection['state'] | 'nowSignsIn' | 'blocked' | 'renewalBlocked'
 export function connectionStatus(c: Connection): ConnectionStatus {
   if (c.state === 'ready' && c.blocked !== null) return c.blocked.includes(connectionPlace(c)) ? 'blocked' : 'renewalBlocked'
+  // It asks to connect again, and how isn't known here.
+  if (c.auth === 'unknown' && (c.state === 'signin' || c.state === 'unreadable')) return 'unknown'
   return c.state === 'signin' && c.auth === 'none' ? 'nowSignsIn' : c.state
 }
 
 /** What may be asked of a service: with no sign-in there is none to do again, and one that can't be read can't be checked. */
-export const reconnects = (c: Connection): boolean => c.auth !== 'none'
+export const reconnects = (c: Connection): boolean => c.auth !== 'none' && c.auth !== 'unknown'
 export const checks = (c: Connection): boolean => c.state !== 'unreadable'
 
 // MARK: connecting
@@ -131,13 +131,24 @@ export type Typed = Readonly<Record<string, string>>
 export const APP_ID = 'app.id'
 export const APP_SECRET = 'app.secret'
 
-/** The fields of a service (the address has its own): connecting again asks only for the token. */
-export function serviceFields(target: ServiceTarget): readonly ServiceField[] {
-  if (target.kind === 'address') return []
+const TOKEN: ServiceField = { id: 'token', label: null, placeholder: '', hint: null, secret: true }
+
+/** The fields of a service: by its address, a token when that is how it signs in; connecting again asks only for the token. */
+export function serviceFields(target: ServiceTarget, typed: Typed = {}): readonly ServiceField[] {
+  if (target.kind === 'address') return typed.auth === 'token' ? [TOKEN] : []
   if (target.kind === 'service') return target.entry.fields
   if (target.connection.auth !== 'token') return []
   const known = (target.entry?.fields ?? []).filter((f) => f.id === 'token')
-  return known.length > 0 ? known : [{ id: 'token', label: null, placeholder: '', hint: null, secret: true }]
+  return known.length > 0 ? known : [TOKEN]
+}
+
+/** What the company's own app has to be known by, in the words of its provider's guide. */
+export function ownAppFields(guide: OwnAppGuide | null): readonly (ServiceField & { readonly label: string })[] {
+  const notes = guide === null || guide.notes.length === 0 ? null : guide.notes.join('\n\n')
+  return [
+    { id: APP_ID, label: guide?.idLabel ?? 'Client ID', placeholder: guide?.idPlaceholder ?? '', hint: null, secret: false },
+    { id: APP_SECRET, label: guide?.secretLabel ?? 'Client Secret', placeholder: guide?.secretPlaceholder ?? '', hint: notes, secret: true },
+  ]
 }
 
 /** The parameters of `connectService`, or of `reconnectService` for one that is there. */
@@ -169,11 +180,53 @@ export function connectOutcome(json: JSON): ConnectOutcome {
 }
 
 /**
- * Where a sign-in page is, when it may be opened: on https, with no user or password in it (the server's
+ * A sign-in page and where it is, when it may be opened: on https, with no user or password in it (the server's
  * own rule), and with nothing a browser would read as another place than the one shown. Null: it isn't opened.
  */
-export function signInHost(page: string): string | null {
-  return /^https:\/\/([a-z0-9.-]+(?::\d{1,5})?)(?:[/?#][!-[\]-~]*)?$/i.exec(page)?.[1]?.toLowerCase() ?? null
+export function signInPage(page: string): { readonly url: string; readonly host: string } | null {
+  const host = /^https:\/\/([a-z0-9.-]+(?::\d{1,5})?)(?:[/?#][!-[\]-~]*)?$/i.exec(page)?.[1]
+  return host === undefined ? null : { url: page, host: host.toLowerCase() }
+}
+
+/** A sign-in the form waits for: the service's page, its name on the server, and when it was asked for. */
+export type WaitedSignIn = { readonly page: string; readonly signIn: string; readonly since: number }
+/** One the server refused to finish, by the state it came back with. */
+export type RefusedSignIn = { readonly state: string; readonly why: string }
+
+/** How long the server keeps a sign-in (docs/postgres-connectors.md). */
+const SIGN_IN_MS = 10 * 60_000
+
+/** `over`: nothing more comes of it, and it has to start again. `why`: the server's words; null when its time passed. */
+export type SignInWait = { readonly kind: 'waiting' } | { readonly kind: 'connected' } | { readonly kind: 'over'; readonly why: string | null }
+export function signInWait(w: WaitedSignIn, is: { readonly now: number; readonly signedIn: readonly string[]; readonly refused: RefusedSignIn | null }): SignInWait {
+  if (is.signedIn.includes(w.signIn)) return { kind: 'connected' }
+  // The page carries the state its way back will have: another sign-in's end says nothing of this one.
+  const uri = parseURI(w.page)
+  const state = (uri === null ? null : queryOf(uri))?.get('state') ?? ''
+  if (is.refused !== null && state !== '' && is.refused.state === state) return { kind: 'over', why: is.refused.why }
+  return is.now - w.since >= SIGN_IN_MS ? { kind: 'over', why: null } : { kind: 'waiting' }
+}
+
+/** The form that connects a service, from the first field to the wait for its page. A key is in it only until it goes up. */
+export type ServiceForm = {
+  readonly target: ServiceTarget | null
+  readonly typed: Typed
+  /** The company's own app is asked for. Kept by the server from the first time, so signing in again asks only if it is refused. */
+  readonly asksApp: boolean
+  readonly missingApp: boolean
+  readonly waited: WaitedSignIn | null
+}
+export const ServiceForm = {
+  open(target: ServiceTarget | null): ServiceForm {
+    return { target, typed: {}, asksApp: target?.kind === 'service' && target.entry.app !== null, missingApp: false, waited: null }
+  },
+  typing(form: ServiceForm, id: string, value: string): ServiceForm {
+    return { ...form, typed: { ...form.typed, [id]: value } }
+  },
+  answered(form: ServiceForm, out: ConnectOutcome, now: number): ServiceForm {
+    if (out.kind === 'needsApp') return { ...form, asksApp: true, missingApp: form.asksApp }
+    return { ...form, typed: {}, missingApp: false, waited: out.kind === 'page' ? { page: out.page, signIn: out.signIn, since: now } : null }
+  },
 }
 
 // MARK: the way back from the service's page
@@ -185,8 +238,8 @@ export function signInHost(page: string): string | null {
  */
 export type SignInReturn = { readonly origin: string; readonly code: string; readonly state: string; readonly iss?: string }
 
-/** How it ended. `inDoubt`: no answer that says so, and the list is who knows. */
-export type SignInEnd = { readonly kind: 'connected'; readonly name: string } | { readonly kind: 'refused'; readonly why: string } | { readonly kind: 'inDoubt' }
+/** How it ended. `signedOut`: this phone's key works no more, so nothing was connected. `inDoubt`: no answer that says so, and the list is who knows. */
+export type SignInEnd = { readonly kind: 'connected'; readonly name: string } | { readonly kind: 'refused'; readonly why: string } | { readonly kind: 'signedOut' } | { readonly kind: 'inDoubt' }
 
 const LONGEST = { code: 4096, iss: 2048, state: 512 }
 
@@ -227,7 +280,12 @@ export const SignInReturn = {
     return `connectors/callback?${q.join('&')}`
   },
 
-  finished(status: number, body: JSON): SignInEnd {
+  finished(status: number, text: string): SignInEnd {
+    if (status === 401) return { kind: 'signedOut' }
+    let body: JSON = null
+    try {
+      body = parseJSON(text)
+    } catch { /* Some page in between, which says nothing of the sign-in. */ }
     const [name, why] = [str(at(obj(body), 'name')), str(at(obj(body), 'error'))]
     if (status === 200 && name !== undefined) return { kind: 'connected', name }
     if (status === 400 && why !== undefined) return { kind: 'refused', why }

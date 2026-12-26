@@ -3,23 +3,24 @@ import { ScrollView, Text, View } from 'react-native';
 import { useNav, Route } from '../app/Nav';
 import { useStore, type Store } from '../app/Store';
 import {
-  APP_ID,
-  APP_SECRET,
   type Connection,
   type ConnectionLevel,
   type ConnectionStatus,
   type ConnectionTool,
-  type ConnectOutcome,
   type OwnAppGuide,
   type CatalogService,
   type ServiceTarget,
+  type SignInWait,
   type Typed,
   ServiceCatalog,
+  ServiceForm,
   checks,
   connectionStatus,
+  ownAppFields,
   reconnects,
   serviceFields,
-  signInHost,
+  signInPage,
+  signInWait,
 } from '../core/Connections';
 import type { JSON } from '../core/Models';
 import catalogJson from '../generated/connector-catalog.json';
@@ -68,6 +69,7 @@ const statusWord = (s: ConnectionStatus): string => {
     case 'signin':
     case 'unreadable':
     case 'nowSignsIn': return t('Conectar de novo');
+    case 'unknown': return t('Estado desconhecido');
   }
 };
 
@@ -81,11 +83,12 @@ const statusHint = (c: Connection): string | null => {
     case 'signin': return t('O serviço não aceita mais esta entrada. Nenhum agente usa o conector até você conectar de novo.');
     case 'unreadable': return t('A chave do próprio servidor mudou e a entrada salva não pode ser lida. Nenhum agente usa o conector até você conectar de novo.');
     case 'nowSignsIn': return t('O serviço passou a pedir uma entrada, e este conector foi feito sem nenhuma. Remova o conector e conecte o serviço de novo, com um token ou pela página dele.');
+    case 'unknown': return t('O servidor diz deste conector algo que esta versão do app não conhece. Atualize o app ou veja o conector pelo navegador.');
   }
 };
 
 const statusColor = (T: Palette, s: ConnectionStatus): Color =>
-  s === 'ready' ? T.good : s === 'review' || s === 'blocked' || s === 'renewalBlocked' ? T.warn : T.danger;
+  s === 'ready' ? T.good : s === 'unknown' || s === 'review' || s === 'blocked' || s === 'renewalBlocked' ? T.warn : T.danger;
 
 /** The connected services: how each one is and how many agents use it. (ConnectorScreens.swift) */
 export function ConnectorsScreen() {
@@ -391,13 +394,11 @@ const targetTitle = (target: ServiceTarget | null): string => {
  */
 function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismiss: () => void }) {
   const store = useStore();
-  const [target, setTarget] = useState<ServiceTarget | null>(() => (again === undefined ? null : { kind: 'again', connection: again, entry: catalog().entry(again.catalog) }));
+  const [form, setForm] = useState(() => ServiceForm.open(again === undefined ? null : { kind: 'again', connection: again, entry: catalog().entry(again.catalog) }));
+  const { target, typed, waited } = form;
   const app = target?.kind === 'service' ? target.entry.app : target?.kind === 'again' ? (target.entry?.app ?? null) : null;
-  const [typed, setTyped] = useState<Typed>({});
-  // Kept by the server from the first time, so signing in again asks only if it is refused.
-  const [asksApp, setAsksApp] = useState(false);
-  const [signIn, setSignIn] = useState<Extract<ConnectOutcome, { kind: 'page' }> | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const error = failed ?? (form.missingApp ? t('Preencha o Client ID do aplicativo para continuar.') : null);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -406,69 +407,70 @@ function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismiss: () 
     };
   }, []);
 
+  // By the clock and not by a timer of ten minutes: the phone sleeps while the person is in the browser.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (waited === null) return;
+    const tick = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(tick);
+  }, [waited]);
+  const wait = waited === null ? null : signInWait(waited, { now, signedIn: store.connections?.signedIn ?? [], refused: store.refusedSignIn });
   // The server says that this sign-in ended, however the person came back.
-  const ended = signIn !== null && (store.connections?.signedIn.includes(signIn.signIn) ?? false);
+  const ended = wait?.kind === 'connected';
   const close = useRef(onDismiss);
   close.current = onDismiss;
   useEffect(() => {
     if (ended) close.current();
   }, [ended]);
 
-  const pick = (to: ServiceTarget | null) => {
-    setTarget(to);
-    setTyped({});
-    setError(null);
-    setAsksApp(to?.kind === 'service' && to.entry.app !== null);
+  const start = (to: ServiceTarget | null) => {
+    setForm(ServiceForm.open(to));
+    setFailed(null);
   };
   const busy = store.changingConnection(again?.id ?? '');
   const go = async () => {
     if (target === null) return;
-    setError(null);
+    setFailed(null);
     try {
       const out = await store.connect(target, typed);
       if (out === null || !live.current) return;
-      if (out.kind === 'needsApp') {
-        setError(asksApp ? t('Preencha o Client ID do aplicativo para continuar.') : null);
-        setAsksApp(true);
-        return;
-      }
-      setTyped({});
-      if (out.kind === 'page') setSignIn(out);
-      else onDismiss();
+      setNow(Date.now());
+      setForm((asked) => ServiceForm.answered(asked, out, Date.now()));
+      if (out.kind === 'connected') onDismiss();
     } catch (e) {
-      if (live.current) setError(youWords(e));
+      if (live.current) setFailed(youWords(e));
     }
   };
-  const set = (id: string) => (v: string) => setTyped((now) => ({ ...now, [id]: v }));
+  const set = (id: string) => (v: string) => setForm((was) => ServiceForm.typing(was, id, v));
 
-  const back = signIn === null && again === undefined && target !== null;
+  const back = waited === null && again === undefined && target !== null;
   return (
     <Sheet
       onDismiss={onDismiss}
       title={targetTitle(target)}
-      cancel={signIn !== null ? t('Fechar') : back ? t('Voltar') : undefined}
-      onCancel={back ? () => { if (!busy) pick(null); } : undefined}
-      confirm={target !== null && signIn === null ? t('Continuar') : null}
+      cancel={waited !== null ? t('Fechar') : back ? t('Voltar') : undefined}
+      onCancel={back ? () => { if (!busy) start(null); } : undefined}
+      confirm={target !== null && waited === null ? t('Continuar') : null}
       confirmEnabled={!busy}
       busy={busy}
       onConfirm={() => store.launch(go)}
     >
       {target === null ? (
-        <Catalog onPick={pick} />
+        <Catalog onPick={start} />
       ) : (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
-          {signIn !== null ? (
-            <SignInStep page={signIn.page} />
+          {waited !== null && wait !== null ? (
+            <SignInStep page={waited.page} wait={wait} onAgain={() => start(target)} />
           ) : (
             <>
               <About entry={target.kind === 'address' ? null : target.entry} />
               {target.kind === 'address' ? <AddressFields typed={typed} set={set} busy={busy} /> : null}
-              {serviceFields(target).map((f) => (
+              {serviceFields(target, typed).map((f) => (
                 <YouSection key={f.id} header={f.label ?? t('Token')} footer={f.hint}>
                   <Asked placeholder={f.placeholder} value={typed[f.id] ?? ''} onChange={set(f.id)} secret={f.secret} enabled={!busy} />
                 </YouSection>
               ))}
-              {asksApp ? <OwnApp guide={catalog().guide(app, store.connections?.callback ?? '')} callback={store.connections?.callback ?? ''} typed={typed} set={set} busy={busy} /> : null}
+              {form.asksApp ? <OwnApp guide={catalog().guide(app, store.connections?.callback ?? '')} callback={store.connections?.callback ?? ''} typed={typed} set={set} busy={busy} /> : null}
               {error !== null ? (
                 <YouSection>
                   <YouErrorLine text={error} />
@@ -533,11 +535,6 @@ function AddressFields({ typed, set, busy }: { typed: Typed; set: SetTyped; busy
           onSelect={set('auth')}
         />
       </YouSection>
-      {auth === 'token' ? (
-        <YouSection header={t('Token')}>
-          <Asked placeholder="" value={typed.token ?? ''} onChange={set('token')} secret enabled={!busy} />
-        </YouSection>
-      ) : null}
     </>
   );
 }
@@ -565,21 +562,29 @@ function OwnApp({ guide, callback, typed, set, busy }: { guide: OwnAppGuide | nu
         <YouDivider />
         <YouAction title={t('Copiar endereço')} icon={Icons.ContentCopy} onClick={() => { youCopy(callback); store.notice = t('Endereço copiado'); }} />
       </YouSection>
-      <YouSection header={guide?.idLabel ?? 'Client ID'}>
-        <Asked placeholder={guide?.idPlaceholder ?? ''} value={typed[APP_ID] ?? ''} onChange={set(APP_ID)} secret={false} enabled={!busy} />
-      </YouSection>
-      <YouSection header={guide?.secretLabel ?? 'Client Secret'} footer={guide === null || guide.notes.length === 0 ? null : guide.notes.join('\n\n')}>
-        <Asked placeholder={guide?.secretPlaceholder ?? ''} value={typed[APP_SECRET] ?? ''} onChange={set(APP_SECRET)} secret enabled={!busy} />
-      </YouSection>
+      {ownAppFields(guide).map((f) => (
+        <YouSection key={f.id} header={f.label} footer={f.hint}>
+          <Asked placeholder={f.placeholder} value={typed[f.id] ?? ''} onChange={set(f.id)} secret={f.secret} enabled={!busy} />
+        </YouSection>
+      ))}
     </>
   );
 }
 
 /** The service's own page, in the phone's browser. Only on https: with any other there is no button, and why is said. */
-function SignInStep({ page }: { page: string }) {
+function SignInStep({ page, wait, onAgain }: { page: string; wait: SignInWait; onAgain: () => void }) {
   const T = useTheme();
-  const host = signInHost(page);
-  if (host === null) {
+  if (wait.kind === 'over') {
+    return (
+      <YouSection>
+        <YouText text={wait.why ?? t('O prazo de 10 minutos para entrar passou.')} color={T.danger} />
+        <YouDivider />
+        <YouAction title={t('Começar de novo')} icon={Icons.Refresh} onClick={onAgain} />
+      </YouSection>
+    );
+  }
+  const safe = signInPage(page);
+  if (safe === null) {
     return (
       <YouSection>
         <YouText text={t('O serviço deu uma página de entrada que não é um endereço https seguro, então o app não abre. Nada foi conectado.')} color={T.danger} />
@@ -587,10 +592,10 @@ function SignInStep({ page }: { page: string }) {
     );
   }
   return (
-    <YouSection footer={t('Abre no navegador do celular. Se a página do servidor pedir, no fim, toque em “Abrir no app”. Quando a entrada terminar, esta tela fecha sozinha. O link vale por 10 minutos.')}>
-      <YouText text={t('O serviço pede que você entre na página dele, em %@. Use uma conta que tenha só o que os agentes precisam.', host)} color={T.text} />
+    <YouSection footer={t('Abre no navegador do celular. Se a página do servidor pedir, no fim, toque em “Abrir no app”. Quando a entrada terminar, esta tela fecha sozinha. O link vale por 10 minutos. Se o serviço recusar, feche e comece de novo.')}>
+      <YouText text={t('O serviço pede que você entre na página dele, em %@. Use uma conta que tenha só o que os agentes precisam.', safe.host)} color={T.text} />
       <YouDivider />
-      <YouAction title={t('Abrir a página de entrada')} icon={Icons.OpenInNew} onClick={() => youOpenOutside(page)} />
+      <YouAction title={t('Abrir a página de entrada')} icon={Icons.OpenInNew} onClick={() => youOpenOutside(safe.url)} />
       <YouRow>
         <YouSpinner size={18} />
         <Text style={[body(13), { color: T.text3, flex: 1 }]}>{t('Esperando você entrar…')}</Text>

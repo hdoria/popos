@@ -134,7 +134,7 @@
         }
       }
     },
-    "Abre no navegador do celular. Se a página do servidor pedir, no fim, toque em “Abrir no app”. Quando a entrada terminar, esta tela fecha sozinha. O link vale por 10 minutos.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It opens in the phone's browser. If the server's page asks at the end, tap “Open in the app”. Once the sign-in ends, this screen closes by itself. The link is good for 10 minutes."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abre no navegador do celular. Se a página do servidor pedir, no fim, toque em “Abrir no app”. Quando a entrada terminar, esta tela fecha sozinha. O link vale por 10 minutos."}}}},
+    "Abre no navegador do celular. Se a página do servidor pedir, no fim, toque em “Abrir no app”. Quando a entrada terminar, esta tela fecha sozinha. O link vale por 10 minutos. Se o serviço recusar, feche e comece de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It opens in the phone's browser. If the server's page asks at the end, tap “Open in the app”. Once the sign-in ends, this screen closes by itself. The link is good for 10 minutes. If the service refuses, close this and start again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abre no navegador do celular. Se a página do servidor pedir, no fim, toque em “Abrir no app”. Quando a entrada terminar, esta tela fecha sozinha. O link vale por 10 minutos. Se o serviço recusar, feche e comece de novo."}}}},
     "Abrir a página de entrada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open the sign-in page"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abrir a página de entrada"}}}},
     "Agentes com acesso: %lld": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents with access: %lld"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Agentes com acesso: %lld"}}}},
     "Aguardando conferência": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Waiting for a check"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Aguardando conferência"}}}},
@@ -411,6 +411,7 @@
         }
       }
     },
+    "Estado desconhecido": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unknown state"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Estado desconhecido"}}}},
     "Esperando você entrar…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Waiting for you to sign in…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esperando você entrar…"}}}},
     "Esta instalação foi restaurada de um backup. Confira o conector e dê de novo o acesso aos agentes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This installation was restored from a backup. Check the connector and give the agents their access again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esta instalação foi restaurada de um backup. Confira o conector e dê de novo o acesso aos agentes."}}}},
     "Este celular não está conectado ao servidor dessa entrada. Termine no app ou no navegador em que você começou, ou comece de novo por lá.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This phone isn't connected to that sign-in's server. Finish it in the app or browser you started in, or start again there."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este celular não está conectado ao servidor dessa entrada. Termine no app ou no navegador em que você começou, ou comece de novo por lá."}}}},
@@ -665,6 +666,8 @@
       }
     },
     "O serviço deu uma página de entrada que não é um endereço https seguro, então o app não abre. Nada foi conectado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The service gave a sign-in page that isn't a safe https address, so the app won't open it. Nothing was connected."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O serviço deu uma página de entrada que não é um endereço https seguro, então o app não abre. Nada foi conectado."}}}},
+    "O servidor diz deste conector algo que esta versão do app não conhece. Atualize o app ou veja o conector pelo navegador.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The server says something about this connector that this version of the app doesn't know. Update the app, or see the connector in the browser."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O servidor diz deste conector algo que esta versão do app não conhece. Atualize o app ou veja o conector pelo navegador."}}}},
+    "O prazo de 10 minutos para entrar passou.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The 10 minutes to sign in have passed."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O prazo de 10 minutos para entrar passou."}}}},
     "O serviço está demorando demais. Confira a lista antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The service is taking too long. Check the list before you try again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O serviço está demorando demais. Confira a lista antes de tentar de novo."}}}},
     "O serviço não aceita mais esta entrada. Nenhum agente usa o conector até você conectar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The service no longer accepts this sign-in. No agent uses it until you connect it again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O serviço não aceita mais esta entrada. Nenhum agente usa o conector até você conectar de novo."}}}},
     "O serviço passou a pedir uma entrada, e este conector foi feito sem nenhuma. Remova o conector e conecte o serviço de novo, com um token ou pela página dele.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The service now asks for a sign-in, and this connector was made without one. Remove it and connect the service again, with a token or at its page."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O serviço passou a pedir uma entrada, e este conector foi feito sem nenhuma. Remova o conector e conecte o serviço de novo, com um token ou pela página dele."}}}},
@@ -4706,6 +4709,7 @@
         }
       }
     },
+    "Começar de novo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Start again"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Começar de novo"}}}},
     "Conectar de novo": {
       "localizations": {
         "en": {
