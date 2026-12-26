@@ -22,6 +22,7 @@ import {
   plain,
   Routine as RoutineModel,
   Settings as SettingsModel,
+  str,
 } from './Models'
 import { isSpaceSeparator } from './Markdown'
 import { AgentReply } from './Replies'
@@ -152,6 +153,7 @@ export type Event =
   | { readonly kind: 'wiki' }
   /** Someone joined, left or changed their name. */
   | { readonly kind: 'people'; readonly people: Person[]; readonly former: Person[] }
+  | { readonly kind: 'personPicture'; readonly id: string; readonly picture: string | null }
   /** An invite was made, taken back, renewed or used. */
   | { readonly kind: 'invites' }
   /** What waits on this person changed. */
@@ -245,6 +247,8 @@ export const Event = {
         return { kind: 'invites' }
       case 'people':
         return { kind: 'people', people: field('people', peopleList) ?? [], former: field('former', peopleList) ?? [] }
+      case 'person_picture':
+        return { kind: 'personPicture', id: id(), picture: str(at(o, 'picture')) ?? null }
       case 'inbox':
         return { kind: 'inbox', inbox: field('inbox', InboxModel) }
       case 'agent_access':

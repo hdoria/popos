@@ -19,7 +19,6 @@ const EXCEPTIONS: Record<string, string[]> = {
     'addCatalogConnector', 'addConnector', 'authorizeConnector', 'connectorCatalog', 'finishConnectorAuth', 'ownApp',
     'ownAppGuide', 'reconnectConnector', 'removeConnector', 'setConnectorToken', 'setOwnApp', 'updateTool',
   ],
-  '#491 settings': ['updateSettings'],
   '#492 AI accounts': [
     'addAccount', 'installEngine', 'loginAccount', 'loginEngine', 'loginInput', 'loginScreen', 'refreshEngines',
     'removeAccount', 'stopLogin', 'testEngine',
@@ -41,11 +40,9 @@ const UNGATED: Record<string, string[]> = {
 const WAYS_IN: Record<string, Record<string, string[]>> = {
   iPhone: {
     setPush: ['Chat.swift', 'FirstSteps.swift', 'Root.swift', 'Store.swift'],
-    updateSettings: ['Onboarding.swift', 'Root.swift'],
   },
   Android: {
     setPush: ['Chat.tsx', 'More.tsx', 'StartFirstSteps.tsx', 'Store.ts', 'Today.tsx'],
-    updateSettings: ['More.tsx', 'Onboarding.tsx'],
   },
 }
 
@@ -286,4 +283,64 @@ it('the iPhone hears that the invites or the people changed', () => {
   const store = readFileSync(join(mobile, 'ios/Tucano/Store.swift'), 'utf8')
   expect(store).toMatch(/case \.invites: invitesRevision \+= 1/)
   expect(store).toMatch(/case \.people\(let list, let gone\):\s+people = list\s+peopleRevision \+= 1/)
+})
+
+// The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's
+// test/postgres-mobile-preferences.test.ts). The iPhone's isn't, so what it writes in the call is read here.
+const PREFERENCES = {
+  setMyTheme: 'theme', setMyLanguage: 'language', pauseAgents: 'paused', setMyPicture: 'picture', putOffFirstSetup: 'later', endArrival: undefined,
+}
+
+describe.each([['iPhone', 'ios/Tucano/Store.swift'], ['Android', 'android/src/app/Store.ts']])('the preferences in the %s Store', (_, store) => {
+  it.each(Object.entries(PREFERENCES))('%s says what the server reads: %s', (method, param) => {
+    const code = readFileSync(join(mobile, store), 'utf8')
+    const sent = [...code.matchAll(new RegExp(`["']${method}["'], [[{]:?\\s*["']?(\\w+)?`, 'g'))].map((call) => call[1])
+    expect(sent).toEqual([param])
+  })
+})
+
+// No test draws the screens, so what decides these two is read in them.
+it('only an admin sees the button that pauses everything, and each step of the opening is told as it is left', () => {
+  const screens = join(mobile, 'android/src/screens')
+  expect(readFileSync(join(screens, 'More.tsx'), 'utf8')).toMatch(/\n( *)\{store\.isAdmin \? \((?:(?!\n\1\) : null\})[\s\S])*Pausar tudo/)
+  expect(readFileSync(join(screens, 'Onboarding.tsx'), 'utf8')).toMatch(/store\.leftStep\(step, later\)/)
+  const iphone = (file: string): string => readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')
+  expect(iphone('Root.swift')).toMatch(/\n( *)if store\.isAdmin \{(?:(?!\n\1\}\n)[\s\S])*Pausar tudo/)
+  expect(iphone('Onboarding.swift')).toMatch(/store\.leftStep\(step, later: later\)/)
+})
+
+// What the Core decides has its tests there (PreferencesTests.swift). That the app asks it, and when, is read here.
+const KEPT: Record<string, [string, RegExp][]> = {
+  'signed out, the preferences and the look of who was here go': [
+    ['Store.swift', /if phase == \.signedOut \{\s+Offline\.erase\(server\.id\)(?:(?!\n {12}\}\n)[\s\S])*\n {16}preferences\.left\(\)\n/],
+    ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.removeObject\(forKey: Spoken\.key\(id\)\)/],
+    ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.set\(Look\.system\.rawValue, forKey: "appearance"\)/],
+  ],
+  'the preferences hear the whole state and each piece of news': [
+    ['Store.swift', /link\.call\("snapshot"[^\n]*\n[^\n]*\n\s+preferences\.opened\(snap\.settings\)/],
+    ['Store.swift', /case \.settings\(let s\):\s+preferences\.heard\(s\)/],
+  ],
+  'a state asked for again waits for the one on its way': [
+    ['Store.swift', /func reload\(\) async \{\s+await reread\(\)\s+await catchUp\(\)\s+\}/],
+    ['Store.swift', /func reread\(\) async \{ await reloading\?\.value \}/],
+  ],
+  'a pause, told or accepted, reaches the replies, and what is told the computers too': [
+    ['Store.swift', /case \.agentsPaused\(let paused\):\s+preferences\.heard\(paused: paused\)\s+pauseReplies\(\)\s+computers\.doubt\(\)/],
+    ['Store.swift', /"pauseAgents"[^\n]*\n\s+if end\.keep != nil \{ self\.pauseReplies\(\) \}/],
+    ['Store.swift', /func pauseReplies\(\) \{\s+replyBook\.access\.paused = settings\.raw\["paused"\] == \.bool\(true\)/],
+  ],
+  'how dark it was picked shows while it is saved, and is kept': [
+    ['Store.swift', /func look\(black: Bool\) -> Look \{ preferences\.look\(black: black\) \}/],
+    ['Root.swift', /onChange\(of: store\.loaded \? store\.look\(black: black\) : nil, initial: true\)/],
+    ['Root.swift', /store\.setLook\(look\) \{ black = \$0 \}/],
+  ],
+  'a text saved longer than its field stays whole': [
+    ['Join.swift', /onChange\(of: name\) \{ before, now in name = limited\(before, now, max: 60, saved: store\.me\?\.name \?\? ""\) \}/],
+    ['Join.swift', /onChange\(of: about\) \{ before, now in about = limited\(before, now, max: 200, saved: was \?\? ""\) \}/],
+    ['Onboarding.swift', /onChange\(of: name\) \{ before, now in name = limited\(before, now, max: 60, saved: store\.me\?\.name \?\? ""\) \}/],
+  ],
+}
+
+it.each(Object.entries(KEPT))('on the iPhone, %s', (_, asks) => {
+  for (const [file, how] of asks) expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(how)
 })

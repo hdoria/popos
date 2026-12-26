@@ -2,7 +2,7 @@ import { type ReactNode } from 'react'
 import { Pressable, type StyleProp, Text, type TextStyle, View } from 'react-native'
 import Svg, { Line, Rect } from 'react-native-svg'
 import type { Person } from '../core/Models'
-import { personTint } from '../ui/Components'
+import { PersonFace, personTint, pictureOf } from '../ui/Components'
 import { Icon, Icons } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { body, display, useTheme, alpha, softShadow } from '../ui/Theme'
@@ -131,8 +131,9 @@ export function TeamGlyph({ size = 22, color }: { size?: number; color: string }
   )
 }
 
-/** You, on the tab bar: your initial on your color (the same one PersonFace gives you). */
+/** You, on the tab bar: your picture, or your initial on your color (the same one PersonFace gives you). */
 export function YouGlyph({ person, size = 22, color }: { person: Person | null; size?: number; color: string }) {
+  if (pictureOf(person?.picture) !== null) return <PersonFace person={person} size={size} />
   const initial = person?.name?.[0]
   if (initial && person) {
     return (

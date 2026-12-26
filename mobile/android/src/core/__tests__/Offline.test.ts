@@ -1,15 +1,25 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { speakAs } from '../../app/Account'
 import { shareExport, writeExport } from '../../app/ExportFile'
+import { Links } from '../../app/Links'
 import { Offline, eraseOffline } from '../../app/Offline'
 import { Servers } from '../../app/Servers'
 import { Snapshot } from '../Models'
 
 const disk = vi.hoisted(() => new Map<string, string>())
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, multiRemove: async () => {} } }))
+const kept = vi.hoisted(() => new Map<string, string>())
+vi.mock('@react-native-async-storage/async-storage', () => ({
+  default: {
+    getItem: async (key: string) => kept.get(key) ?? null,
+    multiRemove: async (keys: string[]) => keys.forEach((key) => kept.delete(key)),
+    setItem: async (key: string, value: string) => void kept.set(key, value),
+  },
+}))
+vi.mock('../../ui/L10n', () => ({ L10n: {}, t: (text: string) => text }))
+vi.mock('expo-linking', () => ({}))
 vi.mock('expo-device', () => ({}))
 vi.mock('../../app/Help', () => ({ Help: {} }))
 vi.mock('../../app/Secrets', () => ({ Secrets: {} }))
-vi.mock('../../ui/L10n', () => ({ t: (text: string) => text }))
 vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
 vi.mock('expo-file-system', () => {
   class Directory {
@@ -65,7 +75,10 @@ vi.mock('expo-file-system', () => {
 
 const media = { images: [], docs: [{ size: 3, mime: 'text/plain', name: 'nota.txt', data: 'YWJj', thumbnail: null }] }
 const exported = () => [...disk.keys()].filter((p) => p.startsWith('cache/'))
-beforeEach(() => disk.clear())
+beforeEach(() => {
+  disk.clear()
+  kept.clear()
+})
 
 test('restarting keeps a queued thread reply, but never automatically retries an interrupted request', () => {
   const box = new Offline('server')
@@ -143,6 +156,22 @@ test('what agents keep, and what they propose to keep, never goes to the disk', 
   )
   expect(box.recent()?.messages).toHaveLength(1)
   expect([...disk.values()].join('')).not.toContain('memory-secret')
+})
+
+test('leaving a server takes the look of who was there, and not how dark this phone is', () => {
+  Links.setBlack(true)
+  Links.setAppearance('oled')
+  eraseOffline('one')
+  expect([Links.appearance, Links.black]).toEqual(['system', true])
+})
+
+test('leaving a server takes the language of who was there, and not the one of another server', async () => {
+  const opensWith = (server: string) => new Promise((speak) => speakAs(server, undefined, speak))
+  speakAs('one', 'en', () => {})
+  speakAs('two', 'en', () => {})
+  expect([await opensWith('one'), await opensWith('two')]).toEqual(['en', 'en'])
+  eraseOffline('one')
+  expect([await opensWith('one'), await opensWith('two')]).toEqual([null, 'en'])
 })
 
 test('a file of agents stays only while it is shared: gone when that ends, at the next one, and signed out', () => {

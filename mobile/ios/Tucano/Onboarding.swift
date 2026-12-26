@@ -5,26 +5,20 @@ import UIKit
 /// The first minutes on a Tucano, once per Tucano on this phone. RootView shows it in place of the
 /// tabs until `done` (which is what records the agreement), and `leave` goes back to the servers.
 ///
-/// - Owner, admin, or anyone who connected by QR code or link: Achamos seu Tucano → O combinado →
-///   Primeiro, você (skipped when there's a name and the space has one) → the first agent (an admin
-///   with an empty team: FirstAgentFlow) → done.
-/// - Someone who joined by an invite (InviteSheet was their step 1): O combinado → Conheça o time
-///   (when there is one) → done.
+/// - Anyone who connected by QR code or link: Achamos seu Tucano → O combinado. Who joined by an
+///   invite (InviteSheet was their step 1) starts at O combinado.
+/// - Then what is missing: Primeiro, você (without a name), the first agent (the owner, while the
+///   server says there is none: FirstAgentFlow) and Conheça o time (who an invite just brought).
 ///
-/// The steps are decided once, when the first snapshot arrives; until then, a calm wait.
+/// The steps are decided once (TucanoCore's OpeningStep), when the first snapshot arrives; until
+/// then, a calm wait.
 struct OnboardingFlow: View {
-    /// The space has no name of its own yet: empty, or the person's name a new server gives it.
-    @MainActor static func spaceIsDefault(_ store: Store) -> Bool {
-        let space = store.settings.workspaceName.trimmingCharacters(in: .whitespaces)
-        return space.isEmpty || space == store.me?.name.trimmingCharacters(in: .whitespaces) || space == store.me?.firstName
-    }
-
     @Environment(Store.self) private var store
     @Environment(Servers.self) private var servers
     let done: () -> Void
     let leave: () -> Void
 
-    enum Step: Hashable { case found, deal, you, firstAgent, team }
+    typealias Step = OpeningStep
 
     @State private var steps: [Step] = []
     @State private var at = 0
@@ -53,15 +47,15 @@ struct OnboardingFlow: View {
     @ViewBuilder private func screen(_ step: Step) -> some View {
         switch step {
         case .found:
-            FoundStep(next: next, notThis: notThis, back: leave)
+            FoundStep(next: { next() }, notThis: notThis, back: leave)
         case .deal:
             DealStep(back: at > 0 ? { back() } : nil, step: dot(of: .deal), of: dots, agree: agreed, decline: leave)
         case .you:
-            YouStep(back: back, step: dot(of: .you), of: dots, next: next)
+            YouStep(back: back, step: dot(of: .you), of: dots, next: { next() })
         case .firstAgent:
-            FirstAgentFlow(done: finish)
+            FirstAgentFlow(done: { next() }, later: { next(later: true) })
         case .team:
-            TeamStep(step: dot(of: .team), of: dots, done: finish)
+            TeamStep(step: dot(of: .team), of: dots, done: { next() })
         }
     }
 
@@ -70,18 +64,8 @@ struct OnboardingFlow: View {
     private func plan() {
         guard steps.isEmpty, store.phase == .live else { return }
         invited = OnboardingMemo.invited(store.server)
-        var s: [Step]
-        if invited && !store.isAdmin {
-            s = [.deal]
-            if !store.team.isEmpty { s.append(.team) }
-        } else {
-            s = [.found, .deal]
-            let noName = store.you != nil && (store.needsName || (store.me?.name ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
-            let noSpace = store.isAdmin && store.serves("updateSettings") && OnboardingFlow.spaceIsDefault(store)
-            if noName || noSpace { s.append(.you) }
-            if store.managesAgents && store.team.isEmpty { s.append(.firstAgent) }
-        }
-        steps = s
+        let named = store.you == nil || (!store.needsName && store.me?.name.trimmingCharacters(in: .whitespaces).isEmpty == false)
+        steps = Step.plan(joined: invited && !store.isAdmin, named: named, setup: store.firstSetup, agents: !store.team.isEmpty, arrival: store.arrival)
     }
 
     /// The steps with dots: all but "Achamos"; for the invitee, the invite was the first.
@@ -98,13 +82,20 @@ struct OnboardingFlow: View {
         Task { @MainActor in at = to }
     }
 
-    private func next() { if at + 1 < steps.count { go(at + 1) } else { finish() } }
-    private func back() { go(at - 1) }
+    /// The app goes on even when what the server has to know of the step isn't saved.
+    private func next(later: Bool = false) {
+        if steps.indices.contains(at) {
+            let step = steps[at]
+            Task { await store.leftStep(step, later: later) }
+        }
+        if let to = Step.goes(steps, from: at, by: 1, lacksAgent: store.lacksFirstAgent) { go(to) } else { finish() }
+    }
+    private func back() { if let to = Step.goes(steps, from: at, by: -1, lacksAgent: store.lacksFirstAgent) { go(to) } }
 
     /// "Combinado, continuar". What an invitee said they do is saved now, as their "about".
     private func agreed() {
         if let about = OnboardingMemo.about(store.server), let me = store.me, me.about.isEmpty {
-            Task { try? await store.setMyName(me.name, about: about) }
+            Task { await store.tellAbout(me.name, about) }
         }
         OnboardingMemo.clearAbout(store.server)
         next()
@@ -313,7 +304,8 @@ private struct FoundStep: View {
     }
     private var teamDetail: String {
         if store.team.isEmpty {
-            return store.isAdmin ? String(localized: "A gente monta o primeiro junto, em 1 minuto") : String(localized: "Quem cuida do Tucano cria os agentes")
+            if store.lacksFirstAgent, store.firstSetup?.later == false { return String(localized: "A gente monta o primeiro junto, em 1 minuto") }
+            return store.managesAgents ? String(localized: "Você cria o primeiro quando quiser") : String(localized: "Quem cuida do Tucano cria os agentes")
         }
         return store.team.prefix(4).map(\.name).formatted(.list(type: .and))
     }
@@ -390,23 +382,11 @@ private struct YouStep: View {
     let of: Int
     let next: () -> Void
     @State private var name = ""
-    @State private var space = ""
-    @State private var use: Int?
     @State private var busy = false
     @State private var problem: String?
-    @FocusState private var focus: Field?
-    private enum Field { case name, space }
+    @FocusState private var typing: Bool
 
-    private static let uses: [(String, String)] = [
-        (String(localized: "Minha empresa"), String(localized: "Uso o Tucano pra minha empresa.")),
-        (String(localized: "Meu trabalho"), String(localized: "Uso o Tucano pro meu trabalho.")),
-        (String(localized: "Clientes"), String(localized: "Uso o Tucano pra atender meus clientes.")),
-        (String(localized: "Vida pessoal"), String(localized: "Uso o Tucano na minha vida pessoal.")),
-    ]
-
-    private var asksName: Bool { store.you != nil }
-    private var asksSpace: Bool { store.isAdmin && store.serves("updateSettings") }
-    private var ready: Bool { !asksName || !name.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var ready: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -415,31 +395,13 @@ private struct YouStep: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Headline(title: String(localized: "Primeiro, você"), subtitle: String(localized: "Os agentes usam isso pra saber com quem falam e pra quem trabalham."))
                         .padding(.top, 26)
-                    if asksName {
-                        label("Como te chamam?").padding(.top, 26)
-                        BigField(placeholder: String(localized: "Seu nome"), text: $name, focused: focus == .name)
-                            .focused($focus, equals: .name)
-                            .textContentType(.name).autocorrectionDisabled().submitLabel(asksSpace ? .next : .continue)
-                            .onSubmit { if asksSpace { focus = .space } else { save() } }
-                            .padding(.top, 8)
-                    }
-                    if asksSpace {
-                        label("Como se chama seu espaço?").padding(.top, asksName ? 18 : 26)
-                        BigField(placeholder: String(localized: "Ex.: Agência Norte"), text: $space, focused: focus == .space)
-                            .focused($focus, equals: .space)
-                            .submitLabel(.done)
-                            .padding(.top, 8)
-                        Text("Aparece no topo do app e nos convites pro time.")
-                            .font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.top, 6)
-
-                        label("Pra que você vai usar?").padding(.top, 20)
-                        OnboardingWrap(spacing: 8) {
-                            ForEach(Self.uses.indices, id: \.self) { i in
-                                Chip(title: Self.uses[i].0, selected: use == i) { use = use == i ? nil : i }
-                            }
-                        }
-                        .padding(.top, 10)
-                    }
+                    Text("Como te chamam?").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2).padding(.top, 26)
+                    BigField(placeholder: String(localized: "Seu nome"), text: $name, focused: typing)
+                        .focused($typing)
+                        .textContentType(.name).autocorrectionDisabled().submitLabel(.continue)
+                        .onSubmit(save)
+                        .onChange(of: name) { before, now in name = limited(before, now, max: 60, saved: store.me?.name ?? "") }
+                        .padding(.top, 8)
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle.fill")
                             .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.danger)
@@ -462,52 +424,23 @@ private struct YouStep: View {
         }
         .onAppear {
             if name.isEmpty { name = store.me?.name ?? "" }
-            // A new server names its space after the person ("Eduardo"): that's no name yet.
-            if space.isEmpty, !OnboardingFlow.spaceIsDefault(store) { space = store.settings.workspaceName }
-            if asksName && name.isEmpty { focus = .name }
+            if name.isEmpty { typing = true }
         }
-    }
-
-    private func label(_ text: LocalizedStringKey) -> some View {
-        Text(text).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2)
     }
 
     private func save() {
         guard ready, !busy else { return }
         busy = true
         problem = nil
-        focus = nil
+        typing = false
         let name = name.trimmingCharacters(in: .whitespaces)
-        let space = space.trimmingCharacters(in: .whitespaces)
         Task {
+            defer { busy = false }
             do {
-                if asksName, name != store.me?.name || store.needsName {
-                    try await store.setMyName(name, about: store.me?.about ?? "")
-                }
-                if asksSpace {
-                    var patch: [String: JSON] = [:]
-                    if !space.isEmpty, space != store.settings.workspaceName { patch["workspaceName"] = .string(space) }
-                    // What it's for, as a line of the Tucano's context: only when that's still empty.
-                    if let use, context.isEmpty { patch["context"] = .string(Self.uses[use].1) }
-                    // Here, not as the tabs' alert later: a refusal shows under the fields.
-                    if !patch.isEmpty {
-                        do { try await store.request("updateSettings", ["patch": .object(patch)]) } catch {
-                            throw Refusal(String(localized: "Não consegui salvar a configuração.") + " " + error.localizedDescription)
-                        }
-                    }
-                }
-                busy = false
+                if name != store.me?.name || store.needsName { try await store.setMyName(name) }
                 next()
-            } catch {
-                problem = error.localizedDescription
-                busy = false
-            }
+            } catch { problem = error.localizedDescription }
         }
-    }
-
-    private var context: String {
-        if case .string(let s)? = store.settings.raw["context"] { return s.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return ""
     }
 }
 
@@ -519,6 +452,11 @@ private struct TeamStep: View {
     let of: Int
     let done: () -> Void
     @State private var page: String?
+    @State private var kept: Arrival? // as it was when it opened: writing to an agent from another device ends it, and this step stays
+
+    private var arrival: Arrival? { store.arrival ?? kept }
+    private var team: [Agent] { (arrival?.agentIds ?? []).compactMap { store.agent($0) }.filter { !$0.archived } }
+    private var by: Person? { arrival?.by(in: store.people) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -528,17 +466,17 @@ private struct TeamStep: View {
                     Text(hello).font(.display(32, .black)).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 24).padding(.top, 22)
-                    Text("Cada agente faz uma coisa bem. Fale com eles como falaria com um colega.")
+                    Text(words)
                         .font(.system(size: 16)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 24).padding(.top, 10)
 
                     carousel.padding(.top, 24)
 
-                    if store.team.count > 1 {
+                    if team.count > 1 {
                         HStack(spacing: 6) {
-                            ForEach(store.team) { a in
-                                Capsule().fill(a.id == (page ?? store.team.first?.id) ? Theme.ink : Theme.track)
-                                    .frame(width: a.id == (page ?? store.team.first?.id) ? 18 : 6, height: 6)
+                            ForEach(team) { a in
+                                Capsule().fill(a.id == (page ?? team.first?.id) ? Theme.ink : Theme.track)
+                                    .frame(width: a.id == (page ?? team.first?.id) ? 18 : 6, height: 6)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -568,6 +506,20 @@ private struct TeamStep: View {
                 .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 8)
                 .background(Theme.bg)
         }
+        .onChange(of: store.arrival, initial: true) { if let now = store.arrival { kept = now } }
+    }
+
+    /// Who invited them, and what to do with who answers them (or whom to ask, when nobody does).
+    private var words: String {
+        var said: [String] = []
+        if let by { said.append(String(localized: "\(by.firstName) te chamou.")) }
+        if !team.isEmpty {
+            said.append(String(localized: "Cada agente faz uma coisa bem. Fale com eles como falaria com um colega."))
+        } else {
+            said.append(String(localized: "Ainda não há agente que responda a você."))
+            if let who = arrival?.helps(in: store.people) { said.append(String(localized: "Peça acesso a \(who.firstName).")) }
+        }
+        return said.joined(separator: " ")
     }
 
     private var hello: String {
@@ -578,7 +530,7 @@ private struct TeamStep: View {
     private var carousel: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
-                ForEach(store.team) { a in
+                ForEach(team) { a in
                     AgentCard(agent: a).frame(width: 300).frame(maxHeight: .infinity, alignment: .top).id(a.id)
                 }
             }

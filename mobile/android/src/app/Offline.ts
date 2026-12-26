@@ -3,6 +3,7 @@ import { randomUUID } from 'expo-crypto'
 import { Snapshot, type JSON, type Message } from '../core/Models'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { eraseExports } from './ExportFile'
+import { Links } from './Links'
 
 export type Attachment = { name: string; mime: string; data: string; size: number; thumbnail: string | null }
 export type MediaDraft = { images: Attachment[]; docs: Attachment[] }
@@ -16,10 +17,12 @@ export type PendingSend = MediaDraft & {
 }
 const directory = (id: string) => new Directory(Paths.document, 'tucano-offline', id)
 export function eraseOffline(id: string) {
+  // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
+  Links.setAppearance('system')
   const folder = directory(id)
   if (folder.exists) folder.delete()
   eraseExports()
-  void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id]).catch(() => {})
+  void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id, 'app:language-' + id]).catch(() => {})
 }
 
 // One file per outgoing message. A crash after the network request is ambiguous:

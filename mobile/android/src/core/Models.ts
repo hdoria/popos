@@ -1,6 +1,7 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
 import { AgentAccess } from './AgentAccess'
+import { type Arrival, type FirstSetup, arrivalOf, firstSetupOf } from './Preferences'
 import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
 import { Served } from './Served'
@@ -1136,7 +1137,7 @@ export class WikiOp {
   static list: Decodable<WikiOp[]> = (json) => listOf(WikiOp)(json)
 }
 
-export type SettingsInit = Init<Settings, never, 'defaultLimit'>
+export type SettingsInit = Init<Settings, never, 'workspacePicture'>
 
 export class Settings {
   readonly workspaceName: string
@@ -1150,8 +1151,20 @@ export class Settings {
     this.raw = f.raw ?? {}
   }
 
-  get defaultLimit(): number {
-    return num(at(this.raw, 'defaultLimit')) ?? 20_000_000
+  /** The company's picture, a data URL. */
+  get workspacePicture(): string | null {
+    return str(at(this.raw, 'workspacePicture')) ?? null
+  }
+
+  /** A person's own settings come without what is the installation's: that stays as it was. */
+  after(was: Settings): Settings {
+    const kept = Object.fromEntries(['paused', 'workspacePicture'].flatMap((key) => (key in was.raw && !(key in this.raw) ? [[key, was.raw[key]!]] : [])))
+    return this.copy({ raw: { ...this.raw, ...kept } })
+  }
+
+  /** The same, with one of them changed. */
+  having(key: string, value: JSON): Settings {
+    return Settings.decode({ ...this.raw, [key]: value })
   }
 
   copy(p: Partial<SettingsInit> = {}): Settings {
@@ -1200,6 +1213,10 @@ export class Snapshot {
   readonly served: Served
   /** What this person may do with agents. */
   readonly agentAccess: AgentAccess
+  /** What the installation still lacks, for its owner. */
+  readonly firstSetup: FirstSetup | null
+  /** What receives this person, whom an invite just brought. */
+  readonly arrival: Arrival | null
   /** The conversations with a proposal waiting for this person. */
   readonly proposedIn: string[]
   /** The time zone the server's clock is in, which routines run by. */
@@ -1226,6 +1243,8 @@ export class Snapshot {
     this.atWork = f.atWork ?? []
     this.served = f.served ?? new Served()
     this.agentAccess = f.agentAccess ?? new AgentAccess()
+    this.firstSetup = f.firstSetup ?? null
+    this.arrival = f.arrival ?? null
     this.proposedIn = f.proposedIn ?? []
     this.serverZone = f.serverZone ?? null
   }
@@ -1266,6 +1285,8 @@ export class Snapshot {
       atWork: atWorkAtOpening(postgres, conversations),
       served: c.maybe('postgres', Served) ?? new Served(),
       agentAccess,
+      firstSetup: firstSetupOf(postgres),
+      arrival: arrivalOf(postgres),
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
       serverZone: str(at(obj(at(c.o, 'postgres')), 'timeZone')) ?? null,
     })
@@ -1291,6 +1312,8 @@ export class Person {
   readonly delegateUntil: number | null
   readonly seenAt: number | null
   readonly devices: number | null
+  /** A data URL. */
+  readonly picture: string | null
   /** A member who sees only what was picked for them (src/shared/access.ts restricted). */
   readonly limited: boolean
 
@@ -1303,6 +1326,7 @@ export class Person {
     this.delegateUntil = f.delegateUntil ?? null
     this.seenAt = f.seenAt ?? null
     this.devices = f.devices ?? null
+    this.picture = f.picture ?? null
     this.limited = f.limited ?? false
   }
 
@@ -1357,6 +1381,7 @@ export class Person {
       delegateUntil: c.dbl('delegateUntil'),
       seenAt: c.dbl('seenAt'),
       devices: c.int('devices'),
+      picture: c.str('picture'),
       limited: c.str('role') === 'member' && at(obj(at(c.o, 'access')) ?? {}, 'mode') === 'picked',
     })
   }

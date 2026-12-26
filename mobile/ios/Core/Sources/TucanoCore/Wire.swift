@@ -71,6 +71,7 @@ public enum Event: Sendable {
     case settings(Settings)
     case wiki
     case people([Person], former: [Person]) // someone joined, left or changed their name
+    case personPicture(String, String?) // the person, and their picture; nil: taken off
     case invites // an invite was made, taken back, renewed or used
     case inbox(Inbox?) // what waits on this person changed; nil: it only says so, and the inbox has to be read again
     case agentReplies(String, [AgentReply]) // the replies this person asked for in a conversation, all of them again
@@ -102,6 +103,7 @@ public enum Event: Sendable {
         case "settings": return field("settings", Settings.self).map(Event.settings)
         case "wiki": return .wiki
         case "people": return .people(field("people", [Person].self) ?? [], former: field("former", [Person].self) ?? [])
+        case "person_picture": return .personPicture(o["id"]?.plain ?? "", field("picture", String.self))
         case "invites": return .invites
         case "inbox": return .inbox(field("inbox", Inbox.self))
         case "agent_access": return .agentAccess(AgentAccess(o["access"]))

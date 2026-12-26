@@ -1,4 +1,4 @@
-// The Android app's own Link, memory list, agents in a file, proposals and Store (mobile/android/src), for a test against
+// The Android app's own Store, Link, memory list, agents in a file and proposals (mobile/android/src), for a test against
 // a real server. It is bundled apart, because the root's checks run without the phone's packages, and what the phone
 // itself gives the Store is left empty: its storage, its words and its notifications.
 import { mkdtempSync } from "node:fs";
@@ -62,6 +62,7 @@ export interface PhoneAgent {
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
+  arrival: { agentIds: string[]; byId: string | null } | null;
   computers: {
     allows: (agentId: string) => boolean;
     lost: boolean;
@@ -72,15 +73,37 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
+  createAgent: (
+    fields: Record<string, unknown>,
+    handleTyped: boolean,
+    first: boolean
+  ) => Promise<string | null>;
+  endArrival: () => Promise<void>;
+  firstSetup: { agentId: string | null; later: boolean } | null;
+  lacksFirstAgent: boolean;
+  language: string | null;
+  leftStep: (step: string, later?: boolean) => Promise<void>;
   managesComputers: boolean;
+  me: { about: string; name: string; picture: string | null } | null;
+  paused: boolean;
   phase: string;
   problem: string | null;
+  putOffFirstSetup: () => Promise<void>;
   request: (
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
+  setLanguage: (language: string) => Promise<void>;
+  setLook: (look: string, keepBlack: (black: boolean) => void) => Promise<void>;
+  setMyName: (name: string) => Promise<void>;
+  setMyPicture: (picture: string | null) => Promise<void>;
+  setPaused: (paused: boolean) => Promise<void>;
+  settings: { raw: Record<string, unknown> };
   start: () => void;
   stop: () => void;
+  team: { id: string; name: string }[];
+  tellAbout: (name: string, about: string) => Promise<void>;
+  theme: string;
 }
 
 export interface PhoneApp {
@@ -106,6 +129,7 @@ export interface PhoneApp {
     key: string
   ) => PhoneStore;
   fetchHttp: unknown;
+  newAgent: Record<string, unknown>;
 }
 
 // By the name the Store asks for each.
@@ -127,16 +151,20 @@ const EMPTY: Record<string, string> = {
     "export default { getItem: async () => null, setItem: async () => {} }",
 };
 const ENTRY = `export { AgentReply, ExportDesk, ImportDesk, Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}
+  export { newAgent } from ${JSON.stringify(path.join(SOURCE, "core/AgentForm.ts"))}
   export { Store } from ${JSON.stringify(path.join(SOURCE, "app/Store.ts"))}`;
 
 const isApp = (made: object): made is PhoneApp =>
-  "AgentReply" in made &&
-  "ExportDesk" in made &&
-  "ImportDesk" in made &&
-  "Link" in made &&
-  "MemoryShelf" in made &&
-  "Store" in made &&
-  "fetchHttp" in made;
+  [
+    "AgentReply",
+    "ExportDesk",
+    "ImportDesk",
+    "Link",
+    "MemoryShelf",
+    "Store",
+    "fetchHttp",
+    "newAgent",
+  ].every((name) => name in made);
 
 export const phoneApp = async (): Promise<PhoneApp> => {
   const outDir = mkdtempSync(path.join(tmpdir(), "phone-app-"));
@@ -176,7 +204,7 @@ export const phoneApp = async (): Promise<PhoneApp> => {
     pathToFileURL(path.join(outDir, "phone-app.mjs")).href
   );
   if (typeof made !== "object" || made === null || !isApp(made)) {
-    throw new Error("the phone's app came without its Link or Store");
+    throw new Error("the phone's app came without a part of it");
   }
   return made;
 };

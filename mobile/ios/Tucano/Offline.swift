@@ -47,6 +47,9 @@ final class Offline {
         ExportFile.erase()
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
+        UserDefaults.standard.removeObject(forKey: Spoken.key(id))
+        // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
+        UserDefaults.standard.set(Look.system.rawValue, forKey: "appearance")
     }
     init(_ id: UUID) {
         folder = Self.path(id)
