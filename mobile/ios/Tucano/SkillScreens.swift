@@ -4,6 +4,7 @@ import TucanoCore
 extension Store {
     /// Who follows a skill, by name; one that left the team says so.
     func followers(_ s: Skill) -> String { s.agents.compactMap { agent($0)?.followerName }.joined(separator: ", ") }
+    func users(_ s: Skill) -> String { s.agents.isEmpty ? String(localized: "Todo o time usa") : String(localized: "Usam: \(followers(s))") }
 }
 
 extension Agent {
@@ -32,9 +33,11 @@ struct SkillsScreen: View {
         let library = store.library
         let (active, archived) = (library.active, library.archived)
         List {
+            if library.standing == .failed { LoadFailed { Task { await store.readSkills() } }.listRowBackground(Color.clear) }
+            if library.standing == .reading { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }
             Section(active.isEmpty ? "" : "Em uso") {
                 ForEach(active) { s in row(s) }
-                if active.isEmpty {
+                if active.isEmpty, library.standing == .here {
                     ContentUnavailableView("Nenhuma skill", systemImage: "wand.and.stars", description: Text("Uma skill é uma receita pra um tipo de tarefa (\"como rodar os testes\"). Os agentes leem quando precisam.")).listRowBackground(Color.clear)
                 }
             }
@@ -49,7 +52,8 @@ struct SkillsScreen: View {
                 }
             }
         }
-        .sheet(isPresented: $adding) { SkillEditor(existing: nil) }
+        .sheet(isPresented: $adding) { SkillEditor(store.skillDesk(nil)) }
+        .onChange(of: library.admin) { _, admin in if !admin { adding = false } }
         .task { await store.readSkills() }
         .refreshable { await store.readSkills() }
     }
@@ -85,15 +89,25 @@ struct SkillScreen: View {
         // The form stays open over a skill that someone deletes meanwhile: what was written isn't lost.
         ZStack {
             Theme.bg.ignoresSafeArea()
-            if let skill = library.find(id) { page(skill, library.actions(skill)) }
+            if let skill = library.find(id) { page(skill, library.actions(skill)) } else if !busy { missing(library.standing) }
         }
         .navigationBarTitleDisplayMode(.inline)
         .tint(Theme.accent)
-        .sheet(item: $editing) { SkillEditor(existing: $0) }
+        .sheet(item: $editing) { SkillEditor(store.skillDesk($0)) }
         .confirmationDialog("Apagar \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { s in
             Button("Apagar", role: .destructive) { change({ await store.removeSkill(s) }, done: { closeRoute(.skill(s.id)) }) }
         }
         .onChange(of: store.isAdmin) { _, admin in if !admin { editing = nil; removing = nil } }
+    }
+
+    /// Where the skill was: it is gone, or no one knows yet.
+    @ViewBuilder private func missing(_ standing: SkillsStanding) -> some View {
+        switch standing {
+        case .reading: ProgressView()
+        case .failed: LoadFailed { Task { await store.readSkills() } }
+        case .here:
+            ContentUnavailableView("Esta skill não está mais aqui", systemImage: "wand.and.stars", description: Text("Ela pode ter sido apagada ou arquivada, ou você não tem mais acesso a ela."))
+        }
     }
 
     private func page(_ s: Skill, _ actions: [SkillAction]) -> some View {
@@ -102,7 +116,7 @@ struct SkillScreen: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(s.name).font(.title2.bold().monospaced())
                     Text(s.description).font(.body).foregroundStyle(Theme.text2)
-                    Text(s.agents.isEmpty ? "Todo o time usa" : "Usam: \(store.followers(s))").font(.caption).foregroundStyle(Theme.text3)
+                    Text(store.users(s)).font(.caption).foregroundStyle(Theme.text3)
                 }
                 MarkdownView(text: s.body, size: 15).card()
                 if failed {
@@ -181,55 +195,107 @@ struct SkillScreen: View {
 
 /// A skill, written: its name, when to use it, the recipe, and who follows it.
 struct SkillEditor: View {
-    private let new: Bool
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var form: SkillForm
-    @State private var error: String?
-    @State private var busy = false
+    @State private var desk: SkillDesk
 
-    init(existing: Skill?) {
-        new = existing == nil
-        _form = State(initialValue: SkillForm(existing))
-    }
+    init(_ desk: SkillDesk) { _desk = State(initialValue: desk) }
 
     var body: some View {
+        let form = desk.form
         let team = form.pickable(store.agents)
         NavigationStack {
             Form {
                 Section {
-                    TextField("nome-curto", text: $form.name).font(.body.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Quando usar, numa linha", text: $form.description, axis: .vertical)
+                    TextField("nome-curto", text: $desk.form.name).font(.body.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Quando usar, numa linha", text: $desk.form.description, axis: .vertical)
                 }
-                Section("A receita (Markdown)") { TextEditor(text: $form.body).font(.callout.monospaced()).frame(minHeight: 220) }
+                Section("A receita (Markdown)") {
+                    TextEditor(text: $desk.form.body).font(.callout.monospaced()).frame(minHeight: 220)
+                    if form.excess > 0 {
+                        Text("Receita longa: \(form.length.formatted()) caracteres, \(form.excess.formatted()) acima do recomendado de \(SkillForm.recommended.formatted()). Recomendamos encurtar; a receita inteira será mantida.")
+                            .font(.footnote).foregroundStyle(Theme.warn)
+                    }
+                }
                 Section {
-                    Toggle("Todo o time", isOn: Binding(get: { form.everyone }, set: { form.forEveryone($0, store.agents) })).disabled(form.everyone && team.isEmpty)
+                    Toggle("Todo o time", isOn: Binding(get: { form.everyone }, set: { desk.form.forEveryone($0, store.agents) })).disabled(form.everyone && team.isEmpty)
                     if !form.everyone {
                         ForEach(team) { a in
-                            Toggle(a.followerName, isOn: Binding(get: { form.agents.contains(a.id) }, set: { if $0 != form.agents.contains(a.id) { form.flip(a.id, store.agents) } }))
+                            Toggle(a.followerName, isOn: Binding(get: { form.agents.contains(a.id) }, set: { if $0 != desk.form.agents.contains(a.id) { desk.form.flip(a.id, store.agents) } }))
                                 .disabled(form.isLast(a.id, store.agents))
                         }
                     }
                 } header: { Text("Quem usa") } footer: { if !form.everyone { Text("Pelo menos um agente usa a skill.") } }
-                if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(new ? "Nova skill" : "Editar skill").navigationBarTitleDisplayMode(.inline)
-            .discardGuard(dirty: form.dirty, busy: busy)
+            // Above the form and not in it: it is seen from wherever the form was scrolled to.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let notice = desk.notice { SaveNotice(notice: notice, ready: form.ready) { close { await desk.saveOver() } } }
+            }
+            .navigationTitle(desk.new ? "Nova skill" : "Editar skill").navigationBarTitleDisplayMode(.inline)
+            .discardGuard(dirty: form.dirty, busy: desk.busy)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.ready) { save() } }
+                ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: desk.busy, disabled: !form.ready) { close { await desk.save() } } }
             }
         }
         .tint(Theme.accent)
     }
 
-    private func save() {
-        guard !busy else { return }
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await store.saveSkill(form); dismiss() } catch { self.error = error.localizedDescription }
+    private func close(_ saved: @escaping () async -> Bool) {
+        Task { if await saved() { dismiss() } }
+    }
+}
+
+/// Why the form is still open, and the way on when the skill has another version: to see it, or to save over it.
+private struct SaveNotice: View {
+    let notice: SkillNotice
+    let ready: Bool
+    let saveOver: () -> Void
+    @Environment(Store.self) private var store
+    @State private var seeing: Skill?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(words).font(.subheadline).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
+            if case .changed(let now) = notice {
+                HStack {
+                    Button("Ver a versão atual") { seeing = now }
+                    Button("Salvar por cima", role: .destructive, action: saveOver).disabled(!ready)
+                }
+                .font(.subheadline.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule)
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.panel)
+        .overlay(alignment: .bottom) { Divider() }
+        .sheet(item: $seeing) { now in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(store.users(now)).font(.caption).foregroundStyle(Theme.text3)
+                        Text(now.text).font(.callout).textSelection(.enabled)
+                    }
+                    .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(Theme.bg)
+                .navigationTitle("Versão atual").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { seeing = nil } } }
+            }
+            .tint(Theme.accent)
+        }
+    }
+
+    private var words: String {
+        switch notice {
+        case .changed(let now) where now.state == "archived":
+            String(localized: "Esta skill foi arquivada depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima também coloca a skill de novo em uso.")
+        case .changed:
+            String(localized: "Esta skill mudou depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima troca a versão atual pela sua.")
+        case .gone: String(localized: "Esta skill foi apagada depois que você abriu o formulário. Nada foi salvo. Copie o seu texto se quiser guardar.")
+        case .lost: String(localized: "A conexão caiu e a skill não foi salva. Tente de novo.")
+        case .unsure: String(localized: "A conexão caiu, e não consegui conferir se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor.")
+        case .refused(let error): error.localizedDescription
         }
     }
 }

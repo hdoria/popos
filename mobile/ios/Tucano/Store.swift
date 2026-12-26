@@ -345,7 +345,7 @@ final class Store: PreferenceKeeper {
     }
 
     private func apply(_ e: Event) {
-        if case .agent(let a) = e { skillBook.heard(e, was: agent(a.id)) } else { skillBook.heard(e) }
+        skillBook.heard(e, before: agents)
         switch e {
         case .message(let m):
             index.put(m)
@@ -983,10 +983,10 @@ final class Store: PreferenceKeeper {
     // skills
     @ObservationIgnored private lazy var skillBook = SkillBook { [weak self] method, params in try await self?.request(method, params) }
     /// The skills as this person may see and change them.
-    var library: SkillLibrary { SkillLibrary(skillBook.skills, admin: isAdmin) }
+    var library: SkillLibrary { SkillLibrary(skillBook.skills, admin: isAdmin, standing: skillBook.standing) }
     func readSkills() async { await skillBook.read() }
-    /// Throws the server's words, for the form.
-    func saveSkill(_ form: SkillForm) async throws { try await skillBook.save(form) }
+    /// A form for a skill, or for a new one.
+    func skillDesk(_ existing: Skill?) -> SkillDesk { SkillDesk(skillBook, existing) }
     func skillVersions(_ id: String) async throws -> [SkillVersion] { try await skillBook.versions(id, admin: isAdmin) }
     func archiveSkill(_ s: Skill, _ archived: Bool) async -> Bool { said(await skillBook.archive(s, archived), failed: String(localized: "Não consegui arquivar.")) }
     func removeSkill(_ s: Skill) async -> Bool { said(await skillBook.remove(s), failed: String(localized: "Não consegui apagar.")) }

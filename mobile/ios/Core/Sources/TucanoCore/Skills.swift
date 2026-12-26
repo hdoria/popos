@@ -25,9 +25,21 @@ extension Skill: SkillWords {
     public func restoring(_ v: SkillVersion) -> [String: JSON] { ["skillId": .string(id), "versionId": .number(Double(v.id)), "expectedAt": .number(updatedAt)] }
 }
 
+private extension String {
+    /// A name as the server keeps it (skillName in src/core/postgres/skills.ts).
+    var asSkillName: String {
+        let plain = decomposedStringWithCanonicalMapping.unicodeScalars.filter { !(0x300...0x36F).contains($0.value) }
+        let words = String(String.UnicodeScalarView(plain)).lowercased().unicodeScalars.split { !(("a"..."z").contains($0) || ("0"..."9").contains($0)) }
+        return String(words.map { String($0) }.joined(separator: "-").prefix(40))
+    }
+}
+
 /// A skill being written. It holds the skill as it was opened: what arrives meanwhile doesn't move its revision.
 public struct SkillForm: SkillWords, Sendable {
-    private let opened: Skill?
+    /// Past this many characters the page notes that a recipe is long (RECOMMENDED_SKILL_BODY_LENGTH in src/shared/skills.ts).
+    public static let recommended = 10_000
+
+    let opened: Skill?
     public var name: String
     public var description: String
     public var body: String
@@ -41,7 +53,29 @@ public struct SkillForm: SkillWords, Sendable {
         agents = skill?.agents ?? []
     }
 
-    public var ready: Bool { [name, description, body].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+    /// The same text, over this version of the skill.
+    func over(_ skill: Skill) -> SkillForm { SkillForm(opened: skill, self) }
+
+    private init(opened: Skill, _ written: SkillForm) {
+        self.opened = opened
+        name = written.name
+        description = written.description
+        body = written.body
+        agents = written.agents
+    }
+
+    /// This skill, as the server has it, says what is written here.
+    func isIn(_ s: Skill) -> Bool {
+        s.state == "active" && s.name == name.asSkillName && s.description.trimmed == description.trimmed
+            && s.body.trimmed == body.trimmed && Set(s.agents) == Set(agents)
+    }
+
+    /// How long the recipe is, counted as the page does.
+    public var length: Int { body.utf16.count }
+    /// How many characters it has past what is recommended.
+    public var excess: Int { max(0, length - SkillForm.recommended) }
+
+    public var ready: Bool { [name, description, body].allSatisfy { !$0.trimmed.isEmpty } }
 
     public var dirty: Bool {
         let was = SkillForm(opened)
@@ -51,7 +85,7 @@ public struct SkillForm: SkillWords, Sendable {
     /// What `saveSkill` takes: only the fields a person writes. The server keeps the others as they are.
     public var params: [String: JSON] {
         var skill: [String: JSON] = [
-            "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)), "description": .string(description), "body": .string(body),
+            "name": .string(name.trimmed), "description": .string(description), "body": .string(body),
             "agents": .array(agents.map(JSON.string)),
         ]
         guard let opened else { return ["skill": .object(skill)] }
@@ -81,6 +115,9 @@ public struct SkillForm: SkillWords, Sendable {
     }
 }
 
+/// Whether the list here is the server's: it is on its way, or it didn't come. Only one that is here may be called empty.
+public enum SkillsStanding: Sendable { case here, reading, failed }
+
 public enum SkillAction: Sendable { case edit, archive, unarchive, remove }
 
 /// What a person sees of the skills and may do with them: everyone reads the ones in use; the rest is an admin's.
@@ -88,12 +125,14 @@ public struct SkillLibrary: Sendable {
     public let active: [Skill]
     public let archived: [Skill]
     public let admin: Bool // writes new ones, and reads the history
+    public let standing: SkillsStanding
 
-    public init(_ skills: [Skill], admin: Bool) {
+    public init(_ skills: [Skill], admin: Bool, standing: SkillsStanding = .here) {
         let named = skills.sorted { $0.name < $1.name }
         active = named.filter { $0.state == "active" }
         archived = admin ? named.filter { $0.state == "archived" } : []
         self.admin = admin
+        self.standing = standing
     }
 
     public func find(_ id: String) -> Skill? { (active + archived).first { $0.id == id } }
@@ -114,9 +153,13 @@ public final class SkillBook {
     public typealias Request = @MainActor (_ method: String, _ params: [String: JSON]) async throws -> JSON?
 
     public private(set) var skills: [Skill] = []
+    /// Whether `skills` is the server's list.
+    public private(set) var standing = SkillsStanding.reading
     @ObservationIgnored private var open = true
+    /// Goes up when what this person may see is another: what was asked before has no place here.
+    @ObservationIgnored private var view = 0
     @ObservationIgnored private var reads = Reread()
-    @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var reading: Task<Bool, Never>?
     @ObservationIgnored private var changing: Set<String> = []
     @ObservationIgnored private let request: Request
 
@@ -125,61 +168,85 @@ public final class SkillBook {
     /// A snapshot came, with the skills in it.
     public func opened(_ skills: [Skill]) {
         open = true
-        reads.told()
-        self.skills = skills
+        anew(skills, .here)
     }
 
     /// Signed out: nothing stays, nor what is still on its way.
     public func left() {
         open = false
-        reads.told()
-        skills = []
+        anew([], .reading)
     }
 
-    /// News from the server that may change what this person sees. `was`: the agent as it was here.
+    private func anew(_ skills: [Skill], _ standing: SkillsStanding) {
+        view += 1
+        reads.told()
+        self.skills = skills
+        self.standing = standing
+    }
+
+    /// News from the server that may change what this person sees. `agents`: as they were here before it.
     /// Whoever lost access may not keep a skill because the read failed: what is here goes at once.
-    public func heard(_ e: Event, was: Agent? = nil) {
+    public func heard(_ e: Event, before agents: [Agent]) {
         switch e {
         case .skillsChanged: _ = again()
         case .people: withdraw()
         case .agent(let now):
             // An agent archived, brought back or deleted comes with no word about the skills only it follows.
-            if let was { if was.archived != now.archived || was.deleted != now.deleted { withdraw() } } else { _ = again() }
+            if let was = agents.first(where: { $0.id == now.id }) {
+                if was.archived != now.archived || was.deleted != now.deleted { withdraw() }
+            } else { _ = again() }
         default: break
         }
     }
 
     private func withdraw() {
-        reads.told()
-        skills = []
+        anew([], .reading)
         _ = again()
     }
 
-    /// The list again. It ends when what is here is from after it was asked for. A read that fails leaves what is here.
-    public func read() async { await again()?.value }
+    /// The list again. It ends when what is here is from after it was asked for: true. A read that fails leaves
+    /// what is here, and says so in `standing`: false.
+    @discardableResult
+    public func read() async -> Bool { await again()?.value ?? false }
 
-    private func again() -> Task<Void, Never>? {
-        if open, reads.ask() { reading = Task { await take() } }
+    private func again() -> Task<Bool, Never>? {
+        guard open else { return nil }
+        if reads.ask() {
+            if standing == .failed { standing = .reading }
+            reading = Task { await take() }
+        }
         return reading
     }
 
-    private func take() async {
+    private func take() async -> Bool {
         while true {
             // The next change, or the next opening, reads again what failed.
             let list = try? await request("listSkills", [:])?.decode([Skill].self)
             let (keep, again) = reads.ended()
-            if open, keep, let list { skills = list }
-            guard again, open, reads.ask() else { return }
+            guard open else { return false }
+            let came = keep && list != nil
+            if came, let list { skills = list; standing = .here }
+            guard again, reads.ask() else {
+                if !came { standing = .failed }
+                return came
+            }
         }
     }
 
-    /// Throws what the server refused, for the form. Saved, it ends once the list has the new revision, which the next change goes over.
-    public func save(_ form: SkillForm) async throws {
-        do { _ = try await request("saveSkill", form.params) } catch {
-            _ = again() // the one here may be from before
-            throw error
-        }
-        await read()
+    /// Throws what the server refused, for the form. The skill comes back as it was kept, and is here at once:
+    /// the next change goes over its revision, and no one waits for the list.
+    func save(_ form: SkillForm) async throws {
+        let asked = view
+        let answer = try await request("saveSkill", form.params)
+        // Without a skill in the answer, the list that follows has it.
+        if view == asked, standing == .here, let saved = try? answer?.decode(Skill.self) { keep(saved) }
+        _ = again()
+    }
+
+    private func keep(_ saved: Skill) {
+        guard !skills.contains(where: { $0.id == saved.id && $0.updatedAt >= saved.updatedAt }) else { return }
+        reads.told()
+        skills = skills.filter { $0.id != saved.id } + [saved]
     }
 
     /// The latest first. The history is the admins': for anyone else nothing is asked.
@@ -189,19 +256,147 @@ public final class SkillBook {
         return try answer.decode([SkillVersion].self).sorted { $0.at > $1.at }
     }
 
-    public func archive(_ s: Skill, _ archived: Bool) async -> SkillChange { await change(s) { try await self.request("archiveSkill", s.archiving(archived)) } }
-    public func remove(_ s: Skill) async -> SkillChange { await change(s) { try await self.request("removeSkill", s.removing) } }
-    public func restore(_ s: Skill, _ v: SkillVersion) async -> SkillChange { await change(s) { try await self.request("restoreSkill", s.restoring(v)) } }
+    public func archive(_ s: Skill, _ archived: Bool) async -> SkillChange {
+        await change(s) { try await self.request("archiveSkill", s.archiving(archived)) } made: { $0 != nil && ($0?.state == "archived") == archived }
+    }
+    public func remove(_ s: Skill) async -> SkillChange {
+        await change(s) { try await self.request("removeSkill", s.removing) } made: { $0 == nil }
+    }
+    public func restore(_ s: Skill, _ v: SkillVersion) async -> SkillChange {
+        // Not its name, which stays when another skill took the old one.
+        await change(s) { try await self.request("restoreSkill", s.restoring(v)) } made: { $0?.description == v.description && $0?.body == v.body }
+    }
 
     /// One at a time to each skill. It stays taken until the list is here again: until then the revision
     /// on screen is the one from before, and the server would refuse a second change over it.
-    private func change(_ s: Skill, _ go: () async throws -> JSON?) async -> SkillChange {
+    /// `made`: the skill in that list is as this change leaves it, for when the answer itself was lost.
+    private func change(_ s: Skill, _ go: () async throws -> JSON?, made: (Skill?) -> Bool) async -> SkillChange {
         guard changing.insert(s.id).inserted else { return .busy }
         defer { changing.remove(s.id) }
-        var end = SkillChange.done
-        do { _ = try await go() } catch { end = .failed(error) }
-        await read()
-        return end
+        do {
+            _ = try await go()
+            await read()
+            return .done
+        } catch {
+            guard await read(), !refused(error) else { return .failed(error) }
+            let now = skills.first { $0.id == s.id }
+            return now?.updatedAt != s.updatedAt && made(now) ? .done : .failed(error)
+        }
+    }
+}
+
+/// Why a form is still open after a save, for the person who wrote it. What is written stays in every case.
+public enum SkillNotice: Sendable {
+    /// The skill has another version, this one: they may see it, and save over it.
+    case changed(Skill)
+    /// The skill was deleted.
+    case gone
+    /// The server's no.
+    case refused(any Error)
+    /// The answer was lost, and the skill isn't on the server.
+    case lost
+    /// The answer was lost, and so was the look at the server: it may be there.
+    case unsure
+}
+
+/// A skill being written, and its way to the server. The screens draw what it says.
+@MainActor @Observable
+public final class SkillDesk {
+    public var form: SkillForm
+    public private(set) var notice: SkillNotice?
+    public private(set) var busy = false
+    public let new: Bool
+
+    /// What was sent and never answered: it may be there, or still land.
+    @ObservationIgnored private var unanswered: [SkillForm] = []
+    /// The skills from before a new one was first sent: none of them is it.
+    @ObservationIgnored private var before: Set<String>?
+    @ObservationIgnored private let book: SkillBook
+    @ObservationIgnored private let patience: Duration
+
+    /// `patience`: how long a form waits to know what the server has.
+    public init(_ book: SkillBook, _ existing: Skill?, patience: Duration = .seconds(5)) {
+        self.book = book
+        self.patience = patience
+        new = existing == nil
+        form = SkillForm(existing)
+    }
+
+    /// True: it is on the server, and the form may close. Otherwise `notice` says why not.
+    public func save() async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        notice = nil
+        notice = await send()
+        busy = false
+        return notice == nil
+    }
+
+    /// Over the version the notice tells of. Only the person asks for it, and only over that one: a newer one is told of again.
+    public func saveOver() async -> Bool {
+        guard case .changed(let now) = notice else { return false }
+        form = form.over(now)
+        return await save()
+    }
+
+    private func send() async -> SkillNotice? {
+        if before == nil { before = Set(book.skills.map(\.id)) }
+        if !unanswered.isEmpty {
+            // Sending first would make a new skill twice, or read this person's own change as someone else's.
+            guard await look() else { return .unsure }
+            if landed() == .this { return nil }
+        }
+        var first = true
+        while true {
+            let sent = form
+            do {
+                try await book.save(sent)
+                return nil
+            } catch {
+                let no = refused(error)
+                if !no { unanswered.append(sent) }
+                guard await look() else { return no ? .refused(error) : .unsure }
+                let end = landed()
+                if end == .this { return nil }
+                if end == nil || !first { return why(error) }
+                first = false
+            }
+        }
+    }
+
+    /// What the server has is here, unless it takes longer than a form waits.
+    private func look() async -> Bool {
+        let (ends, end) = AsyncStream.makeStream(of: Bool.self)
+        Task { [book] in end.yield(await book.read()) }
+        let clock = Task { [patience] in
+            try? await Task.sleep(for: patience)
+            end.yield(false)
+        }
+        defer { clock.cancel() }
+        for await came in ends { return came }
+        return false
+    }
+
+    private enum Landed { case this, earlier }
+
+    /// Whether something sent without an answer is the skill the server has now: `this` text, or an `earlier` one of
+    /// the same person, over which what is written since goes.
+    private func landed() -> Landed? {
+        let there = book.skills.first { s in
+            unanswered.contains { sent in (sent.opened.map { $0.id == s.id } ?? (before?.contains(s.id) != true)) && sent.isIn(s) }
+        }
+        guard let there else { return nil }
+        unanswered = []
+        form = form.over(there)
+        return form.isIn(there) ? .this : .earlier
+    }
+
+    private func why(_ error: any Error) -> SkillNotice {
+        if let opened = form.opened {
+            guard let now = book.skills.first(where: { $0.id == opened.id }) else { return .gone }
+            if now.updatedAt != opened.updatedAt { return .changed(now) }
+        }
+        return refused(error) ? .refused(error) : .lost
     }
 }
 

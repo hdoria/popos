@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Route, useNav } from '../app/Nav';
 import { type Store, useStore } from '../app/Store';
 import type { Agent, Skill, SkillVersion } from '../core/Models';
-import { SkillForm, skillText } from '../core/Skills';
+import { type SkillNotice, skillText } from '../core/Skills';
 import { MarkdownView } from '../ui/Components';
 import { card, Icon, Icons } from '../ui/Design';
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds';
 import { body, useTheme } from '../ui/Theme';
-import { t } from '../ui/L10n';
+import { L10n, t } from '../ui/L10n';
 import { When } from '../ui/When';
+import { LoadFailed } from './Invites';
 import {
   YouBarIcon,
   YouBarMenu,
@@ -17,11 +18,13 @@ import {
   YouDivider,
   YouField,
   YouList,
+  YouLoading,
   YouMenuItem,
   YouRow,
   YouRows,
   YouSection,
   YouSmallButton,
+  YouSpinner,
   YouText,
   YouToggle,
   YouUnavailable,
@@ -33,6 +36,7 @@ const Mono = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 /** Who follows a skill, by name; one that left the team says so. */
 const followers = (store: Store, s: Skill): string =>
   s.agents.map((id) => store.agent(id)).filter((a): a is Agent => a != null).map(agentName).join(', ');
+const users = (store: Store, s: Skill): string => (s.agents.length === 0 ? t('Todo o time usa') : t('Usam: %@', followers(store, s)));
 const agentName = (a: Agent): string => (a.archived ? t('%@ · Arquivado', a.name) : a.name);
 
 /** The skills: recipes the team follows. Everyone reads the ones in use; an admin writes them. (SkillScreens.swift) */
@@ -41,9 +45,11 @@ export function SkillsScreen() {
   const nav = useNav();
   const T = useTheme();
   const [adding, setAdding] = useState(false);
-  const { active, archived, admin } = store.library;
+  const { active, archived, admin, standing } = store.library;
 
   useEffect(() => void store.readSkills(), [store]);
+  // Whoever stops being an admin leaves the form for good: it doesn't come back with the role.
+  useEffect(() => { if (!admin) setAdding(false); }, [admin]);
 
   const SkillRow = (s: Skill) => (
     <YouRow onClick={() => nav.open(Route.Skill(s.id))}>
@@ -64,12 +70,14 @@ export function SkillsScreen() {
         actions={admin ? <YouBarIcon icon={Icons.Add} label={t('Nova skill')} onClick={() => setAdding(true)} /> : null}
       >
         <YouList refresh={() => store.readSkills()}>
+          {standing === 'failed' ? <LoadFailed retry={() => void store.readSkills()} /> : null}
+          {standing === 'reading' ? <YouSpinner style={{ alignSelf: 'center', marginTop: 40 }} /> : null}
           {active.length > 0 ? (
             <YouSection header={t('Em uso')}>
               <YouRows items={active} row={SkillRow} />
             </YouSection>
           ) : null}
-          {active.length === 0 ? (
+          {active.length === 0 && standing === 'here' ? (
             <View style={{ paddingTop: 40 }}>
               <YouUnavailable
                 title={t('Nenhuma skill')}
@@ -117,6 +125,12 @@ export function SkillScreen({ id }: { id: string }) {
     });
   };
 
+  useEffect(() => {
+    if (admin) return;
+    setEditing(null);
+    setRemoving(null);
+  }, [admin]);
+
   const updatedAt = s?.updatedAt;
   const skillId = s?.id;
   useEffect(() => {
@@ -156,16 +170,12 @@ export function SkillScreen({ id }: { id: string }) {
         onBack={() => nav.back()}
         actions={items.length > 0 ? <YouBarMenu icon={Icons.MoreHoriz} label={t('Mais')} items={items} /> : null}
       >
-        {s == null ? null : (
+        {s == null ? (busy ? null : <NoSkill />) : (
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, gap: 16 }}>
             <View style={{ gap: 6 }}>
               <Text style={[body(22, 'bold'), { fontFamily: Mono, color: T.text }]}>{s.name}</Text>
               <Text style={[body(17), { color: T.text2 }]}>{s.description}</Text>
-              <Text style={[body(12), { color: T.text3 }]}>
-                {s.agents.length === 0
-                  ? t('Todo o time usa')
-                  : t('Usam: %@', followers(store, s))}
-              </Text>
+              <Text style={[body(12), { color: T.text3 }]}>{users(store, s)}</Text>
             </View>
             <View style={[card(T), { alignSelf: 'stretch' }]}>
               <MarkdownView text={s.body} size={15} />
@@ -221,16 +231,32 @@ export function SkillScreen({ id }: { id: string }) {
   );
 }
 
+/** Where a skill was: it is gone, or no one knows yet. */
+function NoSkill() {
+  const store = useStore();
+  const { standing } = store.library;
+  if (standing === 'reading') return <YouLoading />;
+  if (standing === 'failed') return <LoadFailed retry={() => void store.readSkills()} />;
+  return (
+    <YouUnavailable
+      title={t('Esta skill não está mais aqui')}
+      icon={Icons.AutoFixHigh}
+      detail={t('Ela pode ter sido apagada ou arquivada, ou você não tem mais acesso a ela.')}
+    />
+  );
+}
+
 /** A skill, written: its name, when to use it, the recipe, and who follows it. */
 export function SkillEditor({ existing, onDismiss }: { existing: Skill | null; onDismiss: () => void }) {
   const store = useStore();
   const T = useTheme();
-  const [form, setForm] = useState(() => SkillForm.of(existing));
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const busyNow = useRef(false); // the same, at once (two taps in one frame)
+  const [, redraw] = useState(0);
+  const [desk] = useState(() => store.skillDesk(existing, () => redraw((n) => n + 1)));
   const [asking, setAsking] = useState(false);
+  const { form, busy, notice } = desk;
   const team = form.pickable(store.agents);
+  const close = (save: Promise<boolean>): void => store.launch(async () => { if (await save) onDismiss(); });
+  const count = (n: number): string => n.toLocaleString(L10n.locale);
 
   return (
     <>
@@ -242,35 +268,28 @@ export function SkillEditor({ existing, onDismiss }: { existing: Skill | null; o
         busy={busy}
         dismissable={!form.dirty && !busy}
         onCancel={() => { if (!busy) { if (form.dirty) setAsking(true); else onDismiss(); } }}
-        onConfirm={() => {
-          if (busyNow.current) return;
-          busyNow.current = true;
-          setBusy(true);
-          setError(null);
-          store.launch(async () => {
-            try {
-              await store.saveSkill(form);
-              onDismiss();
-            } catch (e) {
-              setError(youWords(e));
-              busyNow.current = false;
-            } finally {
-              setBusy(false);
-            }
-          });
-        }}
+        onConfirm={() => close(desk.save())}
       >
+        {/* Above the form and not in it: it is seen from wherever the form was scrolled to. */}
+        {notice != null ? <SaveNotice notice={notice} ready={form.ready} saveOver={() => close(desk.saveOver())} /> : null}
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
           <YouSection>
-            <YouField placeholder={t('nome-curto')} value={form.name} onChange={(name) => setForm((f) => f.with({ name }))} mono capitalization="none" autocorrect={false} />
+            <YouField placeholder={t('nome-curto')} value={form.name} onChange={(name) => desk.edit((f) => f.with({ name }))} mono capitalization="none" autocorrect={false} />
             <YouDivider />
-            <YouField placeholder={t('Quando usar, numa linha')} value={form.description} onChange={(description) => setForm((f) => f.with({ description }))} singleLine={false} />
+            <YouField placeholder={t('Quando usar, numa linha')} value={form.description} onChange={(description) => desk.edit((f) => f.with({ description }))} singleLine={false} />
           </YouSection>
           <YouSection header={t('A receita (Markdown)')}>
-            <YouField placeholder="" value={form.body} onChange={(recipe) => setForm((f) => f.with({ body: recipe }))} singleLine={false} minLines={10} mono size={15} style={{ minHeight: 220 }} />
+            <YouField placeholder="" value={form.body} onChange={(recipe) => desk.edit((f) => f.with({ body: recipe }))} singleLine={false} minLines={10} mono size={15} style={{ minHeight: 220 }} />
+            {form.excess > 0 ? (
+              <YouText
+                text={t('Receita longa: %@ caracteres, %@ acima do recomendado de %@. Recomendamos encurtar; a receita inteira será mantida.', count(form.body.length), count(form.excess), count(form.body.length - form.excess))}
+                color={T.warn}
+                size={13}
+              />
+            ) : null}
           </YouSection>
           <YouSection header={t('Quem usa')} footer={form.everyone ? null : t('Pelo menos um agente usa a skill.')}>
-            <YouToggle title={t('Todo o time')} checked={form.everyone} enabled={!form.everyone || team.length > 0} onChange={(on: boolean) => setForm((f) => f.forEveryone(on, store.agents))} />
+            <YouToggle title={t('Todo o time')} checked={form.everyone} enabled={!form.everyone || team.length > 0} onChange={(on: boolean) => desk.edit((f) => f.forEveryone(on, store.agents))} />
             {form.everyone ? null : team.map((a) => (
               <View key={a.id}>
                 <YouDivider />
@@ -278,19 +297,54 @@ export function SkillEditor({ existing, onDismiss }: { existing: Skill | null; o
                   title={agentName(a)}
                   checked={form.agents.includes(a.id)}
                   enabled={!form.isLast(a.id, store.agents)}
-                  onChange={() => setForm((f) => f.flip(a.id, store.agents))}
+                  onChange={() => desk.edit((f) => f.flip(a.id, store.agents))}
                 />
               </View>
             ))}
           </YouSection>
-          {error != null ? (
-            <YouSection>
-              <YouText text={error} color={T.danger} />
-            </YouSection>
-          ) : null}
         </ScrollView>
       </Sheet>
       {asking ? <YouDiscardAsk onDiscard={onDismiss} onDismiss={() => setAsking(false)} /> : null}
     </>
+  );
+}
+
+const noticeWords = (n: SkillNotice): string => {
+  switch (n.kind) {
+    case 'changed':
+      return n.now.state === 'archived'
+        ? t('Esta skill foi arquivada depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima também coloca a skill de novo em uso.')
+        : t('Esta skill mudou depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima troca a versão atual pela sua.');
+    case 'gone': return t('Esta skill foi apagada depois que você abriu o formulário. Nada foi salvo. Copie o seu texto se quiser guardar.');
+    case 'lost': return t('A conexão caiu e a skill não foi salva. Tente de novo.');
+    case 'unsure': return t('A conexão caiu, e não consegui conferir se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor.');
+    case 'refused': return youWords(n.error);
+  }
+};
+
+/** Why the form is still open, and the way on when the skill has another version: to see it, or to save over it. */
+function SaveNotice({ notice, ready, saveOver }: { notice: SkillNotice; ready: boolean; saveOver: () => void }) {
+  const store = useStore();
+  const T = useTheme();
+  const [seeing, setSeeing] = useState(false);
+  const now = notice.kind === 'changed' ? notice.now : null;
+  return (
+    <View accessibilityRole="alert" style={{ backgroundColor: T.panel, borderBottomWidth: 0.5, borderColor: T.border, paddingBottom: 8 }}>
+      <YouText text={noticeWords(notice)} color={T.danger} />
+      {now != null ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16 }}>
+          <YouSmallButton title={t('Ver a versão atual')} onClick={() => setSeeing(true)} />
+          <YouSmallButton title={t('Salvar por cima')} enabled={ready} color={T.danger} onClick={saveOver} />
+        </View>
+      ) : null}
+      {seeing && now != null ? (
+        <Sheet onDismiss={() => setSeeing(false)} title={t('Versão atual')} cancel={t('Fechar')}>
+          <ScrollView contentContainerStyle={{ padding: 20, gap: 12 }}>
+            <Text style={[body(12), { color: T.text3 }]}>{users(store, now)}</Text>
+            <Text selectable style={[body(15), { color: T.text }]}>{skillText(now)}</Text>
+          </ScrollView>
+        </Sheet>
+      ) : null}
+    </View>
   );
 }
