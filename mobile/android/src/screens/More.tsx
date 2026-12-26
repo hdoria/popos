@@ -10,7 +10,7 @@ import { Route, useNav } from '../app/Nav'
 import { Secrets } from '../app/Secrets'
 import type { Server } from '../app/Servers'
 import { type Store, useStore } from '../app/Store'
-import { PersonFace } from '../ui/Components'
+import { PersonFace, pictureOf } from '../ui/Components'
 import { GroupLabel, Icon, IconTile, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { BarAction, Sheet } from '../ui/Scaffolds'
@@ -145,6 +145,7 @@ function Header({ store, edit }: { store: Store; edit: () => void }) {
   const workspace = store.settings.workspaceName.length > 0 ? store.settings.workspaceName : 'Tucano'
   const line = me != null ? [role(me.role), me.about.length > 0 ? me.about : null].filter((x): x is string => x != null).join(' · ') : ''
   const tucano = tucanoLine(store)
+  const company = pictureOf(store.settings.workspacePicture)
   return (
     <Pressable
       onPress={edit}
@@ -167,6 +168,7 @@ function Header({ store, edit }: { store: Store; edit: () => void }) {
         ) : null}
         <View accessible accessibilityLabel={tucano} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: store.phase === 'live' ? T.good : T.warn }} />
+          {company !== null ? <Image source={{ uri: company }} contentFit="cover" style={{ width: 20, height: 20, borderRadius: 6 }} accessible={false} /> : null}
           <Text numberOfLines={1} ellipsizeMode="tail" style={[body(14, 'semibold'), { color: T.text3, flexShrink: 1 }]}>{tucano}</Text>
         </View>
       </View>

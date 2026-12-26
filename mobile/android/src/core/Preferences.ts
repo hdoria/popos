@@ -1,3 +1,4 @@
+import { clip } from "./AgentForm";
 import { type JSON, deepEqual, obj } from "./Models";
 
 interface Pick {
@@ -168,7 +169,7 @@ export const limited = (
   if (now === saved || now.length <= Math.max(max, before.length)) {
     return now;
   }
-  return before.length < max ? now.slice(0, max) : before;
+  return before.length < max ? clip(now, max) : before;
 };
 
 /** What a new installation still lacks, for its owner (src/shared/first-setup.ts). */

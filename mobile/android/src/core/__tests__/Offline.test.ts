@@ -4,80 +4,23 @@ import { shareExport, writeExport } from '../../app/ExportFile'
 import { Links } from '../../app/Links'
 import { Offline, eraseOffline } from '../../app/Offline'
 import { Servers } from '../../app/Servers'
+import { disk, storage } from '../../app/__tests__/phone'
 import { Snapshot } from '../Models'
 
-const disk = vi.hoisted(() => new Map<string, string>())
-const kept = vi.hoisted(() => new Map<string, string>())
-vi.mock('@react-native-async-storage/async-storage', () => ({
-  default: {
-    getItem: async (key: string) => kept.get(key) ?? null,
-    multiRemove: async (keys: string[]) => keys.forEach((key) => kept.delete(key)),
-    setItem: async (key: string, value: string) => void kept.set(key, value),
-  },
-}))
+vi.mock('@react-native-async-storage/async-storage', () => import('../../app/__tests__/phone'))
+vi.mock('expo-crypto', () => import('../../app/__tests__/phone'))
+vi.mock('expo-file-system', () => import('../../app/__tests__/phone'))
 vi.mock('../../ui/L10n', () => ({ L10n: {}, t: (text: string) => text }))
 vi.mock('expo-linking', () => ({}))
 vi.mock('expo-device', () => ({}))
 vi.mock('../../app/Help', () => ({ Help: {} }))
 vi.mock('../../app/Secrets', () => ({ Secrets: {} }))
-vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
-vi.mock('expo-file-system', () => {
-  class Directory {
-    path: string
-    constructor(...path: string[]) {
-      this.path = path.join('/')
-    }
-    get exists() {
-      return this.list().length > 0
-    }
-    create() {}
-    list() {
-      return [...disk.keys()]
-        .filter((p) => p.startsWith(this.path + '/'))
-        .map((p) => new File(this, p.slice(this.path.length + 1)))
-    }
-    delete() {
-      for (const f of this.list()) f.delete()
-    }
-  }
-  class File {
-    constructor(
-      public folder: Directory,
-      public name: string,
-    ) {}
-    get path() {
-      return this.folder.path + '/' + this.name
-    }
-    get exists() {
-      return disk.has(this.path)
-    }
-    create() {}
-    write(value: string) {
-      this.writeSync(value)
-    }
-    writeSync(value: string) {
-      disk.set(this.path, value)
-    }
-    textSync() {
-      return disk.get(this.path)
-    }
-    moveSync(other: File) {
-      other.writeSync(this.textSync()!)
-      this.delete()
-      this.name = other.name
-    }
-    delete() {
-      disk.delete(this.path)
-    }
-  }
-  return { File, Directory, Paths: { document: 'doc', cache: 'cache' } }
-})
 
 const media = { images: [], docs: [{ size: 3, mime: 'text/plain', name: 'nota.txt', data: 'YWJj', thumbnail: null }] }
 const exported = () => [...disk.keys()].filter((p) => p.startsWith('cache/'))
 beforeEach(() => {
   disk.clear()
-  kept.clear()
+  storage.clear()
 })
 
 test('restarting keeps a queued thread reply, but never automatically retries an interrupted request', () => {
@@ -125,6 +68,12 @@ test('only the latest 300 messages are cached, without settings, run data or unr
   expect(box.recent()?.messages).toHaveLength(300)
   expect(box.recent()?.messages.find((m) => m.at === 1)).toBeUndefined()
   expect([...disk.values()].join('')).not.toContain('secret')
+})
+
+test('a message that was taken back is still one offline', () => {
+  const box = new Offline('one')
+  box.cache(Snapshot.decode({ messages: [{ id: 'kept', text: 'note', at: 1 }, { id: 'taken', text: '', at: 2, deletedAt: 3 }] }))
+  expect(box.recent()?.messages.map((m) => [m.id, m.deleted])).toEqual([['taken', true], ['kept', false]])
 })
 
 test('what the server answers is cached, so that offline the app offers what it did', () => {

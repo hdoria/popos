@@ -120,6 +120,7 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public var answers: String? // who answers a message that names no agent: lead | auto
     public var lead: String?
     public var archived: Bool
+    public var people: JSON? // the only ones who read a closed channel, and since when, as they came: only to tell a change (audienceLike)
 
     enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, people, pair, answers, lead, archived }
     public init(from d: Decoder) throws {
@@ -138,6 +139,7 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
         answers = c.maybe(.answers)
         lead = c.maybe(.lead)
         archived = c.value(.archived, false)
+        people = c.maybe(.people)
     }
 
     public var isChannel: Bool { kind == "channel" }
@@ -145,6 +147,12 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     /// The same agents may answer here: a reply that could be asked again still can.
     public func answersLike(_ other: Conversation) -> Bool {
         members == other.members && answers == other.answers && lead == other.lead && archived == other.archived
+    }
+
+    /// The same people read it, by the page's rule (store.ts conversationAudienceChanged): what they see of it is the same.
+    public func audienceLike(_ other: Conversation) -> Bool {
+        kind == other.kind && name == other.name && owner == other.owner && archived == other.archived
+            && pair == other.pair && createdBy == other.createdBy && members == other.members && people == other.people
     }
 }
 
@@ -174,6 +182,8 @@ public enum Author: Decodable, Hashable, Sendable {
 public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var threadSummary: String? // on a thread's first message: what the thread covered
+    public var threadSummaryAt: Double = 0 // when that was written: what a change of it sends back (Summaries.swift); 0: none yet
+    public var deleted: Bool // whoever wrote it took it back: only its place in the conversation is left
     public var conversationId: String
     public var author: Author
     public var text: String
@@ -182,22 +192,27 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var failed: Bool // a note left in place of an answer: the reply failed
     public var asked: Bool // a question the agent asked, whose answer the inbox takes
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadSummary, failed, asked }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadSummary, deletedAt, failed, asked }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
-        if case .object(let t)? = c.maybe(.threadSummary) as JSON? { threadSummary = t["text"]?.plain }
+        if case .object(let t)? = c.maybe(.threadSummary) as JSON? {
+            threadSummary = t["text"]?.plain
+            if case .number(let at)? = t["at"] { threadSummaryAt = at }
+        }
+        deleted = c.maybe(.deletedAt) as Double? != nil
         conversationId = c.value(.conversationId, "")
         author = c.value(.author, .system)
-        text = c.value(.text, "")
+        // It comes without words: every place that shows a message says so.
+        text = deleted ? String(localized: "Mensagem apagada", bundle: .main) : c.value(.text, "")
         at = c.value(.at, 0)
         threadId = c.maybe(.threadId)
         failed = c.value(.failed, false)
         asked = c.value(.asked, false)
     }
 
-    /// What an agent wrote in answer: not a note that it failed, nor a question of its own.
-    public var isAnswer: Bool { author.agentId != nil && !failed && !asked && !text.isEmpty }
+    /// What an agent wrote in answer: not a note that it failed, nor a question of its own, nor one taken back.
+    public var isAnswer: Bool { author.agentId != nil && !failed && !asked && !deleted && !text.isEmpty }
     public var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
 
@@ -474,6 +489,9 @@ public struct Settings: Decodable, Hashable, Sendable {
         theme = c.value(.theme, "system")
     }
     public init() { workspaceName = ""; theme = "system" }
+
+    /// The company's picture, a data URL.
+    public var workspacePicture: String? { if case .string(let s)? = raw["workspacePicture"] { s } else { nil } }
 }
 
 public struct Snapshot: Decodable, Sendable {
@@ -501,6 +519,7 @@ public struct Snapshot: Decodable, Sendable {
     public var firstSetup: FirstSetup? // what the installation still lacks, for its owner
     public var arrival: Arrival? // what receives this person, whom an invite just brought
     public var proposedIn: [String] // the conversations with a proposal waiting for this person
+    public var summaryFloor: Double // when people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did
     public var serverZone: String? // the time zone the server's clock is in, which routines run by
 
     enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, artifacts, people, former, you, needsName, inbox, postgres }
@@ -530,6 +549,7 @@ public struct Snapshot: Decodable, Sendable {
         replies = ReplyAccess(available: agentAccess.answers, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(postgres, conversations)
         proposedIn = proposedAtOpening(postgres)
+        if case .number(let floor)? = postgres?["summaryFloor"] { summaryFloor = floor } else { summaryFloor = 0 }
         if case .object(let o)? = postgres { serverZone = o["timeZone"]?.string }
     }
 }

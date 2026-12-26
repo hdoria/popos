@@ -42,6 +42,10 @@ on:
       - 'scripts/screens/**'
       - 'scripts/lib/bench-desktop.mjs'
       - 'src/**'
+      # The phones' own code against this server (test/postgres-mobile-*.test.ts): it runs the Android app and reads
+      # both apps' calls.
+      - 'mobile/android/src/**'
+      - 'mobile/ios/Tucano/**'
       - 'test/helpers/**'
       - 'vitest.config.ts'
       - 'locales/**'

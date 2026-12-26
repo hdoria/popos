@@ -125,6 +125,11 @@ public struct Preferences: Sendable {
         settings = settings.having("paused", .bool(paused))
     }
 
+    /// The company's picture changed. nil: taken off.
+    public mutating func heard(workspacePicture: String?) {
+        settings = settings.having("workspacePicture", workspacePicture.map(JSON.string) ?? .null)
+    }
+
     /// Picked here. True: send it now. False: one is on its way, and this one follows it.
     public mutating func pick(_ key: String, _ value: JSON, own: Bool? = nil) -> Bool { picks.pick(key, value, own: own) }
 

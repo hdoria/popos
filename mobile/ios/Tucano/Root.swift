@@ -474,6 +474,9 @@ struct MoreScreen: View {
                 }
                 HStack(spacing: 6) {
                     Circle().fill(store.phase == .live ? Theme.good : Theme.warn).frame(width: 8, height: 8)
+                    if let company = UIImage(dataURL: store.settings.workspacePicture) {
+                        Image(uiImage: company).resizable().scaledToFill().frame(width: 20, height: 20).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)).accessibilityHidden(true)
+                    }
                     Text(tucanoLine).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text3).lineLimit(1)
                 }
                 .accessibilityElement(children: .combine)

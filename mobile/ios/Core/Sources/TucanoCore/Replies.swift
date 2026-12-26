@@ -130,6 +130,7 @@ public struct ReplyBook: Sendable {
     // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
     private var heardWords: [String: [String: String]] = [:]
     private var watched: Set<String> = [] // the proposals seen waiting, until their end was read
+    private var places: [String: String] = [:] // where each proposal seen here was made
     public init() {}
 
     /// A new snapshot: what was here is from before it.
@@ -158,7 +159,10 @@ public struct ReplyBook: Sendable {
 
     private mutating func keep(_ conversationId: String, _ list: [AgentReply]) {
         let heard = heardWords[conversationId] ?? [:]
-        watched.formUnion(list.compactMap(\.proposal).filter(\.waits).map(\.id))
+        for p in list.compactMap(\.proposal) {
+            places[p.id] = conversationId
+            if p.waits { watched.insert(p.id) }
+        }
         lists[conversationId] = list.map { r in
             // One without words may be from after this person lost them: it is taken as it came.
             guard r.draft != nil, let words = heard[r.id] else { return r }
@@ -201,13 +205,19 @@ public struct ReplyBook: Sendable {
         return true
     }
 
-    public mutating func forget(_ conversationId: String) {
+    /// This person reads that conversation no more. Returns the proposals that went with it, for what was written over them to go too.
+    @discardableResult
+    public mutating func forget(_ conversationId: String) -> [String] {
+        let proposals = places.filter { $0.value == conversationId }.map(\.key)
+        for id in proposals { places[id] = nil }
+        watched.subtract(proposals)
         clock += 1
         told[conversationId] = clock
         lists[conversationId] = nil
         news[conversationId] = nil
         heardWords[conversationId] = nil
         atOpening.removeAll { $0.conversationId == conversationId }
+        return proposals
     }
 
     /// Taken when a read goes out; `read` gives it back with the answer.

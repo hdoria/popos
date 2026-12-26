@@ -426,6 +426,30 @@ struct RepliesTests {
         #expect(b.words("c", "r1") == "De agora")
     }
 
+    @Test("a proposal goes with its conversation: it waits no more, a read from before doesn't bring it, and it doesn't say how it ended")
+    func proposalsLeft() throws {
+        func asks(_ id: String, _ status: String = "pending") throws -> AgentReply {
+            try reply("r\(id)", "done", #""proposal":{"id":"\#(id)","tool":"remember","status":"\#(status)","state":"\#(status)","text":"t","createdAt":1,"expiresAt":9}"#)
+        }
+        var b = book(try asks("p1"), try asks("p2", "done"))
+        b.heard("d", [try asks("p3")])
+        let early = b.reading()
+        // Also after a new snapshot, which empties the lists but not what was written over them.
+        b.open(ReplyAccess(available: true, paused: false))
+        b.heard("d", [try asks("p3")])
+        let gone = b.forget("c")
+        #expect(Set(gone) == ["p1", "p2"])
+        b.read("c", since: early, [try asks("p1")])
+        #expect(b.proposed().map(\.id) == ["rp3"])
+        // Back in it, nothing says how one it saw waiting ended while it was away.
+        b.heard("c", [try asks("p1", "done")])
+        #expect(b.ended("c") == nil)
+        b.heard("d", [try asks("p3", "done")])
+        #expect(b.ended("d")?.id == "rp3")
+        let rest = [b.forget("d"), b.forget("d")]
+        #expect(rest == [["p3"], []])
+    }
+
     @Test("who is at work, wherever it is: from the opening, then from the news")
     func working() throws {
         let opening = try JSONDecoder().decode(Snapshot.self, from: Data(#"""
@@ -468,12 +492,13 @@ struct RepliesTests {
         if case .event? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_draft","conversationId":"c","replyId":"r"}}"#) { Issue.record("a draft without words") }
     }
 
-    @Test("a whole answer is not the note left in place of one, nor a question")
+    @Test("a whole answer is not the note left in place of one, nor a question, nor one taken back")
     func isAnswer() throws {
         #expect(try message("Pronto.").isAnswer)
         #expect(try !message("Não consegui.", #""failed":true"#).isAnswer)
         #expect(try !message("Qual prazo?", #""asked":true"#).isAnswer)
         #expect(try !message("").isAnswer)
+        #expect(try !message("Pronto.", #""deletedAt":9"#).isAnswer)
         #expect(try !JSONDecoder().decode(Message.self, from: Data(#"{"id":"m","author":{"kind":"person","id":"p"},"text":"Oi"}"#.utf8)).isAnswer)
     }
 }
