@@ -144,7 +144,7 @@ test('says that the words of a proposal were changed before it was approved', as
 
 test('says what may have run or been read before what an agent asked of a service', async () => {
   const call = { ...entry, detail: { agent: 'Desk', name: 'Tracker', outcome: 'refused', tool: 'create_issue' }, id: 'call', kind: 'connector.action', target: 'c1' }
-  const after = (before: string, more: object = {}): typeof call => ({ ...call, detail: { ...call.detail, ...more, before }, id: `${before}-${Object.keys(more).length}` })
+  const after = (before: string, more: object = {}): ActivityEntry => ({ ...call, detail: { ...call.detail, ...more, before }, id: `${before}-${Object.keys(more).length}` })
   activity.mockResolvedValueOnce([call, after('code'), after('reading'), after('both'), after('both', { edited: 'yes' })])
   await open()
   const what = L('ui.teamHistory.serviceAction', { agent: 'Desk', name: 'Tracker', outcome: 'refused', tool: 'create_issue' })
