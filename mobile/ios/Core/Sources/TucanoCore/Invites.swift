@@ -45,6 +45,8 @@ public struct InviteRights: Decodable, Equatable, Sendable {
     public var scopes: Bool { role == "owner" || role == "admin" }
     /// The roles they may invite to: an administrator's is the owner's alone.
     public var roles: [InviteRole] { role == "owner" ? [.member, .admin] : [.member] }
+    /// Could still make this one: when they can't, the server takes it back (inviteRefusal, src/core/postgres/administration.ts).
+    public func keeps(_ s: InviteSummary) -> Bool { issues && roles.contains(s.role) && (scopes || s.sees != .picked) }
     /// May take this one back.
     public func handles(_ i: OpenInvite) -> Bool { reads && roles.contains(i.role) }
     public func renews(_ i: OpenInvite) -> Bool { issues && handles(i) && i.canRenew }
@@ -103,12 +105,14 @@ public struct OpenInvite: Decodable, Identifiable, Equatable, Sendable {
 
 /// An invite just made or renewed: the only time its code comes.
 public struct NewInvite: Decodable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public let id: String? // what the list calls it; nil from a server that doesn't say
     public let code: String
     public let mail: InviteMail?
 
-    enum K: String, CodingKey { case code, mail }
+    enum K: String, CodingKey { case id, code, mail }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
+        id = c.maybe(.id)
         code = try c.decode(String.self, forKey: .code)
         mail = InviteMail(rawValue: c.value(.mail, ""))
     }

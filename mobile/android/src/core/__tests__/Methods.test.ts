@@ -140,35 +140,22 @@ const INVITING = ['invitePerson', 'myEmail', 'openInvites', 'renewInvite', 'revo
 /** Rights the server never said, written by a screen: its own, or a form opened on the role alone. */
 const GUESSED = /\bInviteRights\((?!\))|setOpened\((?!form\))|opened = (?!(?:rights|opened)\b)\S/
 
-/** What each screen asks of the core, which has the tests: that it asks, and not that it draws it well. */
-const WIRED: Record<string, Record<string, RegExp>> = {
-  iPhone: {
-    'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+if try await desk\.revoke\(i\) == \.gone \{\s+store\.problem = /,
-    'what the person sees is asked': /let scoped = draft\.asksAccess\(opened\)[\s\S]*if scoped \{ access\(/,
-    'the form waits for the live snapshot and the rights': /access\.form\(store\.me, loaded: store\.loaded\)[\s\S]*onChange\(of: form, initial: true\) \{ if opened == nil, case \.open\(let rights\) = form/,
-    'the rights are read again at the news': /\.task\(id: Moment\(people: store\.peopleRevision, invites: store\.invitesRevision\)\) \{ await access\.read\(store\) \}/,
-    'signed out, the rights go': /\.closedOut\(store\) \{ access\.close\(\) \}/,
-    'signed out, the form and its link go': /\.closedOut\(store\) \{ dismiss\(\) \}[\s\S]*\.closedOut\(store\) \{ desk\.close\(\) \}/,
-    'signed out, the list and its links go': /\.closedOut\(store\) \{ desk\.close\(\); canceling = nil \}/,
-    'a link closed brings the next': /onDismiss: \{ desk\.sent\(\); ready = desk\.ready\.first \}/,
-    'a screen reader hears whose invite it is': /spoken\(String\(localized: "Gerar outro link"\), i\)[\s\S]*spoken\(String\(localized: "Cancelar convite"\), i\)/,
-    'the link says what it gives': /said\(ready\.summary\)/,
-  },
-  Android: {
-    'cancelling takes the invite back': /const cancel = [^\n]*\s+void desk\.revoke\(i\)\.then\([\s\S]*end === 'gone'\) store\.problem = [\s\S]*onConfirm=\{\(\) => cancel\(canceling\)\}/,
-    'what the person sees is asked': /const scoped = draft\.asksAccess\(opened\)[\s\S]*\{scoped \? \(/,
-    'the form waits for the live snapshot and the rights': /const form = access\.form\(store\.me, store\.loaded\)[\s\S]*form instanceof InviteRights\) setOpened\(form\)/,
-    'the rights are read again at the news': /void access\.read\(store\)\s+\}, \[store, access, people, invitesRevision\]\)/,
-    'signed out, the rights go': /useClosedOut\(\(\) => access\.close\(\)\)/,
-    'signed out, the form and its link go': /useClosedOut\(\(\) => desk\.close\(\)\)[\s\S]*useClosedOut\(onDismiss\)/,
-    'signed out, nothing waits to be confirmed': /useClosedOut\(\(\) => setCanceling\(null\)\)/,
-    'a link closed brings the next': /<InviteReady key=\{ready\.id\} ready=\{ready\} onDismiss=\{\(\) => desk\.sent\(\)\} \/>/,
-    'a screen reader hears whose invite it is': /label=\{spoken\(t\('Gerar outro link'\), i\)\}[\s\S]*label=\{spoken\(t\('Cancelar convite'\), i\)\}/,
-    'the link says what it gives': /said\(ready\.summary\)/,
-  },
+/** What the iPhone's screens ask of the core, which has the tests: that they ask, and not that they draw it well. Android's are run (Invites.test.ts). */
+const WIRED: Record<string, RegExp> = {
+  'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+switch try await desk\.revoke\(i\) \{\s+case \.gone: store\.problem = [^\n]*Nada foi cancelado[^\n]*\s+case \.closed: store\.problem = /,
+  'what the person sees is asked': /let scoped = draft\.asksAccess\(opened\)[\s\S]*if scoped \{ access\(/,
+  'the form waits for the live snapshot and the rights': /access\.form\(store\.me, loaded: store\.loaded\)[\s\S]*onChange\(of: form, initial: true\) \{ if opened == nil, case \.open\(let rights\) = form/,
+  'the rights are read again at the news': /\.task\(id: Moment\(people: store\.peopleRevision, invites: store\.invitesRevision\)\) \{ await access\.read\(store\) \}/,
+  'signed out, the rights go': /\.closedOut\(store\) \{ access\.close\(\) \}/,
+  'signed out, the form and its link go': /\.closedOut\(store\) \{ dismiss\(\) \}[\s\S]*\.closedOut\(store\) \{ desk\.close\(\) \}/,
+  'signed out, the list and its links go': /\.closedOut\(store\) \{ desk\.close\(\); canceling = nil \}/,
+  'a link closed brings the next': /onDismiss: \{ if let shown \{ desk\.sent\(shown\) \}; show\(desk\.link\) \}/,
+  'out of the right to make it, a link goes': /switch desk\.face \{\s+case \.form: form\s+case \.link\(let made\): InviteReady\(ready: made\)[\s\S]*onChange\(of: now, initial: true\) \{ _, rights in desk\.follow\(rights\) \}[\s\S]*onChange\(of: rights, initial: true\) \{ _, now in desk\.follow\(now\) \}/,
+  'a screen reader hears whose invite it is': /spoken\(String\(localized: "Gerar outro link"\), i\)[\s\S]*spoken\(String\(localized: "Cancelar convite"\), i\)/,
+  'the link says what it gives': /said\(ready\.summary\)/,
 }
 
-// The screens have no tests, and the iPhone's Store none either: what they must not lose, by their source.
+// The iPhone's screens and its Store have no tests: what they must not lose, by their source.
 describe.each([
   ['iPhone', 'ios/Tucano/Invites.swift', 'ios/Core/Sources/TucanoCore', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
   ['Android', 'android/src/screens/Invites.tsx', 'android/src/core', /\bconsole\s*\./],
@@ -184,10 +171,14 @@ describe.each([
     expect(files.filter((text) => log.test(text))).toEqual([])
   })
 
-  it('does what the core decides, and guesses nothing', () => {
-    expect(Object.keys(WIRED[app]).filter((what) => !WIRED[app][what].test(files[0]))).toEqual([])
+  it('guesses no rights', () => {
     expect(GUESSED.exec(files[0])?.[0]).toBeUndefined()
   })
+})
+
+it("inviting, the iPhone's screens do what the core decides", () => {
+  const screen = readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')
+  expect(Object.keys(WIRED).filter((what) => !WIRED[what]!.test(screen))).toEqual([])
 })
 
 // What a person types there gives access to their account at the provider.

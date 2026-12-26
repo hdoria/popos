@@ -15,14 +15,36 @@ public protocol CodedFailure: InviteFailure { var code: String? { get } }
 /// The server's no: what was asked wasn't done. Anything else (no answer, or one that can't be read) leaves it in doubt.
 func refused(_ e: any Error) -> Bool { (e as? any InviteFailure)?.offline == false }
 
+/// The server's no because the invite isn't open: used, cancelled, or with another link by now.
+private func notOpen(_ e: any Error) -> Bool { refused(e) && (e as? any CodedFailure)?.code == "not-found" }
+
 /// An invite just made or renewed, for the sheet that sends it. Its link lives only there.
 public struct MadeInvite: Identifiable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public let id = UUID() // two may wait to be sent
+    let invite: String? // what the list of open invites calls it
     public let link: URL
-    public let name: String
-    public let email: String
+    public private(set) var name: String
+    public private(set) var email: String
     public let mail: InviteMail?
-    public let summary: InviteSummary
+    public private(set) var summary: InviteSummary
+
+    init(invite: String?, link: URL, name: String, email: String, mail: InviteMail?, summary: InviteSummary) {
+        self.invite = invite
+        self.link = link
+        self.name = name
+        self.email = email
+        self.mail = mail
+        self.summary = summary
+    }
+
+    /// The same link, saying what the server kept of it. What was chosen for them to see is not in the list.
+    func saying(_ i: OpenInvite) -> MadeInvite {
+        var m = self
+        m.name = (i.name ?? "").trimmed
+        m.email = i.email ?? email
+        m.summary = InviteSummary(role: i.role, about: i.summary.about, sees: summary.sees, teams: i.teams)
+        return m
+    }
 
     // The code is in the link: never in a log.
     public var description: String { "MadeInvite" }
@@ -35,7 +57,13 @@ public struct MadeInvite: Identifiable, Sendable, CustomStringConvertible, Custo
 @MainActor @Observable
 public final class InviteDesk {
     public enum Block: Sendable { case choices, rights }
-    public enum Revoked: Sendable { case done, gone }
+    /// How taking an invite back ended. `gone`: it was no longer open (used, cancelled, or with another link by now), and
+    /// nothing was cancelled. `closed`: no longer open either, and it may have been this person who did it: they had asked
+    /// before, and the answer never came.
+    public enum Revoked: Sendable { case done, gone, closed }
+    /// What the sheet of a new invite shows: the form, the link made, or why there is neither. `waiting`: what the person
+    /// may do is being asked again. `taken`: they may no longer make that invite, and the server took it back.
+    public enum Face: Sendable { case form, waiting, taken, link(MadeInvite) }
 
     /// The open invites as last read; nil until they come, or when the server says no.
     public private(set) var list: [OpenInvite]?
@@ -50,6 +78,12 @@ public final class InviteDesk {
 
     /// The invites with something asked, and whether the answer (or the failure) came.
     private var held: [String: Bool] = [:]
+    /// The invites this person cancelled here, and whether the server said so.
+    @ObservationIgnored private var cancelled: [String: Bool] = [:]
+    /// What the person may do, as the screen last told. nil before it tells; `.some(nil)` while no one knows.
+    private var rights: InviteRights??
+    /// A link went with the right to make it.
+    private var taken = false
     /// What the last reading failed with.
     private var failure: (any Error)?
     /// Goes up when the person signs out: an answer asked before is no one's.
@@ -62,6 +96,32 @@ public final class InviteDesk {
     public init(_ line: any InviteLine, origin: URL) {
         self.line = line
         self.origin = origin
+    }
+
+    /// The link to show now: none while no one knows what the person may do.
+    public var link: MadeInvite? {
+        if case .some(.none) = rights { return nil }
+        return ready.first
+    }
+
+    public var face: Face {
+        if taken { return .taken }
+        if ready.isEmpty { return .form }
+        return link.map(Face.link) ?? .waiting
+    }
+
+    /// What the person may do now. A link they could no longer make goes, and doesn't come back with the right.
+    public func follow(_ now: InviteRights?) {
+        rights = .some(now)
+        let kept = ready.filter { keeps($0.summary) }
+        guard kept.count < ready.count else { return }
+        ready = kept
+        taken = true
+    }
+
+    private func keeps(_ s: InviteSummary) -> Bool {
+        guard case .some(.some(let rights)) = rights else { return true }
+        return rights.keeps(s)
     }
 
     /// Why this draft can't go: what was picked is gone, or the rights aren't the ones the form opened with.
@@ -77,7 +137,9 @@ public final class InviteDesk {
         sending = true
         do {
             let answer = try await line.request("invitePerson", draft.params(opened))
-            return try made(asked, answer, name: draft.name, email: draft.email, draft.summary(opened, teams: here.teams))
+            let invite = try made(asked, answer, name: ProfileChange.asServerKeeps(draft.name), email: draft.email, draft.summary(opened, teams: here.teams))
+            if invite != nil { Task { await read() } } // it says what the server kept
+            return invite
         } catch {
             guard asked == session else { return nil }
             if refused(error) {
@@ -91,8 +153,8 @@ public final class InviteDesk {
         }
     }
 
-    /// The first of `ready` was sent, or closed.
-    public func sent() { ready = Array(ready.dropFirst()) }
+    /// This one was sent, or closed: a second tap takes no other.
+    public func sent(_ id: UUID) { ready.removeAll { $0.id == id } }
 
     /// Signed out: nothing of the invites stays, and what is on its way comes to nothing.
     public func close() {
@@ -102,7 +164,9 @@ public final class InviteDesk {
         failure = nil
         sending = false
         unsure = false
+        taken = false
         held = [:]
+        cancelled = [:]
         reads = Reread()
     }
 
@@ -128,10 +192,11 @@ public final class InviteDesk {
         }
     }
 
-    /// Takes it back. `.gone`: it is no longer open (used, cancelled, or with another link by now), and nothing
-    /// was asked, for the server takes an old id in silence. nil when it is held. Throws when it can't look.
+    /// Takes it back, and the list is read again. It looks at the list first: an older server takes an id that
+    /// isn't open in silence. nil when it is held. Throws when it can't look, or the server says another no.
     @discardableResult
     public func revoke(_ i: OpenInvite) async throws -> Revoked? {
+        if cancelled[i.id] == true { return .done }
         guard take(i) else { return nil }
         let asked = session
         await read()
@@ -142,17 +207,29 @@ public final class InviteDesk {
         }
         guard list?.contains(where: { $0.id == i.id }) == true else {
             held[i.id] = nil
-            return .gone
+            return closed(i)
         }
-        defer { answered(i, asked) }
         do {
             _ = try await line.request("revokeInvite", ["id": .string(i.id)])
-            return .done
         } catch {
-            if asked == session { throw error }
-            return nil
+            guard asked == session else { return nil }
+            if notOpen(error) {
+                held[i.id] = true
+                await read()
+                return asked == session ? closed(i) : nil
+            }
+            if !refused(error) { cancelled[i.id] = false }
+            answered(i, asked)
+            throw error
         }
+        guard asked == session else { return nil }
+        cancelled[i.id] = true
+        answered(i, asked)
+        return .done
     }
+
+    /// It isn't open, and not by this asking.
+    private func closed(_ i: OpenInvite) -> Revoked { cancelled[i.id] == nil ? .gone : .closed }
 
     /// The list again, one reading at a time. Ends with one asked after this, even when the screen that asked is gone.
     public func read() async {
@@ -161,7 +238,7 @@ public final class InviteDesk {
     }
 
     private func readOnce() async {
-        // Another link gives an invite another id, and taking back the old one does nothing, in silence.
+        // Another link gives an invite another id, and taking back the old one does nothing.
         // So a row waits for a list asked after its answer, or after its failure, which may be only the answer's.
         let done = held.filter(\.value).keys
         let asked = session
@@ -171,6 +248,8 @@ public final class InviteDesk {
             list = try (answer ?? .null).decode([OpenInvite].self)
             failure = nil
             for id in done { held[id] = nil }
+            let open = list ?? []
+            ready = ready.map { made in open.first { $0.id == made.invite }.map(made.saying) ?? made }
         } catch {
             guard asked == session else { return }
             if refused(error) { list = nil }
@@ -195,7 +274,11 @@ public final class InviteDesk {
         guard asked == session else { return nil }
         let invite = try (answer ?? .null).decode(NewInvite.self)
         guard let link = inviteLink(origin: origin, code: invite.code) else { throw URLError(.badServerResponse) }
-        let made = MadeInvite(link: link, name: name.trimmed, email: email.trimmed, mail: invite.mail, summary: summary)
+        let made = MadeInvite(invite: invite.id, link: link, name: name.trimmed, email: email.trimmed, mail: invite.mail, summary: summary)
+        guard keeps(summary) else {
+            taken = true
+            return nil
+        }
         ready.append(made)
         return made
     }

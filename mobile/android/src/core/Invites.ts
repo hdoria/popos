@@ -53,6 +53,11 @@ export class InviteRights {
     return this.role === 'owner' ? ['member', 'admin'] : ['member']
   }
 
+  /** Could still make this one: when they can't, the server takes it back (inviteRefusal, src/core/postgres/administration.ts). */
+  keeps(s: InviteSummary): boolean {
+    return this.issues && this.roles.includes(s.role) && (this.scopes || s.sees !== 'picked')
+  }
+
   /** May take this one back. */
   handles(i: OpenInvite): boolean {
     return this.reads && this.roles.includes(i.role)
@@ -132,17 +137,20 @@ export class OpenInvite {
 /** An invite just made or renewed: the only time its code comes. */
 export class NewInvite {
   readonly code!: string
-  readonly mail: InviteMail | null
 
-  private constructor(code: string, mail: InviteMail | null) {
+  private constructor(
+    /** What the list calls it; null from a server that doesn't say. */
+    readonly id: string | null,
+    code: string,
+    readonly mail: InviteMail | null,
+  ) {
     // Out of what a log or JSON.stringify writes.
     Object.defineProperty(this, 'code', { value: code, enumerable: false })
-    this.mail = mail
   }
 
   static decode(json: JSON): NewInvite {
     const c = keyed(json)
-    return new NewInvite(c.need('code', Decodable.string), mailOf(c.str('mail')))
+    return new NewInvite(c.str('id'), c.need('code', Decodable.string), mailOf(c.str('mail')))
   }
 }
 
