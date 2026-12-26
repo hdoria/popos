@@ -106,18 +106,20 @@ describe('an answer that never came', () => {
   const now = (...rows: Record<string, Json>[]): Connections => Connections.decode(answer(rows.map((more) => row(more))))
   const cases: { was: string; asked: AskedOfConnections; has: Connections | null; went: ReturnType<typeof howItWent> }[] = [
     { was: 'a name it has', asked: { kind: 'rename', id: 'c1', name: ' My\u200B  service ' }, has: now({ name: 'My service' }), went: 'done' },
-    { was: 'a name it does not have', asked: { kind: 'rename', id: 'c1', name: 'Mine' }, has: now({}), went: 'undone' },
+    // What was there before says nothing: the read may come before the server writes the change.
+    { was: 'a name it does not have yet', asked: { kind: 'rename', id: 'c1', name: 'Mine' }, has: now({}), went: 'unknown' },
     { was: 'a name for one removed', asked: { kind: 'rename', id: 'c1', name: 'Mine' }, has: now(), went: 'undone' },
     { was: 'one removed', asked: { kind: 'remove', id: 'c1' }, has: now({ id: 'c2' }), went: 'done' },
-    { was: 'one still there', asked: { kind: 'remove', id: 'c1' }, has: now({}), went: 'undone' },
+    { was: 'one still there', asked: { kind: 'remove', id: 'c1' }, has: now({}), went: 'unknown' },
     { was: 'an access it has', asked: { kind: 'access', id: 'c1', agentId: 'a', level: 'read' }, has: now({}), went: 'done' },
     { was: 'an access taken away', asked: { kind: 'access', id: 'c1', agentId: 'b', level: 'none' }, has: now({}), went: 'done' },
-    { was: 'an access it does not have', asked: { kind: 'access', id: 'c1', agentId: 'a', level: 'write' }, has: now({}), went: 'undone' },
+    { was: 'an access it does not have yet', asked: { kind: 'access', id: 'c1', agentId: 'a', level: 'write' }, has: now({}), went: 'unknown' },
     { was: 'an access to one removed', asked: { kind: 'access', id: 'c1', agentId: 'a', level: 'none' }, has: now(), went: 'undone' },
     { was: 'one checked since', asked: { kind: 'check', id: 'c1', since: 4 }, has: now({}), went: 'done' },
     // The server asks the service meanwhile, and may still be at it.
     { was: 'one not checked yet', asked: { kind: 'check', id: 'c1', since: 5 }, has: now({}), went: 'unknown' },
     { was: 'a check of one removed', asked: { kind: 'check', id: 'c1', since: 5 }, has: now(), went: 'undone' },
+    { was: 'one to connect again, removed', asked: { kind: 'again', id: 'c1', since: 5 }, has: now(), went: 'undone' },
     { was: 'one connected again since', asked: { kind: 'again', id: 'c1', since: 4 }, has: now({}), went: 'done' },
     { was: 'one not connected again yet', asked: { kind: 'again', id: 'c1', since: 5 }, has: now({}), went: 'unknown' },
     { was: 'a new one of the catalog', asked: { kind: 'connect', catalog: 'linear', origin: null, had: ['c0'] }, has: now({}), went: 'done' },

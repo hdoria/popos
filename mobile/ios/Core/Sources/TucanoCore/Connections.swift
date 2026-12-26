@@ -162,20 +162,24 @@ public enum AskedOfConnections: Equatable, Sendable {
     case access(String, agent: String, ConnectionLevel)
     case connect(catalog: String?, origin: String?, had: [String]?)
 
-    /// Whether it went through. `unknown`: nobody can tell; the server may still be at it.
+    /// Whether it went through. `undone`: it can't happen any more, because the service is gone. `unknown`: nobody can
+    /// tell; with the list as it was, the server may still be at it.
     public enum Went: Sendable { case done, undone, unknown }
 
     /// By what the server has now; nil: it couldn't be read.
     public func went(by has: Connections?) -> Went {
         guard let has else { return .unknown }
         switch self {
-        case .check(let id, let since):
+        case .check(let id, let since), .again(let id, let since):
             guard let c = has.find(id) else { return .undone }
             return c.checkedAt > since ? .done : .unknown
-        case .again(let id, let since): return Self.check(id, since: since).went(by: has)
-        case .rename(let id, let name): return has.find(id)?.name == ProfileChange.asServerKeeps(name) ? .done : .undone
-        case .remove(let id): return has.find(id) == nil ? .done : .undone
-        case .access(let id, let agent, let level): return has.find(id)?.level(of: agent) == level ? .done : .undone
+        case .rename(let id, let name):
+            guard let c = has.find(id) else { return .undone }
+            return c.name == ProfileChange.asServerKeeps(name) ? .done : .unknown
+        case .remove(let id): return has.find(id) == nil ? .done : .unknown
+        case .access(let id, let agent, let level):
+            guard let c = has.find(id) else { return .undone }
+            return c.level(of: agent) == level ? .done : .unknown
         case .connect(let catalog, let origin, let had):
             guard let had else { return .unknown }
             let isThere = has.list.contains { !had.contains($0.id) && $0.catalog == catalog && (catalog != nil || $0.origin == origin) }

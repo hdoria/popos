@@ -123,18 +123,20 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         let here = try now([:]), none = try now(), other = try now(["id": .string("c2")]), byAddress = try now(["catalog": .null])
         let cases: [(was: String, asked: AskedOfConnections, has: Connections?, went: AskedOfConnections.Went)] = [
             ("a name it has", .rename("c1", " My\u{200B}  service "), try now(["name": .string("My service")]), .done),
-            ("a name it does not have", .rename("c1", "Mine"), here, .undone),
+            // What was there before says nothing: the read may come before the server writes the change.
+            ("a name it does not have yet", .rename("c1", "Mine"), here, .unknown),
             ("a name for one removed", .rename("c1", "Mine"), none, .undone),
             ("one removed", .remove("c1"), other, .done),
-            ("one still there", .remove("c1"), here, .undone),
+            ("one still there", .remove("c1"), here, .unknown),
             ("an access it has", .access("c1", agent: "a", .read), here, .done),
             ("an access taken away", .access("c1", agent: "b", .none), here, .done),
-            ("an access it does not have", .access("c1", agent: "a", .write), here, .undone),
+            ("an access it does not have yet", .access("c1", agent: "a", .write), here, .unknown),
             ("an access to one removed", .access("c1", agent: "a", .none), none, .undone),
             ("one checked since", .check("c1", since: 4), here, .done),
             // The server asks the service meanwhile, and may still be at it.
             ("one not checked yet", .check("c1", since: 5), here, .unknown),
             ("a check of one removed", .check("c1", since: 5), none, .undone),
+            ("one to connect again, removed", .again("c1", since: 5), none, .undone),
             ("one connected again since", .again("c1", since: 4), here, .done),
             ("one not connected again yet", .again("c1", since: 5), here, .unknown),
             ("a new one of the catalog", .connect(catalog: "linear", origin: nil, had: ["c0"]), here, .done),

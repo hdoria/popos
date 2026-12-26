@@ -1290,11 +1290,11 @@ describe('the connected services', () => {
   const one = (more: Record<string, Json>): Json => ({ connections: [row('c1', more)], callback: '', signedIn: [] })
   const DOUBT = 'A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.'
   const NOT_KNOWN = 'Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.'
-  const actions: { name: string; act: () => Promise<boolean>; done: Json; undone: Json | null; failed: string }[] = [
-    { name: 'checkConnection', act: () => store.checkConnection(found('c1')), done: one({ checkedAt: 2 }), undone: null, failed: 'Não consegui conferir.' },
-    { name: 'renameConnection', act: () => store.renameConnection(found('c1'), ' New '), done: one({ name: 'New' }), undone: one({}), failed: 'Não consegui mudar o nome.' },
-    { name: 'removeConnection', act: () => store.removeConnection(found('c1')), done: list(), undone: one({}), failed: 'Não consegui remover.' },
-    { name: 'setConnectionAccess', act: () => store.setConnectionAccess(found('c1'), 'a', 'write'), done: one({ access: [{ agentId: 'a', level: 'write' }] }), undone: one({}), failed: 'Não consegui mudar o acesso.' },
+  const actions: { name: string; act: () => Promise<boolean>; done: Json; undone?: Json; failed: string }[] = [
+    { name: 'checkConnection', act: () => store.checkConnection(found('c1')), done: one({ checkedAt: 2 }), undone: list(), failed: 'Não consegui conferir.' },
+    { name: 'renameConnection', act: () => store.renameConnection(found('c1'), ' New '), done: one({ name: 'New' }), undone: list(), failed: 'Não consegui mudar o nome.' },
+    { name: 'removeConnection', act: () => store.removeConnection(found('c1')), done: list(), failed: 'Não consegui remover.' },
+    { name: 'setConnectionAccess', act: () => store.setConnectionAccess(found('c1'), 'a', 'write'), done: one({ access: [{ agentId: 'a', level: 'write' }] }), undone: list(), failed: 'Não consegui mudar o acesso.' },
   ]
   test.each(actions)('$name, with its answer lost, is told by what the server has', async ({ name, act, done, undone, failed }) => {
     const others = line.call
@@ -1304,7 +1304,8 @@ describe('the connected services', () => {
     expect(store.problem).toBeNull()
     expect(store.connections).toEqual(Connections.decode(done))
 
-    if (undone !== null) {
+    // The service is gone: there is nothing left to change.
+    if (undone !== undefined) {
       line.call = others
       await as('admin')
       lost(name, undone)
@@ -1313,15 +1314,17 @@ describe('the connected services', () => {
       expect(store.connections).toEqual(Connections.decode(undone))
     }
 
-    // With no way to read it either, nobody knows: that is neither a yes nor a no.
-    line.call = others
-    await as('admin')
-    store.problem = null
-    lost(name)
-    expect(await act()).toBe(false)
-    expect(store.problem).toBe(DOUBT)
-    expect(ids()).toEqual(['c1'])
-    expect(store.changingConnection('c1')).toBe(false)
+    // As it was before, the server may still be at it; and with no way to read it, nobody knows. Neither is a no.
+    for (const has of [one({}), undefined]) {
+      line.call = others
+      await as('admin')
+      store.problem = null
+      lost(name, has)
+      expect(await act()).toBe(false)
+      expect(store.problem).toBe(DOUBT)
+      expect(ids()).toEqual(['c1'])
+      expect(store.changingConnection('c1')).toBe(false)
+    }
 
     // The server's own no is said as one, and asks nothing more.
     line.call = others

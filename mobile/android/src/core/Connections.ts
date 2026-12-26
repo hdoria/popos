@@ -168,7 +168,10 @@ export type AskedOfConnections =
   | { readonly kind: 'access'; readonly id: string; readonly agentId: string; readonly level: ConnectionLevel }
   | { readonly kind: 'connect'; readonly catalog: string | null; readonly origin: string | null; readonly had: readonly string[] | null }
 
-/** Whether it went through, by what the server has now (null: it couldn't be read). `unknown`: nobody can tell; the server may still be at it. */
+/**
+ * Whether it went through, by what the server has now (null: it couldn't be read). `undone`: it can't happen any more,
+ * because the service is gone. `unknown`: nobody can tell; with the list as it was, the server may still be at it.
+ */
 export function howItWent(asked: AskedOfConnections, has: Connections | null): 'done' | 'undone' | 'unknown' {
   if (has === null) return 'unknown'
   if (asked.kind === 'connect') {
@@ -178,11 +181,11 @@ export function howItWent(asked: AskedOfConnections, has: Connections | null): '
     return has.list.some(isIt) ? 'done' : 'unknown'
   }
   const c = has.find(asked.id)
-  if (asked.kind === 'remove') return c === null ? 'done' : 'undone'
+  if (asked.kind === 'remove') return c === null ? 'done' : 'unknown'
   if (c === null) return 'undone'
   switch (asked.kind) {
-    case 'rename': return c.name === asServerKeeps(asked.name) ? 'done' : 'undone'
-    case 'access': return (c.access[asked.agentId] ?? 'none') === asked.level ? 'done' : 'undone'
+    case 'rename': return c.name === asServerKeeps(asked.name) ? 'done' : 'unknown'
+    case 'access': return (c.access[asked.agentId] ?? 'none') === asked.level ? 'done' : 'unknown'
     default: return c.checkedAt > asked.since ? 'done' : 'unknown'
   }
 }
