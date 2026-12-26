@@ -12,7 +12,12 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 import { chromium, _electron as electron } from "playwright";
-import type { Browser, ElectronApplication, Page as Tab } from "playwright";
+import type {
+  Browser,
+  ElectronApplication,
+  Locator,
+  Page as Tab,
+} from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
@@ -42,6 +47,18 @@ const button = (name: string): string =>
   `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent).trim() === '${name}')`;
 const REFUSED =
   "document.body.textContent.includes('O aplicativo está sem permissão para usar a câmera.')";
+
+// The window goes with the click, at times before Playwright hears that it
+// clicked. Whoever calls this waits for what comes of it.
+const clickAway = async (what: Locator): Promise<void> => {
+  try {
+    await what.click();
+  } catch (error) {
+    if (!String(error).includes("has been closed")) {
+      throw error;
+    }
+  }
+};
 
 describe.skipIf(!ready)("a call from the desktop app", () => {
   let app: ElectronApplication;
@@ -157,7 +174,7 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     }
     // Too soon after they came up, no choice counts.
     await setTimeout(1000);
-    await page.locator(`a[href="${link}"]`).click();
+    await clickAway(page.locator(`a[href="${link}"]`));
     await noPicker();
   };
   const seesTheScreen = async (): Promise<boolean> =>
@@ -204,7 +221,7 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       const title = await one.title();
       if (title.startsWith(SIGN)) {
         // oxlint-disable-next-line no-await-in-loop -- and no other
-        await one.getByText("Parar de compartilhar").click();
+        await clickAway(one.getByText("Parar de compartilhar"));
         return;
       }
     }
@@ -577,49 +594,6 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await waitFor("Ana by her own hand", seesAna);
   }, 180_000);
 
-  it("gives a page that goes for the screen by itself nothing", async () => {
-    // From a frame in it, nobody is even asked.
-    await expect(
-      inApp(`(async () => {
-        const frame = document.createElement('iframe');
-        document.body.append(frame);
-        try {
-          await frame.contentWindow.navigator.mediaDevices.getDisplayMedia({ video: true });
-          return 'given';
-        } catch (error) {
-          return error.name;
-        } finally {
-          frame.remove();
-        }
-      })()`)
-    ).resolves.toBe("NotAllowedError");
-
-    // The old way asks for the whole screen without a word: the page is closed,
-    // and opens again without it.
-    await inApp("window.before = true");
-    const given: string[] = [];
-    // The answer goes with the page: it fails on a Mac, and never comes on Linux.
-    void (async () => {
-      try {
-        given.push(
-          await inApp(
-            "navigator.mediaDevices.getUserMedia({ video: { mandatory: { chromeMediaSource: 'desktop' } } }).then(() => 'given', (error) => error.name)"
-          )
-        );
-      } catch {
-        // Closed, as it should be.
-      }
-    })();
-    await seen(
-      "the page again",
-      "document.readyState === 'complete' && window.before === undefined"
-    );
-    expect(given).toStrictEqual([]);
-    expect(
-      app.windows().some((one) => one.url().startsWith("popos-picker"))
-    ).toBeFalsy();
-  }, 60_000);
-
   it("turns the camera off with the app's window, whatever the page does, and the voice goes on", async () => {
     // A page that keeps a copy of each camera it is given.
     await inApp(`(() => {
@@ -721,7 +695,7 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await waitFor("Ana by her own hand", seesAna);
   }, 120_000);
 
-  // The last one: Chromium may find no camera after it, until the app opens again.
+  // None after it needs the camera: Chromium may find none until the app opens again.
   it("gets no page a picture, however busy it is with the camera", async () => {
     await inApp(`(async () => {
       const [track] = (await navigator.mediaDevices.getUserMedia({ video: true })).getVideoTracks();
@@ -753,5 +727,49 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await openWindow();
     await expect(pageAsks()).resolves.not.toBe("given");
     await expect(inApp("window.pictures")).resolves.toBe(pictures);
+  }, 60_000);
+
+  // The last one: the page comes back out of the call.
+  it("gives a page that goes for the screen by itself nothing", async () => {
+    // From a frame in it, nobody is even asked.
+    await expect(
+      inApp(`(async () => {
+        const frame = document.createElement('iframe');
+        document.body.append(frame);
+        try {
+          await frame.contentWindow.navigator.mediaDevices.getDisplayMedia({ video: true });
+          return 'given';
+        } catch (error) {
+          return error.name;
+        } finally {
+          frame.remove();
+        }
+      })()`)
+    ).resolves.toBe("NotAllowedError");
+
+    // The old way asks for the whole screen without a word: the page is closed,
+    // and opens again without it.
+    await inApp("window.before = true");
+    const given: string[] = [];
+    // The answer goes with the page: it fails on a Mac, and never comes on Linux.
+    void (async () => {
+      try {
+        given.push(
+          await inApp(
+            "navigator.mediaDevices.getUserMedia({ video: { mandatory: { chromeMediaSource: 'desktop' } } }).then(() => 'given', (error) => error.name)"
+          )
+        );
+      } catch {
+        // Closed, as it should be.
+      }
+    })();
+    await seen(
+      "the page again",
+      "document.readyState === 'complete' && window.before === undefined"
+    );
+    expect(given).toStrictEqual([]);
+    expect(
+      app.windows().some((one) => one.url().startsWith("popos-picker"))
+    ).toBeFalsy();
   }, 60_000);
 });
