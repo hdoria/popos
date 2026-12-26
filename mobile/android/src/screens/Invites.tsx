@@ -288,7 +288,7 @@ function InviteReady({ ready, onDismiss }: { ready: MadeInvite; onDismiss: () =>
           <Text accessibilityLiveRegion="polite" style={[body(15), { color: ready.mail === 'failed' ? T.danger : T.text2, paddingTop: 8 }]}>
             {ready.mail === 'failed'
               ? t('Foram muitos convites por e-mail em pouco tempo, e este não foi enviado para %@. Mande você o link.', ready.email)
-              : t('O convite também vai por e-mail para %@. Se não puder ser enviado, a lista de convites avisa.', ready.email)}
+              : t('O convite também vai por e-mail para %@. Se não der para confirmar o envio, a lista de convites avisa.', ready.email)}
           </Text>
         ) : null}
         <View style={[card(T), { marginTop: 18, flexDirection: 'row', alignItems: 'center', gap: 16 }]}>
@@ -372,7 +372,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
           <View key={i.id} style={{ gap: 8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Text style={[body(15, 'semibold'), { color: T.text, flex: 1 }]}>{[title(i), i.about.trim()].filter(Boolean).join(' · ')}</Text>
-              {i.expired ? <Pill text={t('Vencido')} color={T.warn} /> : i.mail === 'failed' ? <Pill text={t('O e-mail não foi enviado')} color={T.warn} /> : null}
+              {i.expired ? <Pill text={t('Vencido')} color={T.warn} /> : i.mail === 'failed' ? <Pill text={t('Envio não confirmado')} color={T.warn} /> : null}
             </View>
             <Text style={[body(13), { color: T.text3 }]}>{line(i)}</Text>
             {rights.handles(i) ? (

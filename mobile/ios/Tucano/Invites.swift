@@ -306,7 +306,7 @@ private struct InviteReady: View {
                 if let mail = ready.mail {
                     Text(mail == .failed
                         ? String(localized: "Foram muitos convites por e-mail em pouco tempo, e este não foi enviado para \(ready.email). Mande você o link.")
-                        : String(localized: "O convite também vai por e-mail para \(ready.email). Se não puder ser enviado, a lista de convites avisa."))
+                        : String(localized: "O convite também vai por e-mail para \(ready.email). Se não der para confirmar o envio, a lista de convites avisa."))
                         .font(.system(size: 15)).foregroundStyle(mail == .failed ? Theme.danger : Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                 }
@@ -405,7 +405,7 @@ struct InvitesCard: View {
                 if i.expired {
                     Pill(text: String(localized: "Vencido"), color: Theme.warn)
                 } else if i.mail == .failed {
-                    Pill(text: String(localized: "O e-mail não foi enviado"), color: Theme.warn)
+                    Pill(text: String(localized: "Envio não confirmado"), color: Theme.warn)
                 }
             }
             Text(line(i)).font(.system(size: 13)).foregroundStyle(Theme.text3)

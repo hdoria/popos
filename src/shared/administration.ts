@@ -125,7 +125,8 @@ export interface AccessView {
   permissions: Permission[]
 }
 
-// The email that takes an invite to whoever it is for: on its way, taken by the mail server, or not sent.
+// The email that takes an invite to whoever it is for: on its way, taken by the mail server, or not known to be: refused,
+// given up, or taken by a mail server whose answer was lost.
 export type InviteMail = 'failed' | 'sent' | 'waiting'
 
 // An invite no one used or took back yet. Never its code: only its hash, as its id.

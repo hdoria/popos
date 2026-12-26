@@ -405,13 +405,14 @@ function PersonRolesDialog({ access, person, roles, onClose }: { access: AccessV
 // Whom this server is emailing the invite to, for the window with its link.
 const emailed = (to: string, mail: PendingInvite['mail']) => (mail === undefined ? {} : { email: { mail, to } })
 
-// What became of the email with this invite. One that wasn't sent has its own mark, and here what to do about it.
+// What became of the email with this invite. One the mail server didn't say it took has its own mark: it may have arrived,
+// with only the answer lost. Here goes what to do about it.
 const mailLine = ({ expired, mail }: PendingInvite, renews: boolean): string => {
   if (expired || mail === undefined) {
     return ''
   }
   if (mail === 'failed') {
-    return renews ? L('ui.invite.mailFailedHow') : ''
+    return renews ? L('ui.invite.mailFailedHow') : L('ui.invite.mailUnconfirmed')
   }
   return mail === 'sent' ? L('ui.invite.mailSent') : L('ui.invite.mailWaiting')
 }

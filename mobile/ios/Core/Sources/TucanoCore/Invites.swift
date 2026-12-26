@@ -50,7 +50,7 @@ public struct InviteRights: Decodable, Equatable, Sendable {
     public func renews(_ i: OpenInvite) -> Bool { issues && handles(i) && i.canRenew }
 }
 
-/// The email with an invite: on its way, taken by the mail server, or not sent.
+/// The email with an invite: on its way, taken by the mail server, or not known to be.
 public enum InviteMail: String, Sendable { case waiting, sent, failed }
 
 /// What an invite says, to check before its link goes.
