@@ -43,6 +43,9 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
   const links: PhoneLink[] = [];
   const news: string[] = [];
 
+  let owner: PhoneLink;
+  let member: PhoneLink;
+
   const phone = (key: string): PhoneLink => {
     const link = new app.Link(server.url, key);
     links.push(link);
@@ -56,8 +59,22 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
   const listed = async (link: PhoneLink): Promise<PhoneConnections> =>
     await link.call("connections", app.Connections);
 
-  let owner: PhoneLink;
-  let member: PhoneLink;
+  /** Asks for a sign-in, and gives where the service would send the browser back. */
+  const begin = async (): Promise<URL> => {
+    const out = await owner.call(
+      "connectService",
+      app.connectParams(
+        { kind: "address" },
+        { name: "Notas", url: signsIn.url }
+      ),
+      app.connectOutcome
+    );
+    if (out.kind !== "page") {
+      throw new Error("No page to sign in at");
+    }
+    const there = await fetch(out.page, { redirect: "manual" });
+    return new URL(there.headers.get("location") ?? "");
+  };
 
   beforeAll(async () => {
     app = await phoneApp();
@@ -218,5 +235,35 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
     const { list, signedIn } = await listed(owner);
     expect(list.map((c) => c.name)).toContain("Linear");
     expect(signedIn).toContain(out.signIn);
+  }, 60_000);
+
+  it("are told of a no at the service's page, which ends that sign-in alone", async () => {
+    const finish = async (at: URL) => {
+      const back = app.SignInReturn.parse(
+        `popos://sign-in-return?url=${encodeURIComponent(server.url)}&${at.searchParams}`
+      );
+      if (back === null) {
+        throw new Error("Not a way back");
+      }
+      return await owner.finishSignIn(back, "pt-BR");
+    };
+    const no = async (state: string) => {
+      const query = new URLSearchParams({ error: "access_denied", state });
+      const answer = await fetch(`${server.url}/connectors/callback?${query}`, {
+        headers: { accept: "text/html", "accept-language": "pt-BR" },
+      });
+      return { html: await answer.text(), status: answer.status };
+    };
+    const [refused, other] = [await begin(), await begin()];
+    const state = refused.searchParams.get("state") ?? "";
+    const said = await no(state);
+    expect(said.status).toBe(401);
+    expect(said.html).toContain("O serviço recusou a entrada");
+    expect(said.html).not.toContain("popos://");
+    // A state that is nobody's gets the same words: the page tells no one which exist.
+    await expect(no("made-up")).resolves.toStrictEqual(said);
+    await expect(finish(refused)).resolves.toMatchObject({ kind: "refused" });
+    await expect(finish(other)).resolves.toMatchObject({ kind: "connected" });
+    expect(server.log()).not.toContain(state);
   }, 60_000);
 });

@@ -808,6 +808,13 @@ export class PostgresConnectors {
     }
   }
 
+  // The service said no in a browser where nobody is signed in to this server.
+  // Whoever has the state may end its sign-in, and nothing else: it finishes
+  // none without the person who started it.
+  turnedDown(state: string): void {
+    this.signIns.delete(state);
+  }
+
   // The person came back from the service's page. The state works once, for
   // whoever started, and someone else trying it does not spend it.
   async finish(

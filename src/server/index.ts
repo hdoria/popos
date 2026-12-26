@@ -516,7 +516,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       // Someone removed: their page says so (the bridge reads the 401), and nothing more.
       if (r.status === 'removed') return forgettingPage(res, noAccessPage(brand.page), 401)
       if (url.pathname === CONNECTOR_CALLBACK) {
-        nobodyHere(res, brand.page, pageLang(req, undefined), signInReturnLink(publicUrl, url.searchParams))
+        nobodyHere(res, { appLink: signInReturnLink(publicUrl, url.searchParams), back: url.searchParams, brand: brand.page, connectors, lang: pageLang(req, undefined) })
         return
       }
       res.writeHead(401, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end(unauthorizedText(product))

@@ -365,7 +365,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's, or the person's it names. |
 | `GET /` without a key | `401`. A browser also gets the page to sign in with. |
 | `GET /sign-in` and `POST /sign-in` | [Signing in by email](#signing-in-by-email): the page's forms, from this origin only, and the same in JSON for the desktop app. |
-| `GET /connectors/callback` without a key | `401`, with a page that hands the sign-in to the [desktop app](desktop-client.md#connecting-a-service). Without a code and a state, or on a server in a folder, it says to sign in to this server in the same browser. |
+| `GET /connectors/callback` without a key | `401`, with a page that hands the sign-in to the [desktop app](desktop-client.md#connecting-a-service) or the phone app. With an `error` from the service and no code, it says the service refused and ends that sign-in. Without a code and a state, or on a server in a folder, it says to sign in to this server in the same browser. |
 | `POST /runner/next`, `/runner/file` and `/runner/answer` | The [agents' computer](agent-computers.md) asking what to do, with its own key: `401` without one that was made here. |
 | Everything else | `503`: it needs the original local core (`/mcp`, a routine's or WhatsApp's address). |
 
