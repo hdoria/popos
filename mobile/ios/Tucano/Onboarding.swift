@@ -508,15 +508,17 @@ private struct TeamStep: View {
                 .background(Theme.bg)
         }
         .onChange(of: store.arrival, initial: true) { if let now = store.arrival { kept = now } }
+        .announces(words)
     }
 
     /// Who invited them, and what to do with who answers them (or whom to ask, when nobody does).
     private var words: String {
         var said: [String] = []
         if let by { said.append(String(localized: "\(by.firstName) te chamou.")) }
-        if !team.isEmpty {
-            said.append(String(localized: "Cada agente faz uma coisa bem. Fale com eles como falaria com um colega."))
-        } else {
+        switch Arrival.Team(agents: team.count, paused: store.saysPaused) {
+        case .meet: said.append(String(localized: "Cada agente faz uma coisa bem. Fale com eles como falaria com um colega."))
+        case .paused: said.append(PausedNow.words)
+        case .nobody:
             said.append(String(localized: "Ainda não há agente que responda a você."))
             if let who = arrival?.helps(in: store.people) { said.append(String(localized: "Peça acesso a \(who.firstName).")) }
         }

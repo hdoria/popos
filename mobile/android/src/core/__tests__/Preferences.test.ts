@@ -14,9 +14,11 @@ import {
   limited,
   lookOf,
   openingGoes,
+  openingKept,
   openingLeaves,
   openingSteps,
   profileHas,
+  teamSays,
 } from "../Preferences";
 
 describe("preferences picked here", () => {
@@ -306,6 +308,22 @@ describe("the first opening", () => {
     expect(leaves("deal", false, true)).toBeNull();
   });
 
+  it("knows a step left was kept by what the server says next", () => {
+    const setup = (later: boolean, agentId: string | null = null) => ({
+      arrival: null,
+      setup: { agentId, later },
+    });
+    expect(openingKept("putOffFirstSetup", setup(true))).toBe(true);
+    expect(openingKept("putOffFirstSetup", setup(false))).toBe(false);
+    // Made on another device meanwhile, or nothing is missing any more: there is nothing to put off.
+    expect(openingKept("putOffFirstSetup", setup(false, "a"))).toBe(true);
+    const over = { arrival: null, setup: null };
+    expect(openingKept("putOffFirstSetup", over)).toBe(true);
+    expect(openingKept("endArrival", over)).toBe(true);
+    const arrival = { agentIds: [], byId: null };
+    expect(openingKept("endArrival", { arrival, setup: null })).toBe(false);
+  });
+
   it("shows who an invite brought the agents that answer them, or that none does", () => {
     const arrival = { agentIds: ["b", 1, "a"], byId: "p" };
     expect(arrivalOf({ arrival })).toStrictEqual({
@@ -335,4 +353,13 @@ describe("the first opening", () => {
     expect(by(null)).toStrictEqual({ by: null, helps: owner });
     expect(arrivalPeople(null, [])).toStrictEqual({ by: null, helps: null });
   });
+});
+
+it("meets the team in the arrival, unless it is paused or there is no one to meet", () => {
+  expect([
+    teamSays(2, false),
+    teamSays(2, true),
+    teamSays(0, true),
+    teamSays(0, false),
+  ]).toStrictEqual(["meet", "paused", "nobody", "nobody"]);
 });

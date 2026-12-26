@@ -226,7 +226,7 @@ struct Hello: View {
     @State private var sending: String? // the example on its way: one tap, one message
 
     var body: some View {
-        let examples = agent.kind == "tuca" ? [] : Suggestions.examples(for: agent)
+        let examples = agent.kind == "tuca" || store.pausedOver(conversationId, thread: nil) ? [] : Suggestions.examples(for: agent)
         VStack(alignment: .leading, spacing: 10) {
             Text(Greeting.line(for: agent, you: store.me?.firstName))
                 .font(.system(size: 16)).lineSpacing(3).foregroundStyle(Theme.text)

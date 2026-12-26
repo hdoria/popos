@@ -41,6 +41,12 @@ const ready =
   process.env.POSTGRES_PROOF === "1" &&
   (process.env.GITHUB_ACTIONS === "true" || existsSync(BUILT));
 
+// An AI service of the tests' own: without one, it isn't the pause that keeps the agents from answering.
+const FAKE = path.join(import.meta.dirname, "helpers", "fake-openai.mjs");
+
+const UNSURE =
+  "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.";
+
 const PICTURE =
   "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
 
@@ -63,6 +69,41 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
   let ownerId = "";
   let line: LossyLine | undefined;
   const phones: PhoneStore[] = [];
+
+  const serve = async (
+    more: NodeJS.ProcessEnv = {},
+    ...loaded: string[]
+  ): Promise<void> => {
+    const started = spawn(process.execPath, [...loaded, BUILT], {
+      env: { ...env, ...more },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    server = started;
+    let said = "";
+    const hear = (words: Buffer): void => {
+      said += words.toString();
+    };
+    started.stdout.on("data", hear);
+    started.stderr.on("data", hear);
+    await waitFor(
+      "the server to listen",
+      () => {
+        if (started.exitCode !== null) {
+          throw new Error(`The server stopped:\n${said}`);
+        }
+        return said.includes("Tucano server: http");
+      },
+      60_000
+    );
+  };
+
+  const stopServing = async (): Promise<void> => {
+    if (server !== undefined && server.exitCode === null) {
+      const gone = once(server, "exit");
+      server.kill("SIGTERM");
+      await gone;
+    }
+  };
 
   /** The app opened on one more phone, with this person's key. */
   const phone = async (key: string, by = origin): Promise<PhoneStore> => {
@@ -150,27 +191,7 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
       "SELECT id FROM people WHERE role = 'owner'"
     );
     ownerId = owner.rows[0]?.id ?? "";
-    const started = spawn(process.execPath, [BUILT], {
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    server = started;
-    let said = "";
-    const hear = (words: Buffer): void => {
-      said += words.toString();
-    };
-    started.stdout.on("data", hear);
-    started.stderr.on("data", hear);
-    await waitFor(
-      "the server to listen",
-      () => {
-        if (started.exitCode !== null) {
-          throw new Error(`The server stopped:\n${said}`);
-        }
-        return said.includes("Tucano server: http");
-      },
-      60_000
-    );
+    await serve();
   }, 300_000);
 
   afterAll(async () => {
@@ -178,11 +199,7 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
       store.stop();
     }
     await line?.close();
-    if (server !== undefined && server.exitCode === null) {
-      const gone = once(server, "exit");
-      server.kill("SIGTERM");
-      await gone;
-    }
+    await stopServing();
     await sql?.end();
     if (existsSync(path.join(root, "proof.json"))) {
       await cleanProof(root);
@@ -267,6 +284,53 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     expect(all.map((store) => store.problem)).toStrictEqual([null, null, null]);
   }, 60_000);
 
+  it("leaves a step of the opening when the answer is lost, and follows what the server kept", async () => {
+    const lossy = await lossyLine(origin);
+    try {
+      const owner = await phone(ownerKey, lossy.origin);
+      const { key } = await joined("Eva Ficticia");
+      const member = await phone(key, lossy.origin);
+      expect([owner.firstSetup?.later, member.arrival?.byId]).toStrictEqual([
+        false,
+        ownerId,
+      ]);
+
+      // The line comes back by itself: the server has it, and there is nothing to say.
+      lossy.lose("putOffFirstSetup", false);
+      await owner.leftStep("firstAgent", true);
+      expect([owner.firstSetup?.later, owner.problem]).toStrictEqual([
+        true,
+        null,
+      ]);
+      await owner.request("putOffFirstSetup", { later: false });
+      await owner.reload();
+      expect(owner.firstSetup?.later).toBeFalsy();
+
+      // It stays down: nobody knows, and the screen follows the server once it is back, with nothing asked again.
+      lossy.lose("putOffFirstSetup", true);
+      await owner.leftStep("firstAgent", true);
+      expect(owner.problem).toBe(UNSURE);
+      lossy.up();
+      await waitFor(
+        "the step put off",
+        () => owner.firstSetup?.later === true && member.phase === "live"
+      );
+
+      lossy.lose("endArrival", true);
+      await member.leftStep("team");
+      expect(member.problem).toBe(UNSURE);
+      lossy.up();
+      await waitFor(
+        "the arrival to end",
+        () => member.arrival === null && owner.phase === "live"
+      );
+      expect(lossy.lost()).toBe(3);
+      await owner.request("putOffFirstSetup", { later: false });
+    } finally {
+      await lossy.close();
+    }
+  }, 90_000);
+
   it("opens for the owner until there is a first agent", async () => {
     const one = await phone(ownerKey);
     expect(one.firstSetup).toStrictEqual({ agentId: null, later: false });
@@ -320,6 +384,12 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
   }, 60_000);
 
   it("shows the pause to a member, as it changes and at opening", async () => {
+    await stopServing();
+    await serve(
+      { TUCANO_OPENAI_API_KEY: "fixture-only-not-a-key" },
+      "--import",
+      FAKE
+    );
     const owner = await phone(ownerKey);
     const [agent] = owner.team;
     if (agent === undefined) {
@@ -336,20 +406,21 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
       store.isAdmin,
       store.paused,
       store.pausedOver(direct(store), null),
+      store.saysPaused,
     ];
-    expect(said(member)).toStrictEqual([false, false, false]);
+    expect(said(member)).toStrictEqual([false, false, false, false]);
 
     await owner.setPaused(true);
     await waitFor("the pause to arrive", () => member.paused);
-    expect(said(member)).toStrictEqual([false, true, true]);
+    expect(said(member)).toStrictEqual([false, true, true, true]);
     const opened = await phone(key);
-    expect(said(opened)).toStrictEqual([false, true, true]);
+    expect(said(opened)).toStrictEqual([false, true, true, true]);
 
     await owner.setPaused(false);
     await waitFor("the pause to end", () => !member.paused && !opened.paused);
-    expect(said(member)).toStrictEqual([false, false, false]);
+    expect(said(member)).toStrictEqual([false, false, false, false]);
     const again = await phone(key);
-    expect(said(again)).toStrictEqual([false, false, false]);
+    expect(said(again)).toStrictEqual([false, false, false, false]);
   }, 60_000);
 
   it("ends on what the server has when an answer is lost, and says no refusal", async () => {
@@ -379,10 +450,7 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     // It stays down: nobody knows, until the server is read.
     line.lose("setMyLanguage", true);
     await member.setLanguage("pt");
-    expect([member.language, member.problem]).toStrictEqual([
-      "pt",
-      "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.",
-    ]);
+    expect([member.language, member.problem]).toStrictEqual(["pt", UNSURE]);
     line.up();
     await waitFor("the line to come back", () => member.phase === "live");
     await member.reload();

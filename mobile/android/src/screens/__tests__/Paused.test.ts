@@ -2,7 +2,7 @@ import { createElement as h } from "react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AgentsPaused, PausedMention, PausedOver } from "../Paused";
+import { AgentsPaused, PausedMention, PausedNow, PausedOver } from "../Paused";
 import { onScreen } from "./onScreen";
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }));
@@ -37,7 +37,6 @@ describe("the pause, as each one sees it", () => {
     asked = [];
     phone.store = {
       agent: (id: string) => (id === "a" ? { name: "Clara" } : null),
-      agentsAnswer: true,
       conversation: (id: string) => ({
         isChannel: id === "c",
         name: id === "c" ? "team" : "a",
@@ -46,6 +45,7 @@ describe("the pause, as each one sees it", () => {
       launch: (work: () => unknown) => work(),
       paused: true,
       pausedOver: () => over,
+      saysPaused: true,
       serves: (method: string) => method !== lacks,
       setPaused: (on: boolean) => asked.push(on),
     };
@@ -90,9 +90,19 @@ describe("the pause, as each one sees it", () => {
   });
 
   it("isn't what stops them by the @ while there is no AI service", () => {
-    phone.store.agentsAnswer = false;
+    phone.store.saysPaused = false;
     expect(
       said(h(PausedMention, { conversationId: "c", threadRootId: null }))
     ).toStrictEqual([]);
+  });
+
+  it("is told by the reader of the screen where nothing is asked of them, and goes when it ends", () => {
+    const [notice] = onScreen(h(PausedNow));
+    expect(notice?.props).toMatchObject({
+      accessibilityLiveRegion: "polite",
+      children: NOW,
+    });
+    phone.store.saysPaused = false;
+    expect(said(h(PausedNow))).toStrictEqual([]);
   });
 });

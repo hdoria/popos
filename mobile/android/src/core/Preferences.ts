@@ -296,6 +296,17 @@ export const arrivalPeople = <
   };
 };
 
+/** What the arrival says of the agents that answer this person: the pause stops them, but doesn't take them away. */
+export const teamSays = (
+  agents: number,
+  paused: boolean
+): "meet" | "nobody" | "paused" => {
+  if (agents === 0) {
+    return "nobody";
+  }
+  return paused ? "paused" : "meet";
+};
+
 export type OpeningStep = "found" | "deal" | "you" | "firstAgent" | "team";
 
 /** The first minutes on an installation, by what the server says is missing. */
@@ -346,3 +357,12 @@ export const openingLeaves = (
     ? "putOffFirstSetup"
     : null;
 };
+
+/** The whole state, read again after an answer that never came, has what the server was told of a step left, or nothing is left to tell. */
+export const openingKept = (
+  told: "endArrival" | "putOffFirstSetup",
+  now: { readonly arrival: Arrival | null; readonly setup: FirstSetup | null }
+): boolean =>
+  told === "endArrival"
+    ? now.arrival === null
+    : now.setup === null || now.setup.later || now.setup.agentId !== null;
