@@ -41,6 +41,9 @@ final class Store: PreferenceKeeper {
                 needsName = false
                 former = []
                 inbox = nil
+                agentAccess = AgentAccess()
+                lostCreation = nil
+                agentReleases.forget()
                 approvals = []
                 memories = []
                 people = []
@@ -116,6 +119,7 @@ final class Store: PreferenceKeeper {
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
     private var lostCreation: LostCreation?
+    @ObservationIgnored private lazy var agentReleases = AgentReleases(self)
     var wikiRevision = 0 // goes up when the wiki changed
     var peopleRevision = 0 // goes up when the server tells of the people, the same ones too (a permission changed)
     var invitesRevision = 0 // goes up when the open invites changed, or may have (a new snapshot)
@@ -554,6 +558,11 @@ final class Store: PreferenceKeeper {
     var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
     /// What may be done to this agent: its form, bringing it back, or nothing.
     func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
+    /// A new agent may start in test, seen only by who manages agents. `first`: the first of all, which never does.
+    func testsAgents(first: Bool = false) -> Bool { managesAgents && serves("releaseAgent") && agentAccess.testsFirst(me, among: people, first: first) }
+    /// May give this agent in test to the team.
+    func releases(_ a: Agent) -> Bool { serves("releaseAgent") && agentAccess.releases(a) }
+    func releasing(_ id: String) -> Bool { agentReleases.going(id) }
     func editsChannel(_ c: Conversation) -> Bool { c.edited(by: you, among: people) }
 
     /// On PostgreSQL: it lists what it answers, and says that some things changed without sending them.
@@ -1045,33 +1054,49 @@ final class Store: PreferenceKeeper {
     // agents
     /// Makes the agent and puts it in its channels: its id, or nil when this person doesn't see it.
     /// Made, it stays, even when a channel doesn't take it.
-    func createAgent(_ f: AgentFields, handleTyped: Bool, first: Bool = false) async throws -> String? {
-        let id = try await makeAgent(f, handleTyped: handleTyped, first: first)
+    func createAgent(_ form: AgentFields, handleTyped: Bool, first: Bool = false) async throws -> String? {
+        let visit = visit
+        var f = form
+        f.testing = form.testing && testsAgents(first: first)
+        guard let id = try await makeAgent(f, handleTyped: handleTyped, first: first), visit == self.visit else { return nil }
         if first { firstSetup = FirstSetup(agentId: id, later: false) }
         let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if agent(id) == nil { await reload() }
-        guard agent(id) != nil else {
+        guard visit == self.visit else { return nil }
+        guard let made = agent(id) else {
             // The server would leave it out of the channels too, and say nothing.
             problem = String(localized: "\(name) foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.")
             return nil
         }
+        if made.inTest { return id }
+        if f.testing { problem = String(localized: "\(name) já está disponível para a equipe.") }
         var left: [String] = []
         for c in f.channelChanges(id, since: AgentFields(), in: conversations) {
             do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
+            guard visit == self.visit else { return nil }
         }
         if !left.isEmpty { problem = String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
         return id
     }
     /// The agent with this name that a creation made though its answer never came.
     func madeBefore(_ name: String) -> Agent? { lostCreation?.made(named: name, among: agents) }
-    /// Makes the agent; asked again after an answer that never came, goes on with the one it made.
-    private func makeAgent(_ f: AgentFields, handleTyped: Bool, first: Bool) async throws -> String {
+    /// Makes the agent; asked again after an answer that never came, goes on with the one it made. Nil when this phone was
+    /// signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
+    private func makeAgent(_ f: AgentFields, handleTyped: Bool, first: Bool) async throws -> String? {
+        let visit = visit
         if let lost = lostCreation {
             if madeBefore(f.name) == nil { await reload() }
+            guard visit == self.visit else { return nil }
             if let made = madeBefore(f.name) {
                 var was = lost.asked
                 was.name = made.name; was.handle = handleTyped ? made.handle : f.handle
                 if let p = f.changes(made.id, since: was) { try await request("updateAgent", p) }
+                guard visit == self.visit else { return nil }
+                if lost.asked.testing, !f.testing {
+                    try await request("releaseAgent", ["id": .string(made.id)])
+                    await reload()
+                    guard visit == self.visit else { return nil }
+                }
                 lostCreation = nil
                 return made.id
             }
@@ -1082,10 +1107,12 @@ final class Store: PreferenceKeeper {
             if first { p["first"] = .bool(true) }
             return try await request("createAgent", p, as: Agent.self).id
         } catch let r as Refusal where r.offline {
-            lostCreation = LostCreation(asked: f, before: before)
+            if visit == self.visit { lostCreation = LostCreation(asked: f, before: before) }
             throw r
         }
     }
+    /// Gives an agent in test to the team: true once it has it, false when there is nothing to say.
+    func releaseAgent(_ id: String) async throws -> Bool { try await agentReleases.release(id) }
     /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves.
     func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields) async throws {
         if let p = now.changes(id, since: was) { try await request("updateAgent", p) }

@@ -155,6 +155,7 @@ struct ChatsScreen: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(c.isChannel ? "# \(c.name)" : store.title(of: c)).font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+                    if !c.isChannel, let a = store.agent(c.name) { TestBadge(agent: a) }
                     Spacer(minLength: 0)
                     if store.chatPins.contains(c.id) {
                         Image(systemName: "pin.fill").font(.caption).foregroundStyle(Theme.text2)
@@ -358,7 +359,11 @@ struct TeamScreen: View {
         let presence = store.presence(of: a.id)
         let working = presence.isWorking
         return VStack(alignment: .leading, spacing: 0) {
-            AgentFace(agent: a, size: 64, working: working)
+            HStack(alignment: .top) {
+                AgentFace(agent: a, size: 64, working: working)
+                Spacer(minLength: 0)
+                TestBadge(agent: a)
+            }
             Text(a.name).font(.display(22, .black)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8).padding(.top, 14)
             Text(a.role).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.agentText(a.color, custom: a.customColor)).lineLimit(2)
             Spacer(minLength: 8)
@@ -434,6 +439,7 @@ struct AgentScreen: View {
                 VStack(spacing: 0) {
                     hero(a)
                     VStack(alignment: .leading, spacing: 22) {
+                        AgentInTest(agent: a)
                         if let last = store.messages.values.filter({ $0.author.agentId == a.id && $0.isAnswer }).max(by: { $0.at < $1.at }) {
                             Button { store.openResult(last) } label: {
                                 VStack(alignment: .leading, spacing: 8) {
@@ -525,6 +531,7 @@ struct AgentScreen: View {
                 Text(status).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.agentText(a.color, custom: a.customColor))
                     .multilineTextAlignment(.center).padding(.top, 2)
             }
+            if a.shownInTest { TestBadge(agent: a).padding(.top, 8) }
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 guard !opening else { return }

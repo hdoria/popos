@@ -57,6 +57,15 @@ export interface PhoneShelf {
   load: () => Promise<void>;
 }
 
+/** What the form of an agent keeps, of what the tests choose. */
+export interface PhoneAgentFields {
+  readonly instructions: string;
+  readonly name: string;
+  readonly role: string;
+  readonly testing: boolean;
+  readonly wiki: string;
+}
+
 /** Who asks for the desks of agents in a file: the Store, in the app. */
 export interface PhoneTeam {
   agents: readonly { handle: string; id: string; name: string }[];
@@ -86,6 +95,10 @@ export interface PhoneAgent {
   id: string;
   name: string;
   raw: Record<string, unknown>;
+}
+
+export interface PhoneReleases {
+  release: (id: string) => Promise<boolean>;
 }
 
 /** What the app holds and shows, live. */
@@ -148,7 +161,12 @@ export interface PhoneStore {
 }
 
 export interface PhoneApp {
+  Agent: { decode: (json: unknown) => PhoneAgent };
   AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  AgentReleases: new (
+    server: { request: PhoneLink["call"] },
+    changed: () => void
+  ) => PhoneReleases;
   ChannelSummary: PhoneDecoder<object>;
   ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
   ImportDesk: new (team: PhoneTeam) => PhoneImport;
@@ -177,19 +195,47 @@ export interface PhoneApp {
     server: { id: string; origin: string; pin: null },
     token: string
   ) => PhoneStore;
+  agentFields: (
+    agent: PhoneAgent,
+    conversations: readonly never[]
+  ) => PhoneAgentFields;
+  changes: (
+    id: string,
+    was: PhoneAgentFields,
+    now: PhoneAgentFields
+  ) => Record<string, unknown> | null;
+  creation: (
+    fields: PhoneAgentFields,
+    handleTyped: boolean
+  ) => Record<string, unknown>;
   /** Every file the app wrote, by its path. */
   disk: Map<string, string>;
   fetchHttp: PhoneHttp;
+  firstAsked: PhoneAgentFields;
   newAgent: Record<string, unknown>;
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
+  withWiki: (
+    fields: PhoneAgentFields,
+    was: PhoneAgentFields,
+    on: boolean
+  ) => PhoneAgentFields;
 }
 
 const FROM = {
   "app/Store.ts": ["Store"],
   "app/__tests__/phone.ts": ["disk", "storage"],
-  "core/AgentForm.ts": ["newAgent"],
+  "core/AgentForm.ts": [
+    "agentFields",
+    "changes",
+    "creation",
+    "firstAsked",
+    "newAgent",
+    "withWiki",
+  ],
+  "core/AgentRelease.ts": ["AgentReleases"],
   "core/index.ts": [
+    "Agent",
     "AgentReply",
     "ChannelSummary",
     "ExportDesk",
