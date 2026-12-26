@@ -24,7 +24,7 @@ public struct SSEParser: Sendable {
 public enum Incoming: Sendable {
     case hello(client: String) // the connection's id, for the requests that go up
     case ping // the server is still there (every 25 s)
-    case response(id: Int, result: JSON?, error: String?)
+    case response(id: Int, result: JSON?, error: String?, code: String? = nil) // `code`: which refusal it is
     case event(Event)
     case notify(title: String, body: String, conversationId: String?)
     case down // the line didn't open, or broke: the link tries again by itself (Link.run)
@@ -44,7 +44,7 @@ public enum Incoming: Sendable {
         }
         if case .object? = o["event"], let e = Event.decode(o["event"]!) { return .event(e) }
         if case .number(let id)? = o["id"] {
-            if case .string(let error)? = o["error"] { return .response(id: Int(id), result: nil, error: error) }
+            if case .string(let error)? = o["error"] { return .response(id: Int(id), result: nil, error: error, code: o["code"]?.text) }
             return .response(id: Int(id), result: o["result"], error: nil)
         }
         return nil

@@ -21,10 +21,11 @@ struct WireTests {
     func incoming() throws {
         if case .hello(let c)? = Incoming.parse(event: "hello", data: "abc") { #expect(c == "abc") } else { Issue.record("hello") }
         if case .ping? = Incoming.parse(event: "ping", data: "") {} else { Issue.record("ping") }
-        if case .response(let id, let result, let error)? = Incoming.parse(event: "message", data: #"{"id":7,"result":{"ok":true}}"#) {
+        if case .response(let id, let result, let error, _)? = Incoming.parse(event: "message", data: #"{"id":7,"result":{"ok":true}}"#) {
             #expect(id == 7 && error == nil && result == .object(["ok": .bool(true)]))
         } else { Issue.record("response") }
-        if case .response(_, _, let error)? = Incoming.parse(event: "message", data: #"{"id":8,"error":"Não pode"}"#) { #expect(error == "Não pode") } else { Issue.record("error") }
+        if case .response(_, _, let error, let code)? = Incoming.parse(event: "message", data: #"{"id":8,"error":"Não pode"}"#) { #expect(error == "Não pode" && code == nil) } else { Issue.record("error") }
+        if case .response(_, _, let error, let code)? = Incoming.parse(event: "message", data: #"{"id":8,"error":"Já existe","code":"name-taken"}"#) { #expect(error == "Já existe" && code == "name-taken") } else { Issue.record("code") }
         let msg = #"{"event":{"type":"message","message":{"id":"m1","conversationId":"c1","author":{"kind":"agent","id":"a1"},"text":"Oi","at":1700000000000,"newField":42}}}"#
         if case .event(.message(let m))? = Incoming.parse(event: "message", data: msg) {
             #expect(m.author == .agent("a1") && m.text == "Oi")

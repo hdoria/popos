@@ -5,7 +5,8 @@ import Foundation
 /// stream. Signed in with the server's cookie. A line that goes quiet (the phone slept, the network
 /// changed) is noticed by the beat the server sends every 25 s, and opened again.
 public actor Link {
-    public enum Failure: Error, Equatable { case offline, refused(String), timeout, signedOut, gone }
+    /// `code`: which refusal it is, when the app does something about it.
+    public enum Failure: Error, Equatable { case offline, refused(String, code: String? = nil), timeout, signedOut, gone }
 
     public nonisolated let origin: URL
     private let token: String
@@ -170,8 +171,8 @@ public actor Link {
             guard let incoming = Incoming.parse(event: event, data: data) else { continue }
             switch incoming {
             case .hello(let id): client = id
-            case .response(let id, let result, let error):
-                if let c = waiting.removeValue(forKey: id) { error.map { c.resume(throwing: Failure.refused($0)) } ?? c.resume(returning: result) }
+            case .response(let id, let result, let error, let code):
+                if let c = waiting.removeValue(forKey: id) { error.map { c.resume(throwing: Failure.refused($0, code: code)) } ?? c.resume(returning: result) }
                 if snapshots.remove(id) != nil { continuation?.yield(.synced) }
                 continue
             default: break

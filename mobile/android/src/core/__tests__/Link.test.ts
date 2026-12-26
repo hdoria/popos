@@ -208,6 +208,10 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     const no = await failure(l.call('bad'))
     expect(no).toBeInstanceOf(Link.Failure.Refused)
     expect((no as Link.Failure.Refused).why).toBe('Não pode')
+    expect((no as Link.Failure.Refused).code).toBeNull()
+    s.answer = () => '"error":"Já existe","code":"name-taken"'
+    expect(await failure(l.call('bad'))).toMatchObject({ why: 'Já existe', code: 'name-taken' })
+    s.answer = () => '"x":1'
     expect(await l.call('empty')).toBeNull()
     L.translate = (it) => (it === 'vazio' ? 'empty' : it)
     const empty = await failure(l.call('empty', Snapshot))

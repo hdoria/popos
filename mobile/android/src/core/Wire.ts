@@ -68,7 +68,7 @@ export type Incoming =
   | { readonly kind: 'hello'; readonly client: string }
   /** The server is still there (every 25 s). */
   | { readonly kind: 'ping' }
-  | { readonly kind: 'response'; readonly id: number; readonly result: JSON | null; readonly error: string | null }
+  | { readonly kind: 'response'; readonly id: number; readonly result: JSON | null; readonly error: string | null; readonly code?: string }
   | { readonly kind: 'event'; readonly event: Event }
   | { readonly kind: 'notify'; readonly title: string; readonly body: string; readonly conversationId: string | null }
   /** The line didn't open, or broke: the link tries again by itself (Link.run). */
@@ -125,7 +125,10 @@ export const Incoming = {
     const id = at(o, 'id')
     if (typeof id === 'number') {
       const error = at(o, 'error')
-      if (typeof error === 'string') return { kind: 'response', id: Math.trunc(id), result: null, error }
+      if (typeof error === 'string') {
+        const code = at(o, 'code')
+        return { kind: 'response', id: Math.trunc(id), result: null, error, ...(typeof code === 'string' && { code }) }
+      }
       return { kind: 'response', id: Math.trunc(id), result: at(o, 'result') ?? null, error: null }
     }
     return null
