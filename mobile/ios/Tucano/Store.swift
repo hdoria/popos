@@ -53,7 +53,8 @@ final class Store {
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
-                replyBook = ReplyBook()
+                // The same book: a new one starts its clock over, and a read from before would pass for a later one.
+                replyBook.open(ReplyAccess(available: false, paused: false))
                 lives.removeAll()
                 replyNews += 1
                 conversations = []
@@ -613,10 +614,10 @@ final class Store {
             .filter { $0.attempt == .goOn ? serves("continueAgentReply") : serves("retryAgentReply") }
     }
 
-    /// The server cancelled it: there is nothing to try.
-    func refusedReply(_ conversationId: String, thread: String?) -> AgentReply? {
+    /// Ended badly, with nothing to try.
+    func replyOver(_ conversationId: String, thread: String?) -> AgentReply? {
         _ = replyNews
-        return phase == .live ? replyBook.refused(conversationId, thread: thread) : nil
+        return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
     }
 
     /// Another go at it would be refused: it was repeated already, here or on another device.

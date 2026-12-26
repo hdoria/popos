@@ -85,6 +85,9 @@ function once(at: URL, addr: { address: string; family: number }, init: { header
   })
 }
 
+// How many pieces of a page are kept apart as they came.
+const LOOSE = 1024
+
 async function toResponse(res: IncomingMessage, url: string, signal?: AbortSignal): Promise<Response> {
   const tooLarge = (): never => {
     res.destroy()
@@ -92,17 +95,38 @@ async function toResponse(res: IncomingMessage, url: string, signal?: AbortSigna
   }
   if (Number(res.headers['content-length']) > MAX_WIKI_FILE) tooLarge()
   const chunks: Buffer[] = []
+  // Those that came since the last were joined. A site may send its page a byte at a time, and each piece takes some 200
+  // bytes besides what is in it: a page of 1 MB took all the memory its reader may have.
+  let loose: Buffer[] = []
   let size = 0
   for await (const c of res) {
     signal?.throwIfAborted()
     size += (c as Buffer).length
     if (size > MAX_WIKI_FILE) tooLarge()
-    chunks.push(c as Buffer)
+    loose.push(c as Buffer)
+    if (loose.length === LOOSE) {
+      chunks.push(Buffer.concat(loose))
+      loose = []
+    }
   }
+  chunks.push(...loose)
   const headers = new Headers()
   for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v)
   const status = res.statusCode ?? 500
-  const out = new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status, headers })
+  // As it came, and joined only when it is read: a Response made from the bytes keeps copies of its own, and a page may
+  // wait here for its turn to be opened (src/server/document-reader.ts).
+  const pieces = chunks.values()
+  const body = new ReadableStream<Uint8Array>({
+    pull: (to) => {
+      const piece = pieces.next()
+      if (piece.done === true) {
+        to.close()
+      } else {
+        to.enqueue(piece.value)
+      }
+    }
+  }, { highWaterMark: 0 })
+  const out = new Response([204, 205, 304].includes(status) ? null : body, { status, headers })
   Object.defineProperty(out, 'url', { value: url })
   return out
 }

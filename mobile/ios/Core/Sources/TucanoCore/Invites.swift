@@ -53,6 +53,16 @@ public struct InviteRights: Decodable, Equatable, Sendable {
 /// The email with an invite: on its way, taken by the mail server, or not sent.
 public enum InviteMail: String, Sendable { case waiting, sent, failed }
 
+/// What an invite says, to check before its link goes.
+public struct InviteSummary: Equatable, Sendable {
+    public enum Sees: Sendable { case all, picked }
+
+    public let role: InviteRole
+    public let about: String
+    public let sees: Sees? // what was chosen for them to see; nil when it wasn't asked
+    public let teams: [String] // the names of the teams they come in with
+}
+
 /// An invite no one used or took back yet (PendingInvite, src/shared/administration.ts).
 public struct OpenInvite: Decodable, Identifiable, Equatable, Sendable {
     public let id: String
@@ -84,6 +94,11 @@ public struct OpenInvite: Decodable, Identifiable, Equatable, Sendable {
         teams = c.value(.teams, [])
         canRenew = c.value(.canRenew, true)
     }
+
+    /// What tells it from the others: whom it is for, or nil when it says nothing of them.
+    public var whom: String? { [name ?? "", about, email ?? ""].map(\.trimmed).first { !$0.isEmpty } }
+
+    public var summary: InviteSummary { InviteSummary(role: role, about: about.trimmed, sees: nil, teams: teams) }
 }
 
 /// An invite just made or renewed: the only time its code comes.
@@ -124,12 +139,14 @@ public struct InviteTeam: Decodable, Identifiable, Equatable, Sendable {
     public var offered: Bool { right == "edit" || right == "people" }
 }
 
-/// What a member can be given one by one: released agents and channels open to the whole team.
+/// What a member can be given one by one: released agents and channels open to the whole team; and the teams on offer.
 public struct InviteChoices: Sendable {
     public let agents: [Agent]
     public let channels: [Conversation]
+    public let teams: [InviteTeam]
 
-    public init(agents: [Agent], conversations: [Conversation]) {
+    public init(agents: [Agent], conversations: [Conversation], teams: [InviteTeam]) {
+        self.teams = teams
         self.agents = agents.filter { $0.isTeam && $0.raw["testing"] != .bool(true) }
         channels = conversations.filter { $0.isChannel && !$0.closed && !$0.pair && !$0.archived }
     }
@@ -164,6 +181,11 @@ public struct InviteDraft: Equatable, Sendable {
 
     /// What the person sees is said: by whoever may, of a member.
     public func asksAccess(_ rights: InviteRights) -> Bool { role == .member && rights.scopes }
+
+    public func summary(_ rights: InviteRights, teams offered: [InviteTeam]) -> InviteSummary {
+        InviteSummary(role: role, about: about.trimmed, sees: asksAccess(rights) ? (seesAll ? .all : .picked) : nil,
+                      teams: role == .member ? offered.filter { teams.contains($0.id) }.map(\.name) : [])
+    }
 
     /// What goes up. The access always does when it is asked: without it, the invite would open everything.
     public func params(_ rights: InviteRights) -> [String: JSON] {

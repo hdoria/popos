@@ -162,13 +162,44 @@ describe.each(Object.entries(apps))('the methods the %s app calls', (app, { call
 
 const INVITING = ['invitePerson', 'myEmail', 'openInvites', 'renewInvite', 'revokeInvite', 'teams']
 
+/** Rights the server never said, written by a screen: its own, or a form opened on the role alone. */
+const GUESSED = /\bInviteRights\((?!\))|setOpened\((?!form\))|opened = (?!(?:rights|opened)\b)\S/
+
+/** What each screen asks of the core, which has the tests: that it asks, and not that it draws it well. */
+const WIRED: Record<string, Record<string, RegExp>> = {
+  iPhone: {
+    'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+if try await desk\.revoke\(i\) == \.gone \{\s+store\.problem = /,
+    'what the person sees is asked': /let scoped = draft\.asksAccess\(opened\)[\s\S]*if scoped \{ access\(/,
+    'the form waits for the live snapshot and the rights': /access\.form\(store\.me, loaded: store\.loaded\)[\s\S]*onChange\(of: form, initial: true\) \{ if opened == nil, case \.open\(let rights\) = form/,
+    'the rights are read again at the news': /\.task\(id: Moment\(people: store\.peopleRevision, invites: store\.invitesRevision\)\) \{ await access\.read\(store\) \}/,
+    'signed out, the rights go': /\.closedOut\(store\) \{ access\.close\(\) \}/,
+    'signed out, the form and its link go': /\.closedOut\(store\) \{ dismiss\(\) \}[\s\S]*\.closedOut\(store\) \{ desk\.close\(\) \}/,
+    'signed out, the list and its links go': /\.closedOut\(store\) \{ desk\.close\(\); canceling = nil \}/,
+    'a link closed brings the next': /onDismiss: \{ desk\.sent\(\); ready = desk\.ready\.first \}/,
+    'a screen reader hears whose invite it is': /spoken\(String\(localized: "Gerar outro link"\), i\)[\s\S]*spoken\(String\(localized: "Cancelar convite"\), i\)/,
+    'the link says what it gives': /said\(ready\.summary\)/,
+  },
+  Android: {
+    'cancelling takes the invite back': /const cancel = [^\n]*\s+void desk\.revoke\(i\)\.then\([\s\S]*end === 'gone'\) store\.problem = [\s\S]*onConfirm=\{\(\) => cancel\(canceling\)\}/,
+    'what the person sees is asked': /const scoped = draft\.asksAccess\(opened\)[\s\S]*\{scoped \? \(/,
+    'the form waits for the live snapshot and the rights': /const form = access\.form\(store\.me, store\.loaded\)[\s\S]*form instanceof InviteRights\) setOpened\(form\)/,
+    'the rights are read again at the news': /void access\.read\(store\)\s+\}, \[store, access, people, invitesRevision\]\)/,
+    'signed out, the rights go': /useClosedOut\(\(\) => access\.close\(\)\)/,
+    'signed out, the form and its link go': /useClosedOut\(\(\) => desk\.close\(\)\)[\s\S]*useClosedOut\(onDismiss\)/,
+    'signed out, nothing waits to be confirmed': /useClosedOut\(\(\) => setCanceling\(null\)\)/,
+    'a link closed brings the next': /<InviteReady key=\{ready\.id\} ready=\{ready\} onDismiss=\{\(\) => desk\.sent\(\)\} \/>/,
+    'a screen reader hears whose invite it is': /label=\{spoken\(t\('Gerar outro link'\), i\)\}[\s\S]*label=\{spoken\(t\('Cancelar convite'\), i\)\}/,
+    'the link says what it gives': /said\(ready\.summary\)/,
+  },
+}
+
 // The screens have no tests, and the iPhone's Store none either: what they must not lose, by their source.
 describe.each([
   ['iPhone', 'ios/Tucano/Invites.swift', 'ios/Core/Sources/TucanoCore', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
   ['Android', 'android/src/screens/Invites.tsx', 'android/src/core', /\bconsole\s*\./],
 ] as const)('inviting, in the %s app', (app, screen, core, log) => {
   const extension = app === 'iPhone' ? 'swift' : 'ts'
-  const files = [screen, `${core}/Invites.${extension}`, `${core}/InviteDesk.${extension}`].map((path) => readFileSync(join(mobile, path), 'utf8'))
+  const files = [screen, `${core}/Invites.${extension}`, `${core}/InviteDesk.${extension}`, `${core}/InviteAccess.${extension}`].map((path) => readFileSync(join(mobile, path), 'utf8'))
 
   it('asks about each method it leads to', () => {
     expect(INVITING.filter((name) => !apps[app].gates.has(name))).toEqual([])
@@ -177,18 +208,17 @@ describe.each([
   it('writes to no log', () => {
     expect(files.filter((text) => log.test(text))).toEqual([])
   })
+
+  it('does what the core decides, and guesses nothing', () => {
+    expect(Object.keys(WIRED[app]).filter((what) => !WIRED[app][what].test(files[0]))).toEqual([])
+    expect(GUESSED.exec(files[0])?.[0]).toBeUndefined()
+  })
 })
 
-it('the iPhone reads the invites and the rights again when the server says so', () => {
+it('the iPhone hears that the invites or the people changed', () => {
   const store = readFileSync(join(mobile, 'ios/Tucano/Store.swift'), 'utf8')
   expect(store).toMatch(/case \.invites: invitesRevision \+= 1/)
   expect(store).toMatch(/case \.people\(let list, let gone\):\s+people = list\s+peopleRevision \+= 1/)
-  expect(readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')).toMatch(/Moment\(people: store\.peopleRevision, invites: store\.invitesRevision/)
-})
-
-it('the iPhone drops the rights, and the open invites with them, when the person signs out', () => {
-  const reader = /struct InviteAccessReader[\s\S]*?\n}\n/.exec(readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8'))?.[0]
-  expect(reader).toMatch(/\.onChange\(of: store\.me\) \{ show\(\) \}/)
 })
 
 // The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's

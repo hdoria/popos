@@ -2,6 +2,7 @@
 import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
+import { inTheApp } from "../call-devices";
 import type { DeviceKind, Trouble } from "../call-devices";
 import { Icon } from "./ui";
 
@@ -46,7 +47,9 @@ export const CallSwitch = ({
 
 const troubleWords = (what: DeviceKind, trouble: Trouble): string =>
   ({
-    blocked: L("ui.calls.blocked", { what }),
+    blocked: inTheApp()
+      ? L("ui.calls.blockedInTheApp", { what })
+      : L("ui.calls.blocked", { what }),
     busy: L("ui.calls.busy", { what }),
     insecure: L("ui.calls.insecure"),
     missing: L("ui.calls.missing", { what }),

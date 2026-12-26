@@ -13,7 +13,10 @@
   <!-- "Open in Terminal" drives the Terminal app with osascript. -->
   <key>com.apple.security.automation.apple-events</key>
   <true/>
-  <!-- Dictation in the composer. -->
+  <!-- Calls. -->
+  <key>com.apple.security.device.camera</key>
+  <true/>
+  <!-- Dictation in the composer, and calls. -->
   <key>com.apple.security.device.audio-input</key>
   <true/>
 </dict>

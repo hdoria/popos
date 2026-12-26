@@ -63,16 +63,21 @@ const serverWith = (o: {
   waitMs: number;
 }) => {
   const turns = { given: 0, taken: 0 };
+  const turn = async () => {
+    await wait(o.turnAfterMs ?? 0);
+    turns.taken += 1;
+    let given = false;
+    return (left?: boolean) => {
+      turns.given += given ? 0 : 1;
+      given = true;
+      unused = left;
+    };
+  };
+  // A file waits for a turn, and a page first for a place to be downloaded.
   free = readersWaitOn({
+    download: turn,
     room: o.room,
-    turn: async () => {
-      await wait(o.turnAfterMs ?? 0);
-      turns.taken += 1;
-      return (given) => {
-        turns.given += 1;
-        unused = given;
-      };
-    },
+    turn,
     waitMs: o.waitMs,
   });
   return turns;
@@ -255,6 +260,7 @@ describe("the readings of a server", () => {
       const { openings, seen } = counted();
       free = readersWaitOn(
         serverReadings(openings, {
+          downloads: turnsOf(1),
           room: () => true,
           turnMs: LONG,
           waitMs: LONG,
@@ -275,6 +281,7 @@ describe("the readings of a server", () => {
       const { openings, seen } = counted();
       free = readersWaitOn(
         serverReadings(openings, {
+          downloads: turnsOf(1),
           room: () => true,
           turnMs: LONG,
           waitMs: 200,
@@ -297,6 +304,7 @@ describe("the readings of a server", () => {
       const { openings } = counted();
       free = readersWaitOn(
         serverReadings(openings, {
+          downloads: turnsOf(1),
           room: () => true,
           turnMs: LONG,
           waitMs: 1200,

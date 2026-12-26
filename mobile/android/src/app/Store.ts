@@ -871,9 +871,9 @@ export class Store {
       .filter((r) => (r.attempt === 'continue' ? this.serves('continueAgentReply') : this.serves('retryAgentReply')))
   }
 
-  /** The server cancelled it: there is nothing to try. */
-  refusedReply(conversationId: string, threadId: string | null): AgentReply | null {
-    return this.phase === 'live' ? this.replyBook.refused(conversationId, threadId) : null
+  /** Ended badly, with nothing to try. */
+  replyOver(conversationId: string, threadId: string | null): AgentReply | null {
+    return this.phase === 'live' ? this.replyBook.over(conversationId, threadId, (id) => this.agent(id)?.archived === true) : null
   }
 
   /** Another go at it would be refused: it was repeated already, here or on another device. */

@@ -14,11 +14,12 @@ private func refused(_ e: any Error) -> Bool { (e as? any InviteFailure)?.offlin
 
 /// An invite just made or renewed, for the sheet that sends it. Its link lives only there.
 public struct MadeInvite: Identifiable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    public let id = UUID()
+    public let id = UUID() // two may wait to be sent
     public let link: URL
     public let name: String
     public let email: String
     public let mail: InviteMail?
+    public let summary: InviteSummary
 
     // The code is in the link: never in a log.
     public var description: String { "MadeInvite" }
@@ -31,11 +32,14 @@ public struct MadeInvite: Identifiable, Sendable, CustomStringConvertible, Custo
 @MainActor @Observable
 public final class InviteDesk {
     public enum Block: Sendable { case choices, rights }
+    public enum Revoked: Sendable { case done, gone }
 
     /// The open invites as last read; nil until they come, or when the server says no.
     public private(set) var list: [OpenInvite]?
     /// The last reading failed.
-    public private(set) var lost = false
+    public var lost: Bool { failure != nil }
+    /// The invites whose link is still to be sent, the oldest first: the screen shows one at a time, and `sent` brings the next.
+    public private(set) var ready: [MadeInvite] = []
     /// One is on its way, or made: this desk makes one.
     public private(set) var sending = false
     /// The answer to the last one never came: it may have been made. Nothing goes until the person says they looked (`checked`).
@@ -43,6 +47,10 @@ public final class InviteDesk {
 
     /// The invites with something asked, and whether the answer (or the failure) came.
     private var held: [String: Bool] = [:]
+    /// What the last reading failed with.
+    private var failure: (any Error)?
+    /// Goes up when the person signs out: an answer asked before is no one's.
+    @ObservationIgnored private var session = 0
     @ObservationIgnored private var reads = Reread()
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private let line: any InviteLine
@@ -59,21 +67,40 @@ public final class InviteDesk {
         return draft.asksAccess(opened) && draft.stale(here) ? .choices : nil
     }
 
-    /// The invite, or nil when nothing was sent or no one knows if it was made (`unsure`). Throws the server's no.
+    /// The invite, now in `ready`, or nil when nothing was sent or no one knows if it was made (`unsure`). Throws the server's no.
     public func make(_ draft: InviteDraft, opened: InviteRights, now: InviteRights?, here: InviteChoices) async throws -> MadeInvite? {
         guard !sending, !unsure, blocked(draft, opened: opened, now: now, here: here) == nil else { return nil }
+        let asked = session
         sending = true
         do {
-            return try made(await line.request("invitePerson", draft.params(opened)), name: draft.name, email: draft.email)
-        } catch where refused(error) {
-            sending = false
-            throw error
+            let answer = try await line.request("invitePerson", draft.params(opened))
+            return try made(asked, answer, name: draft.name, email: draft.email, draft.summary(opened, teams: here.teams))
         } catch {
+            guard asked == session else { return nil }
+            if refused(error) {
+                sending = false
+                throw error
+            }
             unsure = true
             await read()
-            sending = false
+            if asked == session { sending = false }
             return nil
         }
+    }
+
+    /// The first of `ready` was sent, or closed.
+    public func sent() { ready = Array(ready.dropFirst()) }
+
+    /// Signed out: nothing of the invites stays, and what is on its way comes to nothing.
+    public func close() {
+        session += 1
+        list = nil
+        ready = []
+        failure = nil
+        sending = false
+        unsure = false
+        held = [:]
+        reads = Reread()
     }
 
     /// The person looked at the list, and the invite isn't there.
@@ -84,17 +111,44 @@ public final class InviteDesk {
     /// Something was asked of it, and the list doesn't say yet what became of it.
     public func holds(_ id: String) -> Bool { held[id] != nil }
 
-    /// Another link for it. nil when it is held.
+    /// Another link for it, now in `ready`. nil when it is held.
     public func renew(_ i: OpenInvite) async throws -> MadeInvite? {
         guard take(i) else { return nil }
-        defer { answered(i) }
-        return try made(await line.request("renewInvite", ["id": .string(i.id)]), name: i.name ?? "", email: i.email ?? "")
+        let asked = session
+        defer { answered(i, asked) }
+        do {
+            let answer = try await line.request("renewInvite", ["id": .string(i.id)])
+            return try made(asked, answer, name: i.name ?? "", email: i.email ?? "", i.summary)
+        } catch {
+            if asked == session { throw error }
+            return nil
+        }
     }
 
-    public func revoke(_ i: OpenInvite) async throws {
-        guard take(i) else { return }
-        defer { answered(i) }
-        _ = try await line.request("revokeInvite", ["id": .string(i.id)])
+    /// Takes it back. `.gone`: it is no longer open (used, cancelled, or with another link by now), and nothing
+    /// was asked, for the server takes an old id in silence. nil when it is held. Throws when it can't look.
+    @discardableResult
+    public func revoke(_ i: OpenInvite) async throws -> Revoked? {
+        guard take(i) else { return nil }
+        let asked = session
+        await read()
+        guard asked == session else { return nil }
+        if let failure {
+            held[i.id] = nil
+            throw failure
+        }
+        guard list?.contains(where: { $0.id == i.id }) == true else {
+            held[i.id] = nil
+            return .gone
+        }
+        defer { answered(i, asked) }
+        do {
+            _ = try await line.request("revokeInvite", ["id": .string(i.id)])
+            return .done
+        } catch {
+            if asked == session { throw error }
+            return nil
+        }
     }
 
     /// The list again, one reading at a time. Ends with one asked after this, even when the screen that asked is gone.
@@ -107,14 +161,17 @@ public final class InviteDesk {
         // Another link gives an invite another id, and taking back the old one does nothing, in silence.
         // So a row waits for a list asked after its answer, or after its failure, which may be only the answer's.
         let done = held.filter(\.value).keys
+        let asked = session
         do {
             let answer = try await line.request("openInvites", [:])
+            guard asked == session else { return }
             list = try (answer ?? .null).decode([OpenInvite].self)
-            lost = false
+            failure = nil
             for id in done { held[id] = nil }
         } catch {
+            guard asked == session else { return }
             if refused(error) { list = nil }
-            lost = true
+            failure = error
         }
         if reads.ended().again, reads.ask() { await readOnce() }
     }
@@ -125,15 +182,18 @@ public final class InviteDesk {
         return true
     }
 
-    private func answered(_ i: OpenInvite) {
+    private func answered(_ i: OpenInvite, _ asked: Int) {
+        guard asked == session else { return }
         held[i.id] = true
         Task { await read() }
     }
 
-    private func made(_ answer: JSON?, name: String, email: String) throws -> MadeInvite {
+    private func made(_ asked: Int, _ answer: JSON?, name: String, email: String, _ summary: InviteSummary) throws -> MadeInvite? {
+        guard asked == session else { return nil }
         let invite = try (answer ?? .null).decode(NewInvite.self)
         guard let link = inviteLink(origin: origin, code: invite.code) else { throw URLError(.badServerResponse) }
-        func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return MadeInvite(link: link, name: trimmed(name), email: trimmed(email), mail: invite.mail)
+        let made = MadeInvite(link: link, name: name.trimmed, email: email.trimmed, mail: invite.mail, summary: summary)
+        ready.append(made)
+        return made
     }
 }
