@@ -21,7 +21,7 @@ struct HistoryTests {
         return h
     }
     private func older(_ h: inout History, _ id: String) throws -> History.Page {
-        let page = h.older(id, now: 99)
+        let page = h.older(id)
         return try #require(page)
     }
     private func ids(_ h: History) -> [String] { h.messages.keys.sorted() }
@@ -39,6 +39,35 @@ struct HistoryTests {
         h.told(try conversation("c"))
         h.heard(try message("c4", at: 15))
         #expect(ids(h) == ["c4", "d1"] && !h.gone("c"))
+    }
+
+    @Test("a conversation that comes back is read from its end, not from where it was before it went")
+    func backFromTheEnd() throws {
+        var h = try opened()
+        let page = try older(&h, "c")
+        try h.join(page, [], since: 5)
+        for whole in [false, true] {
+            if whole { try h.join(older(&h, "c"), [], since: 0) }
+            #expect(h.whole.contains("c") == whole)
+            h.leave("c")
+            h.told(try conversation("c"))
+            let again = try older(&h, "c")
+            #expect(again.before == 9_007_199_254_740_991 && !h.whole.contains("c"))
+        }
+        #expect(String(decoding: try JSONEncoder().encode(JSON.number(older(&h, "c").before)), as: UTF8.self) == "9007199254740991")
+        let last = try older(&h, "c")
+        try h.join(last, [message("c1", at: 11)], since: 0)
+        #expect(ids(h) == ["c1", "d1"] && h.whole.contains("c"))
+    }
+
+    @Test("a whole state from before does not undo what changed while it was on its way")
+    func lateSnapshotAndChanges() throws {
+        var h = try opened()
+        let asked = h.asking()
+        h.changed(try message("c1", at: 11))
+        h.removed(["c2"])
+        h.open(try make(Snapshot.self, opening), asked: asked, keep: true)
+        #expect(h.messages["c1"]?.text == "c1" && ids(h) == ["c1", "d1"])
     }
 
     @Test("a page asked for before it went is dropped, also when it came back meanwhile")
@@ -74,7 +103,7 @@ struct HistoryTests {
         try h.join(page, read, since: 0)
         #expect(ids(h) == ["c1", "c2", "d1", "o0", "o1", "o2", "o4"])
         #expect(h.messages["o1"]?.text == "better" && h.messages["o2"]?.deleted == true && h.messages["o0"]?.threadId == nil)
-        let more = h.older("c", now: 99)
+        let more = h.older("c")
         #expect(h.whole == ["c"] && more == nil)
         let stuck = try older(&h, "d")
         #expect(throws: History.WrongPage.self) { try h.join(stuck, [], since: 10) }

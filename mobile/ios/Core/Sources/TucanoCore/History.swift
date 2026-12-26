@@ -156,11 +156,11 @@ public struct History: Sendable {
         return true
     }
 
-    /// To ask for the page before what is here. nil: the whole conversation is here.
-    public mutating func older(_ conversationId: String, now: Double) -> Page? {
+    /// To ask for the page before what is here: from the end, whatever this phone's clock says, when nothing is. nil: the
+    /// whole conversation is here.
+    public mutating func older(_ conversationId: String) -> Page? {
         guard !whole.contains(conversationId) else { return nil }
-        let here = messages.values.lazy.filter { $0.conversationId == conversationId }.map(\.at).min()
-        return Page(conversationId: conversationId, before: cursors[conversationId] ?? here ?? now, asked: tick())
+        return Page(conversationId: conversationId, before: cursors[conversationId] ?? 9_007_199_254_740_991, asked: tick())
     }
 
     /// The page still counts: this person didn't lose the conversation since, even for a moment, and no snapshot came.

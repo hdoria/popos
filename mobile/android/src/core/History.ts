@@ -153,10 +153,13 @@ export class History {
     return true
   }
 
-  /** To ask for the page before what is here. Null: the whole conversation is here. */
-  older(conversationId: string, now: number): OlderPage | null {
+  /**
+   * To ask for the page before what is here: from the end, whatever this phone's clock says, when nothing is. Null: the
+   * whole conversation is here.
+   */
+  older(conversationId: string): OlderPage | null {
     if (this.complete.has(conversationId)) return null
-    return { conversationId, before: this.cursors.get(conversationId) ?? now, asked: ++this.clock }
+    return { conversationId, before: this.cursors.get(conversationId) ?? Number.MAX_SAFE_INTEGER, asked: ++this.clock }
   }
 
   /** The page still counts: this person didn't lose the conversation since, even for a moment, and no snapshot came. */

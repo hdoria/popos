@@ -50,6 +50,7 @@ const media = { images: [], docs: [{ name: 'plan.txt', mime: 'text/plain', data:
 
 let state: Fields
 let calls: [string, Record<string, unknown>][]
+let pages: Record<string, Json>
 let store: Store
 
 const asked = (method: string): Record<string, unknown>[] => calls.filter(([name]) => name === method).map(([, params]) => params)
@@ -77,6 +78,7 @@ beforeEach(async () => {
   storage.clear()
   notifications.clear()
   calls = []
+  pages = {}
   state = {
     you: 'me',
     people: [{ id: 'me', name: 'Me' }, { id: 'p', name: 'Pat' }],
@@ -92,6 +94,7 @@ beforeEach(async () => {
     calls.push([method, params])
     if (method === 'snapshot') return state
     if (method === 'inbox') return state.inbox
+    if (method === 'olderMessages') return pages[String(params.conversationId)] ?? { messages: [], since: 0 }
     if (method === 'agentReplies' || method === 'listRoutines') return []
     return null
   }
@@ -198,6 +201,52 @@ describe('a conversation this person lost', () => {
     expect(texts()).toEqual(['c4', 'd1'])
   })
 
+  test('brings its messages when it comes back, though the server sends only the conversation', async () => {
+    await store.loadOlder('c')
+    expect([...store.wholeHistory]).toEqual(['c'])
+    await news({ type: 'conversation_removed', id: 'c' })
+    calls = []
+    pages.c = { messages: [message('c1', 'c', 11), message('c2', 'c', 12, { threadId: 'c1' })], since: 0 }
+    await news({ type: 'conversation', conversation: channel('c') })
+    await settled()
+    // From the end, whatever this phone's clock says, and not from where it was before it went.
+    expect(asked('olderMessages')).toEqual([{ conversationId: 'c', before: Number.MAX_SAFE_INTEGER }])
+    expect(texts()).toEqual(['c1', 'c2', 'd1'])
+    await news({ type: 'conversation', conversation: channel('c', { topic: 'plans' }) })
+    await settled()
+    expect(asked('olderMessages')).toHaveLength(1)
+  })
+
+  test('is not told of by a notification that comes late', async () => {
+    const notify = (conversationId: string): unknown => line.hear({ kind: 'notify', title: 'Ana', body: 'hi', conversationId })
+    await news({ type: 'conversation_removed', id: 'c' })
+    await notify('c')
+    await notify('d')
+    await settled()
+    expect([...notifications.values()].map((d) => d.conversation)).toEqual(['d'])
+  })
+
+  test('takes the bytes of its files that were kept', async () => {
+    const others = line.call
+    line.call = (method, params) => (method === 'fetch' ? [1] : others(method, params))
+    const files = store.artifacts.map((a) => a.path)
+    expect(files).toHaveLength(2)
+    const read = async (): Promise<string[]> => {
+      const paths: string[] = []
+      const answer = line.call
+      line.call = (method, params) => {
+        if (method === 'fetch') paths.push(String(params.path))
+        return answer(method, params)
+      }
+      for (const path of files) await store.fetch(path)
+      line.call = answer
+      return paths
+    }
+    expect([await read(), await read()]).toEqual([files, []])
+    await news({ type: 'conversation_removed', id: 'c' })
+    expect(await read()).toEqual([files[0]])
+  })
+
   test('stays out when the whole state on its way is from before', async () => {
     const answers = held('snapshot')
     void store.reload()
@@ -238,7 +287,7 @@ describe('older messages', () => {
       await settled()
       await news({ type: 'conversation_removed', id: 'c' })
       if (back) await news({ type: 'conversation', conversation: channel('c') })
-      answers.pop()!(page)
+      answer(page)
       expect(await read).toBe(false)
       expect([texts(), store.wholeHistory.has('c')]).toEqual([['d1'], false])
       await news({ type: 'conversation', conversation: channel('c') })
@@ -290,6 +339,7 @@ describe('older messages', () => {
     answers[0]!({
       messages: [message('old1', 'c', 5, { threadSummary: summary('old', 9) }), message('old2', 'c', 6), message('old3', 'c', 7), message('old4', 'c', 8, { threadSummary: summary('newest', 11) })],
       since: 4,
+      const answer = answers.at(-1)! // coming back asks for another
     })
     expect(await read).toBe(true)
     expect(['old1', 'old2', 'old3', 'old4'].map((id) => store.messageById(id)?.threadSummary)).toEqual(['new', 'new', null, 'newest'])
@@ -300,6 +350,15 @@ describe('older messages', () => {
     await news({ type: 'message_changed', message: message('old1', 'c', 5, { text: 'better' }) })
     line.call = () => ({ messages: [message('old1', 'c', 5, { text: 'best' })], since: 0 })
     await store.loadOlder('c')
+  test('asked for before a new whole state came are dropped', async () => {
+    const answers = held('olderMessages')
+    const read = store.loadOlder('c')
+    await settled()
+    await store.reload()
+    answers[0]!(page)
+    expect([await read, texts(), store.wholeHistory.has('c')]).toEqual([false, ['c1', 'c2', 'd1'], false])
+  })
+
     expect(store.messageById('old1')?.text).toBe('best')
   })
 })
@@ -358,6 +417,19 @@ describe('the inbox, with a channel that comes', () => {
     }
     expect(await reads(channel('c', { unread: 2 }))).toBe(0)
     expect(await reads(channel('c', { archived: true }))).toBe(0)
+describe('a whole state from before', () => {
+  test('does not undo what changed while it was on its way', async () => {
+    const answers = held('snapshot')
+    void store.reload()
+    await settled()
+    await news({ type: 'message_changed', message: message('c1', 'c', 11, { text: 'better' }) })
+    await news({ type: 'messages_removed', ids: ['c2'] })
+    answers[0]!(state)
+    await settled()
+    expect([store.messageById('c1')?.text, texts()]).toEqual(['better', ['c1', 'd1']])
+  })
+})
+
     expect(await reads(channel('c'))).toBe(1)
     await news({ type: 'conversation_removed', id: 'c' })
     await settled()

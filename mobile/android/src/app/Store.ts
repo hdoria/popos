@@ -618,7 +618,10 @@ export class Store {
         const before = this.conversation(e.conversation.id)
         this.history.told(e.conversation)
         this.conversations = upsert(this.conversations, e.conversation, (x) => x.id)
-        if (comesBack(before, e.conversation)) void this.readInbox()
+        if (comesBack(before, e.conversation)) {
+          void this.readInbox()
+          void this.loadOlder(e.conversation.id) // its messages went with it, and only the conversation comes back
+        }
         // This comes with every message and every read: only a change in who answers is worth another read.
         if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
         if (before?.audienceLike(e.conversation) !== true) this.withdrawRoutines((r) => r.conversationId === e.conversation.id)
@@ -910,7 +913,7 @@ export class Store {
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
   async loadOlder(conversationId: string, through?: string): Promise<boolean> {
-    const asked = this.history.older(conversationId, Date.now())
+    const asked = this.history.older(conversationId)
     if (asked === null) return false
     try {
       const o = obj(await this.link.call('olderMessages', { conversationId, before: asked.before, ...(through ? { through } : {}) }))

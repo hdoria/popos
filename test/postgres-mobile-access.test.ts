@@ -116,8 +116,8 @@ describe.skipIf(!builtServerReady)("a phone whose person lost access", () => {
 
     await owner.call("setChannelPeople", { id, people: ["bia"] });
     await waitFor("the channel's return", () => has(id));
-    await bia.loadOlder(id);
-    expect(texts()).toContain(SECRET);
+    // Its messages come by themselves: the screen offers earlier ones only once it has some.
+    await waitFor("its messages", () => texts().includes(SECRET));
   }, 60_000);
 
   it("keeps nothing of the agents in test, nor any instructions, without the role that manages agents", async () => {

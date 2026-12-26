@@ -377,7 +377,10 @@ final class Store {
             let before = conversation(c.id)
             history.told(c)
             upsert(&conversations, c)
-            if Access.comesBack(before, c) { readInboxAgain() }
+            if Access.comesBack(before, c) {
+                readInboxAgain()
+                Task { await loadOlder(c.id) } // its messages went with it, and only the conversation comes back
+            }
             // This comes with every message and every read: only a change in who answers is worth another read.
             if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
             if before?.audienceLike(c) != true { withdrawRoutines { $0.conversationId == c.id } }
@@ -670,7 +673,7 @@ final class Store {
     /// Earlier messages of a conversation, from the server, before what's here. False when there are none.
     @discardableResult
     func loadOlder(_ conversationId: String, through: String? = nil) async -> Bool {
-        guard let asked = history.older(conversationId, now: Date().timeIntervalSince1970 * 1000) else { return false }
+        guard let asked = history.older(conversationId) else { return false }
         do {
             var params: [String: JSON] = ["conversationId": .string(conversationId), "before": .number(asked.before)]
             if let through { params["through"] = .string(through) }
