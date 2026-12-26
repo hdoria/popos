@@ -232,7 +232,7 @@ private struct AgentBirth: View {
     @Environment(Store.self) private var store
     @State private var naming = false
     @State private var testing = AgentFields.firstAsked.testing
-    @State private var busy = false
+    @State private var busy = false // it is being made: what is on screen is what was sent, and nothing in it moves
     @State private var problem: String?
     @FocusState private var nameFocused: Bool
 
@@ -253,9 +253,9 @@ private struct AgentBirth: View {
                     TucaBubble(text: t.feminine ? String(localized: "Pronto! Essa é a \(name.ifEmpty("…")). Quer mudar alguma coisa antes?") : String(localized: "Pronto! Esse é o \(name.ifEmpty("…")). Quer mudar alguma coisa antes?"), size: 15)
                     Spacer(minLength: 0)
                 }
-                card.padding(.top, 20)
+                card.disabled(busy).padding(.top, 20)
                 if store.testsAgents(first: first) {
-                    TestFirst(testing: $testing).padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous)).padding(.top, 14)
+                    TestFirst(testing: Binding(get: { testing }, set: { if !busy { testing = $0 } })).disabled(busy).padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous)).padding(.top, 14)
                 }
                 if let told { Text(told).font(.footnote).foregroundStyle(Theme.danger).padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading) }
             }
@@ -271,11 +271,12 @@ private struct AgentBirth: View {
                 }
                 .buttonStyle(.big)
                 .disabled(busy || name.isEmpty || wrong != nil)
-                Button("Escolher outro", action: back).buttonStyle(.quiet).disabled(busy)
+                Button("Escolher outro") { if !busy { back() } }.buttonStyle(.quiet).disabled(busy)
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 6)
             .background(Theme.bg)
         }
+        .interactiveDismissDisabled(busy)
     }
 
     private var card: some View {
@@ -283,7 +284,7 @@ private struct AgentBirth: View {
             BigFace(color: plan.color)
             HStack(spacing: 8) {
                 if naming {
-                    TextField("Nome", text: Binding(get: { plan.name }, set: { plan.name = $0.clipped(to: AgentLimits.name) }))
+                    TextField("Nome", text: Binding(get: { plan.name }, set: { if !busy { plan.name = $0.clipped(to: AgentLimits.name) } }))
                         .font(.display(32, .black)).multilineTextAlignment(.center)
                         .textInputAutocapitalization(.words).autocorrectionDisabled()
                         .focused($nameFocused).submitLabel(.done)
@@ -293,6 +294,7 @@ private struct AgentBirth: View {
                     Text(plan.name).font(.display(32, .black)).foregroundStyle(Theme.text)
                 }
                 Button {
+                    guard !busy else { return }
                     naming.toggle()
                     nameFocused = naming
                 } label: {
@@ -309,6 +311,7 @@ private struct AgentBirth: View {
                 ForEach(swatches, id: \.id) { s in
                     let on = s.id == plan.color
                     Button {
+                        guard !busy else { return }
                         UISelectionFeedbackGenerator().selectionChanged()
                         withAnimation(.spring(duration: 0.3)) { plan.color = s.id }
                     } label: {

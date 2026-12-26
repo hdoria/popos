@@ -27,5 +27,8 @@ public struct AgentAccess: Equatable, Sendable {
     /// May give this agent in test to the team.
     public func releases(_ a: Agent) -> Bool { manage && a.inTest && !a.archived && !a.deleted }
 
+    /// It is the pause that stops the agents: without an AI service none would answer after it either.
+    public func saysPaused(_ paused: Bool) -> Bool { paused && answers }
+
     init(_ json: JSON?) { self.init(manage: json?["manage"] == .bool(true), answers: json?["service"] == .string("available")) }
 }

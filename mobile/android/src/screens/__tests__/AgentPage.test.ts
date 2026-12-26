@@ -2,7 +2,7 @@ import { createElement as h, type ReactElement } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { Agent } from '../../core/Models'
 import { MemberPicker } from '../Channels'
-import { AgentScreen } from '../Team'
+import { AgentScreen, RoutinesScreen } from '../Team'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
@@ -93,4 +93,14 @@ test('the agents of a channel are picked among those the team has: not one in te
   expect(said).toContain('Lia')
   expect(said).not.toContain('Bia')
   expect(said).not.toContain('Caio')
+})
+
+test('the routines say the agents are paused, to everyone, until the pause ends', () => {
+  const NOW = 'Os agentes estão pausados agora.'
+  const said = (): unknown[] => words(onScreen(h(RoutinesScreen)))
+  expect(said()).not.toContain(NOW)
+  phone.store.saysPaused = true
+  expect(said()).toContain(NOW)
+  phone.store.saysPaused = false
+  expect(said()).not.toContain(NOW)
 })

@@ -731,6 +731,7 @@ struct RoutinesScreen: View {
     @State private var adding = false
     var body: some View {
         List {
+            if store.saysPaused { PausedNow().listRowBackground(Color.clear).listRowSeparator(.hidden) }
             ForEach(store.routines.sorted { $0.name < $1.name }) { r in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -776,6 +777,7 @@ struct RoutinesScreen: View {
             }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
+        .announces(store.saysPaused ? PausedNow.words : nil)
         .navigationTitle("Rotinas")
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("Nova", systemImage: "plus") { adding = true } } }
         .sheet(item: $editing) { OpenRoutine(routine: $0) }

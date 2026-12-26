@@ -337,6 +337,8 @@ export interface PhoneStore {
   setMyName: (name: string) => Promise<void>;
   setMyPicture: (picture: string | null) => Promise<void>;
   setPaused: (paused: boolean) => Promise<void>;
+  /** The pause is why no agent answers: what the routines, the arrival and the @ say. */
+  saysPaused: boolean;
   servesSources: boolean;
   settings: { raw: Record<string, unknown> };
   skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;

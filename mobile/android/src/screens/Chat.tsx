@@ -598,13 +598,13 @@ function MoreMenu({ openGallery, openFavorites, c, agent, openChannel, openSumma
 }
 
 /** A conversation with an agent that hasn't started: its hello, and a few things to ask it, a tap away. */
-function Hello({ agent, conversationId }: { agent: Agent; conversationId: string }) {
+export function Hello({ agent, conversationId }: { agent: Agent; conversationId: string }) {
   const store = useStore();
   const T = useTheme();
   const haptic = useHapticFeedback();
   const [sending, setSending] = useState<string | null>(null); // the example on its way: one tap, one message
   const sendingNow = useRef<string | null>(null);
-  const examples = agent.kind === 'tuca' ? [] : Suggestions.examples(agent);
+  const examples = agent.kind === 'tuca' || store.pausedOver(conversationId, null) ? [] : Suggestions.examples(agent);
   const hint = t('Envia esta mensagem');
   return (
     <View style={{ alignSelf: 'stretch', paddingHorizontal: 16, paddingTop: 10, gap: 10 }}>

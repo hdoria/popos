@@ -607,6 +607,8 @@ final class Store: PreferenceKeeper {
     var managesAgents: Bool { agentAccess.manage && serves("createAgent", "updateAgent") }
     /// An AI service can write what a new agent does, from a few words.
     var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
+    /// The pause is why no agent answers now: said to everyone, where the page says it.
+    var saysPaused: Bool { agentAccess.saysPaused(paused) }
     /// What may be done to this agent: its form, bringing it back, or nothing.
     func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
     /// A new agent may start in test, seen only by who manages agents. `first`: the first of all, which never does.
@@ -1646,8 +1648,9 @@ final class Store: PreferenceKeeper {
     /// nobody knows of one without an answer.
     private func said(_ end: Picks.Ended, _ refused: String?) {
         if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
-        if end.unsure { problem = String(localized: "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.") }
+        if end.unsure { problem = unsureOfSetting }
     }
+    private var unsureOfSetting: String { String(localized: "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.") }
 
     /// The replies follow the pause the server confirmed.
     private func pauseReplies() {
@@ -1655,10 +1658,18 @@ final class Store: PreferenceKeeper {
         replyNews += 1
     }
 
-    /// The app opens without what is missing. A failure is only said: nothing waits on it.
-    func putOffFirstSetup() async { await act("putOffFirstSetup", ["later": .bool(true)], failed: String(localized: "Não consegui salvar a configuração.")) }
+    /// The app opens without what is missing.
+    func putOffFirstSetup() async { await tell(.putOffFirstSetup) { try await self.link.call("putOffFirstSetup", ["later": .bool(true)]) } }
     /// The team was met: nothing receives this person again.
-    func endArrival() async { await act("endArrival", [:], failed: String(localized: "Não consegui salvar a configuração.")) }
+    func endArrival() async { await tell(.endArrival) { try await self.link.call("endArrival", [:]) } }
+    /// A failure is only said: nothing waits on it.
+    private func tell(_ told: OpeningStep.Tells, write: @MainActor () async throws -> Void) async {
+        switch await change(write, has: { told.kept(setup: self.firstSetup, arrival: self.arrival) }) {
+        case .saved, .left: return
+        case .refused(let why): problem = "\(String(localized: "Não consegui salvar a configuração.")) \(why)"
+        case .unsure: problem = unsureOfSetting
+        }
+    }
 
     /// A step of the first opening was left: what the server has to know of it.
     func leftStep(_ step: OpeningStep, later: Bool) async {

@@ -51,6 +51,12 @@ struct AgentAccessTests {
         #expect(!AgentAccess().testsFirst(me, among: [me, other]))
     }
 
+    @Test func thePauseIsWhatStopsTheAgentsOnlyWhereAnAIServiceAnswers() {
+        let here = AgentAccess(answers: true), out = AgentAccess(manage: true)
+        #expect(here.saysPaused(true) && !here.saysPaused(false))
+        #expect(!out.saysPaused(true) && !out.saysPaused(false))
+    }
+
     @Test func onlyWhoManagesAgentsGivesOneInTestToTheTeam() throws {
         func releases(_ more: String, _ access: AgentAccess = AgentAccess(manage: true)) throws -> Bool {
             access.releases(try JSONDecoder().decode(Agent.self, from: Data(#"{"id":"a"\#(more)}"#.utf8)))
