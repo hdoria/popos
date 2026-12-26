@@ -501,8 +501,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         since: START,
       });
       const most = Number.MAX_SAFE_INTEGER;
-      await expect(ask({ before: null, from: START })).resolves.toMatchObject({
-        since: START,
+      // Null is as good as nothing: it still brings the last runs, however old.
+      const late = { from: START + 90 * DAY };
+      await expect(ask({ ...late, before: null })).resolves.toStrictEqual(
+        await ask(late)
+      );
+      await expect(ask(late)).resolves.toMatchObject({
+        messages: [{ id: "open-1" }, {}, { id: "open-2" }, {}],
       });
       await expect(ask({ before: most, from: -most })).resolves.toMatchObject({
         since: -most,

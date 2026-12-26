@@ -776,6 +776,9 @@ function Examples({ onExample }: { onExample: (ex: Example) => void }): ReactNod
 // ---------- the list ----------
 
 // What a row opens the card on: its last run, or the next one, or the routine itself.
+// One routine's runs, oldest first. They come conversation by conversation, and a routine may have moved.
+const ranOf = (runs: Occ[], id: string): Occ[] => runs.filter((o) => o.routine?.id === id).toSorted((a, b) => a.at - b.at)
+
 const occOf = (r: Routine, last: Occ | undefined, next: number | undefined): Occ =>
   last ?? { key: next ? `${r.id}-${next}` : `routine-${r.id}`, routine: r, name: r.name, agentId: r.agentId, at: next ?? 0, conversationId: r.conversationId, upcoming: !!next }
 
@@ -897,7 +900,7 @@ function RoutineList({
             {showOff &&
               off.map((r) => (
                 <div key={r.id} className="rt-row is-off">
-                  <button className="rt-row__open rt-open" onClick={(e) => onPick(occOf(r, runs.filter((o) => o.routine?.id === r.id).at(-1), undefined), nameRect(e))}>
+                  <button className="rt-row__open rt-open" onClick={(e) => onPick(occOf(r, ranOf(runs, r.id).at(-1), undefined), nameRect(e))}>
                     {who(r)}
                     <span className="rt-row__last" />
                   </button>
@@ -987,7 +990,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   const r = useStore((s) => (occ.routine ? s.routines.find((x) => x.id === occ.routine!.id) : undefined))
   const agent = useStore((s) => agentById(s, occ.agentId))
   const conv = useStore((s) => s.conversations.find((c) => c.id === (r?.conversationId ?? occ.conversationId)))
-  const history = r ? runs.filter((o) => o.routine?.id === r.id) : []
+  const history = r ? ranOf(runs, r.id) : []
   const last = history.slice(-14)
   // On PostgreSQL the page has only some of the runs (docs/postgres-opening.md, "Older runs"): their count isn't how
   // many times it ran.

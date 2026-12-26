@@ -67,6 +67,8 @@ const garden: Conversation = {
   members: ["cedar"],
   name: "garden",
 };
+// Where the routine was moved to, in the test that moves it.
+const barn: Conversation = { ...garden, id: "barn", name: "barn" };
 const seeds: Routine = {
   agentId: "cedar",
   conversationId: garden.id,
@@ -87,11 +89,11 @@ const run = (at: number, where = garden.id): Message => ({
   id: `run-${at}`,
   text: seeds.prompt,
 });
-const failed = (at: number): BoardReplyProgress => ({
+const failed = (at: number, where = garden.id): BoardReplyProgress => ({
   agentId: "cedar",
   answerId: null,
   approvalUntil: null,
-  conversationId: garden.id,
+  conversationId: where,
   finishedAt: at + 1,
   requestId: `run-${at}`,
   status: "failed",
@@ -105,6 +107,7 @@ const older = vi.fn<(span: Span) => Promise<RoutineRuns>>();
 let methods: Method[] = [];
 let since: Record<string, number> | undefined;
 let sqlite = false;
+let opened: Message[] = [];
 let emit: (event: CoreEvent) => void = () => {
   throw new Error("Not connected");
 };
@@ -136,9 +139,9 @@ const answers = {
       browsers: [],
       computers: [],
       connectors: [],
-      conversations: [garden],
+      conversations: [garden, barn],
       memories: [],
-      messages: [run(NOW - DAY)],
+      messages: opened,
       people: [{ about: "", id: "raven", name: "Raven", role: "owner" }],
       postgres: sqlite
         ? undefined
@@ -218,8 +221,11 @@ const drawn = (): number =>
   document.querySelectorAll(".cal__ev.is-past").length;
 const kept = (): number[] =>
   (store.getState().messages[garden.id] ?? []).map((m) => m.at);
-const card = (): [squares: number, words: string | undefined] => [
-  document.querySelectorAll(".cal-pop__runs button").length,
+// The squares of the card, oldest first, "!" for one that failed, and what it says beside them.
+const card = (): [squares: string, words: string | undefined] => [
+  [...document.querySelectorAll(".cal-pop__runs button")]
+    .map((square) => (square.className === "is-bad" ? "!" : "."))
+    .join(""),
   document.querySelector(".cal-pop__runs span")?.textContent ?? undefined,
 ];
 const nothing = async ({ from }: Span): Promise<RoutineRuns> => {
@@ -234,6 +240,7 @@ describe("the runs from before what the app opened with", () => {
     methods = ["snapshot", "listRoutines", "markRead", "routineRuns"];
     since = { garden: NOW - 2 * HOUR };
     sqlite = false;
+    opened = [run(NOW - DAY)];
     older.mockReset();
     older.mockImplementation(nothing);
     await store.start();
@@ -445,12 +452,13 @@ describe("the runs from before what the app opened with", () => {
           (at >= from && at < (before ?? NOW)) ||
           (before === undefined && i < 14)
       );
-      return { messages, replies: [], since: from };
+      const replies = [failed(NOW - 14 * DAY), failed(NOW - DAY)];
+      return { messages, replies, since: from };
     });
     await show(<RoutinesPage />);
     await click(".cal__ev.is-past");
     expect(kept()).toHaveLength(14);
-    expect(card()).toStrictEqual([14, "last runs"]);
+    expect(card()).toStrictEqual(["!............!", "last runs"]);
     for (let i = 0; i < 3; i += 1) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- one week after the other
       await click(week("previous"));
@@ -458,14 +466,56 @@ describe("the runs from before what the app opened with", () => {
     await click(".cal__ev.is-past");
     expect(kept().length).toBeGreaterThan(14);
     expect(kept().length).toBeLessThan(all.length);
-    expect(card()).toStrictEqual([14, "last runs"]);
+    expect(card()).toStrictEqual(["!............!", "last runs"]);
+  });
+
+  it("draws the last ones of a routine that moved, not the last of where it was", async () => {
+    // The barn's own messages go further back, so its runs are read first.
+    opened = [
+      {
+        ...run(NOW - 40 * DAY, barn.id),
+        author: { id: "raven", kind: "person" },
+      },
+      run(NOW - 2 * DAY),
+      run(NOW - DAY, barn.id),
+    ];
+    older.mockImplementationOnce(async ({ from }) => {
+      await Promise.resolve();
+      return {
+        messages: Array.from({ length: 14 }, (_, i) =>
+          run(NOW - (i + 2) * DAY)
+        ),
+        replies: [failed(NOW - DAY, barn.id)],
+        since: from,
+      };
+    });
+    await store.start();
+    await show(<RoutinesPage />);
+    await click(".cal__ev.is-past");
+    expect(card()).toStrictEqual([".............!", "last runs"]);
+    // From the list too, where it is off: the card opens at its last run.
+    await click(".segmented button:last-child");
+    await click(".rt-offbtn");
+    await click(".rt-row.is-off .rt-row__open");
+    const status = document.querySelector(".cal-pop__status")?.className;
+    await click(".segmented button:first-child");
+    expect(status).toContain("is-danger");
   });
 
   it("says it of the one run the app opened with, while the others are on their way", async () => {
-    older.mockImplementation(async () => await new Promise(() => {}));
+    const late: ((runs: RoutineRuns) => void)[] = [];
+    older.mockImplementationOnce(
+      async () =>
+        await new Promise((resolve) => {
+          late.push(resolve);
+        })
+    );
     await show(<RoutinesPage />);
     await click(".cal__ev.is-past");
-    expect(card()).toStrictEqual([1, "last run"]);
+    expect(card()).toStrictEqual([".", "last run"]);
+    // The next read waits for this one.
+    late[0]?.({ messages: [], replies: [], since: 0 });
+    await settle();
   });
 
   it("still says how many times it ran on SQLite, which brings them all", async () => {
@@ -474,11 +524,11 @@ describe("the runs from before what the app opened with", () => {
     await store.start();
     await show(<RoutinesPage />);
     await click(".cal__ev.is-past");
-    expect(card()).toStrictEqual([1, "ran once"]);
+    expect(card()).toStrictEqual([".", "ran once"]);
     await act(async () => {
       emit({ message: run(NOW - 2 * DAY), type: "message" });
       await Promise.resolve();
     });
-    expect(card()).toStrictEqual([2, "ran 2 times"]);
+    expect(card()).toStrictEqual(["..", "ran 2 times"]);
   });
 });

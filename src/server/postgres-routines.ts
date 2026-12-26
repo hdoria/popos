@@ -32,12 +32,13 @@ export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'>
   })
   pages.register('routineSources', async ({ person, params }) => await routineSources(pool, person.id, checked('routineSources', params).id))
   pages.register('routineRuns', async ({ person, params }) => {
-    const span = checked('routineRuns', params)
+    const { before, from } = checked('routineRuns', params)
     // A time the database has no number for would be its error, not a refusal.
-    if (![span.from, span.before ?? 0].every(Number.isSafeInteger)) {
+    if (![from, before ?? 0].every(Number.isSafeInteger)) {
       throw new Refusal(L('server.postgresPeople.thatRequestIsNotValid'))
     }
-    return await routineRuns(pool, person.id, span)
+    // Null is left out, as in every call.
+    return await routineRuns(pool, person.id, { from, ...(typeof before === 'number' ? { before } : {}) })
   })
   pages.register('saveRoutine', async ({ person, params, now }) => {
     const saved = await store.save(person.id, checked('saveRoutine', params).routine, now)
