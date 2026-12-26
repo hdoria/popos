@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { shareExport, writeExport } from '../../app/ExportFile'
+import { pickedSource } from '../../app/PickedFile'
 import { Offline, eraseOffline } from '../../app/Offline'
 import { Servers } from '../../app/Servers'
 import { Snapshot } from '../Models'
@@ -41,6 +42,15 @@ vi.mock('expo-file-system', () => {
     get exists() {
       return disk.has(this.path)
     }
+    /** What a provider that gives no size says. */
+    get size() {
+      return 0
+    }
+    open() {
+      if (provider.closed) throw new Error('no handle')
+      provider.open += 1
+      return { size: provider.size, close: () => (provider.open -= 1) }
+    }
     create() {}
     write(value: string) {
       this.writeSync(value)
@@ -60,10 +70,12 @@ vi.mock('expo-file-system', () => {
       disk.delete(this.path)
     }
   }
-  return { File, Directory, Paths: { document: 'doc', cache: 'cache' } }
+  return { File, Directory, FileMode: { ReadOnly: 'r' }, Paths: { document: 'doc', cache: 'cache' } }
 })
 
 const media = { images: [], docs: [{ size: 3, mime: 'text/plain', name: 'nota.txt', data: 'YWJj', thumbnail: null }] }
+/** The app a file is picked from: the size its open file has, and how many are open. */
+const provider = vi.hoisted(() => ({ closed: false, open: 0, size: 0 as number | null }))
 const exported = () => [...disk.keys()].filter((p) => p.startsWith('cache/'))
 beforeEach(() => disk.clear())
 
@@ -181,4 +193,18 @@ test('the app that took the file has a minute to read it, also when the sharing 
   } finally {
     vi.useRealTimers()
   }
+})
+
+test('the size of a file picked is what the phone says, or what the open file has, and never a guess', () => {
+  const size = (said?: number) => pickedSource({ uri: 'content://files/1', size: said }).size
+  provider.size = 9
+  expect([size(5), size(), size(0)]).toEqual([5, 9, 9])
+  // What comes through a pipe has none.
+  provider.size = 0
+  expect(size()).toBeNull()
+  provider.size = null
+  expect(size()).toBeNull()
+  expect(provider.open).toBe(0)
+  provider.closed = true
+  expect(size()).toBeNull()
 })

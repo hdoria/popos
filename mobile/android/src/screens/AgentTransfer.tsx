@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { FlatList, Text, View } from 'react-native'
-import { File } from 'expo-file-system'
 import { shareExport } from '../app/ExportFile'
 import { Route } from '../app/Nav'
+import { pickedSource } from '../app/PickedFile'
 import { Refusal, type Store, useStore } from '../app/Store'
 import { AGENT_FILE, type AgentFile, ExportDesk, type FileAgent, FileProblem, type FileSkill, ImportDesk, excerpt, oneLine, pieces } from '../core/AgentTransfer'
 import { Turns } from '../core/Turns'
@@ -169,8 +169,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
     void turns.run('pick', async () => {
       const picked = await youPickDocument(['application/json', 'text/markdown', 'text/plain', 'text/*', 'application/octet-stream'])
       if (picked === null) return
-      const file = new File(picked.uri)
-      run(desk.pick({ size: picked.size ?? sizeOf(file), bytes: () => file.bytes() }))
+      run(desk.pick(pickedSource(picked)))
     })
   }
   const { preview, reading, sending, unsure } = desk
@@ -222,15 +221,6 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
       </FormColumn>
     </FormSheet>
   )
-}
-
-/** What the phone says of its size, when it does. */
-function sizeOf(file: File): number | null {
-  try {
-    return file.size
-  } catch {
-    return null
-  }
 }
 
 /** The page of the first one that came, when this person sees it. */
