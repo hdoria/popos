@@ -117,13 +117,35 @@ describe('RepliesTests', () => {
 
   test('one the server cancelled is said, with nothing to try, unless nobody asked for it', () => {
     const b = book(reply('r2', 'refused', { requestId: 'm2', reason: 'revoked', threadId: 't' }), reply('r1', 'failed'))
-    expect(b.refused('c', null)?.id).toBe('r2')
-    expect(b.refused('c', 't')?.id).toBe('r2')
-    expect(b.refused('c', 'u')).toBeNull()
+    expect(b.over('c', null, none)?.id).toBe('r2')
+    expect(b.over('c', 't', none)?.id).toBe('r2')
+    expect(b.over('c', 'u', none)).toBeNull()
     expect(b.attempts('c', null, none)).toEqual([])
-    expect(book(reply('r1', 'refused', { picked: 'lead' })).refused('c', null)).toBeNull()
-    expect(book(reply('r2', 'done'), reply('r1', 'refused')).refused('c', null)).toBeNull()
-    expect(book(reply('r2', 'running', { picked: 'lead', reading: true }), reply('r1', 'refused')).refused('c', null)?.id).toBe('r1')
+    expect(book(reply('r1', 'refused', { picked: 'lead' })).over('c', null, none)).toBeNull()
+    expect(book(reply('r2', 'done'), reply('r1', 'refused')).over('c', null, none)).toBeNull()
+    expect(book(reply('r2', 'running', { picked: 'lead', reading: true }), reply('r1', 'refused')).over('c', null, none)?.id).toBe('r1')
+  })
+
+  test('one that failed and takes no other go is still said: access changed, or its agent was archived', () => {
+    const late = { reason: 'timeout' }
+    const shut = book(reply('r1', 'failed', { ...late, attemptUnavailable: true }))
+    expect(shut.attempts('c', null, none)).toEqual([])
+    expect(shut.over('c', null, none)?.id).toBe('r1')
+    const put = book(reply('r1', 'failed', late))
+    expect(put.over('c', null, none)).toBeNull()
+    expect(put.attempts('c', null, () => true)).toEqual([])
+    expect(put.over('c', null, () => true)?.id).toBe('r1')
+    // The choice held that agent, and there may be others to choose: it still has its go.
+    expect(book(reply('r1', 'failed', { ...late, picked: 'choosing' })).over('c', null, () => true)).toBeNull()
+    expect(book(reply('r1', 'failed', { reason: 'revoked' })).over('c', null, none)).toBeNull()
+    expect(book(reply('r1', 'cancelled', { attemptUnavailable: true })).over('c', null, none)).toBeNull()
+  })
+
+  test('a failure someone has to see to is told from one that passes', () => {
+    for (const reason of ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit']) {
+      expect(reply('r', 'failed', { reason }).lasting).toBe(true)
+    }
+    for (const reason of ['timeout', 'empty', 'interrupted', 'something-new', null]) expect(reply('r', 'failed', { reason }).lasting).toBe(false)
   })
 
   test('one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so', () => {

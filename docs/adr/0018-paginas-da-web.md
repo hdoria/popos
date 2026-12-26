@@ -47,7 +47,7 @@ Vale tudo o que já protege os links da wiki, também em cada redirecionamento: 
 
 Para onde um redirecionamento levou é a palavra do site. O modelo só ouve que foi barrado. O domínio fica no histórico, para o administrador.
 
-Os agentes abrem duas páginas por vez, com fila, e isso não conta para o limite da wiki. O servidor inteiro lê [dois links ou arquivos ao mesmo tempo](../postgres-wiki-sources.md#o-processo-que-lê), e os outros esperam a vez, dentro do prazo da resposta. A página é lida fora de transação, sem segurar conexão com o banco.
+Os agentes abrem duas páginas por vez, com fila, e isso não conta para o limite da wiki. O servidor inteiro [baixa uma página e abre uma página ou um arquivo por vez](../postgres-wiki-sources.md#o-processo-que-lê), e os outros esperam, dentro do prazo da resposta. A página é lida fora de transação, sem segurar conexão com o banco.
 
 ## O texto é dado, nunca ordem
 

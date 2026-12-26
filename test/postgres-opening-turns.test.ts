@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 /* oxlint-disable no-await-in-loop -- one scenario's steps go in order */
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -24,9 +24,11 @@ import {
   vi,
 } from "vitest";
 
+import { linkReader } from "../src/server/document-reader";
 import type { Room } from "../src/server/opening-room";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { ANY_DESTINATION } from "../src/shared/destinations";
 import { L } from "../src/shared/lang";
 import type { Snapshot } from "../src/shared/rpc";
 import type { Person } from "../src/shared/types";
@@ -523,6 +525,44 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // No reader is built beside the tests, so there is no text: it was
       // started, which is what a turn lets it.
       await expect(s.read()).resolves.toBe("");
+    }, 180_000);
+
+    it("opens the app and reads a file while a site is slow, and asks no other site meanwhile", async () => {
+      // One turn for everything: a page that is downloaded has none. The second
+      // link waits as long as the test may take.
+      const s = await server({ atOnce: 1, room: { readerWaitMs: 170_000 } });
+      const dir = mkdtempSync(path.join(tmpdir(), "pg-slow-"));
+      const reader = path.join(dir, "reader.mjs");
+      // Its site never answers. It says that it was asked.
+      writeFileSync(
+        reader,
+        `import { writeFileSync } from "node:fs";
+process.once("message", ({ url }) => writeFileSync(${JSON.stringify(dir)} + new URL(url).pathname, ""));
+process.once("disconnect", () => process.exit());`
+      );
+      const asker = new AbortController();
+      const links = ["/first", "/second"].map(
+        async (at) =>
+          await linkReader(reader, 120_000)(
+            `https://example.com${at}`,
+            ANY_DESTINATION,
+            asker.signal
+          )
+      );
+      await waitFor("the first site to be asked", () =>
+        existsSync(path.join(dir, "first"))
+      );
+      const page = await s.page(dora, true);
+      const opening = await page.call<Snapshot>("snapshot", {});
+      expect(opening.you).toBe(dora.id);
+      // As above: no text, and not refused.
+      await expect(s.read()).resolves.toBe("");
+      expect(existsSync(path.join(dir, "second"))).toBeFalsy();
+      asker.abort();
+      await expect(Promise.all(links)).resolves.toStrictEqual([
+        undefined,
+        undefined,
+      ]);
     }, 180_000);
 
     it("makes the next call of a line that holds much wait until it left, and no other line's", async () => {

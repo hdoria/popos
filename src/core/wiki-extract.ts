@@ -311,12 +311,18 @@ export async function extractAttachment(name: string, data: Buffer): Promise<str
 export type Fetcher = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>
 
 // Server wiki imports accept public web pages and PDFs. Other downloads can be
-// binary even if their URL looks like a page.
-export function extractPublicPage(url: string, fetcher: Fetcher = safeFetch({ standardPortsOnly: true })) {
+// binary even if their URL looks like a page. `turn`: waited for with the page
+// downloaded, before it is opened. An answer without one waits for nothing.
+export function extractPublicPage(url: string, fetcher: Fetcher = safeFetch({ standardPortsOnly: true }), turn?: () => Promise<void>) {
   return extractLink(url, async (address, init) => {
     const response = await fetcher(address, init)
     const type = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
-    if (type?.startsWith('text/') || type === 'application/xhtml+xml' || type === 'application/pdf') return response
+    if (type?.startsWith('text/') || type === 'application/xhtml+xml' || type === 'application/pdf') {
+      if (response.ok) {
+        await turn?.()
+      }
+      return response
+    }
     throw new Error(L('core.postgresWiki.pageUnreadable'))
   }, MAX_PAGE)
 }
