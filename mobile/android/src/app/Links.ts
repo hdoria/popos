@@ -1,12 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Linking from 'expo-linking';
 import { useSyncExternalStore } from 'react';
+import { SignInReturn, type SignInEnd } from '../core/Connections';
+import type { Look } from '../core/Preferences';
 
-export type Appearance = 'system' | 'light' | 'dark' | 'oled';
+export type Appearance = Look;
 
 const listeners = new Set<() => void>();
 let arrived: string | null = null;
 let appearance: Appearance = 'system';
+let black = false;
 
 function changed(): void {
   for (const l of [...listeners]) l();
@@ -30,7 +33,7 @@ export const Links = {
   debugProblem: null as string | null,
   debugNotify: null as string | null,
 
-  /** This phone's look: "system", "light" or "dark" (Você › Aparência). */
+  /** The look on this phone: the account's theme, kept here for the next start (Você › Aparência). */
   get appearance(): Appearance {
     return appearance;
   },
@@ -39,6 +42,20 @@ export const Links = {
     appearance = value;
     changed();
     void AsyncStorage.setItem(APPEARANCE, value).catch(() => {});
+  },
+
+  /** What came of a sign-in's link (SignInReturn). Only a yes or a no of the server's own spends it. */
+  signInAnswered(state: string, end: SignInEnd): void {
+    if (end.kind === 'connected' || end.kind === 'refused') keep(state, 0);
+  },
+
+  /** Dark is black on this phone, for a screen that saves by it. */
+  get black(): boolean {
+    return black;
+  },
+  setBlack(value: boolean): void {
+    black = value;
+    void AsyncStorage.setItem(BLACK, String(value)).catch(() => {});
   },
 
   subscribe(listener: () => void): () => void {
@@ -55,15 +72,22 @@ export const Links = {
   async start(): Promise<() => void> {
     try {
       const saved = await AsyncStorage.getItem(APPEARANCE);
+      const kept = await AsyncStorage.getItem(BLACK);
+      if (kept === null) Links.setBlack(saved === 'oled'); // before the account had a theme, black was one of this phone's looks
+      else black = kept === 'true';
       if (saved === 'light' || saved === 'dark' || saved === 'oled' || saved === 'system') {
         appearance = saved;
         changed();
       }
     } catch {}
+    backs = await backsKept();
     const sub = Linking.addEventListener('url', ({ url }) => take(url));
     try {
-      const first = await Linking.getInitialURL();
-      if (first) take(first);
+      // Expo's, and not React Native's `getInitialURL`: that one goes by the intent the activity was made with, and a
+      // link that comes while the system brings the app back (closed behind the browser) arrives after it.
+      const first = Linking.getLinkingURL();
+      Linking.clearInitialURL();
+      if (first !== null && !spent(first)) take(first);
     } catch {}
     if (__DEV__) debugFromEnv();
     return () => sub.remove();
@@ -71,9 +95,47 @@ export const Links = {
 };
 
 const APPEARANCE = 'appearance';
+const BLACK = 'appearance-black';
+
+/**
+ * The ways back from a service, by their state (never the code), and until when each may be tried. Opened from the
+ * recents, the app gets again the link it was once opened with. One the server answered is let go, and so is one that
+ * came 10 minutes ago, which is how long the server keeps a sign-in (docs/postgres-connectors.md). Any other may never
+ * have reached the server: the app was closed, the network fell, or this phone wasn't connected to it then.
+ */
+const BACK = 'signIns:back';
+const LASTS_MS = 10 * 60_000;
+let backs: readonly (readonly [state: string, until: number])[] = [];
+const heard = new Set<string>(); // since the app opened: on their way, or done
+
+function keep(state: string, until: number): void {
+  backs = [...backs.filter(([s]) => s !== state), [state, until] as const].slice(-20);
+  void AsyncStorage.setItem(BACK, JSON.stringify(backs)).catch(() => {});
+}
+
+async function backsKept(): Promise<typeof backs> {
+  try {
+    const kept: unknown = JSON.parse((await AsyncStorage.getItem(BACK)) ?? '[]');
+    if (!Array.isArray(kept)) return [];
+    return kept.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'number');
+  } catch {
+    return [];
+  }
+}
+
+/** The link the app was opened with has nothing left to do. */
+function spent(url: string): boolean {
+  const state = SignInReturn.parse(url)?.state;
+  return state !== undefined && (heard.has(state) || backs.some(([s, until]) => s === state && Date.now() >= until));
+}
 
 function take(url: string): void {
   if (__DEV__ && debugFromLink(url)) return;
+  const state = SignInReturn.parse(url)?.state;
+  if (state !== undefined) {
+    heard.add(state);
+    if (!backs.some(([s]) => s === state)) keep(state, Date.now() + LASTS_MS);
+  }
   Links.arrived = url;
 }
 

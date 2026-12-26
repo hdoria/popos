@@ -36,6 +36,7 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
 import { answerRpc } from "../src/core/postgres/server-messages";
+import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import { PostgresWebSearch } from "../src/core/postgres/web-search";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
@@ -805,7 +806,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await vi.waitFor(() => {
         expect(s.sent).toHaveLength(3);
       }, SOON);
-      expect(s.sent[2]).toContain("Each person has one at a time");
+      // Nothing of the other answer: in a channel, others read what it says.
+      expect(s.sent[2]).toContain("The computer is in use, and nothing ran.");
+      expect(s.sent[2]).not.toMatch(/another answer|each person/iu);
       expect(free()).toBe(1);
 
       s.steps.push(runs("echo 3"), say("Done"));
@@ -1150,9 +1153,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const s = await server();
       const four = Array.from({ length: 4 }, () => plan);
       const script = runs("cat /work/sales.csv");
+      const kept: unknown[] = [];
       const after = async (steps: Step[], more: Record<string, unknown>) => {
         const d = await asking(s, { computer: true });
         const own = await d.ask([...steps, d.propose], { ...agreed, ...more });
+        // Decided, the request still says it, and so does the team's history.
+        await s.tools.decide(d.person.id, own?.proposal?.id ?? "", "refused");
+        const decided = await d.reply();
+        expect(decided?.proposal?.status).toBe("refused");
+        expect(cameBefore(decided)).toStrictEqual(cameBefore(own));
+        const told = await new PostgresTeamHistory(pool).activity(owner, {
+          kind: "connector.action",
+          personId: d.person.id,
+        });
+        kept.push(...told.map((e) => e.detail?.before));
         const next = await d.ask([d.propose], { text: "Again" });
         expect(cameBefore(next)).toStrictEqual(cameBefore(own));
         // With the message gone, nobody can tell what was among its files.
@@ -1174,6 +1188,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         after([script], { files: [csv], images: [plan] })
       ).resolves.toStrictEqual({ ranCode: true, readOutside: true });
+      expect(kept).toStrictEqual([
+        undefined,
+        undefined,
+        "reading",
+        "code",
+        "both",
+      ]);
     }, 90_000);
 
     it("tells the model when every one is in use, and still answers", async () => {

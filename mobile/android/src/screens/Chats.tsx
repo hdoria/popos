@@ -12,6 +12,8 @@ import { Activity } from '../ui/Presence';
 import { alpha, body, display, useTheme } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AnimatedVisibility } from './Chat';
+import { TestBadge } from './AgentTest';
+import { AgentsPaused } from './Paused';
 import { NewChannelSheet, NewConversationSheet } from './Channels';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, rememberHaptics } from './TeamKit';
 
@@ -50,6 +52,7 @@ export function ChatsScreen() {
           </DropdownMenu>
         </View>
       </View>
+      {store.paused ? <View style={{ paddingHorizontal: 20, paddingTop: 14 }}><AgentsPaused /></View> : null}
       {/* Edge to edge: the chips scroll under the screen's sides. */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 16 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
         {filters.map((f) => (
@@ -220,6 +223,7 @@ function writer(store: Store, c: Conversation): string | null {
 function ChatRow({ store, c, open }: { store: Store; c: Conversation; open: () => void }) {
   const T = useTheme();
   const last = store.last(c.id);
+  const dmAgent = c.isChannel ? null : store.agent(c.name);
   const author = last != null ? store.agent(Author.agentId(last.author)) : null;
   const work = store.working.find((w) => w.conversationId === c.id);
   const busy = work !== undefined;
@@ -250,6 +254,7 @@ function ChatRow({ store, c, open }: { store: Store; c: Conversation; open: () =
       <View style={{ flex: 1, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Text numberOfLines={1} ellipsizeMode="tail" style={[body(16, 'bold'), { color: T.text, flex: 1 }]}>{c.isChannel ? `# ${c.name}` : store.title(c)}</Text>
+          {dmAgent !== null ? <TestBadge agent={dmAgent} /> : null}
           {store.chatPins.has(c.id) && <Icon name={Icons.PushPin} size={16} color={T.text2} accessibilityLabel={t('Conversa fixada')} />}
           {last != null ? <Text style={[body(13), { color: c.unread > 0 ? T.actionText : T.text3 }]}>{When.ago(last.at)}</Text> : null}
         </View>

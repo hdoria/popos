@@ -114,8 +114,8 @@ const json = (res: ServerResponse, status: number, value: unknown): void => {
 // The way back from a service's sign-in, for whoever is signed in here. Another
 // site sends them, so the state alone says it is a sign-in this person started.
 // The page speaks the browser's language: the app around it is in another tab.
-// `inApp`: the desktop app finishes it (src/main/finish-sign-in.ts) and shows no
-// page.
+// `inApp`: an app finishes it (src/main/finish-sign-in.ts, and the phones' own
+// Link) and shows no page.
 export async function signedInAtService(
   o: {
     brand: PageBrand;
@@ -166,20 +166,33 @@ export async function signedInAtService(
 }
 
 // Back from a service in a browser no one is signed in on. Whoever started in
-// the desktop app is signed in there, and `appLink` takes the way back to it.
+// an app is signed in there, and `appLink` takes the way back to it. A service
+// that said no sends nothing to finish with: that sign-in ends here, and the
+// page says the same whether there was one or not.
 export const nobodyHere = (
   res: ServerResponse,
-  brand: PageBrand,
-  lang: Lang,
-  appLink?: string
+  o: {
+    appLink?: string | undefined;
+    back: URLSearchParams;
+    brand: PageBrand;
+    connectors?: Pick<PostgresConnectors, "turnedDown"> | undefined;
+    lang: Lang;
+  }
 ): void => {
+  const { appLink, back, brand } = o;
+  const refused = back.has("error") && !back.has("code");
+  if (refused) {
+    o.connectors?.turnedDown(back.get("state") ?? "");
+  }
   htmlPage(
     res,
-    inLang(lang, () =>
+    inLang(o.lang, () =>
       appLink === undefined
         ? page(
             L("server.connectors.failed"),
-            L("server.connectors.nobodyHere"),
+            refused
+              ? L("server.connectors.turnedDown")
+              : L("server.connectors.nobodyHere"),
             brand
           )
         : page(

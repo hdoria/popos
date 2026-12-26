@@ -34,7 +34,7 @@ public enum JSON: Codable, Hashable, Sendable {
         switch self {
         case .string(let s): return s
         case .number(let n): return n.rounded() == n ? String(Int(n)) : String(n)
-        case .bool(let b): return b ? String(localized: "sim", bundle: .main, comment: "a yes/no value, as an approval shows it") : String(localized: "não", bundle: .main, comment: "a yes/no value, as an approval shows it")
+        case .bool(let b): return b ? String(localized: "sim", bundle: Words.bundle, comment: "a yes/no value, as an approval shows it") : String(localized: "não", bundle: Words.bundle, comment: "a yes/no value, as an approval shows it")
         case .array(let a): let parts = a.compactMap(\.plain); return parts.count == a.count ? parts.joined(separator: ", ") : nil
         default: return nil
         }
@@ -64,15 +64,12 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public var used: Double
     public var archived: Bool
     public var deleted: Bool // for good: always archived too, and it doesn't come back
-    public var computer: Bool
-    public var computerKind: String?
-    public var browser: Bool
     public var kind: String?
     public var avatar: JSON? // a drawn character (open-bot-avatar), as its page draws it
 
     /// Everything the server sent: the form reads from it what no list shows (AgentForm.swift).
     public var raw: [String: JSON] = [:]
-    enum K: String, CodingKey { case id, name, handle, role, color, customColor, picture, modelId, limit, used, archived, deleted, computer, computerKind, browser, kind, avatar }
+    enum K: String, CodingKey { case id, name, handle, role, color, customColor, picture, modelId, limit, used, archived, deleted, kind, avatar }
     public init(from d: Decoder) throws {
         if case .object(let o)? = try? JSON(from: d) { raw = o }
         let c = try d.container(keyedBy: K.self)
@@ -88,9 +85,6 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
         used = c.value(.used, 0)
         archived = c.value(.archived, false)
         deleted = c.value(.deleted, false)
-        computer = c.value(.computer, false)
-        computerKind = c.maybe(.computerKind)
-        browser = c.value(.browser, false)
         kind = c.maybe(.kind)
         avatar = c.maybe(.avatar)
     }
@@ -98,7 +92,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public init(id: String, name: String, role: String = "", color: String = "graphite", archived: Bool = false, kind: String? = nil) {
         self.id = id; self.name = name; handle = name.lowercased(); self.role = role; self.color = color
         self.kind = kind
-        modelId = ""; limit = 0; used = 0; self.archived = archived; deleted = false; computer = false; browser = false
+        modelId = ""; limit = 0; used = 0; self.archived = archived; deleted = false
     }
 
     /// The color as the drawn character takes it (#rrggbb), as the desktop does (ui.tsx HEX).
@@ -126,6 +120,7 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public var answers: String? // who answers a message that names no agent: lead | auto
     public var lead: String?
     public var archived: Bool
+    public var people: JSON? // the only ones who read a closed channel, and since when, as they came: only to tell a change (audienceLike)
 
     enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, people, pair, answers, lead, archived }
     public init(from d: Decoder) throws {
@@ -144,6 +139,7 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
         answers = c.maybe(.answers)
         lead = c.maybe(.lead)
         archived = c.value(.archived, false)
+        people = c.maybe(.people)
     }
 
     public var isChannel: Bool { kind == "channel" }
@@ -151,6 +147,12 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     /// The same agents may answer here: a reply that could be asked again still can.
     public func answersLike(_ other: Conversation) -> Bool {
         members == other.members && answers == other.answers && lead == other.lead && archived == other.archived
+    }
+
+    /// The same people read it, by the page's rule (store.ts conversationAudienceChanged): what they see of it is the same.
+    public func audienceLike(_ other: Conversation) -> Bool {
+        kind == other.kind && name == other.name && owner == other.owner && archived == other.archived
+            && pair == other.pair && createdBy == other.createdBy && members == other.members && people == other.people
     }
 }
 
@@ -180,31 +182,60 @@ public enum Author: Decodable, Hashable, Sendable {
 public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var threadSummary: String? // on a thread's first message: what the thread covered
+    public var threadSummaryAt: Double = 0 // when that was written: what a change of it sends back (Summaries.swift); 0: none yet
+    public var deleted: Bool // whoever wrote it took it back: only its place in the conversation is left
     public var conversationId: String
     public var author: Author
-    public var text: String
+    private var written: String // the words it came with; `text` is what shows
     public var at: Double
     public var threadId: String?
     public var failed: Bool // a note left in place of an answer: the reply failed
     public var asked: Bool // a question the agent asked, whose answer the inbox takes
+    public var noNews: Bool // a routine's request whose run found nothing new and ended without a message
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadSummary, failed, asked }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadSummary, deletedAt, failed, asked, noNews }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
-        if case .object(let t)? = c.maybe(.threadSummary) as JSON? { threadSummary = t["text"]?.plain }
+        if case .object(let t)? = c.maybe(.threadSummary) as JSON? {
+            threadSummary = t["text"]?.plain
+            if case .number(let at)? = t["at"] { threadSummaryAt = at }
+        }
+        deleted = c.maybe(.deletedAt) as Double? != nil
         conversationId = c.value(.conversationId, "")
         author = c.value(.author, .system)
-        text = c.value(.text, "")
+        written = c.value(.text, "")
         at = c.value(.at, 0)
         threadId = c.maybe(.threadId)
         failed = c.value(.failed, false)
         asked = c.value(.asked, false)
+        noNews = c.value(.noNews, false)
     }
 
-    /// What an agent wrote in answer: not a note that it failed, nor a question of its own.
-    public var isAnswer: Bool { author.agentId != nil && !failed && !asked && !text.isEmpty }
+    /// One taken back comes without words: every place that shows a message says so, in the app's language now.
+    public var text: String {
+        get { deleted ? String(localized: "Mensagem apagada", bundle: Words.bundle) : written }
+        set { written = newValue }
+    }
+
+    /// What an agent wrote in answer: not a note that it failed, nor a question of its own, nor one taken back.
+    public var isAnswer: Bool { author.agentId != nil && !failed && !asked && !deleted && !text.isEmpty }
     public var date: Date { Date(timeIntervalSince1970: at / 1000) }
+
+    /// What the phone keeps of it to read it offline, as the server would send it.
+    public var kept: [String: Any] {
+        let from: [String: String] = switch author {
+        case .me: ["kind": "me"]
+        case .system: ["kind": "system"]
+        case .person(let id): ["kind": "person", "id": id]
+        case .agent(let id): ["kind": "agent", "id": id]
+        case .routine(let id): ["kind": "routine", "id": id]
+        }
+        return ["id": id, "at": at, "conversationId": conversationId,
+                "text": deleted ? "" : written, "author": from, "threadId": threadId as Any,
+                "failed": failed, "asked": asked, "noNews": noNews,
+                "deletedAt": (deleted ? at : nil) as Any] // when doesn't matter: that it was
+    }
 }
 
 public struct Approval: Decodable, Identifiable, Hashable, Sendable {
@@ -470,7 +501,6 @@ public struct WikiOp: Decodable, Hashable, Sendable {
 public struct Settings: Decodable, Hashable, Sendable {
     public var workspaceName: String
     public var theme: String
-    public var defaultLimit: Double { raw["defaultLimit"].flatMap { if case .number(let n) = $0 { n } else { nil } } ?? 20_000_000 }
     /// Everything the server sent, kept so a save sends back the fields the app doesn't show.
     public var raw: [String: JSON] = [:]
     enum K: String, CodingKey { case workspaceName, theme }
@@ -481,6 +511,9 @@ public struct Settings: Decodable, Hashable, Sendable {
         theme = c.value(.theme, "system")
     }
     public init() { workspaceName = ""; theme = "system" }
+
+    /// The company's picture, a data URL.
+    public var workspacePicture: String? { if case .string(let s)? = raw["workspacePicture"] { s } else { nil } }
 }
 
 public struct Snapshot: Decodable, Sendable {
@@ -493,10 +526,7 @@ public struct Snapshot: Decodable, Sendable {
     public var memories: [Memory]
     public var connectors: [Connector]
     public var skills: [Skill]
-    public var isolatedComputers: Bool
     public var artifacts: [Artifact]
-    public var computers: [ComputerInfo]
-    public var browsers: [BrowserView]
     // People (a Tucano with people: src/core/people.ts snapshotFor). An older server sends none of these.
     public var people: [Person]
     public var former: [Person] // those who left: their names, for what they wrote before
@@ -508,9 +538,13 @@ public struct Snapshot: Decodable, Sendable {
     public var atWork: [AtWork]
     public var served: Served // the methods it answers: an older one sends no list at all
     public var agentAccess: AgentAccess // what this person may do with agents
+    public var firstSetup: FirstSetup? // what the installation still lacks, for its owner
+    public var arrival: Arrival? // what receives this person, whom an invite just brought
     public var proposedIn: [String] // the conversations with a proposal waiting for this person
+    public var summaryFloor: Double // when people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did
+    public var serverZone: String? // the time zone the server's clock is in, which routines run by
 
-    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres }
+    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, artifacts, people, former, you, needsName, inbox, postgres }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         settings = c.value(.settings, Settings())
@@ -522,10 +556,7 @@ public struct Snapshot: Decodable, Sendable {
         memories = c.value(.memories, [])
         connectors = c.value(.connectors, [])
         skills = c.value(.skills, [])
-        isolatedComputers = c.value(.isolatedComputers, false)
         artifacts = c.value(.artifacts, [])
-        computers = c.value(.computers, [])
-        browsers = c.value(.browsers, [])
         people = c.value(.people, [])
         former = c.value(.former, [])
         you = c.maybe(.you)
@@ -535,9 +566,13 @@ public struct Snapshot: Decodable, Sendable {
         let postgres: JSON? = c.maybe(.postgres)
         served = postgres.map { Served($0) } ?? Served()
         agentAccess = AgentAccess(postgres?["agents"])
+        firstSetup = FirstSetup(postgres)
+        arrival = Arrival(postgres)
         replies = ReplyAccess(available: agentAccess.answers, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(postgres, conversations)
         proposedIn = proposedAtOpening(postgres)
+        if case .number(let floor)? = postgres?["summaryFloor"] { summaryFloor = floor } else { summaryFloor = 0 }
+        if case .object(let o)? = postgres { serverZone = o["timeZone"]?.string }
     }
 }
 
@@ -553,9 +588,10 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
     public var delegateUntil: Double? // …until then
     public var seenAt: Double?
     public var devices: Int?
+    public var picture: String? // a data URL
     public var limited = false // a member who sees only what was picked for them (src/shared/access.ts restricted)
 
-    enum K: String, CodingKey { case id, name, role, about, delegateTo, delegateUntil, seenAt, devices, access }
+    enum K: String, CodingKey { case id, name, role, about, delegateTo, delegateUntil, seenAt, devices, picture, access }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -566,6 +602,7 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
         delegateUntil = c.maybe(.delegateUntil)
         seenAt = c.maybe(.seenAt)
         devices = c.maybe(.devices)
+        picture = c.maybe(.picture)
         if role == "member", case .object(let access)? = c.maybe(.access) as JSON? { limited = access["mode"] == .string("picked") }
     }
 
@@ -713,7 +750,7 @@ public struct WikiHit: Decodable, Identifiable, Hashable, Sendable {
 }
 
 
-// MARK: what agents made, their computers and browsers
+// MARK: what agents made
 
 /// A file an agent showed in the chat: served by the server at /artifact/<id>/<name>.
 public struct Artifact: Decodable, Identifiable, Hashable, Sendable {
@@ -727,35 +764,6 @@ public struct Artifact: Decodable, Identifiable, Hashable, Sendable {
     public var size: Double?
     public var createdAt: Double?
     public var path: String { "artifact/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name)" }
-}
-
-public struct Service: Decodable, Hashable, Sendable {
-    public var name: String
-    public var command: String?
-    public var port: Int
-    public var url: String?
-    public var running: Bool?
-}
-
-/// An agent's computer: its state and the services (sites, apps) it has running.
-public struct ComputerInfo: Decodable, Hashable, Sendable {
-    public var agentId: String
-    public var state: String?
-    public var detail: String?
-    public var services: [Service]?
-    public var kind: String?
-}
-
-/// An agent's browser, as the server sees it: its page now (a picture), what it's doing, whether I took it over.
-public struct BrowserView: Decodable, Hashable, Sendable {
-    public var agentId: String
-    public var url: String?
-    public var title: String?
-    public var frame: String? // data:image/jpeg
-    public var shown: Bool?
-    public var doing: Doing?
-    public var at: Double?
-    public struct Doing: Decodable, Hashable, Sendable { public var label: String?; public var detail: String? }
 }
 
 // MARK: usage
@@ -821,19 +829,6 @@ public struct WikiReview: Decodable, Sendable {
     public var running: Bool?
     public var error: String?
     public var findings: [WikiFinding]?
-}
-
-// MARK: from the server's own Claude Code and Codex
-
-public struct HarnessMcp: Decodable, Identifiable, Hashable, Sendable {
-    public var key: String
-    public var name: String
-    public var kind: String?
-    public var address: String?
-    public var harnesses: [String]?
-    public var missing: [String]?
-    public var added: Bool?
-    public var id: String { key }
 }
 
 public struct Account: Decodable, Identifiable, Hashable, Sendable {

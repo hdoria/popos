@@ -7,6 +7,7 @@ import { Pairing } from '../core/Pairing';
 import { sameURI } from '../core/URI';
 import { t } from '../ui/L10n';
 import { Help } from './Help';
+import { eraseExports } from './ExportFile';
 import { eraseOffline } from './Offline';
 import { Secrets } from './Secrets';
 
@@ -65,6 +66,10 @@ export class Servers {
   private constructor() {}
 
   static async load(): Promise<Servers> {
+    // What the last run left, when the system closed the app before its time to take it out.
+    try {
+      eraseExports();
+    } catch {}
     const servers = new Servers();
     let saved: Server[] = [];
     try {

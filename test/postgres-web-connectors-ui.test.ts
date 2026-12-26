@@ -338,18 +338,35 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     const back = tab.url();
     await dialog.waitFor({ state: "detached" });
     await row(owner, "Tarefas").getByText("Conectado").waitFor();
-    // The same way back leads nowhere a second time, nor for a stranger.
-    await tab.goto(back);
+    // The same way back again tells whoever started how it ended, and connects
+    // nothing more.
+    const again = await tab.goto(back);
+    expect(again?.status()).toBe(200);
+    await tab.getByRole("heading", { name: "está conectado" }).waitFor();
+    const repeated = await tab.context().request.get(back, {
+      headers: { accept: "application/json" },
+    });
+    expect(repeated.status()).toBe(200);
+    await expect(repeated.json()).resolves.toStrictEqual({ name: "Tarefas" });
+    const { rows: connected } = await admin.query(
+      "SELECT name FROM connectors"
+    );
+    expect(connected).toStrictEqual([{ name: "Tarefas" }]);
+    // One the server doesn't know leads nowhere.
+    const unknown = new URL(back);
+    unknown.searchParams.set("state", "made-up");
+    const refused = await tab.goto(unknown.href);
+    expect(refused?.status()).toBe(400);
     await tab.getByRole("heading", { name: "não foi conectado" }).waitFor();
     // Said in the browser's language, whatever the server's is.
-    const inEnglish = await tab.context().request.get(back, {
+    const inEnglish = await tab.context().request.get(unknown.href, {
       headers: { "accept-language": "en-US" },
     });
     await expect(inEnglish.text()).resolves.toContain(
       "Start again from Connectors"
     );
     // The desktop app asks for the same in words of its own, without a page.
-    const forApp = await tab.context().request.get(back, {
+    const forApp = await tab.context().request.get(unknown.href, {
       headers: { accept: "application/json", "accept-language": "pt-BR" },
     });
     expect(forApp.status()).toBe(400);
@@ -357,6 +374,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
       /^\{"error":".*Comece de novo em Conectores\."\}$/u
     );
     await tab.close();
+    // Nor does any for a stranger.
     const stranger = await open(1280);
     const answer = await stranger.goto(back);
     expect(answer?.status()).toBe(401);

@@ -34,7 +34,6 @@ import { t, tp } from '../ui/L10n';
 import { BarAction, Confirm, Screen, Sheet } from '../ui/Scaffolds';
 import { alpha, body, useTheme } from '../ui/Theme';
 import { When } from '../ui/When';
-import { YouSearchField } from './Connectors';
 import {
   rememberYouSuccess,
   YouAction,
@@ -59,6 +58,7 @@ import {
   YouText,
   YouUnavailable,
   youWords,
+  YouSearchField,
 } from './YouForms';
 
 // MARK: the wiki (WikiScreens.swift)
@@ -385,7 +385,7 @@ export function WikiAddMenu({ anchor }: { anchor?: ((open: () => void) => ReactN
       const [name, data] = picked;
       store.launch(async () => {
         try {
-          await store.request('wikiAddFile', { name, data });
+          await store.addWikiFile(name, data);
           success();
         } catch (e) {
           store.problem = youWords(e);
@@ -528,7 +528,7 @@ export function WikiPageScreen({ title }: { title: string }) {
           onDismiss={() => setRemoving(false)}
           onConfirm={() => {
             store.launch(async () => {
-              await store.perform('wikiRemove', { title }, t('Não consegui apagar.'));
+              await store.removeWikiPage(title);
               store.wikiRevision++;
             });
             nav.back();
@@ -584,11 +584,9 @@ export function WikiAddSheet({ kind, onDismiss }: { kind: string; onDismiss: () 
         store.launch(async () => {
           try {
             if (note) {
-              const p: Record<string, JSON> = { text };
-              if (title.length > 0) p.title = title;
-              await store.request('wikiAddNote', p);
+              await store.addWikiNote(text, title);
             } else {
-              await store.request('wikiAddLink', { url: text.trim() });
+              await store.addWikiLink(text.trim());
             }
             success();
             store.problem = null;
@@ -667,7 +665,7 @@ export function WikiSourcesScreen() {
                     <YouSwipeRow
                       end={
                         new YouSwipe(t('Ler de novo'), Icons.Refresh, T.accent, () => {
-                          store.launch(() => store.perform('wikiIngestAgain', { id: s.id }, t('Não consegui.')));
+                          store.launch(() => store.ingestAgain(s.id));
                         })
                       }
                     >
@@ -764,7 +762,7 @@ export function WikiReviewScreen() {
             enabled={!running}
             onClick={() => {
               store.launch(async () => {
-                await store.perform('wikiRunReview', {}, t('Não consegui começar a revisão.'));
+                await store.runWikiReview();
                 await load();
               });
             }}
@@ -788,7 +786,7 @@ export function WikiReviewScreen() {
                       title={t('Ignorar')}
                       onClick={() => {
                         store.launch(async () => {
-                          await store.perform('wikiDismissFinding', { id: f.id }, t('Não consegui.'));
+                          await store.dismissFinding(f.id);
                           await load();
                         });
                       }}
@@ -889,7 +887,7 @@ export function WikiSchemaScreen() {
               setError(null);
               store.launch(async () => {
                 try {
-                  await store.request('wikiSaveSchema', { text });
+                  await store.saveWikiSchema(text);
                   setOriginal(text);
                   nav.back();
                 } catch (e) {
@@ -993,7 +991,7 @@ export function WikiVersionSheet({ version, onDismiss, restored }: { version: Wi
         setError(null);
         store.launch(async () => {
           try {
-            await store.request('wikiRestore', { id: version.id });
+            await store.restoreWikiPage(version.id);
             restored();
           } catch (e) {
             setError(t('Não consegui voltar a esta versão. %@', youWords(e)));
@@ -1071,13 +1069,13 @@ export function WikiChangesScreen() {
             const swipe = state === 'applied'
               ? new YouSwipe(t('Desfazer'), Icons.AutoMirrored.Rounded.Undo, T.warn, () => {
                   store.launch(async () => {
-                    await store.perform('wikiUndoChange', { id: c.id }, t('Não consegui desfazer.'));
+                    await store.undoWikiChange(c.id);
                     await load();
                   });
                 })
               : new YouSwipe(t('Refazer'), Icons.Refresh, T.accent, () => {
                   store.launch(async () => {
-                    try { await store.request('wikiRedoChange', { id: c.id }); await load(); } catch (e) { store.problem = youWords(e); }
+                    try { await store.redoWikiChange(c.id); await load(); } catch (e) { store.problem = youWords(e); }
                   });
                 });
             return (

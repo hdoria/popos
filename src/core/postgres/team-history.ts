@@ -40,7 +40,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'connector.removed': ['name'],
   'connector.access': ['name', 'agent', 'level'],
   'connector.used': ['name', 'agent', 'tool', 'routine'],
-  'connector.action': ['name', 'agent', 'tool', 'outcome', 'edited'],
+  'connector.action': ['name', 'agent', 'tool', 'outcome', 'edited', 'before'],
   'destination.changed': ['mode', 'added', 'removed'],
   'destination.refused': ['destination', 'name', 'agent', 'routine'],
   'web.read': ['destination', 'agent'],

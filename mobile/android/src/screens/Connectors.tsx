@@ -1,958 +1,349 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ScrollView, Text, View } from 'react-native';
 import { useNav, Route } from '../app/Nav';
-import { Refusal, useStore, type Store } from '../app/Store';
-import { arr, bool, obj, plain, str, type Connector, type ConnectorTool, type JSON } from '../core/Models';
-import { Field, Icon, Icons, Pill, PillButton } from '../ui/Design';
+import { useStore, type Store } from '../app/Store';
+import {
+  type Connection,
+  type ConnectionLevel,
+  type ConnectionStatus,
+  type ConnectionTool,
+  type OwnAppGuide,
+  type CatalogService,
+  type ServiceTarget,
+  type SignInWait,
+  type Typed,
+  ServiceCatalog,
+  ServiceForm,
+  checks,
+  connectionStatus,
+  ownAppFields,
+  reconnects,
+  serviceFields,
+  signInPage,
+  signInWait,
+} from '../core/Connections';
+import type { JSON } from '../core/Models';
+import catalogJson from '../generated/connector-catalog.json';
+import { Icon, Icons, Pill } from '../ui/Design';
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds';
 import { alpha, body, display, Theme, useTheme, type Color, type Palette } from '../ui/Theme';
-import { t, tpAt } from '../ui/L10n';
+import { L10n, t } from '../ui/L10n';
 import {
-  rememberYouSuccess,
   YouAction,
-  YouBarMenu,
+  YouBarIcon,
   YouDivider,
   YouErrorLine,
   YouField,
   YouList,
   YouLoading,
-  YouMenuItem,
   YouPicker,
   YouRow,
   YouRows,
+  YouSearchField,
   YouSection,
   YouSpinner,
-  YouSwitch,
   YouText,
   YouUnavailable,
-  youOpenInApp,
+  youCopy,
   youOpenOutside,
-  youPaste,
   youWords,
 } from './YouForms';
-import { HarnessMcpsSheet } from './Advanced';
 
-const Mono = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
-
-/** Java's String.CASE_INSENSITIVE_ORDER: each character up, then down, compared. */
-function caseInsensitive(a: string, b: string): number {
-  const x = a.toUpperCase().toLowerCase();
-  const y = b.toUpperCase().toLowerCase();
-  return x < y ? -1 : x > y ? 1 : 0;
+/** The services that can be connected, in the app's language. */
+const catalogs = new Map<string, ServiceCatalog>();
+function catalog(): ServiceCatalog {
+  const language = L10n.isEnglish ? 'en' : 'pt';
+  const known = catalogs.get(language) ?? ServiceCatalog.decode(catalogJson as unknown as JSON, language);
+  catalogs.set(language, known);
+  return known;
 }
 
-/** This Tucano takes connectors: without it, nothing leads to the screen. */
-export const offersConnectors = (store: Store): boolean => store.serves('connectorCatalog', 'addCatalogConnector', 'addConnector');
+const statusWord = (s: ConnectionStatus): string => {
+  switch (s) {
+    case 'ready': return t('Conectado');
+    case 'review': return t('Aguardando conferência');
+    case 'blocked': return t('Bloqueado');
+    case 'renewalBlocked': return t('Renovação bloqueada');
+    case 'signin':
+    case 'unreadable':
+    case 'nowSignsIn': return t('Conectar de novo');
+    case 'unknown': return t('Estado desconhecido');
+  }
+};
 
-/** The connectors: what each can reach, and whether it's on. (ConnectorScreens.swift) */
+const statusHint = (c: Connection): string | null => {
+  const places = (c.blocked ?? []).join(', ');
+  switch (connectionStatus(c)) {
+    case 'ready': return null;
+    case 'review': return t('Esta instalação foi restaurada de um backup. Confira o conector e dê de novo o acesso aos agentes.');
+    case 'blocked': return t('Fora dos destinos permitidos: %@. Nenhum agente usa o conector até a lista incluir.', places);
+    case 'renewalBlocked': return t('A entrada deste conector é renovada em %@, fora dos destinos permitidos. Os agentes usam o conector até a entrada precisar ser renovada.', places);
+    case 'signin': return t('O serviço não aceita mais esta entrada. Nenhum agente usa o conector até você conectar de novo.');
+    case 'unreadable': return t('A chave do próprio servidor mudou e a entrada salva não pode ser lida. Nenhum agente usa o conector até você conectar de novo.');
+    case 'nowSignsIn': return t('O serviço passou a pedir uma entrada, e este conector foi feito sem nenhuma. Remova o conector e conecte o serviço de novo, com um token ou pela página dele.');
+    case 'unknown': return t('O servidor diz deste conector algo que esta versão do app não conhece. Atualize o app ou veja o conector pelo navegador.');
+  }
+};
+
+const statusColor = (T: Palette, s: ConnectionStatus): Color =>
+  s === 'ready' ? T.good : s === 'unknown' || s === 'review' || s === 'blocked' || s === 'renewalBlocked' ? T.warn : T.danger;
+
+/** The connected services: how each one is and how many agents use it. (ConnectorScreens.swift) */
 export function ConnectorsScreen() {
   const store = useStore();
   const nav = useNav();
-  const T = useTheme();
-  const [adding, setAdding] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [shopping, setShopping] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const read = store.connections;
+  const connects = store.serves('connectService') && store.managesConnections;
 
-  const list = [...store.connectors].sort((a, b) => caseInsensitive(a.name, b.name));
   return (
     <>
       <Screen
         title={t('Conectores')}
         onBack={() => nav.back()}
         actions={
-          <YouBarMenu
-            icon={Icons.Add}
-            label={t('Conectar um serviço')}
-            items={[
-              new YouMenuItem(t('Conectar um serviço'), Icons.Apps, false, () => setShopping(true)),
-              new YouMenuItem(t('Pelo endereço'), Icons.Link, false, () => setAdding(true)),
-              ...(store.serves('harnessMcps', 'importHarnessMcp') ? [new YouMenuItem(t('Trazer do Claude Code ou Codex'), Icons.Download, false, () => setImporting(true))] : []),
-            ]}
-            onTap={() => setShopping(true)}
-          />
+          connects ? <YouBarIcon icon={Icons.Add} label={t('Conectar um serviço')} onClick={() => setConnecting(true)} /> : null
         }
       >
-        <YouList>
-          {list.length > 0 ? (
-            <YouSection>
-              <YouRows
-                items={list}
-                row={(c: Connector) => {
-                  const color = connectorColor(T, c.status);
-                  const fresh = c.tools.filter((x) => x.isNew).length;
-                  const n = c.tools.filter((x) => x.enabled).length;
-                  return (
-                    <YouRow onClick={() => nav.open(Route.Connector(c.id))}>
-                      <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: alpha(color, 0.12), alignItems: 'center', justifyContent: 'center' }}>
-                        <Icon name={Icons.Extension} size={19} color={color} />
-                      </View>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={[body(16, 'medium'), { color: T.text }]}>{c.name}</Text>
-                        <Text style={[body(12), { color: T.text3 }]}>
-                          {c.tools.length === 0 ? connectorWord(c.status) : tpAt('%@ · %lld ferramentas', n, connectorWord(c.status), n)}
-                        </Text>
-                      </View>
-                      {fresh > 0 ? <Pill text={t('%lld novas', fresh)} color={T.accent} /> : null}
-                      <Icon name={Icons.ChevronRight} size={18} color={T.text3} />
-                    </YouRow>
-                  );
-                }}
-              />
-            </YouSection>
-          ) : null}
-          {list.length === 0 ? (
-            <View style={{ paddingTop: 40 }}>
-              <YouUnavailable
-                title={t('Nenhum conector')}
-                icon={Icons.Extension}
-                detail={t('Conectores dão ao time acesso a outros serviços: Gmail, Agenda, Notion, GitHub…')}
-                action={t('Conectar um serviço')}
-                onAction={() => setShopping(true)}
-              />
-            </View>
-          ) : null}
-        </YouList>
-      </Screen>
-      {adding ? <AddConnectorSheet onDismiss={() => setAdding(false)} /> : null}
-      {shopping ? <ConnectorStoreSheet onDismiss={() => setShopping(false)} /> : null}
-      {importing ? <HarnessMcpsSheet onDismiss={() => setImporting(false)} /> : null}
-    </>
-  );
-}
-
-/** The words for a connector's state. */
-function connectorWord(s: string): string {
-  switch (s) {
-    case 'connected': return t('Conectado');
-    case 'connecting': return t('Conectando…');
-    case 'needs_auth': return t('Precisa entrar');
-    case 'error': return t('Com erro');
-    case 'disconnected': return t('Desconectado');
-    default: return s;
-  }
-}
-
-function connectorColor(T: Palette, s: string): Color {
-  return s === 'connected' ? T.good : s === 'error' ? T.danger : T.warn;
-}
-
-/** One connector: its state, signing in again, its token, its tools (on or off, which ones are risky). */
-export function ConnectorScreen({ id }: { id: string }) {
-  const store = useStore();
-  const nav = useNav();
-  const T = useTheme();
-  const success = rememberYouSuccess();
-  const [token, setToken] = useState('');
-  const [signingIn, setSigningIn] = useState<ConnectorSignIn | null>(null);
-  const [removing, setRemoving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-  const [authorizingNow, setAuthorizingNow] = useState(false);
-  const c = store.connectors.find((x) => x.id === id) ?? null;
-
-  const addr = c != null ? (c.url ?? c.command) : null;
-  return (
-    <>
-      <Screen title={c?.name ?? ''} onBack={() => nav.back()}>
-        {c == null ? null : (
+        {!store.managesConnections ? (
+          <NotYours />
+        ) : read === null ? (
+          <Unread store={store} />
+        ) : (
           <YouList>
-            <YouSection>
-              <YouRow>
-                <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: connectorColor(T, c.status) }} />
-                <Text style={[body(17, 'semibold'), { color: T.text, flex: 1 }]}>{connectorWord(c.status)}</Text>
-                <Text style={[body(12), { color: T.text3 }]}>{c.kind === 'stdio' ? t('comando') : t('remoto')}</Text>
-              </YouRow>
-              {addr != null ? (
-<YouText text={addr} size={12} mono selectable />
-              ) : null}
-              {c.error != null ? <YouText text={c.error} color={T.danger} /> : null}
-              {(c.status === 'error' || c.status === 'needs_auth') && <YouText text={c.auth === 'oauth'
-                ? t('Entre novamente para renovar o acesso. Depois, reconecte o serviço.')
-                : c.auth === 'token' ? t('Confira o token e reconecte o serviço.') : t('Confira o endereço ou comando antes de reconectar.')} />}
-              {c.auth === 'oauth' ? (
-                <>
-                  <YouDivider />
-                  <YouAction
-                    title={c.status === 'needs_auth' ? t('Entrar') : t('Entrar de novo')}
-                    icon={Icons.VpnKey}
-                    enabled={!authorizingNow}
-                    onClick={() => {
-                      setAuthorizingNow(true);
-                      setError(null);
-                      setInfo(null);
-                      store.launch(async () => {
-                        try {
-                          const url = await store.authorizeConnector(c.id);
-                          if (url != null) setSigningIn(new ConnectorSignIn(c.id, url));
-                          else setInfo(ConnectorSignIn.noPage(store, c.id));
-                        } catch (e) {
-                          setError(youWords(e));
-                        } finally {
-                          setAuthorizingNow(false);
-                        }
-                      });
-                    }}
-                  />
-                  {info != null ? <YouText text={info} /> : null}
-                </>
-              ) : null}
-              <YouDivider />
-              <YouAction
-                title={t('Reconectar')}
-                icon={Icons.Refresh}
-                onClick={() => {
-                  store.launch(() => store.perform('reconnectConnector', { id: c.id }, t('Não consegui reconectar.')));
-                }}
-              />
-            </YouSection>
-            {c.auth === 'token' ? (
-              <YouSection header={t('Token')} footer={t('O token fica guardado no seu Tucano; o app não mostra o atual.')}>
-                <YouField placeholder={t('Novo token')} value={token} onChange={setToken} secret />
-                <YouDivider />
-                <YouAction
-                  title={t('Trocar token')}
-                  enabled={token.length > 0}
-                  onClick={() => {
-                    store.launch(async () => {
-                      try {
-                        await store.setConnectorToken(c.id, token);
-                        setToken('');
-                        success();
-                      } catch (e) {
-                        setError(youWords(e));
-                      }
-                    });
-                  }}
-                />
-              </YouSection>
-            ) : null}
-            {error != null ? (
+            {store.connectionsUnread ? (
               <YouSection>
-                <YouText text={error} color={T.danger} />
+                <YouErrorLine text={t('Não consegui atualizar a lista: ela pode estar velha.')} />
+                <YouAction title={t('Tentar de novo')} icon={Icons.Refresh} onClick={() => store.launch(() => store.readConnections())} />
               </YouSection>
             ) : null}
-            {c.tools.length > 0 ? (
-              <YouSection
-                header={t('Ferramentas')}
-                footer={t('Desligada, nenhum agente usa. Arriscada: pede pra você segurar o botão pra aprovar, toda vez.')}
-              >
-                <YouRows items={c.tools} row={(tool: ConnectorTool) => <ToolRow store={store} c={c} tool={tool} />} />
+            {read.list.length > 0 ? (
+              <YouSection footer={t('Cada serviço é conectado uma vez, para todos, e cada agente só tem o acesso que receber.')}>
+                <YouRows items={read.list} keyOf={(c: Connection) => c.id} row={(c: Connection) => <ConnectionRow store={store} c={c} onClick={() => nav.open(Route.Connector(c.id))} />} />
               </YouSection>
-            ) : null}
-            <YouSection>
-              <YouAction title={t('Remover conector')} color={T.danger} onClick={() => setRemoving(true)} />
-            </YouSection>
+            ) : (
+              <View style={{ paddingTop: 40 }}>
+                <YouUnavailable
+                  title={t('Nenhum serviço está conectado ainda.')}
+                  icon={Icons.Extension}
+                  detail={t('Conectores dão ao time acesso a outros serviços: Gmail, Agenda, Notion, GitHub…')}
+                  action={connects ? t('Conectar um serviço') : null}
+                  onAction={() => setConnecting(true)}
+                />
+              </View>
+            )}
           </YouList>
         )}
       </Screen>
-      {signingIn != null ? <ConnectorSignInSheet signIn={signingIn} onDismiss={() => setSigningIn(null)} /> : null}
-      {removing && c != null ? (
-        <Confirm
-          title={t('Remover %@?', c.name)}
-          message={t('Os agentes perdem o acesso ao que ele alcança.')}
-          action={t('Remover')}
-          destructive
-          onDismiss={() => setRemoving(false)}
-          onConfirm={() => {
-            store.launch(() => store.perform('removeConnector', { id: c.id }, t('Não consegui remover.')));
-            nav.back();
-          }}
-        />
-      ) : null}
+      {connecting && connects ? <ServiceSheet onDismiss={() => setConnecting(false)} /> : null}
     </>
   );
 }
 
-function ToolRow({ store, c, tool }: { store: Store; c: Connector; tool: ConnectorTool }) {
-  const T = useTheme();
-  const cls = tool.cls === 'read' ? t('lê') : tool.cls === 'write' ? t('escreve') : tool.cls === 'sensitive' ? t('sensível') : tool.cls;
+function NotYours() {
   return (
-    <View style={{ alignSelf: 'stretch', paddingHorizontal: 16, paddingVertical: 10, gap: 6 }}>
-      <Pressable
-        onPress={() => store.launch(() => store.updateTool(c.id, tool.name, { enabled: !tool.enabled }))}
-        style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 6 }}
-      >
-        <Text style={[body(15, 'medium'), { fontFamily: Mono, color: T.text, flexShrink: 1 }]}>{tool.name}</Text>
-        {tool.isNew ? <Pill text={t('nova')} color={T.accent} /> : null}
-        <View style={{ flex: 1 }} />
-        <YouSwitch checked={tool.enabled} onChange={(on: boolean) => store.launch(() => store.updateTool(c.id, tool.name, { enabled: on }))} />
-      </Pressable>
-      {tool.description.length > 0 ? (
-        <Text numberOfLines={3} style={[body(12), { color: T.text3 }]}>{tool.description}</Text>
-      ) : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <Pill text={cls} color={tool.cls === 'read' ? T.good : tool.cls === 'sensitive' ? T.danger : T.warn} />
-        <View style={{ flex: 1 }} />
-        {tool.cls !== 'read' ? (
-          <PillButton
-            title={tool.highRisk ? t('Arriscada') : t('Marcar arriscada')}
-            icon={tool.highRisk ? Icons.GppMaybe : Icons.Shield}
-            fill={T.chip}
-            text={tool.highRisk ? T.danger : T.text3}
-            onClick={() => store.launch(() => store.updateTool(c.id, tool.name, { highRisk: !tool.highRisk }))}
-          />
-        ) : null}
-      </View>
+    <View style={{ paddingTop: 40 }}>
+      <YouUnavailable title={t('Só quem administra vê os conectores.')} icon={Icons.Lock} />
     </View>
   );
 }
 
-/** java.net.URI(s).scheme: null when it isn't a URI at all (a space, a quote…) or has no scheme. */
-function uriScheme(s: string): string | null {
-  if (/[\s"<>{}|\\^`]/.test(s)) return null;
-  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(s);
-  return m ? m[1] : null;
+/** Before the first read ends, or when it failed: nothing says yet what is connected. */
+function Unread({ store }: { store: Store }) {
+  if (!store.connectionsUnread) return <YouLoading />;
+  return (
+    <View style={{ paddingTop: 40 }}>
+      <YouUnavailable title={t('Não consegui carregar os conectores.')} icon={Icons.LinkOff} action={t('Tentar de novo')} onAction={() => store.launch(() => store.readConnections())} />
+    </View>
+  );
 }
 
-/** A new connector: an address (or a command on the server), and how it signs in. */
-export function AddConnectorSheet({ onDismiss }: { onDismiss: () => void }) {
-  const store = useStore();
+function ConnectionRow({ store, c, onClick }: { store: Store; c: Connection; onClick: () => void }) {
   const T = useTheme();
-  const success = rememberYouSuccess();
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState('remote');
-  const [url, setUrl] = useState('');
-  const [command, setCommand] = useState('');
-  const [auth, setAuth] = useState('none');
-  const [token, setToken] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [added, setAdded] = useState<string | null>(null); // already on the server: a retry only signs in, it doesn't add a second one
-  const [signingIn, setSigningIn] = useState<ConnectorSignIn | null>(null);
+  const status = connectionStatus(c);
+  const using = store.agents.filter((a) => !a.archived && c.access[a.id] !== undefined).length;
+  return (
+    <YouRow onClick={onClick}>
+      <ServiceMark name={c.name} category={catalog().entry(c.catalog)?.category ?? ''} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={[body(16, 'medium'), { color: T.text }]}>{c.name}</Text>
+        <Text style={[body(12), { color: T.text3 }]}>{using === 0 ? t('Nenhum agente usa ainda') : t('Agentes com acesso: %lld', using)}</Text>
+      </View>
+      <Pill text={statusWord(status)} color={statusColor(T, status)} />
+      <Icon name={Icons.ChevronRight} size={18} color={T.text3} />
+    </YouRow>
+  );
+}
 
-  const canAdd = name.trim().length > 0 && (kind === 'remote'
-    ? (uriScheme(url.trim())?.startsWith('http') === true) && (auth !== 'token' || token.length > 0)
-    : command.trim().length > 0);
+/** One service: how it is, what each agent may do with it, its tools, and what keeps it working. */
+export function ConnectorScreen({ id }: { id: string }) {
+  const store = useStore();
+  const nav = useNav();
+  const T = useTheme();
+  const [again, setAgain] = useState<Connection | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const c = store.connections?.find(id) ?? null;
+  const busy = store.changingConnection(id);
+  const agents = store.agents.filter((a) => !a.archived);
+  const hint = c === null ? null : statusHint(c);
 
-  const add = () => {
-    setBusy(true);
-    const input: Record<string, JSON> = { name: name.trim(), kind };
-    if (kind === 'remote') {
-      input.url = url.trim();
-      input.auth = auth;
-      if (auth === 'token') input.token = token;
-    } else {
-      const parts = command.split(' ').filter((p) => p.length > 0);
-      input.command = parts[0] ?? '';
-      input.args = parts.slice(1);
-    }
-    setError(null);
-    // `added`, as this call sees it (the state changes only on the next render).
-    let id: string | null = added;
-    store.launch(async () => {
-      try {
-        if (id == null) {
-          id = (await store.addConnector(input)) ?? '';
-          setAdded(id);
-          success();
-        }
-        if (auth !== 'oauth' || kind !== 'remote' || id.length === 0) { onDismiss(); return; }
-        const page = await store.authorizeConnector(id);
-        const words = page == null ? ConnectorSignIn.noPage(store, id) : null;
-        if (page != null) setSigningIn(new ConnectorSignIn(id, page));
-        else if (words != null) setInfo(words);
-        else onDismiss();
-      } catch (e) {
-        setError(id == null ? youWords(e) : t('O conector foi adicionado, mas não consegui abrir a página pra entrar. %@', youWords(e)));
-      } finally {
-        setBusy(false);
-      }
-    });
-  };
-
-  const isNew = added == null;
   return (
     <>
-      <Sheet
-        onDismiss={onDismiss}
-        title={t('Novo conector')}
-        cancel={isNew ? t('Cancelar') : t('Fechar')}
-        confirm={isNew ? t('Adicionar') : info == null ? t('Entrar') : null}
-        confirmEnabled={isNew ? canAdd : true}
-        busy={busy}
-        dismissable={!busy}
-        onCancel={() => { if (!busy) onDismiss(); }}
-        onConfirm={add}
-      >
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
-          <YouSection>
-            <YouField placeholder={t('Nome (ex.: Linear)')} value={name} onChange={setName} enabled={isNew} capitalization="words" />
-            <YouDivider />
-            <YouPicker
-              title={t('Tipo')}
-              options={[['remote', t('Endereço (remoto)')], ['stdio', t('Comando no servidor')]]}
-              selected={kind}
-              enabled={isNew}
-              onSelect={setKind}
-            />
-          </YouSection>
-          {kind === 'remote' ? (
-            <YouSection header={t('Endereço')} footer={auth === 'oauth' ? t('Depois de adicionar, abre a página do serviço pra você entrar.') : null}>
-              <YouField
-                placeholder="https://mcp.exemplo.com/mcp"
-                value={url}
-                onChange={setUrl}
-                enabled={isNew}
-                keyboard="uri"
-                capitalization="none"
-                autocorrect={false}
-              />
-              <YouDivider />
-              <YouPicker
-                title={t('Login')}
-                options={[['none', t('Nenhum')], ['token', t('Token')], ['oauth', t('Entrar com a conta (OAuth)')]]}
-                selected={auth}
-                enabled={isNew}
-                onSelect={setAuth}
-              />
-              {auth === 'token' ? (
+      <Screen title={c?.name ?? t('Conector')} onBack={() => nav.back()}>
+        {!store.managesConnections ? (
+          <NotYours />
+        ) : store.connections === null ? (
+          <Unread store={store} />
+        ) : c === null ? (
+          <View style={{ paddingTop: 40 }}>
+            <YouUnavailable title={t('Este conector foi removido.')} icon={Icons.LinkOff} />
+          </View>
+        ) : (
+          <YouList>
+            <YouSection footer={t('Conferido em %@', new Date(c.checkedAt).toLocaleDateString(L10n.locale, { day: 'numeric', month: 'short', year: 'numeric' }))}>
+              <YouRow>
+                <Text style={[body(15), { color: T.text2, flex: 1 }]} selectable>{c.origin}</Text>
+                <Pill text={statusWord(connectionStatus(c))} color={statusColor(T, connectionStatus(c))} />
+              </YouRow>
+              {hint !== null ? <YouText text={hint} /> : null}
+              {reconnects(c) && store.serves('reconnectService') ? (
                 <>
                   <YouDivider />
-                  <YouField placeholder={t('Token')} value={token} onChange={setToken} secret enabled={isNew} />
+                  <YouAction title={t('Conectar de novo')} icon={Icons.VpnKey} enabled={!busy} onClick={() => setAgain(c)} />
+                </>
+              ) : null}
+              {checks(c) && store.serves('checkConnection') ? (
+                <>
+                  <YouDivider />
+                  <YouAction title={busy ? t('Conferindo…') : t('Conferir')} icon={Icons.Refresh} enabled={!busy} onClick={() => store.launch(() => store.checkConnection(c))} />
                 </>
               ) : null}
             </YouSection>
-          ) : (
-            <YouSection header={t('Comando')} footer={t('Roda no seu servidor. Variáveis com segredos se ajustam no Tucano completo.')}>
-              <YouField placeholder="npx -y @exemplo/mcp" value={command} onChange={setCommand} mono size={15} capitalization="none" autocorrect={false} />
+            <YouSection
+              header={t('O que cada agente pode fazer')}
+              footer={t('Nenhum agente tem acesso até você dar. Leitura vale só para as ferramentas que não alteram nada. As rotinas do agente usam esse acesso só para ler, e leem sozinhas.')}
+            >
+              {agents.length === 0 ? (
+                <YouText text={t('Ainda não há agentes.')} />
+              ) : (
+                <YouRows
+                  items={agents}
+                  keyOf={(a) => a.id}
+                  row={(a) => (
+                    <YouPicker
+                      title={a.name}
+                      options={[['none', t('Sem acesso')], ['read', t('Leitura')], ['write', t('Leitura e escrita')]]}
+                      selected={c.access[a.id] ?? 'none'}
+                      enabled={store.serves('setConnectionAccess') && !store.changingConnection(c.id, a.id)}
+                      onSelect={(level) => store.launch(() => store.setConnectionAccess(c, a.id, level as ConnectionLevel))}
+                    />
+                  )}
+                />
+              )}
             </YouSection>
-          )}
-          {info != null ? (
-            <YouSection>
-              <YouText text={info} />
-            </YouSection>
-          ) : null}
-          {error != null ? (
-            <YouSection>
-              <YouText text={error} color={T.danger} />
-            </YouSection>
-          ) : null}
-        </ScrollView>
-      </Sheet>
-      {signingIn != null ? <ConnectorSignInSheet signIn={signingIn} onDismiss={() => { setSigningIn(null); onDismiss(); }} /> : null}
-    </>
-  );
-}
-
-/** A connector to sign in, and the service's page for it. */
-export class ConnectorSignIn {
-  constructor(readonly id: string, readonly url: string) {}
-
-  /**
-   * What to say when authorizeConnector brought no page: a Tucano on a computer opens it there,
-   * in that computer's browser; a connector that renewed its sign-in needs nothing. Null: it's on.
-   */
-  static noPage(store: Store, id: string): string | null {
-    const c = store.connectors.find((x) => x.id === id);
-    if (c?.status === 'connected') return null;
-    if (c?.status === 'error' && c.error != null && c.error.length > 0) return c.error;
-    return t('A página pra entrar abriu no computador onde o Tucano está. Entre por lá: o conector liga sozinho.');
-  }
-}
-
-/**
- * Signing a connector in from the phone (as the web page's OAuthDialog). On a server with its https
- * address, the service sends the person back to the server, and this closes once the connector is on.
- * Otherwise the service ends on the server's own 127.0.0.1, which the phone can't open: that address
- * is copied from the browser and pasted here (finishConnectorAuth).
- */
-export function ConnectorSignInSheet({ signIn, onDismiss }: { signIn: ConnectorSignIn; onDismiss: () => void }) {
-  const store = useStore();
-  const T = useTheme();
-  const success = rememberYouSuccess();
-  const [pasted, setPasted] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const c = store.connectors.find((x) => x.id === signIn.id) ?? null;
-  const panel = T.panel;
-
-  // The service sends the person back to the server itself: its https address, not 127.0.0.1.
-  const automatic = useMemo(() => {
-    let host: string | null = null;
-    try {
-      const redirect = new URL(signIn.url).searchParams.get('redirect_uri');
-      if (redirect != null) host = new URL(redirect).hostname || null;
-    } catch {
-      host = null;
-    }
-    return host != null && !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
-  }, [signIn.url]);
-
-  // Connected some other way (the server got the answer itself): nothing left to paste.
-  const status = c?.status;
-  const lastStatus = useRef(status);
-  const latest = useRef({ success, onDismiss });
-  latest.current = { success, onDismiss };
-  useEffect(() => {
-    if (status === lastStatus.current) return;
-    lastStatus.current = status;
-    if (status === 'connected') { latest.current.success(); latest.current.onDismiss(); }
-  }, [status]);
-
-  const finish = () => {
-    setBusy(true);
-    setError(null);
-    store.launch(async () => {
-      try {
-        if ((await store.request('finishConnectorAuth', { url: pasted.trim() })) === true) {
-          success();
-          onDismiss();
-        } else {
-          setError(t('Esse pedido de autorização expirou. Feche e toque em Entrar de novo.'));
-        }
-      } catch (e) {
-        setError(youWords(e));
-      } finally {
-        setBusy(false);
-      }
-    });
-  };
-
-  return (
-    <Sheet
-      onDismiss={onDismiss}
-      title={t('Conectar %@', c?.name ?? t('o conector'))}
-      confirm={automatic ? null : t('Concluir')}
-      confirmEnabled={pasted.trim().length > 0}
-      busy={busy}
-      dismissable={!busy}
-      onCancel={() => { if (!busy) onDismiss(); }}
-      onConfirm={finish}
-    >
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
-        <YouSection>
-          <YouText text={t('1. Abra a página de autorização e permita o acesso.')} color={T.text} />
-          <YouDivider />
-          <YouAction
-            title={t('Abrir a página de autorização')}
-            icon={Icons.Language}
-            onClick={() => {
-              // The browser itself when the address has to be copied: its bar shows it whole.
-              if (automatic) youOpenInApp(signIn.url, panel);
-              else youOpenOutside(signIn.url);
-            }}
-          />
-        </YouSection>
-        {automatic ? (
-          <YouSection>
-            <YouText text={t('2. Depois de permitir, volte pra cá: o Tucano conecta sozinho e esta tela fecha.')} color={T.text} />
-          </YouSection>
-        ) : (
-          <YouSection
-            header={t('2. Cole aqui o endereço em que ela terminou')}
-            footer={t('Depois de permitir, o navegador vai pra um endereço que começa com http://127.0.0.1 e diz que não consegue abrir a página. É normal: o Tucano está no servidor. Toque na barra de endereço, copie o endereço inteiro e cole aqui.')}
-          >
-            <YouField
-              placeholder="http://127.0.0.1:…/oauth/callback?code=…"
-              value={pasted}
-              onChange={setPasted}
-              mono
-              size={15}
-              singleLine={false}
-              minLines={2}
-              keyboard="uri"
-              capitalization="none"
-              autocorrect={false}
-            />
-            <YouDivider />
-            <YouAction
-              title={t('Colar')}
-              icon={Icons.ContentPaste}
-              onClick={() => { void youPaste().then((s) => { if (s != null) setPasted(s); }); }}
-            />
-          </YouSection>
-        )}
-        {error != null ? (
-          <YouSection>
-            <YouText text={error} color={T.danger} />
-          </YouSection>
-        ) : null}
-      </ScrollView>
-    </Sheet>
-  );
-}
-
-// MARK: the store
-
-/** The connector store's list, as the Tucano sends it (connectorCatalog). */
-class Catalog {
-  constructor(readonly categories: [string, string][], readonly entries: CatalogItem[], readonly added: string[]) {}
-
-  static decode(json: JSON): Catalog {
-    const o = obj(json);
-    if (o === undefined) throw new Error('catalog');
-    const catList = arr(o.categories);
-    if (catList === undefined) throw new Error('categories');
-    const cats: [string, string][] = [];
-    for (const c of catList) {
-      const co = obj(c);
-      if (co === undefined) continue;
-      const cid = str(co.id);
-      if (cid === undefined) continue;
-      cats.push([cid, str(co.name) ?? '']);
-    }
-    const entryList = arr(o.entries);
-    if (entryList === undefined) throw new Error('entries');
-    const entries = entryList.map((e) => CatalogItem.decode(e));
-    const added = (arr(o.added) ?? []).map((a) => str(a)).filter((a): a is string => a !== undefined);
-    return new Catalog(cats, entries, added);
-  }
-}
-
-class CatalogField {
-  constructor(readonly id: string, readonly label: string, readonly placeholder: string, readonly hint: string | null, readonly secret: boolean | null) {}
-}
-
-class CatalogItem {
-  constructor(
-    readonly id: string,
-    readonly name: string,
-    readonly category: string,
-    readonly about: string,
-    readonly auth: string,
-    readonly fields: CatalogField[] | null,
-    readonly app: string | null,
-    readonly warning: string | null,
-    readonly runs: string | null,
-  ) {}
-
-  static decode(json: JSON): CatalogItem {
-    const o = obj(json);
-    if (o === undefined) throw new Error('entry');
-    const need = (k: string): string => {
-      const v = str(o[k]);
-      if (v === undefined) throw new Error(k);
-      return v;
-    };
-    const fieldList = arr(o.fields);
-    return new CatalogItem(
-      need('id'), need('name'), need('category'), need('about'), need('auth'),
-      fieldList === undefined ? null : fieldList.map((f) => {
-        const fo = obj(f);
-        if (fo === undefined) throw new Error('field');
-        return new CatalogField(str(fo.id) ?? '', str(fo.label) ?? '', str(fo.placeholder) ?? '', str(fo.hint) ?? null, bool(fo.secret) ?? null);
-      }),
-      str(o.app) ?? null, str(o.warning) ?? null, str(o.runs) ?? null,
-    );
-  }
-}
-
-class OwnAppGuide {
-  constructor(
-    readonly title: string,
-    readonly lead: string,
-    readonly steps: [string, string | null, string | null][], // text, link, linkText
-    readonly idLabel: string,
-    readonly idPlaceholder: string,
-    readonly secretLabel: string,
-    readonly secretPlaceholder: string,
-    readonly notes: string[],
-  ) {}
-
-  static decode(json: JSON): OwnAppGuide {
-    const o = obj(json);
-    if (o === undefined) throw new Error('guide');
-    const s = (k: string): string => str(o[k]) ?? '';
-    return new OwnAppGuide(
-      s('title'), s('lead'),
-      (arr(o.steps) ?? []).map((st): [string, string | null, string | null] => {
-        const so = obj(st);
-        return [str(so?.text) ?? '', str(so?.link) ?? null, str(so?.linkText) ?? null];
-      }),
-      s('idLabel'), s('idPlaceholder'), s('secretLabel'), s('secretPlaceholder'),
-      (arr(o.notes) ?? []).map((n) => str(n)).filter((n): n is string => n !== undefined),
-    );
-  }
-}
-
-/** The marks over letters (\p{Mn}); the combining block where the engine has no Unicode classes. */
-const marks: RegExp = (() => {
-  try {
-    return new RegExp('\\p{Mn}+', 'gu');
-  } catch {
-    return /[̀-ͯ]+/g;
-  }
-})();
-
-function fold(s: string): string {
-  return s.normalize('NFD').replace(marks, '').toLowerCase();
-}
-
-/**
- * The connector store, as on the computer: Gmail, Agenda, Notion, Linear… found by name or by what
- * they do, and connected with a tap: the service's own sign-in opens here (in a Custom Tab). The
- * list comes from the Tucano (connectorCatalog), so it's always the one it can connect. (ConnectorStore.swift)
- */
-export function ConnectorStoreSheet({ onDismiss }: { onDismiss: () => void }) {
-  const store = useStore();
-  const T = useTheme();
-  const success = rememberYouSuccess();
-  const [catalog, setCatalogState] = useState<Catalog | null>(null);
-  const catalogNow = useRef<Catalog | null>(null);
-  const setCatalog = (c: Catalog | null) => { catalogNow.current = c; setCatalogState(c); };
-  const [failed, setFailed] = useState(false); // an older Tucano, without the store
-  const [offline, setOffline] = useState<string | null>(null); // the store wasn't reached: not the same as no store
-  const [query, setQuery] = useState('');
-  const [setup, setSetup] = useState<CatalogItem | null>(null); // asks something (or says something) first
-  const [ownApp, setOwnApp] = useState<CatalogItem | null>(null); // needs the person's Google or Slack app first
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-  const [signingIn, setSigningIn] = useState<ConnectorSignIn | null>(null);
-  const [byAddress, setByAddress] = useState(false);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; };
-  }, []);
-
-  const load = async (): Promise<void> => {
-    setOffline(null);
-    try {
-      const r = await store.request('connectorCatalog');
-      if (!alive.current) return;
-      if (r == null) { setFailed(true); return; }
-      setCatalog(Catalog.decode(r));
-    } catch (e) {
-      if (!alive.current) return;
-      if (e instanceof Refusal) {
-        if (e.offline) { if (catalogNow.current == null) setOffline(e.why); } else setFailed(true);
-      } else {
-        setFailed(true);
-      }
-    }
-  };
-
-  /** The service's page to sign in, here; on a Tucano on a computer it opens there instead. True when the page is up. */
-  const signInTo = async (id: string): Promise<boolean> => {
-    setError(null);
-    setInfo(null);
-    setBusy(id);
-    try {
-      const page = await store.authorizeConnector(id);
-      if (page != null) { setSigningIn(new ConnectorSignIn(id, page)); return true; }
-      setInfo(ConnectorSignIn.noPage(store, id));
-    } catch (e) {
-      setError(t('Não consegui abrir a página pra entrar. %@', youWords(e)));
-    } finally {
-      setBusy(null);
-    }
-    return false;
-  };
-
-  /** Added: a service that signs in with its account opens its page here. */
-  const connected = async (item: CatalogItem, id: string | null): Promise<void> => {
-    success();
-    if (item.auth === 'oauth' && id != null && (await signInTo(id))) return;
-    await load();
-  };
-
-  /** Straight in when nothing is asked; else the person's app first (Google, Slack), or the form. */
-  const connect = async (item: CatalogItem, skipApp = false): Promise<void> => {
-    setError(null);
-    setInfo(null);
-    const provider = item.app;
-    if (provider != null && !skipApp) {
-      let has: string | undefined;
-      try {
-        has = plain(obj(await store.request('ownApp', { provider }))?.clientId);
-      } catch {
-        has = undefined;
-      }
-      if (has === undefined) { setOwnApp(item); return; }
-    }
-    if ((item.fields != null && item.fields.length > 0) || item.warning != null || item.runs != null) { setSetup(item); return; }
-    setBusy(item.id);
-    try {
-      const id = plain(await store.request('addCatalogConnector', { id: item.id })) ?? null;
-      setBusy(null);
-      await connected(item, id);
-    } catch (e) {
-      setError(youWords(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-    // Once, when it opens (LaunchedEffect(Unit)).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const cat = catalog;
-  let found: CatalogItem[] = [];
-  if (cat != null) {
-    const words = fold(query).split(' ').filter((w) => w.length > 0);
-    found = words.length === 0 ? cat.entries : cat.entries.filter((e) => {
-      const catName = cat.categories.find((x) => x[0] === e.category)?.[1] ?? '';
-      const text = fold(`${e.name} ${e.about} ${catName}`);
-      return words.every((w) => text.includes(w));
-    });
-  }
-
-  return (
-    <>
-      <Sheet onDismiss={onDismiss} title={t('Conectar um serviço')} cancel={null} confirm="OK" onConfirm={onDismiss}>
-        <YouSearchField placeholder={t('Buscar: Gmail, agenda, tarefas…')} value={query} onChange={setQuery} style={{ marginHorizontal: 16, marginVertical: 6 }} />
-        <View style={{ flex: 1 }}>
-          <YouList>
-            {error != null ? (
+            {store.serves('connectionTools') ? <Tools store={store} c={c} /> : null}
+            {store.serves('renameConnection') ? <Rename key={`${c.id} ${c.name}`} store={store} c={c} /> : null}
+            {store.serves('removeConnection') ? (
               <YouSection>
-                <YouText text={error} color={T.danger} />
+                <YouAction title={t('Remover conector')} color={T.danger} enabled={!busy} onClick={() => setRemoving(true)} />
               </YouSection>
-            ) : null}
-            {info != null ? (
-              <YouSection>
-                <YouText text={info} />
-              </YouSection>
-            ) : null}
-            {cat != null ? (
-              <>
-                {cat.categories.map(([catId, catName]) => {
-                  const items = found.filter((x) => x.category === catId);
-                  if (items.length === 0) return null;
-                  return (
-                    <YouSection key={`cat:${catId}`} header={catName}>
-                      <YouRows
-                        items={items}
-                        row={(item: CatalogItem) => (
-                          <CatalogRow
-                            store={store}
-                            item={item}
-                            added={cat.added.includes(item.id)}
-                            busy={busy}
-                            tap={(mine, unsigned) => {
-                              store.launch(async () => { if (mine != null && unsigned) await signInTo(mine.id); else await connect(item); });
-                            }}
-                          />
-                        )}
-                      />
-                    </YouSection>
-                  );
-                })}
-                {found.length === 0 ? (
-                  <View style={{ paddingTop: 20 }}>
-                    <YouUnavailable title={t('Nada encontrado pra “%@”.', query)} icon={Icons.Search} />
-                  </View>
-                ) : null}
-                <YouSection footer={t('Um servidor MCP que não está na loja: o endereço dele e como entra.')}>
-                  <YouAction title={t('Outro serviço, pelo endereço')} icon={Icons.Link} onClick={() => setByAddress(true)} />
-                </YouSection>
-              </>
             ) : null}
           </YouList>
-          {cat == null ? (
-            offline != null ? (
-              <Centered>
-                <YouUnavailable title={t('Não consegui abrir a loja')} icon={Icons.WifiOff} detail={offline} action={t('Tentar de novo')} onAction={() => store.launch(load)} />
-              </Centered>
-            ) : failed ? (
-              <Centered>
-                <YouUnavailable
-                  title={t('Sem loja neste Tucano')}
-                  icon={Icons.Extension}
-                  detail={t('Ele é de uma versão anterior. Dá pra adicionar pelo endereço.')}
-                  action={t('Adicionar pelo endereço')}
-                  onAction={() => setByAddress(true)}
-                />
-              </Centered>
-            ) : (
-              <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
-                <YouLoading />
-              </View>
-            )
-          ) : null}
-        </View>
-      </Sheet>
-
-      {setup != null ? (
-        <CatalogSetupSheet
-          item={setup}
-          onDismiss={() => setSetup(null)}
-          done={(id) => {
-            const item = setup;
-            setSetup(null);
-            store.launch(() => connected(item, id));
-          }}
+        )}
+      </Screen>
+      {again !== null && c !== null && store.managesConnections ? <ServiceSheet again={again} onDismiss={() => setAgain(null)} /> : null}
+      {removing && c !== null ? (
+        <Confirm
+          title={t('Remover %@?', c.name)}
+          message={t('O que permite entrar em %@ é apagado deste servidor, e todos os agentes perdem o acesso. Nada muda no próprio serviço.', c.name)}
+          action={t('Remover')}
+          destructive
+          onDismiss={() => setRemoving(false)}
+          onConfirm={() =>
+            store.launch(async () => {
+              if (await store.removeConnection(c)) nav.back();
+            })
+          }
         />
       ) : null}
-      {ownApp != null ? (
-        <OwnAppSheet
-          provider={ownApp.app ?? 'google'}
-          onDismiss={() => setOwnApp(null)}
-          saved={() => {
-            const item = ownApp;
-            setOwnApp(null);
-            store.launch(() => connect(item, true));
-          }}
-        />
-      ) : null}
-      {signingIn != null ? <ConnectorSignInSheet signIn={signingIn} onDismiss={() => { setSigningIn(null); store.launch(load); }} /> : null}
-      {byAddress ? <AddConnectorSheet onDismiss={() => setByAddress(false)} /> : null}
     </>
   );
 }
 
-/** Over what's left of the sheet, in its middle (Modifier.align(Alignment.Center) in the Box). */
-function Centered({ children }: { children: ReactNode }) {
-  return <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, justifyContent: 'center' }}>{children}</View>;
+/** What the service offers, read again after each check. */
+function Tools({ store, c }: { store: Store; c: Connection }) {
+  const T = useTheme();
+  const [tools, setTools] = useState<ConnectionTool[] | null>(null);
+  const [unread, setUnread] = useState(false);
+  const [tries, setTries] = useState(0);
+  const { id, checkedAt } = c;
+  useEffect(() => {
+    let live = true;
+    store.connectionTools(id).then(
+      (found) => {
+        if (!live) return;
+        setTools(found);
+        setUnread(false);
+      },
+      () => {
+        if (live) setUnread(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, id, checkedAt, tries]);
+  return (
+    <YouSection
+      header={t('Ferramentas')}
+      footer={
+        t('Uma ferramenta só conta como leitura quando o serviço declara isso ou quando o catálogo já sabe. Todo o resto conta como escrita.') +
+        (c.leftOut > 0 ? '\n\n' + t('Ficaram de fora: %lld. Têm erro, são grandes demais ou passam do limite.', c.leftOut) : '')
+      }
+    >
+      <YouText text={t('De leitura: %lld. De escrita: %lld.', c.reads, c.writes)} />
+      {unread ? (
+        <>
+          <YouErrorLine text={t('Não consegui carregar as ferramentas.')} />
+          <YouAction title={t('Tentar de novo')} icon={Icons.Refresh} onClick={() => setTries((n) => n + 1)} />
+        </>
+      ) : null}
+      {tools === null && !unread ? <YouRow><YouSpinner size={18} /></YouRow> : null}
+      <YouRows
+        items={tools ?? []}
+        keyOf={(x) => x.name}
+        row={(x) => (
+          <View style={{ alignSelf: 'stretch', paddingHorizontal: 16, paddingVertical: 10, gap: 4 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={[body(15, 'medium'), { color: T.text, flex: 1 }]}>{x.name}</Text>
+              <Pill text={x.reads ? t('Lê') : t('Altera')} color={x.reads ? T.good : T.warn} />
+            </View>
+            {x.description.length > 0 ? <Text numberOfLines={3} style={[body(12), { color: T.text3 }]}>{x.description}</Text> : null}
+          </View>
+        )}
+      />
+    </YouSection>
+  );
 }
 
-function CatalogRow({
-  store,
-  item,
-  added,
-  busy,
-  tap,
-}: {
-  store: Store;
-  item: CatalogItem;
-  added: boolean;
-  busy: string | null;
-  tap: (mine: Connector | null, unsigned: boolean) => void;
-}) {
-  const T = useTheme();
-  // Added, but not signed in yet (the sign-in was left halfway): it says so, and a tap signs in.
-  const mine = added ? (store.connectors.find((c) => c.name === item.name) ?? null) : null;
-  const unsigned = mine?.status === 'needs_auth';
-  const hint = unsigned ? t('Precisa entrar') : added ? t('Já conectado') : item.about;
-  const enabled = !(added && !unsigned) && busy == null;
-  // YouRow, with its state for TalkBack (stateDescription): the same row, its words in accessibilityValue.
+function Rename({ store, c }: { store: Store; c: Connection }) {
+  const [name, setName] = useState(c.name);
+  const next = name.trim();
   return (
-    <Pressable
-      onPress={() => tap(mine, unsigned)}
-      disabled={!enabled}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !enabled }}
-      accessibilityValue={{ text: hint }}
-      android_ripple={{ color: alpha(T.text, 0.12) }}
-      style={({ pressed }) => [
-        { alignSelf: 'stretch', minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10 },
-        Platform.OS === 'ios' && pressed ? { backgroundColor: alpha(T.text, 0.06) } : null,
-      ]}
-    >
-      <CatalogMark name={item.name} category={item.category} />
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={[body(16, 'medium'), { color: T.text }]}>{item.name}</Text>
-        <Text numberOfLines={2} style={[body(12), { color: T.text3 }]}>{item.about}</Text>
-      </View>
-      {busy === item.id || (mine != null && busy === mine.id) ? (
-        <YouSpinner size={18} />
-      ) : unsigned ? (
-        <Text style={[body(12, 'semibold'), { color: T.warn }]}>{t('Entrar')}</Text>
-      ) : added ? (
-        <Icon name={Icons.CheckCircle} color={T.good} accessibilityLabel={t('Conectado')} />
-      ) : (
-        <Text style={[body(12, 'semibold'), { color: T.actionText }]}>{t('Conectar')}</Text>
-      )}
-    </Pressable>
+    <YouSection header={t('Nome aqui')}>
+      <YouField placeholder={c.name} value={name} onChange={setName} autocorrect={false} />
+      <YouDivider />
+      <YouAction
+        title={t('Mudar nome')}
+        enabled={!store.changingConnection(c.id) && next !== '' && next !== c.name}
+        onClick={() => store.launch(() => store.renameConnection(c, name))}
+      />
+    </YouSection>
   );
 }
 
 /** A service's mark: its initial, in a color of its kind. */
-function CatalogMark({ name, category }: { name: string; category: string }) {
+function ServiceMark({ name, category }: { name: string; category: string }) {
   const T = useTheme();
   const color = (() => {
     switch (category) {
@@ -977,236 +368,265 @@ function CatalogMark({ name, category }: { name: string; category: string }) {
   );
 }
 
-/** A search field on its soft capsule, with a way to clear it. */
-export function YouSearchField({
-  placeholder,
-  value,
-  onChange,
-  style,
-  modifier,
-}: {
-  placeholder: string;
-  value: string;
-  onChange: (v: string) => void;
-  style?: StyleProp<ViewStyle>;
-  /** Kotlin's `modifier`: the same as `style`. */
-  modifier?: StyleProp<ViewStyle>;
-}) {
-  const T = useTheme();
-  const clear = t('Limpar a busca');
-  return (
-    <View
-      style={[
-        { alignSelf: 'stretch', minHeight: 44, borderRadius: 999, overflow: 'hidden', backgroundColor: T.sunk, paddingLeft: 14, paddingRight: 6, flexDirection: 'row', alignItems: 'center', gap: 8 },
-        modifier,
-        style,
-      ]}
-    >
-      <Icon name={Icons.Search} size={18} color={T.text3} />
-      <Field
-        value={value}
-        onValueChange={onChange}
-        placeholder={placeholder}
-        singleLine
-        numberOfLines={1}
-        textStyle={[body(16), { color: T.text }]}
-        autoCorrect={false}
-        capitalization="none"
-        imeAction="search"
-        style={{ flex: 1, minHeight: 44 }}
-      />
-      {value.length > 0 ? (
-        <Pressable
-          onPress={() => onChange('')}
-          accessibilityRole="button"
-          accessibilityLabel={clear}
-          style={{ width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' }}
-        >
-          <Icon name={Icons.Close} size={18} color={T.text3} />
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
-/** What a service asks before connecting (the address of your own instance, a token, an account), and what it warns about. */
-function CatalogSetupSheet({ item, onDismiss, done }: { item: CatalogItem; onDismiss: () => void; done: (id: string | null) => void }) {
-  const store = useStore();
-  const T = useTheme();
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const fields = item.fields ?? [];
-  return (
-    <Sheet
-      onDismiss={onDismiss}
-      title={item.name}
-      confirm={item.warning != null ? t('Entendi, conectar') : t('Conectar')}
-      confirmEnabled={!busy && fields.every((f) => (values[f.id] ?? '').trim().length > 0)}
-      busy={busy}
-      onConfirm={() => {
-        setBusy(true);
-        store.launch(async () => {
-          try {
-            const id = plain(await store.request('addCatalogConnector', { id: item.id, values })) ?? null;
-            done(id);
-          } catch (e) {
-            setError(youWords(e));
-          } finally {
-            setBusy(false);
-          }
-        });
-      }}
-    >
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
-        <YouSection>
-          <YouText text={item.about} />
-        </YouSection>
-        {item.warning != null ? (
-          <YouSection header={t('Seus dados passam por terceiros')}>
-            <YouRow>
-              <Icon name={Icons.Language} size={20} color={T.accent} />
-              <Text style={[body(15), { color: T.text, flex: 1 }]}>{item.warning}</Text>
-            </YouRow>
-          </YouSection>
-        ) : null}
-        {item.runs != null ? (
-          <YouSection footer={t('Roda o servidor oficial do serviço no seu Tucano.')}>
-            <YouText text={item.runs} color={T.text} mono />
-          </YouSection>
-        ) : null}
-        {fields.map((f) => (
-          <YouSection key={f.id} header={f.label} footer={f.hint}>
-            <YouField
-              placeholder={f.placeholder}
-              value={values[f.id] ?? ''}
-              onChange={(v: string) => setValues((m) => ({ ...m, [f.id]: v }))}
-              secret={f.secret === true}
-              capitalization="none"
-              autocorrect={false}
-            />
-          </YouSection>
-        ))}
-        {error != null ? (
-          <YouSection>
-            <YouText text={error} color={T.danger} />
-          </YouSection>
-        ) : null}
-      </ScrollView>
-    </Sheet>
-  );
-}
-
-/** Kotlin's `trim(':', ',', ' ')`: those characters off both ends. */
-function trimChars(s: string, chars: string): string {
-  let a = 0;
-  let b = s.length;
-  while (a < b && chars.includes(s[a])) a++;
-  while (b > a && chars.includes(s[b - 1])) b--;
-  return s.slice(a, b);
-}
+const targetTitle = (target: ServiceTarget | null): string => {
+  if (target === null) return t('Conectar um serviço');
+  if (target.kind === 'address') return t('Conectar pelo endereço');
+  return target.kind === 'service' ? t('Conectar %@', target.entry.name) : t('Conectar %@ de novo', target.connection.name);
+};
 
 /**
- * The person's own Google or Slack app, step by step (the Tucano's ownAppGuide): Google and Slack
- * sign in only apps registered with them. Made once, it serves all of that provider's connectors.
+ * Connects a service: which one, what it asks for, and its own page when it wants a sign-in there. With `again`,
+ * signs in again to one that is connected. What is typed goes up and nowhere else, and leaves with the sheet.
  */
-function OwnAppSheet({ provider, onDismiss, saved }: { provider: string; onDismiss: () => void; saved: () => void }) {
+export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismiss: () => void }) {
   const store = useStore();
-  const T = useTheme();
-  const [guide, setGuide] = useState<OwnAppGuide | null>(null);
-  const [clientId, setClientId] = useState('');
-  const [secret, setSecret] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const panel = T.panel;
+  const [form, setForm] = useState(() => ServiceForm.open(again === undefined ? null : { kind: 'again', connection: again, entry: catalog().entry(again.catalog) }));
+  const { target, typed, waited } = form;
+  const app = target?.kind === 'service' ? target.entry.app : target?.kind === 'again' ? (target.entry?.app ?? null) : null;
+  const [failed, setFailed] = useState<string | null>(null);
+  const error = failed ?? (form.missingApp ? t('Preencha o Client ID do aplicativo para continuar.') : null);
+  const live = useRef(true);
   useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const o = obj(await store.request('ownAppGuide', { provider }));
-        if (!alive || o === undefined) return;
-        const g = o.guide;
-        setGuide(g !== undefined ? OwnAppGuide.decode(g) : null);
-        setClientId(plain(o.clientId) ?? '');
-      } catch (e) {
-        if (alive) setError(youWords(e));
-      }
-    })();
-    return () => { alive = false; };
-  }, [provider, store]);
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
 
-  const g = guide;
+  // By the clock and not by a timer of ten minutes: the phone sleeps while the person is in the browser.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (waited === null) return;
+    const tick = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(tick);
+  }, [waited]);
+  const wait = waited === null ? null : signInWait(waited, { now, signedIn: store.connections?.signedIn ?? [], refused: store.refusedSignIn });
+  // The server says that this sign-in ended, however the person came back.
+  const ended = wait?.kind === 'connected';
+  const close = useRef(onDismiss);
+  close.current = onDismiss;
+  useEffect(() => {
+    if (ended) close.current();
+  }, [ended]);
+
+  const start = (to: ServiceTarget | null) => {
+    setForm(ServiceForm.open(to));
+    setFailed(null);
+  };
+  const busy = store.changingConnection(again?.id ?? '');
+  const go = async () => {
+    if (target === null) return;
+    setFailed(null);
+    try {
+      const out = await store.connect(target, typed);
+      if (out === null || !live.current) return;
+      setNow(Date.now());
+      setForm((asked) => ServiceForm.answered(asked, out, Date.now()));
+      if (out.kind === 'connected') onDismiss();
+    } catch (e) {
+      if (live.current) setFailed(youWords(e));
+    }
+  };
+  const set = (id: string) => (v: string) => setForm((was) => ServiceForm.typing(was, id, v));
+
+  const back = waited === null && again === undefined && target !== null;
   return (
     <Sheet
       onDismiss={onDismiss}
-      title={guide?.title ?? ''}
-      confirm={t('Salvar e conectar')}
-      confirmEnabled={!busy && clientId.trim().length > 0 && secret.trim().length > 0}
+      title={targetTitle(target)}
+      cancel={waited !== null ? t('Fechar') : back ? t('Voltar') : undefined}
+      onCancel={back ? () => { if (!busy) start(null); } : undefined}
+      confirm={target !== null && waited === null ? t('Continuar') : null}
+      confirmEnabled={!busy}
       busy={busy}
-      onConfirm={() => {
-        setBusy(true);
-        store.launch(async () => {
-          try {
-            await store.request('setOwnApp', { provider, clientId, clientSecret: secret });
-            saved();
-          } catch (e) {
-            setError(youWords(e));
-          } finally {
-            setBusy(false);
-          }
-        });
-      }}
+      onConfirm={() => store.launch(go)}
     >
-      {g == null ? (
-        error == null ? (
-          <View style={{ flex: 1, minHeight: 200 }}>
-            <YouLoading />
-          </View>
-        ) : (
-          <YouErrorLine text={error} />
-        )
+      {target === null ? (
+        <Catalog onPick={start} />
       ) : (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
-          <YouSection>
-            <YouText text={g.lead} />
-          </YouSection>
-          <YouSection>
-            {g.steps.map(([text, link, linkText], i) => {
-              const line = trimChars(text, ':, ');
-              return (
-                <View key={i}>
-                  {i > 0 ? <YouDivider /> : null}
-                  <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 10 }}>
-                    <Text style={[body(12, 'bold'), { color: T.actionText, width: 18, paddingTop: 2 }]}>{`${i + 1}`}</Text>
-                    <View style={{ flex: 1, gap: 4 }}>
-                      {link != null && linkText != null ? (
-                        <Text onPress={() => youOpenInApp(link, panel)} accessibilityRole="link" style={[body(15, 'semibold'), { color: T.actionText }]}>
-                          {linkText}
-                        </Text>
-                      ) : null}
-                      <Text style={[body(15), { color: T.text }]}>{line.length > 0 ? line[0].toUpperCase() + line.slice(1) : line}</Text>
-                    </View>
-                  </View>
-                </View>
-              );
-            })}
-          </YouSection>
-          <YouSection header={g.idLabel}>
-            <YouField placeholder={g.idPlaceholder} value={clientId} onChange={setClientId} capitalization="none" autocorrect={false} />
-          </YouSection>
-          <YouSection header={g.secretLabel}>
-            <YouField placeholder={g.secretPlaceholder.length > 0 ? g.secretPlaceholder : g.secretLabel} value={secret} onChange={setSecret} secret />
-          </YouSection>
-          {g.notes.map((n, i) => (
-            <Text key={i} style={[body(13), { color: T.text3, paddingHorizontal: 24, paddingVertical: 4 }]}>{n}</Text>
-          ))}
-          {error != null ? (
-            <YouSection>
-              <YouText text={error} color={T.danger} />
-            </YouSection>
-          ) : null}
+          {waited !== null && wait !== null ? (
+            <SignInStep page={waited.page} wait={wait} onAgain={() => start(target)} />
+          ) : (
+            <>
+              <About entry={target.kind === 'address' ? null : target.entry} />
+              {target.kind === 'address' ? <AddressFields typed={typed} set={set} busy={busy} /> : null}
+              {serviceFields(target, typed).map((f) => (
+                <YouSection key={f.id} header={f.label ?? t('Token')} footer={f.hint}>
+                  <Asked placeholder={f.placeholder} value={typed[f.id] ?? ''} onChange={set(f.id)} secret={f.secret} enabled={!busy} />
+                </YouSection>
+              ))}
+              {form.asksApp ? <OwnApp guide={catalog().guide(app, store.connections?.callback ?? '')} callback={store.connections?.callback ?? ''} typed={typed} set={set} busy={busy} /> : null}
+              {error !== null ? (
+                <YouSection>
+                  <YouErrorLine text={error} />
+                </YouSection>
+              ) : null}
+              <YouSection>
+                <YouText text={t('Tudo o que os agentes fizerem lá sai na conta usada para entrar. O que dá acesso a ela fica criptografado e não aparece de novo.')} size={13} />
+              </YouSection>
+            </>
+          )}
         </ScrollView>
       )}
     </Sheet>
+  );
+}
+
+/** What is asked here is an address, a name of theirs or a key: nothing to correct, to suggest or to fill in. */
+function Asked({ placeholder, value, onChange, secret, enabled }: { placeholder: string; value: string; onChange: (v: string) => void; secret: boolean; enabled: boolean }) {
+  return <YouField placeholder={placeholder} value={value} onChange={onChange} secret={secret} enabled={enabled} capitalization="none" autocorrect={false} suggestions={false} />;
+}
+
+function About({ entry }: { entry: CatalogService | null }) {
+  const T = useTheme();
+  if (entry === null) return null;
+  return (
+    <>
+      <YouSection>
+        <YouRow>
+          <ServiceMark name={entry.name} category={entry.category} />
+          <Text style={[body(15), { color: T.text2, flex: 1 }]}>{entry.about}</Text>
+        </YouRow>
+      </YouSection>
+      {[entry.warning, entry.note].map((words) =>
+        words === null ? null : (
+          <YouSection key={words}>
+            <YouText text={words} color={T.text} />
+          </YouSection>
+        ),
+      )}
+    </>
+  );
+}
+
+type SetTyped = (id: string) => (v: string) => void;
+
+function AddressFields({ typed, set, busy }: { typed: Typed; set: SetTyped; busy: boolean }) {
+  const auth = typed.auth ?? 'oauth';
+  return (
+    <>
+      <YouSection header={t('Endereço do servidor MCP')} footer={t('O endereço MCP remoto do serviço, começando com https://.')}>
+        <Asked placeholder="https://mcp.example.com/mcp" value={typed.url ?? ''} onChange={set('url')} secret={false} enabled={!busy} />
+      </YouSection>
+      <YouSection header={t('Nome aqui')}>
+        <Asked placeholder="" value={typed.name ?? ''} onChange={set('name')} secret={false} enabled={!busy} />
+      </YouSection>
+      <YouSection>
+        <YouPicker
+          title={t('Como entrar')}
+          options={[['oauth', t('Na página do serviço (OAuth)')], ['token', t('Com um token')], ['none', t('Não pede entrada')]]}
+          selected={auth}
+          enabled={!busy}
+          onSelect={set('auth')}
+        />
+      </YouSection>
+    </>
+  );
+}
+
+/** The company's own app at the service, for one that signs in no app it hasn't met: how to make it, and what it gave. */
+function OwnApp({ guide, callback, typed, set, busy }: { guide: OwnAppGuide | null; callback: string; typed: Typed; set: SetTyped; busy: boolean }) {
+  const T = useTheme();
+  const store = useStore();
+  return (
+    <>
+      <YouSection header={guide?.title ?? t('Um aplicativo da sua empresa')}>
+        <YouText text={guide?.lead ?? t('Este serviço não cadastra aplicativos novos sozinho. Crie um nas configurações de desenvolvedor dele, com o endereço de retorno abaixo, e cole aqui o que ele der.')} />
+        {(guide?.steps ?? []).map((step, i) => (
+          <Text key={step.text} style={[body(15), { color: T.text, paddingHorizontal: 16, paddingVertical: 8 }]}>
+            {`${i + 1}. `}
+            {step.link !== null ? (
+              <Text accessibilityRole="link" onPress={() => youOpenOutside(step.link!)} style={[body(15, 'semibold'), { color: T.actionText }]}>{step.linkText}</Text>
+            ) : null}
+            {step.text}
+          </Text>
+        ))}
+      </YouSection>
+      <YouSection header={t('Endereço de retorno')}>
+        <YouText text={callback} color={T.text} mono selectable />
+        <YouDivider />
+        <YouAction title={t('Copiar endereço')} icon={Icons.ContentCopy} onClick={() => { youCopy(callback); store.notice = t('Endereço copiado'); }} />
+      </YouSection>
+      {ownAppFields(guide).map((f) => (
+        <YouSection key={f.id} header={f.label} footer={f.hint}>
+          <Asked placeholder={f.placeholder} value={typed[f.id] ?? ''} onChange={set(f.id)} secret={f.secret} enabled={!busy} />
+        </YouSection>
+      ))}
+    </>
+  );
+}
+
+/** The service's own page, in the phone's browser. Only on https: with any other there is no button, and why is said. */
+function SignInStep({ page, wait, onAgain }: { page: string; wait: SignInWait; onAgain: () => void }) {
+  const T = useTheme();
+  if (wait.kind === 'over') {
+    return (
+      <YouSection>
+        <YouText text={wait.why ?? t('O prazo de 10 minutos para entrar passou.')} color={T.danger} />
+        <YouDivider />
+        <YouAction title={t('Começar de novo')} icon={Icons.Refresh} onClick={onAgain} />
+      </YouSection>
+    );
+  }
+  const safe = signInPage(page);
+  if (safe === null) {
+    return (
+      <YouSection>
+        <YouText text={t('O serviço deu uma página de entrada que não é um endereço https seguro, então o app não abre. Nada foi conectado.')} color={T.danger} />
+      </YouSection>
+    );
+  }
+  return (
+    <YouSection footer={t('Abre no navegador do celular. Se a página do servidor pedir, no fim, toque em “Abrir no app”. Quando a entrada terminar, esta tela fecha sozinha. O link vale por 10 minutos. Se o serviço recusar, feche e comece de novo.')}>
+      <YouText text={t('O serviço pede que você entre na página dele, em %@. Use uma conta que tenha só o que os agentes precisam.', safe.host)} color={T.text} />
+      <YouDivider />
+      <YouAction title={t('Abrir a página de entrada')} icon={Icons.OpenInNew} onClick={() => youOpenOutside(safe.url)} />
+      <YouRow>
+        <YouSpinner size={18} />
+        <Text style={[body(13), { color: T.text3, flex: 1 }]}>{t('Esperando você entrar…')}</Text>
+      </YouRow>
+    </YouSection>
+  );
+}
+
+function Catalog({ onPick }: { onPick: (target: ServiceTarget) => void }) {
+  const T = useTheme();
+  const [query, setQuery] = useState('');
+  const all = catalog();
+  const found = all.search(query);
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
+      <YouSearchField placeholder={t('Buscar conectores')} value={query} onChange={setQuery} style={{ marginHorizontal: 16, marginVertical: 8, alignSelf: 'auto' }} />
+      <YouSection>
+        <YouAction title={t('Conectar pelo endereço')} icon={Icons.Link} onClick={() => onPick({ kind: 'address' })} />
+      </YouSection>
+      {found.length === 0 ? (
+        <YouSection>
+          <YouText text={t('Nada com “%@” aqui. Se o serviço tem um servidor MCP, conecte pelo endereço.', query.trim())} />
+        </YouSection>
+      ) : null}
+      {all.categories.map((k) => {
+        const items = found.filter((s) => s.category === k.id);
+        return items.length === 0 ? null : (
+          <YouSection key={k.id} header={k.name}>
+            <YouRows
+              items={items}
+              keyOf={(s) => s.id}
+              row={(s) => (
+                <YouRow onClick={() => onPick({ kind: 'service', entry: s })}>
+                  <ServiceMark name={s.name} category={s.category} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={[body(16, 'medium'), { color: T.text }]}>{s.name}</Text>
+                    <Text numberOfLines={2} style={[body(12), { color: T.text3 }]}>{s.about}</Text>
+                  </View>
+                  <Icon name={Icons.ChevronRight} size={18} color={T.text3} />
+                </YouRow>
+              )}
+            />
+          </YouSection>
+        );
+      })}
+    </ScrollView>
   );
 }

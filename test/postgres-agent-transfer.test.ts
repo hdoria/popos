@@ -28,6 +28,8 @@ import { AGENT_LIMITS } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import type { Snapshot } from "../src/shared/rpc";
 import type { Agent, Person, PersonAccess, Skill } from "../src/shared/types";
+import { phoneApp } from "./helpers/phone-app";
+import type { PhoneTeam } from "./helpers/phone-app";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -83,6 +85,21 @@ const refusal = async (p: Promise<unknown>): Promise<string> => {
   }
   return "ok";
 };
+
+// The server's reason, as the phone's line throws it.
+const reason = async (p: Promise<unknown>): Promise<unknown> => {
+  try {
+    await p;
+  } catch (error) {
+    return error instanceof Error && "why" in error ? error.why : error;
+  }
+  return "ok";
+};
+// A file, as the phone's picker gives it.
+const picked = (bytes: Uint8Array) => ({
+  bytes: async () => await Promise.resolve(bytes),
+  size: bytes.length,
+});
 
 const agentIn = (name: string, handle = name.toLowerCase()) => ({
   effort: "medium",
@@ -223,7 +240,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await pages.start();
       http = createServer((req, res) => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
-        const who = PEOPLE.get(String(req.headers["x-person"]));
+        // The server's sign-in, in short: whom the header names, or a phone's cookie.
+        const who = PEOPLE.get(
+          String(
+            req.headers["x-person"] ??
+              req.headers.cookie?.replace(/^tucano=/u, "")
+          )
+        );
         if (who === undefined || !pages.handles(url.pathname)) {
           res.writeHead(401).end();
           return;
@@ -910,6 +933,82 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [keeper.id]
       );
     });
+
+    it("goes out of the person's phone and comes back in, through the app's own line", async () => {
+      const boss = await pageOf(owner);
+      const faro = await make(boss, "Faro");
+      const { ExportDesk, ImportDesk, Link, fetchHttp } = await phoneApp();
+      const phoneOf = (
+        who: Person
+      ): { hangUp: () => void; team: PhoneTeam } => {
+        const link = new Link(base, who.id, null, undefined, fetchHttp);
+        const team: PhoneTeam = {
+          agents: [faro],
+          reload: async () => {
+            const { agents } = await boss.call<Snapshot>("snapshot");
+            team.agents = agents;
+          },
+          request: link.call.bind(link),
+        };
+        return { hangUp: link.incoming(() => {}), team };
+      };
+      const mine = phoneOf(owner);
+      const other = phoneOf(member);
+      try {
+        const out = new ExportDesk(mine.team, faro.id);
+        await out.prepare();
+        expect(out.file?.name).toBe("agent-faro.json");
+        expect(out.file?.agents).toStrictEqual(["Faro"]);
+        const taken = new TextEncoder().encode(out.file?.text);
+
+        // A preview keeps nothing, and says the name it will have here.
+        const before = await kept();
+        const desk = new ImportDesk(mine.team);
+        await desk.pick(picked(taken));
+        expect(desk.preview?.agents).toMatchObject([
+          { name: "Faro 2", was: "Faro" },
+        ]);
+        expect(desk.preview?.agents[0]?.instructions).toBe("Be Faro.");
+        await expect(kept()).resolves.toBe(before);
+        await desk.confirm();
+        expect(desk.done?.map(({ name }) => name)).toStrictEqual(["Faro 2"]);
+        await expect(listed(boss)).resolves.toStrictEqual(
+          [faro.id, ...(desk.done ?? []).map(({ id }) => id)].toSorted()
+        );
+
+        // Cut short, not a file of agents, of a version to come, or a picture: the
+        // server's reason, and nothing comes in.
+        const now = await kept();
+        for (const bytes of [
+          taken.slice(0, -20),
+          new TextEncoder().encode("shopping: milk, bread"),
+          new TextEncoder().encode(
+            file(["Lia"]).replace('"version":1', '"version":99')
+          ),
+          Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0, 0xff, 0xfe, 0]),
+        ]) {
+          const bad = new ImportDesk(mine.team);
+          const text = new TextDecoder().decode(bytes);
+          const said = await refusal(boss.call("previewAgentFile", { text }));
+          expect(said).not.toBe("ok");
+          await expect(reason(bad.pick(picked(bytes)))).resolves.toBe(said);
+          expect(bad.preview).toBeNull();
+        }
+
+        // Whoever doesn't manage agents is told so, for both.
+        const why = L("server.postgresAgents.notAllowed");
+        await expect(
+          reason(new ExportDesk(other.team, faro.id).prepare())
+        ).resolves.toBe(why);
+        await expect(
+          reason(new ImportDesk(other.team).pick(picked(taken)))
+        ).resolves.toBe(why);
+        await expect(kept()).resolves.toBe(now);
+      } finally {
+        mine.hangUp();
+        other.hangUp();
+      }
+    }, 90_000);
 
     it("takes back what it gave, as long as a file may be", async () => {
       const boss = await pageOf(owner);

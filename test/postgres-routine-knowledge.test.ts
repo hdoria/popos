@@ -665,7 +665,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         change = async () => {
           await d.save(last, channel, "channel", id);
         };
-        await expect(d.run(owner, id)).resolves.toMatchObject(gone);
+        await expect(d.run(owner, id)).resolves.toMatchObject({
+          ...gone,
+          reason: "interrupted",
+        });
         expect(d.sent).toHaveLength(1);
 
         // Whoever wrote it leaves and comes back meanwhile: the same.
