@@ -15,6 +15,8 @@ import type { EditableProposal, ProposalTexts } from '../../../shared/proposal-e
 import type { ToolProposalView } from '../../../shared/tool-approvals'
 import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
+import type { Inbox } from '../../../shared/types'
+import { loadAgentReplies, useProposalsSaid } from '../postgres-agents'
 import { dropProposalDraft, keepProposalDraft, proposalDraft } from '../proposal-drafts'
 import type { ProposalDraft } from '../proposal-drafts'
 import { serves, serverTimeZone } from '../served'
@@ -494,14 +496,17 @@ export function ToolProposalCard({ agentId, onDecide, proposal }: { agentId: str
 // its file, and the one before is the first again.
 const pastCards = new Map<string, ReadonlySet<string>>()
 
-const isPast = ({ conversationId, proposal }: AgentReplyView): boolean => proposal !== undefined && pastCards.get(conversationId)?.has(proposal.id) === true
+// A proposal and the conversation it was made in, from its reply or from what waits "For you".
+type Made = Pick<AgentReplyView, 'conversationId' | 'proposal'>
 
-const stillWaits = ({ proposal }: AgentReplyView): boolean => proposal?.status === 'pending'
+const isPast = ({ conversationId, proposal }: Made): boolean => proposal !== undefined && pastCards.get(conversationId)?.has(proposal.id) === true
+
+const stillWaits = ({ proposal }: Pick<Made, 'proposal'>): boolean => proposal?.status === 'pending'
 
 // A call still running has yet to say how it went.
-const hasEnded = ({ proposal }: AgentReplyView): boolean => proposal !== undefined && proposal.status !== 'pending' && proposal.status !== 'running'
+const hasEnded = ({ proposal }: Pick<Made, 'proposal'>): boolean => proposal !== undefined && proposal.status !== 'pending' && proposal.status !== 'running'
 
-const closeCard = ({ conversationId, proposal }: AgentReplyView): void => {
+const closeCard = ({ conversationId, proposal }: Made): void => {
   if (proposal) {
     pastCards.set(conversationId, new Set([...(pastCards.get(conversationId) ?? []), proposal.id]))
   }
@@ -512,9 +517,9 @@ const closeCard = ({ conversationId, proposal }: AgentReplyView): void => {
 // come before the answer to it.
 const decidedCards = new Map<string, ReadonlyMap<string, number | undefined>>()
 
-const decidedOf = ({ conversationId }: AgentReplyView): ReadonlyMap<string, number | undefined> => decidedCards.get(conversationId) ?? new Map<string, number | undefined>()
+const decidedOf = ({ conversationId }: Pick<Made, 'conversationId'>): ReadonlyMap<string, number | undefined> => decidedCards.get(conversationId) ?? new Map<string, number | undefined>()
 
-const markDecided = (reply: AgentReplyView): void => {
+const markDecided = (reply: Made): void => {
   if (reply.proposal) {
     decidedCards.set(reply.conversationId, new Map([...decidedOf(reply), [reply.proposal.id, undefined]]))
   }
@@ -556,6 +561,20 @@ function leaveBehind(replies: AgentReplyView[]): void {
   decidedCards.set(latest.conversationId, new Map(kept))
 }
 
+// A card, with the button that closes it once it has ended.
+function ClosableCard({ agentId, onClose, onDecide, proposal }: { agentId: string; onClose: () => void; onDecide: () => void; proposal: ToolProposalView }): ReactNode {
+  return (
+    <>
+      <ToolProposalCard agentId={agentId} proposal={proposal} onDecide={onDecide} />
+      {hasEnded({ proposal }) && (
+        <button type="button" className="icon-btn icon-btn--sm tool-proposals__close" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={onClose}>
+          <Icon name="x" size={12} />
+        </button>
+      )}
+    </>
+  )
+}
+
 // Over the field, oldest first: this person's pending proposals here, those they decided on this page and the last one
 // that ended, until they close it.
 export function ToolProposals({ replies }: { replies: AgentReplyView[] }): ReactNode {
@@ -581,28 +600,77 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
     <div className="tool-proposals tool-proposals--stack" role="region" aria-label={L('ui.toolApprovals.region')}>
       {shown.map((r) => (
         <div key={r.proposal!.id} className={`tool-proposals__item ${shown.length > 1 && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
-          <ToolProposalCard
+          <ClosableCard
             agentId={r.agentId}
             proposal={r.proposal!}
+            onClose={() => {
+              closeCard(r)
+              drawAgain()
+            }}
             onDecide={() => {
               markDecided(r)
             }}
           />
-          {hasEnded(r) && (
-            <button
-              className="icon-btn icon-btn--sm tool-proposals__close"
-              aria-label={L('ui.postgresAgents.dismiss')}
-              title={L('ui.postgresAgents.dismiss')}
-              onClick={() => {
-                closeCard(r)
-                drawAgain()
-              }}
-            >
-              <Icon name="x" size={12} />
-            </button>
-          )}
         </div>
       ))}
+    </div>
+  )
+}
+
+type Waiting = NonNullable<Inbox['toolProposals']>[number]
+
+const byAsked = ({ proposal: a }: Waiting, { proposal: b }: Waiting): number => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)
+
+// "For you" (Pages.tsx): the proposals that wait and, among them, each in its place, those this person decided since they
+// came to the page, until they close them or leave it. All of them: that page scrolls, so none has to give way to another
+// as over the field (isOver). They count as decided and as closed in the conversation too. Only which ones is kept here.
+// What a card says is what the server last said of it, so it goes with the message that asked for it, and once they no
+// longer read the conversation or see the agent.
+export function useProposalsForYou(waiting: readonly Waiting[]): { close: (item: Waiting) => void; decide: (item: Waiting) => void; shown: readonly Waiting[]; waits: number } {
+  const [decided, setDecided] = useState<readonly { agentId: string; conversationId: string; id: string }[]>([])
+  const readable = useStore((s) => decided.filter(({ agentId, conversationId }) => agentById(s, agentId) !== undefined && s.conversations.some((c) => c.id === conversationId)))
+  const said = useProposalsSaid(readable)
+  // Its words are at hand before the list of what waits comes without it, which may be before the news of its end.
+  const unread = [...new Set(readable.flatMap(({ conversationId, id }) => (said.has(id) ? [] : [conversationId])))].join(' ')
+  useEffect(() => {
+    for (const id of unread.split(' ').filter(Boolean)) {
+      loadAgentReplies(id)
+    }
+  }, [unread])
+  const told = readable.flatMap(({ agentId, conversationId, id }): Waiting[] => {
+    const proposal = said.get(id)
+    return proposal ? [{ agentId, conversationId, proposal }] : []
+  })
+  // The list may still bring one they closed as soon as it ended.
+  const shown = [...waiting.filter((item) => !said.has(item.proposal.id) && !isPast(item)), ...told].toSorted(byAsked)
+  return {
+    close: (item) => {
+      closeCard(item)
+      setDecided((before) => before.filter(({ id }) => id !== item.proposal.id))
+    },
+    decide: (item) => {
+      const { agentId, conversationId, proposal } = item
+      markDecided(item)
+      setDecided((before) => [...before.filter(({ id }) => id !== proposal.id), { agentId, conversationId, id: proposal.id }])
+    },
+    shown,
+    waits: shown.filter(stillWaits).length
+  }
+}
+
+export function ProposalForYou({ item, onClose, onDecide }: { item: Waiting; onClose: (item: Waiting) => void; onDecide: (item: Waiting) => void }): ReactNode {
+  return (
+    <div className="tool-proposals__item">
+      <ClosableCard
+        agentId={item.agentId}
+        proposal={item.proposal}
+        onClose={() => {
+          onClose(item)
+        }}
+        onDecide={() => {
+          onDecide(item)
+        }}
+      />
     </div>
   )
 }
