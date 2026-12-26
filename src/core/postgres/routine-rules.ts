@@ -49,15 +49,22 @@ export function datePassed(schedule: Schedule): Refusal {
   return new Refusal(L('core.routines.thatDateHasAlreadyPassed', { describeSchedule: when.replace(/^Uma vez, /, ''), describeSchedule2: when.replace(/^Once, /, '') }))
 }
 
+// What the page showed as the person opened the routine. Its times count only when it showed it on: one from before full
+// schedules, always off, may have no day.
+function cleanShown({ wasEnabled, wasSchedule }: RoutineInput): Pick<RoutineInput, 'wasEnabled' | 'wasSchedule'> {
+  if (wasEnabled !== undefined && typeof wasEnabled !== 'boolean') {
+    return invalid()
+  }
+  const times = wasSchedule === undefined || wasEnabled === false ? {} : { wasSchedule: cleanSchedule(wasSchedule) }
+  return { ...(wasEnabled === undefined ? {} : { wasEnabled }), ...times }
+}
+
 // A page may send the whole saved routine when turning it off. Keep only fields a person can set.
 export function cleanRoutine(input: RoutineInput, now: number): RoutineInput {
   if (!input || typeof input.enabled !== 'boolean') return invalid()
   const { id, agentId, conversationId, enabled, scope } = input
   if ((id !== undefined && !validId(id)) || !validId(agentId) || !validId(conversationId)) return invalid()
   if (scope !== undefined && scope !== 'me' && scope !== 'channel') return invalid()
-  if (input.wasEnabled !== undefined && typeof input.wasEnabled !== 'boolean') {
-    return invalid()
-  }
   if (input.trigger !== undefined) throw new Refusal(L('core.postgresTasks.unsupported'))
   const name = text(input.name, 80, 'core.routines.giveTheRoutineAName')
   const prompt = text(input.prompt, AGENT_LIMITS.input, 'core.routines.writeWhatTheAgentShouldDo')
@@ -66,7 +73,7 @@ export function cleanRoutine(input: RoutineInput, now: number): RoutineInput {
   if (enabled && id === undefined && schedule.date && nextRun(schedule, now) === undefined) {
     throw datePassed(schedule)
   }
-  return { ...(id ? { id } : {}), name, agentId, conversationId, prompt, schedule, enabled, ...(scope ? { scope } : {}) }
+  return { ...(id ? { id } : {}), name, agentId, conversationId, prompt, schedule, enabled, ...(scope ? { scope } : {}), ...cleanShown(input) }
 }
 
 // Called for a routine already due. One week or the previous calendar month covers every repeating schedule,

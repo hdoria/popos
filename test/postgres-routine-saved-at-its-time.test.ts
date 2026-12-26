@@ -36,8 +36,8 @@ import {
 } from "./helpers/postgres-proof";
 
 // Of January 2030, whose 7th is a Monday, on the server's clock.
-const at = (day: number, hour: number): number =>
-  new Date(2030, 0, day, hour).getTime();
+const at = (day: number, hour: number, minute = 0): number =>
+  new Date(2030, 0, day, hour, minute).getTime();
 const TIME = at(7, 9);
 const JUST_BEFORE = TIME - 5;
 const JUST_AFTER = TIME + 5;
@@ -296,21 +296,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it.each([
-      { schedule: WEEKLY, which: "every week" },
-      { schedule: ONCE, which: "only once" },
-      { schedule: DATE, which: "on a date" },
+      { now: JUST_AFTER, schedule: WEEKLY, which: "every week" },
+      { now: JUST_AFTER, schedule: ONCE, which: "only once" },
+      { now: JUST_AFTER, schedule: DATE, which: "on a date" },
+      { now: TIME, schedule: WEEKLY, which: "every week, to the millisecond" },
+      { now: TIME, schedule: DATE, which: "on a date, to the millisecond" },
     ])(
       "keeps the time that came and the clock didn't take yet, of one that runs $which",
-      async ({ schedule }) => {
+      async ({ now, schedule }) => {
         const d = await setup(schedule);
         await expect(
-          d.save({ name: RENAMED, wasEnabled: true }, JUST_AFTER)
+          d.save({ name: RENAMED, wasEnabled: true }, now)
         ).resolves.toMatchObject({ enabled: true, nextAt: TIME });
         await d.clock(BEFORE_THE_CLOCK);
         await expect(d.ran()).resolves.toStrictEqual([TIME]);
       },
       60_000
     );
+
+    it("runs a time once when someone clicked Run now before it and is served after the clock", async () => {
+      const d = await setup(WEEKLY);
+      await d.clock(JUST_AFTER);
+      await d.byHand(JUST_BEFORE);
+      await expect(
+        d.save({ name: RENAMED }, JUST_BEFORE)
+      ).resolves.toMatchObject({ lastAt: JUST_AFTER, nextAt: at(14, 9) });
+      await expect(d.clock(BEFORE_THE_CLOCK)).resolves.toBeUndefined();
+      await expect(d.ran()).resolves.toStrictEqual([TIME, JUST_BEFORE]);
+    }, 60_000);
 
     it("lets go of a time that came when the routine no longer runs then", async () => {
       const d = await setup(WEEKLY);
@@ -378,6 +391,77 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         await expect(d.clock(at(7, 23))).resolves.toBeUndefined();
         await expect(d.ran()).resolves.toStrictEqual([TIME]);
+      },
+      60_000
+    );
+
+    // From a page that shows it on at 09:00, after someone else gave it another time.
+    const HALF_PAST: Schedule = { ...ONCE, time: "08:30" };
+    const TUESDAY: Schedule = { ...ONCE, days: [2], time: "10:00" };
+    const moved: {
+      asks: Schedule;
+      next?: number;
+      off?: boolean;
+      to: Schedule;
+      what: string;
+    }[] = [
+      {
+        asks: ONCE,
+        to: HALF_PAST,
+        what: "ran then, stays off when only its name changes",
+      },
+      {
+        asks: ONCE,
+        off: true,
+        to: TUESDAY,
+        what: "was paused, stays off when only its name changes",
+      },
+      {
+        asks: DATE,
+        to: { ...DATE, time: "08:30" },
+        what: "ran then on its date, stays off when only its name changes",
+      },
+      {
+        asks: TUESDAY,
+        next: at(8, 10),
+        to: HALF_PAST,
+        what: "ran then, runs again when it gets a third time",
+      },
+      {
+        asks: HALF_PAST,
+        next: at(14, 8, 30),
+        to: HALF_PAST,
+        what: "ran then, runs again when it gets the same time",
+      },
+    ];
+
+    it.each(moved)(
+      "one that got another time and $what",
+      async ({ asks, next, off = false, to }) => {
+        const seen = asks.date === undefined ? ONCE : DATE;
+        const d = await setup(seen);
+        const { schedule: shown } = d.opened;
+        await d.save({ enabled: !off, schedule: to }, at(7, 8));
+        await d.clock(at(7, 8, 31));
+        const before = await d.ran();
+        expect(before).toStrictEqual(off ? [] : [at(7, 8, 30)]);
+        // The form always sends the list of times, even of one. Both are compared as they are saved.
+        const saved = await d.save(
+          {
+            name: RENAMED,
+            schedule: { ...asks, times: [asks.time] },
+            wasEnabled: true,
+            wasSchedule: { ...shown, times: [shown.time] },
+          },
+          at(7, 8, 32)
+        );
+        expect(saved).toMatchObject({
+          enabled: next !== undefined,
+          name: RENAMED,
+        });
+        expect(saved.nextAt).toBe(next);
+        await expect(d.clock(BEFORE_THE_CLOCK)).resolves.toBeUndefined();
+        await expect(d.ran()).resolves.toStrictEqual(before);
       },
       60_000
     );

@@ -174,7 +174,7 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   await shareAdministration(c)
   const person = await actor(c, personId)
   const ownerId = await ownerIdIn(c)
-  const { id, name, agentId, conversationId, prompt, enabled: asked, schedule, scope: requested } = cleanRoutine(input, now)
+  const { id, name, agentId, conversationId, prompt, enabled: asked, schedule, scope: requested, wasEnabled, wasSchedule } = cleanRoutine(input, now)
   const prev = id ? await lockRoutine(c, personId, id, conversationId) : undefined
   const scope = requested ?? prev?.row.scope ?? 'me'
   if (prev && prev.row.scope !== scope) return gone()
@@ -195,9 +195,10 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   const wasOn = prev !== undefined && routineFromRow(prev.row).enabled
   const keepsPlace = wasOn && prev.row.agentId === agentId
   // A page opened before the clock turned off one that runs only once still shows it on. When the person didn't change
-  // that, it stays on or off as it is by now. Only another time for one that runs once turns it on again.
-  const again = asked && previous?.once === true && !isDeepStrictEqual(previous, schedule)
-  const untouched = prev !== undefined && input.wasEnabled === asked && !again
+  // that, it stays on or off as it is by now. Only another time for one that runs once turns it on again: another than
+  // the page showed, since someone else may have changed the one it has by now.
+  const again = asked && previous?.once === true && !isDeepStrictEqual(wasSchedule ?? previous, schedule)
+  const untouched = prev !== undefined && wasEnabled === asked && !again
   const enabled = untouched ? wasOn : asked
   const cleaned = { ...target, name, prompt, schedule, enabled }
   // Decided once for both: ending the runs under way, and the revision that refuses new attempts at the others.

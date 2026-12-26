@@ -101,11 +101,11 @@ A run that was waiting or under way then posts nothing, looks nothing else up an
 
 A save and the clock wait for each other, and each time still runs once:
 
-- **A time the clock took while the save waited** doesn't come back. The next one counts from that run.
+- **A time the clock took while the save waited** doesn't come back. The next one counts from that run, also when someone clicked Run now before it and got their turn after it.
 - **A time that came, and that the clock didn't take yet,** still runs, if the routine as it is saved has that time. Run now doesn't use it up either.
 - **Otherwise,** the next time counts from the save.
 
-The clock turns off a routine that runs only once as its run starts, and a page opened before that still shows it on. So the form says whether the routine was on as it opened (`wasEnabled` in `saveRoutine`). When the person didn't change that, the save leaves the routine on or off as it is by then, and a new name is only a new name. One exception: when the form showed on one that runs once, another time turns it on, since its own run usually turned it off. Turning it on where it shows as off turns it on, as always.
+The clock turns off a routine that runs only once as its run starts, and a page opened before that still shows it on. So the form says whether the routine was on as it opened (`wasEnabled` in `saveRoutine`). When the person didn't change that, the save leaves the routine on or off as it is by then, and a new name is only a new name. One exception, for a routine that by then runs only once: when the form showed it on, another time turns it on, since its own run usually turned it off. What counts is another time than the one the form opened with, which it also sends (`wasSchedule`), since someone else may have given the routine a new one meanwhile. Turning it on where it shows as off turns it on, as always.
 
 A call without `wasEnabled` turns the routine on or off as `enabled` says. The phone apps and the pages from before it send none, and so do the buttons that only turn a routine on or off. Turning on one whose date already passed is refused.
 

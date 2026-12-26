@@ -157,8 +157,8 @@ export function when(at: number, now = Date.now()): string {
 
 type Repeat = 'week' | 'once' | 'date' | 'month'
 
-// An empty conversationId means the agent's DM, opened on save. `opened`: the times of the one being edited, as the form opened.
-type Draft = RoutineInput & { copiedFrom?: string; opened?: Schedule }
+// An empty conversationId means the agent's DM, opened on save.
+type Draft = RoutineInput & { copiedFrom?: string }
 
 // A fresh copy to open in the form: same content, but no id (saves as new) and no owner (it's yours).
 // It starts off, so it doesn't run next to the original until it's turned on; a webhook gets its own address on save.
@@ -174,14 +174,18 @@ export function duplicateDraft(r: Routine): Draft {
   }
 }
 
-// One to change in the form, with whether it was on as the form opened: by the time it is saved, it may have run.
-const editing = (r: Routine): Draft => ({ ...r, wasEnabled: r.enabled, opened: r.schedule })
+// One to change in the form, with whether it was on and its times as the form opened: by the time it is saved, it may
+// have run, or someone else may have changed it.
+const editing = (r: Routine): Draft => ({ ...r, wasEnabled: r.enabled, wasSchedule: r.schedule })
 
 // PostgreSQL accepts the clock and editable fields only. Ownership, watchers and run times come from the server.
 function inputOf(draft: Draft): RoutineInput {
   if (!onPostgres()) return draft
-  const { id, name, prompt, agentId, conversationId, schedule, enabled, scope = 'me', wasEnabled } = draft
-  return { ...(id ? { id } : {}), name, prompt, agentId, conversationId, schedule, enabled, scope, ...(wasEnabled === undefined ? {} : { wasEnabled }) }
+  const { id, name, prompt, agentId, conversationId, schedule, enabled, scope = 'me', wasEnabled, wasSchedule } = draft
+  return {
+    ...(id ? { id } : {}), name, prompt, agentId, conversationId, schedule, enabled, scope,
+    ...(wasEnabled === undefined ? {} : { wasEnabled }), ...(wasSchedule ? { wasSchedule } : {})
+  }
 }
 
 const takesRoutine = (c: Conversation, agentId: string): boolean =>
@@ -1180,7 +1184,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const perWeek = days.length * times.length
   const past = mode === 'date' && !!draft.schedule.date && validTime(draft.schedule.time) && dateAt(draft.schedule.date, draft.schedule.time) <= calendarNow()
   // One already saved whose date passed with the form open: the server leaves it on or off as it is, so the rest can change.
-  const sameTime = pg && draft.schedule === draft.opened
+  const sameTime = pg && draft.schedule === draft.wasSchedule
   const toggleDay = (d: number): void => set({ schedule: { ...draft.schedule, days: days.includes(d) ? days.filter((x) => x !== d) : [...days, d] } })
   // A lent computer isn't offered: a check that runs on its own would read it for someone else (core/routines.ts).
   const connectors = useStore((s) => s.connectors.filter((c) => !nodeOf(c.url) && c.tools.some((t) => t.cls === 'read' && t.enabled)))

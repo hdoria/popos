@@ -247,6 +247,32 @@ describe('routines on PostgreSQL', () => {
     expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: once.id, name: 'Watering', enabled, wasEnabled: enabled } }]])
   })
 
+  // Someone else gave it another time with the form open.
+  it('says on saving which times the routine had as the form opened, whichever it is given', async () => {
+    const once = { ...personal, schedule: { ...personal.schedule, once: true } }
+    await render({ conversations: [dm], routines: [once] })
+    await click(find('.cal__ev'))
+    await click(icon('edit'))
+    await render({ routines: [{ ...once, schedule: { ...once.schedule, time: '08:30' } }] })
+    await type(document.querySelector('.routine-form input[type=time]')!, '10:00')
+    await click(button('save')!)
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { schedule: { time: '10:00', once: true }, wasEnabled: true, wasSchedule: once.schedule } }]])
+  })
+
+  it.each([
+    { where: 'the ones that are off, under the week', view: 'week', open: '.cal-foot button', edit: '.cal-off__row .text-btn' },
+    { where: 'the list', view: 'list', open: '.rt-offbtn', edit: '.rt-row.is-off .rt-row__acts .text-btn' }
+  ])('says it too when opened from $where', async ({ view, open, edit }) => {
+    const paused = { ...personal, enabled: false }
+    await render({ conversations: [dm], routines: [paused] })
+    await click(button(view)!)
+    await click(find(open))
+    await click(find(edit))
+    await click(button('save')!)
+    await click(button('week')!)
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: paused.id, enabled: false, wasEnabled: false, wasSchedule: paused.schedule } }]])
+  })
+
   // The server leaves it on or off as it is by then.
   it.each([false, true])('saves another name when its date passes with the form open, but no other time that passed too (%s)', async (moved) => {
     const date = { ...personal, schedule: { days: [3], time: '09:00', date: '2027-03-10', once: true } }
