@@ -16,7 +16,7 @@ An agent can request an assigned recipe while answering a person or running a [r
 
 - `list_skills` looks for names and descriptions. An empty query lists up to 16 active matches, with descriptions up to 240 characters.
 - `read_skill` accepts an exact normalized name. The result carries the first 12,000 characters and whether the recipe continues. The service can receive the full text of a short recipe.
-- Both calls use the same [three-read budget](postgres-agents.md#reading-the-wiki-and-documents) as documents and wiki pages. After a lookup the service can only read more or answer. The server checks the current audience, assignment and revision of each returned recipe before another call and again before publishing.
+- Both calls use the same [three-read budget](postgres-agents.md#reading-the-wiki-and-documents) as documents and wiki pages. After a lookup the service can only read more, answer or ask for [a change in a connected service](postgres-connectors.md#approve-a-change). The server checks the current audience, assignment and revision of each returned recipe before another call and again before publishing.
 
 An edit or withdrawal can stop an answer in progress. It cannot recall earlier provider calls or erase a published answer. After a [restore](postgres-restore.md#reviewing-skills) review the archived recipes before making them available again.
 

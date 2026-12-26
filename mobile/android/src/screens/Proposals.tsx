@@ -78,8 +78,8 @@ function noteWords(note: CardNote, agent: string): string {
     serviceAccount: t('Vai com a conta conectada a este serviço, que é a mesma para todos aqui.'),
     serviceExactly: t('É exatamente isto que vai para o serviço, uma vez, e só se você aprovar.'),
     serviceAfterCode: t('Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados.'),
-    serviceAfterReading: t('Um agente pode ter lido uma imagem, um PDF ou uma página da web nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.'),
-    serviceAfterBoth: t('Um agente pode ter rodado código e lido arquivos ou páginas da web nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.'),
+    serviceAfterReading: t('Um agente pode ter lido um arquivo, um documento, uma página da web ou um serviço conectado nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.'),
+    serviceAfterBoth: t('Um agente pode ter rodado código e lido arquivos, documentos, páginas da web ou um serviço conectado nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.'),
   };
   return words[note];
 }

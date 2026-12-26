@@ -29,6 +29,7 @@ import { PostgresChannels } from "../src/core/postgres/channels";
 import { ComputerUse } from "../src/core/postgres/computer-use";
 import { PostgresComputers } from "../src/core/postgres/computers";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
+import { PostgresDocuments } from "../src/core/postgres/documents";
 import { PersonalMemories } from "../src/core/postgres/memories";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { Computer } from "../src/core/postgres/open-computer";
@@ -148,6 +149,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let door: RunnerDoor;
     let remote: FakeRemote;
     let serial = 0;
+    let analysts = "";
     const running: { stop: () => Promise<void> }[] = [];
 
     const server = async (
@@ -240,20 +242,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         throw new Error(out.error);
       }
       const { id } = out.person;
-      const { role } = await admin.createRole(owner, {
-        name: `Analysts ${serial}`,
-        permissions: ["use_computers"],
-      });
+      // One for all of them: an installation has only so many.
+      if (analysts === "") {
+        const { role } = await admin.createRole(owner, {
+          name: "Analysts",
+          permissions: ["use_computers"],
+        });
+        analysts = role.id;
+      }
       const change = async (add: string[], remove: string[]) => {
         await admin.changePersonRoles(owner, id, { add, remove });
       };
       if (may) {
-        await change([role.id], []);
+        await change([analysts], []);
       }
       return {
         id,
         loses: async () => {
-          await change([], [role.id]);
+          await change([], [analysts]);
         },
       };
     };
@@ -324,6 +330,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 300_000);
 
     beforeEach(async () => {
+      remote.calls.length = 0;
       pool = await startInstallation(alpha);
       runners = new Runners();
       computers = new PostgresComputers(pool, {
@@ -910,6 +917,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             level: "write",
           });
         },
+        finds: calling("service_read", {
+          arguments: "{}",
+          service: name,
+          tool: "find_issues",
+        }),
+        lists: calling("service_tools", { query: "issue", service: name }),
         propose: calling("service_propose", {
           arguments: "{}",
           service: name,
@@ -985,8 +998,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     // computer only where it is asked for.
     const asking = async (s: Server, o: { computer?: boolean } = {}) => {
       const d = await desk(s, { agent: o.computer === true });
-      const { allows, propose } = await tracker(s);
-      await allows(d.agent.id);
+      const its = await tracker(s);
+      await its.allows(d.agent.id);
       // The person deletes the message that called this answer.
       const deletes = async (reply?: AgentReplyView) => {
         const { rows } = await sql.query<{ messageId: string }>(
@@ -999,7 +1012,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           Date.now()
         );
       };
-      return { ...d, allows, deletes, propose };
+      return { ...d, ...its, deletes };
     };
 
     it("says on what it asks of a service that it was sent a picture or a PDF", async () => {
@@ -1147,6 +1160,120 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await fake.close();
       }
     }, 60_000);
+
+    // What the card says once this answer looked something up, and when only an earlier one did: with room for one
+    // message, what it read comes only through others.
+    const saysAfter = async (
+      s: Server,
+      looks: (d: Awaited<ReturnType<typeof asking>>) => Promise<Step> | Step
+    ) => {
+      const [own, other] = [await asking(s), await asking(s)];
+      expect(cameBefore(await own.ask([own.propose]))).toStrictEqual(NOTHING);
+      const now = await own.ask([await looks(own), own.propose]);
+      const read = s.sent.at(-1);
+      await other.ask([await looks(other), say("May I?")]);
+      const yes = await other.ask([other.propose], { text: "Yes" });
+      const next = s.sent.at(-1);
+      return { later: cameBefore(yes), next, now: cameBefore(now), own, read };
+    };
+
+    it("says so when this answer or an earlier one read a document", async () => {
+      const s = await server({ limits: { contextMessages: 1 } });
+      const docs = new PostgresDocuments(pool, {
+        extract: async (_, bytes) => await Promise.resolve(bytes.toString()),
+      });
+      const search = calling("docs_search", { folder: null, query: "amber" });
+      const together: Step = async (sent) => {
+        const [one, other] = await Promise.all([
+          search(sent),
+          calling("docs_list", { folder: null })(sent),
+        ]);
+        return { calls: [...(one.calls ?? []), ...(other.calls ?? [])] };
+      };
+      // A file this person and this agent alone may read.
+      const given = async (d: Awaited<ReturnType<typeof asking>>) => {
+        const { value: folder } = await docs.saveFolder(owner, {
+          access: {
+            agents: { [d.agent.id]: "read" },
+            allAgents: null,
+            everyone: null,
+            people: { [d.person.id]: "edit" },
+          },
+          name: `Terms ${(serial += 1)}`,
+          needsApproval: false,
+          parentId: null,
+          rule: "",
+        });
+        await docs.add(owner, {
+          data: b64("The amber room"),
+          folderId: folder.id,
+          name: "Terms.txt",
+        });
+      };
+      for (const look of [
+        calling("docs_list", { folder: null }),
+        search,
+        calling("docs_read", { document: "Terms.txt" }),
+        together,
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+        const said = await saysAfter(s, async (d) => {
+          await given(d);
+          return look;
+        });
+        expect(said.read).toContain("amber room");
+        expect(said.next).not.toContain("amber room");
+        expect(said).toMatchObject({ later: READ_ONE, now: READ_ONE });
+      }
+    }, 90_000);
+
+    it("says so when this answer or an earlier one read what a service said", async () => {
+      const s = await server({ limits: { contextMessages: 1 } });
+      const said = await saysAfter(s, (d) => d.finds);
+      expect(said.read).toContain("Two issues");
+      expect(said.next).not.toContain("Two issues");
+      expect(said).toMatchObject({ later: READ_ONE, now: READ_ONE });
+
+      // Of the same agent, in a conversation with someone else, nothing was read.
+      const { id } = await joins();
+      const dm = await s.agents.openDm(id, said.own.agent.id);
+      s.steps.push(said.own.propose);
+      await answerRpc(s.chat, { id }, "sendMessage", {
+        conversationId: dm.id,
+        text: "Close it",
+      });
+      await s.settle();
+      const [other] = await s.replies.replies(id, dm.id);
+      expect(cameBefore(other)).toStrictEqual(NOTHING);
+
+      // Nor does a request from before the server kept it say so.
+      await sql.query(
+        "UPDATE tool_approvals SET args = args - 'readOutside' WHERE conversation_id = $1",
+        [said.own.dm.id]
+      );
+      expect(cameBefore(await said.own.reply())).toStrictEqual(NOTHING);
+    }, 60_000);
+
+    it("says nothing of the team's wiki, nor of which tools a service has", async () => {
+      const s = await server();
+      const title = `Closing ${(serial += 1)}`;
+      await new PostgresWiki(pool).save(owner, {
+        body: "Close what is done",
+        kind: "Project",
+        title,
+      });
+      for (const [look, words] of [
+        [calling("wiki_index", {}), title],
+        [calling("wiki_search", { query: "done" }), "Close what is"],
+        [calling("wiki_read", { page: title }), "Close what is"],
+        [undefined, "Finds issues"],
+      ] as const) {
+        // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+        const said = await saysAfter(s, (d) => look ?? d.lists);
+        expect(said.read).toContain(words);
+        expect(said).toMatchObject({ later: NOTHING, now: NOTHING });
+      }
+    }, 90_000);
 
     it("tells what only its computer got from what went to the model", async () => {
       await connected();
