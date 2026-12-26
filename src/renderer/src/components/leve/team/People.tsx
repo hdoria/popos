@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { Invite, Person, PersonAccess } from '../../../../../shared/types'
 import { accountEnabled, amAdmin, amOwner, chatWith, createInvite, initials, inviteLink, openPair, personName, removedPeople, renewInvite, revokeInvite, setPersonAccess, setRole, toast, useInvites, useStore, youPerson } from '../../../store'
+import { radioKeys } from '../../../radio-keys'
 import { AgentAvatar, Icon } from '../../ui'
 import { PersonEmail } from '../../PersonEmail'
 import { message as errorText } from '../../Invite'
@@ -347,7 +348,7 @@ function PersonDetail({ person, onRemove }: { person: Person; onRemove: () => vo
 
       <div className="lvt-group">
         <span className="lvt-group__label">{L('ui.leve.team.people.role')}</span>
-        <div className="lvt-proles" role="radiogroup" aria-label={L('ui.leve.team.people.role')}>
+        <div className="lvt-proles" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.leve.team.people.role')}>
           {(['owner', 'admin', 'member'] as const).map((r) => {
             const on = person.role === r
             const can = r !== 'owner' && !on && manages(me, person, r)

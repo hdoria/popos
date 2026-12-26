@@ -11,6 +11,7 @@ import { Modal } from './Modal'
 import { useUpdate } from './Update'
 import { Icon } from './ui'
 import { serves } from '../served'
+import { radioKeys } from '../radio-keys'
 
 export type Shot = { type: 'image/png' | 'image/jpeg'; data: string }
 type Kind = 'bug' | 'idea' | 'other'
@@ -119,7 +120,7 @@ export function FeedbackDialog({ image, draft, from, onClose }: { image?: Shot; 
   return (
     <Modal usage="feedback" title={L('ui.feedback.sendFeedback')} onClose={onClose} className="feedback">
       <p className="small muted modal__lead">{L('ui.feedback.itGoesStraightToThePeople')}</p>
-      <div className="feedback__kinds" role="radiogroup" aria-label={L('ui.feedback.type')}>
+      <div className="feedback__kinds" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.feedback.type')}>
         {KINDS.map((k) => (
           <button key={k.kind} type="button" role="radio" aria-checked={kind === k.kind} className={`chip ${kind === k.kind ? 'is-on' : ''}`} onClick={() => setKind(k.kind)}>
             {k.label()}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { L } from '../../../shared/lang'
 import { ALL_CHATS, DESCRIPTION_MAX, isGroupChat, NAME_MAX, phoneChat, phoneDigits, type WhatsAppAccess, type WhatsAppChat, type WhatsAppCloudInput, type WhatsAppKind, type WhatsAppNumber } from '../../../shared/whatsapp'
 import { useStore, type Agent } from '../store'
+import { radioKeys } from '../radio-keys'
 import { Modal } from './Modal'
 import { BanRisk, ChatWho, errText, holderName, levelOf, ModeChoice, phoneText, useWhatsApp, type AccessMode } from './WhatsAppParts'
 import { AgentAvatar, Icon, ago } from './ui'
@@ -62,7 +63,7 @@ export function AddNumber({ onClose, onAdded }: { onClose: () => void; onAdded: 
         {!readOnly && (
           <>
             <span className="field__label wa-modal__label">{L('ui.whatsAppAdd.howToLinkIt')}</span>
-            <div className="wa-opts" role="radiogroup" aria-label={L('ui.whatsAppAdd.howToLinkIt')}>
+            <div className="wa-opts" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.whatsAppAdd.howToLinkIt')}>
               <button type="button" role="radio" aria-checked={kind === 'qr'} className={`wa-opt ${kind === 'qr' ? 'is-on' : ''}`} onClick={() => setKind('qr')}>
                 <strong>{L('ui.whatsAppAdd.qrCode')}</strong>
                 <span className="muted small">{L('ui.whatsAppAdd.whatsappAlreadyOnAPhoneLinked')}</span>

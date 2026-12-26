@@ -9,6 +9,7 @@ import { channelsOf } from '../../../../../shared/org'
 import { isTeam, type Agent } from '../../../../../shared/types'
 import { agentNow } from '../../../agent-card'
 import { amAdmin, canDecide, chatWith, navigate, personName, saveAgent, useStore, type State } from '../../../store'
+import { radioKeys } from '../../../radio-keys'
 import { AgentAvatar, Icon, ownColor } from '../../ui'
 import { message as errorText } from '../../Invite'
 import { clock, dayStart, firstLine } from '../leve-data'
@@ -215,7 +216,7 @@ function NewArea({ onClose }: { onClose: () => void }): ReactNode {
       </label>
       <div className="lvt-group">
         <span className="lvt-group__label">{L('ui.leve.team.team.whoLeads')}</span>
-        <div className="lvt-picks" role="radiogroup" aria-label={L('ui.leve.team.team.whoLeads')}>
+        <div className="lvt-picks" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.leve.team.team.whoLeads')}>
           {free.map((a) => (
             <button key={a.id} type="button" role="radio" aria-checked={head === a.id} className={`lvt-pick ${head === a.id ? 'is-on' : ''}`} onClick={() => setHead(a.id)}>
               <AgentAvatar agent={a} size={22} still /> {a.name}

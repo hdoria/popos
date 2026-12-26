@@ -7,6 +7,7 @@ import { AUTONOMY_CHOICES, autonomyChoiceHint } from '../../../shared/onboarding
 import type { Autonomy } from '../../../shared/actions'
 import { useId, type ReactNode } from 'react'
 import { confirmNoGuardrails } from './Pages'
+import { radioKeys } from '../radio-keys'
 
 export function AutonomyPick({ name, value, guard, onPick, compact }: { name: string; value: Autonomy; guard: boolean; onPick: (level: Autonomy) => void; compact?: boolean }): ReactNode {
   const q = useId()
@@ -20,7 +21,7 @@ export function AutonomyPick({ name, value, guard, onPick, compact }: { name: st
       <b id={q} className="autonomy-pick__q">
         {L('ui.autonomyPick.howMuchDoesNameDoOnItsOwn', { name })}
       </b>
-      <div className="autonomy-pick__rows" role="radiogroup" aria-labelledby={q}>
+      <div className="autonomy-pick__rows" role="radiogroup" {...radioKeys('moves')} aria-labelledby={q}>
         {AUTONOMY_CHOICES().map((c) => (
           <button key={c.level} type="button" role="radio" aria-checked={value === c.level} className={`autonomy-pick__row ${value === c.level ? 'is-on' : ''}`} onClick={() => void pick(c.level)}>
             <span className="autonomy-pick__dot" aria-hidden />

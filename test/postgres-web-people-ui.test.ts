@@ -200,7 +200,8 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
       return page
     }
 
-    // The owner pairs a browser, opens the page from the sidebar and picks the dark theme.
+    // The owner pairs a browser, opens the page from the sidebar and picks the dark theme, from the keyboard: the arrows
+    // go over the other one and save nothing, and Space saves.
     const owner = await context()
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
@@ -210,7 +211,14 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await owner.locator(FIELD).waitFor()
     await openPeople(owner)
     expect(await card(owner, 'Seu acesso').innerText()).toContain('Dono')
-    await card(owner, 'Aparência').getByRole('radio', { name: 'Escuro' }).click()
+    const themes = card(owner, 'Aparência').getByRole('radiogroup', { name: 'Tema' })
+    await themes.getByRole('radio', { checked: true }).focus()
+    await owner.keyboard.press('ArrowRight')
+    await owner.keyboard.press('ArrowRight')
+    await expect(themes.locator(':focus').textContent()).resolves.toBe('Escuro')
+    await expect(themes.getByRole('radio', { checked: true }).textContent()).resolves.toBe('Sistema')
+    expect(ownerWatch.methods).not.toContain('setMyTheme')
+    await owner.keyboard.press('Space')
     await expect.poll(() => theme(owner)).toBe('dark')
 
     // A member and an admin come in with the links the owner copied.

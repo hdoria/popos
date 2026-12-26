@@ -11,6 +11,7 @@ import { L } from '../../../../shared/lang'
 import { autonomyChosen, storedAutonomy } from '../../../../shared/onboarding'
 import { ENGINES, customModel, modelInfo, type EngineId } from '../../../../shared/types'
 import { amAdmin, browserProfiles, navigate, openDm, patchAgent, setAgentModels, teamMode, useStore, type View } from '../../store'
+import { radioKeys } from '../../radio-keys'
 import { AutonomyPick } from '../AutonomyPick'
 import { usableEngines, useEngineModels } from '../Harness'
 import { message as errorText } from '../Invite'
@@ -337,7 +338,7 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
       {open && (
         <div className="lv-brain__pick">
           {usable.length > 1 && (
-            <div className="lv-chips" role="radiogroup" aria-label={L('ui.leve.colleague.program')}>
+            <div className="lv-chips" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.leve.colleague.program')}>
               {usable.map((e) => (
                 <button key={e} role="radio" aria-checked={e === shown} className={`lv-chip ${e === shown ? 'is-on' : ''}`} onClick={() => { setEngine(e); setFind(''); setTyping(false) }}>
                   {ENGINES[e].label}
@@ -350,7 +351,7 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
             <input className="lv-brain__find" value={find} placeholder={L('ui.leve.colleague.findAModel')} spellCheck={false} onChange={(e) => setFind(e.target.value)} />
           )}
           {shown && (
-            <div className="lv-brain__list" role="radiogroup" aria-label={L('ui.leve.colleague.model')}>
+            <div className="lv-brain__list" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.leve.colleague.model')}>
               {loading && <p className="lv-muted lv-small">{L('ui.leve.colleague.fetchingTheModels')}</p>}
               {list.map((o) => {
                 const on = o.value === modelId

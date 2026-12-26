@@ -4,6 +4,7 @@
 // as a wall of options. The choices stay a radiogroup, kept in the page while closed, so a keyboard, a
 // screen reader and the tests reach them the same way.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { radioKeys } from '../radio-keys'
 
 export type PillTone = 'off' | 'read' | 'write' | 'ask' | 'never'
 export interface PillOption<T extends string> {
@@ -55,7 +56,7 @@ export function AccessPill<T extends string>({ value, options, label, onChange, 
           <path d="M2 4l3 3 3-3" />
         </svg>
       </button>
-      <span className="pill-pick__menu" style={at} role="radiogroup" aria-label={label} hidden={!open}>
+      <span className="pill-pick__menu" style={at} role="radiogroup" {...radioKeys('moves')} aria-label={label} hidden={!open}>
         {options.map((o) => (
           <button
             key={o.value}

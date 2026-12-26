@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { PersonAccess } from '../../../../../shared/types'
 import { channelTitle, useStore } from '../../../store'
+import { radioKeys } from '../../../radio-keys'
 import { AgentAvatar } from '../../ui'
 import { flipArea, flipColleague, flipGroup, looseColleagues, openGroups, teamAreas } from './people-data'
 
@@ -21,7 +22,7 @@ export function AccessPicker({ value, onChange, label }: { value: PersonAccess; 
   )
   return (
     <div className="lvt-psees">
-      <div className="lvt-pchips" role="radiogroup" aria-label={label}>
+      <div className="lvt-pchips" role="radiogroup" {...radioKeys('picks')} aria-label={label}>
         {mode('all', L('ui.leve.team.peopleAccess.everything'))}
         {mode('picked', L('ui.leve.team.peopleAccess.onlyWhatIPick'))}
       </div>

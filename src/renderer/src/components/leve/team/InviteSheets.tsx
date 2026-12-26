@@ -15,6 +15,7 @@ import { Sheet, inviteLine, roleLine, roleWords } from './bits'
 import { AccessPicker } from './PeopleAccess'
 import { tidyAccess } from './people-data'
 import { inviteSubject, inviteText, mailtoUrl, whatsappUrl } from '../../../invite-share'
+import { radioKeys } from '../../../radio-keys'
 
 // An invite ready to send: its link (shown this once: the engine keeps only what proves it), whom it is for,
 // and what it says in a line.
@@ -92,7 +93,7 @@ export function InviteSheet({ onClose, onMade }: { onClose: () => void; onMade: 
       <div className="lvt-group">
         <span className="lvt-group__label">{L('ui.leve.team.inviteSheets.role')}</span>
         {owner ? (
-          <div className="lvt-proles lvt-proles--row" role="radiogroup" aria-label={L('ui.leve.team.inviteSheets.role')}>
+          <div className="lvt-proles lvt-proles--row" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.leve.team.inviteSheets.role')}>
             {(['member', 'admin'] as const).map((r) => (
               <button key={r} type="button" role="radio" aria-checked={role === r} className={`lvt-prole ${role === r ? 'is-on' : ''}`} onClick={() => setRole(r)}>
                 <strong>{roleWords(r)}</strong>

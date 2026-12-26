@@ -67,6 +67,7 @@ import { explainEngineError } from '../../../shared/engine-errors'
 import { ENGINE_LOGOS } from '../engine-logos'
 import { AgentAvatar, Icon, ownColor, TucaMark } from './ui'
 import { finishOnboarding, onboardingStep } from '../usage-onboarding'
+import { radioKeys } from '../radio-keys'
 import { UsageLockNote } from './UsageSetting'
 import { USAGE_PRIVACY_URL } from '../../../shared/usage-telemetry'
 
@@ -331,7 +332,7 @@ function Pending(): ReactNode {
 function LangToggle(): ReactNode {
   const language = useStore((s) => s.settings.language)
   return (
-    <span className="intro-lang" role="radiogroup" aria-label="Idioma · Language">
+    <span className="intro-lang" role="radiogroup" {...radioKeys('moves')} aria-label="Idioma · Language">
       {LANGS.map((l, i) => (
         <span key={l}>
           {i > 0 && <span aria-hidden> · </span>}
@@ -625,7 +626,7 @@ export function PickView({ recommend, onEnter }: { recommend: 'leve' | 'completo
         <Top at={4} />
         <div className="intro__center intro__center--tight">
           <h1 className="intro-h2">{L('ui.intro.howDoYouWantToSeeTucano')}</h1>
-          <div className="intro-views" role="radiogroup" aria-label={L('ui.intro.howItLooks')}>
+          <div className="intro-views" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.intro.howItLooks')}>
             {options.map((o) => (
               <button key={o.id} type="button" role="radio" aria-checked={mode === o.id} className={`intro-view ${mode === o.id ? 'is-on' : ''}`} onClick={() => setMode(o.id)}>
                 <span className="intro-view__radio" aria-hidden />

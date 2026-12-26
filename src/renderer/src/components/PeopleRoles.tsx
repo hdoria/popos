@@ -18,6 +18,7 @@ import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
+import { radioKeys } from '../radio-keys'
 import { AccessOriginsButton, LoadFailed } from './AccessOrigins'
 import { AgentComputersCard } from './AgentComputers'
 import { MyAiAccountsCard } from './AiAccounts'
@@ -211,7 +212,7 @@ function AppearanceCard(): ReactNode {
           <strong>{L('ui.pages.theme')}</strong>
           <p className="muted small">{L('ui.pages.systemFollowsTheComputers')}</p>
         </div>
-        <div className="segmented" role="radiogroup" aria-label={L('ui.pages.theme')}>
+        <div className="segmented" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.theme')}>
           {(['system', 'light', 'dark'] as const).map((t) => (
             <button key={t} type="button" role="radio" aria-checked={theme === t} className={theme === t ? 'is-active' : ''} onClick={() => setMyTheme(t)}>
               {t === 'system' ? L('ui.pages.system') : t === 'light' ? L('ui.pages.light') : L('ui.pages.dark')}
@@ -562,7 +563,7 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
         <span className="field__label" id="people-roles-invite-role">
           {L('ui.invite.role')}
         </span>
-        <div className={`choices ${roles.length > 1 ? 'invite-roles' : ''}`} role="radiogroup" aria-labelledby="people-roles-invite-role">
+        <div className={`choices ${roles.length > 1 ? 'invite-roles' : ''}`} role="radiogroup" {...radioKeys('picks')} aria-labelledby="people-roles-invite-role">
           {roles.map((r) => (
             <button key={r} type="button" role="radio" aria-checked={role === r} className={`choice ${role === r ? 'is-on' : ''}`} disabled={busy} onClick={() => setRole(r)}>
               <b>{roleLabel(r)}</b>

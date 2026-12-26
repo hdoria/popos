@@ -10,6 +10,7 @@ import type {
   Conversation,
   Message,
 } from "../../../shared/types";
+import { radioKeys } from "../radio-keys";
 import { call } from "../rpc";
 import { serves } from "../served";
 import {
@@ -124,7 +125,12 @@ export const ChannelAnswersField = ({
       <span className="field__label" id={title}>
         {L("ui.channelAnswers.title")}
       </span>
-      <div aria-labelledby={title} className="choices" role="radiogroup">
+      <div
+        aria-labelledby={title}
+        className="choices"
+        role="radiogroup"
+        {...radioKeys("picks")}
+      >
         {choices.map((c) => (
           <button
             aria-checked={value.answers === c.answers}

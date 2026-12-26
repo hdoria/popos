@@ -5,6 +5,7 @@ import { L } from '../../../shared/lang'
 import { cleanAccess, EVERYTHING, visibleAgentIds } from '../../../shared/access'
 import { headsOf, reportsOf, sectorName } from '../../../shared/org'
 import { isTeam, setPersonAccess, toast, useStore, type Agent, type Person, type PersonAccess } from '../store'
+import { radioKeys } from '../radio-keys'
 import { message } from './Invite'
 import { Modal } from './Modal'
 import { AgentAvatar, Icon } from './ui'
@@ -91,7 +92,7 @@ export function AccessChoice({ value, onChange, who }: { value: PersonAccess; on
 
   return (
     <div className="access">
-      <div className="access-modes" role="radiogroup" aria-label={L('ui.personAccess.whatTheySee')}>
+      <div className="access-modes" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.personAccess.whatTheySee')}>
         {mode('all', L('ui.personAccess.seesEverything'), L('ui.personAccess.allAgentsAndChannels'))}
         {mode('picked', L('ui.personAccess.onlyWhatIPick'), L('ui.personAccess.theySeeOnlyWhatYouMark2', { hasWho: !!who, firstName: who ? firstName(who) : undefined }))}
       </div>

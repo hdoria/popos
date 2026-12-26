@@ -8,6 +8,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { CATALOG, catalogInput, entryOf, type CatalogEntry } from '../../../../shared/connector-catalog'
 import { addConnector, amAdmin, amOwner, authorizeConnector, connectMyAccount, getState, isPersonal, linkApps, myAccountOn, navigate, openExternal, setConnectorScope, setGrant, sharesConnectors, teamMode, useStore, type Connector } from '../../store'
+import { radioKeys } from '../../radio-keys'
 import { isTeam, type ConnectorScope } from '../../../../shared/types'
 import { CatalogLogo, ConnectorTile, useMyAccount, usesToken } from '../ConnectorStore'
 import { confirmDialog } from '../Dialogs'
@@ -577,7 +578,7 @@ function ServicePage({ c, onBack }: { c: Connector; onBack: () => void }): React
         <h2 id="lv-whose" className="lv-set__head">
           {L('ui.leve.services.whoseAccountItIs')}
         </h2>
-        <div className="lv-svc__whose" role="radiogroup" aria-labelledby="lv-whose">
+        <div className="lv-svc__whose" role="radiogroup" {...radioKeys('moves')} aria-labelledby="lv-whose">
           <Choice
             on={personal}
             pick={() => pick('person')}

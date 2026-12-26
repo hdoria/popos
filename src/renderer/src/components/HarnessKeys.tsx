@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { CONNECTABLE, CONNECTABLE_LABEL, DEFAULT_HARNESS_LEVEL, harnessSnippets, HARNESS_LEVELS, MAX_HARNESS_NAME, type Connectable, type HarnessKey, type HarnessLevel, type McpInfo } from '../../../shared/harness-keys'
 import { connectHarness, createHarnessKey, harnessKeys, mcpInfo, removeHarnessKey, toast } from '../store'
+import { radioKeys } from '../radio-keys'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
 import { Card, Field } from './Pages'
@@ -136,7 +137,7 @@ function NewKey({ url, onMade }: { url: string | undefined; onMade: () => void }
             <input value={name} maxLength={MAX_HARNESS_NAME} placeholder={L('ui.harnessKeys.claudeCodeOnTheLaptop')} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && name.trim() && make()} />
           </Field>
           <Field label={L('ui.harnessKeys.whatItCanDo')} hint={levelHint(level)} group>
-            <div className="segmented" role="radiogroup" aria-label={L('ui.harnessKeys.whatItCanDo')}>
+            <div className="segmented" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.harnessKeys.whatItCanDo')}>
               {[...HARNESS_LEVELS].reverse().map((l) => (
                 <button key={l} type="button" role="radio" aria-checked={level === l} className={level === l ? 'is-active' : ''} onClick={() => setLevel(l)}>
                   {levelLabel(l)}

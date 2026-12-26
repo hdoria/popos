@@ -6,6 +6,7 @@ import { ALL_CHATS, limitsOf, MEDIA_OUT_MAX, replyHolder, type WhatsAppAccess, t
 import { call } from '../rpc'
 import { serves } from '../served'
 import { isTeam, type Agent } from '../store'
+import { radioKeys } from '../radio-keys'
 import type { confirmDialog } from './Dialogs'
 import { Card, Toggle } from './Pages'
 import { AccessPill } from './AccessPill'
@@ -395,7 +396,7 @@ export function InboundCard({ n, onSettings }: { n: WhatsAppNumber; onSettings: 
   )
   return (
     <Card title={L('ui.whatsAppParts.whenAMessageArrives')} lead={L('ui.whatsAppParts.itAppliesToTheConversations')}>
-      <div className="wa-choices" role="radiogroup" aria-label={L('ui.whatsAppParts.whenAMessageArrives')}>
+      <div className="wa-choices" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.whatsAppParts.whenAMessageArrives')}>
         {choice('store', L('ui.whatsAppParts.onlyKeepsIt'), L('ui.whatsAppParts.messageIsKeptTheAgentReads'))}
         {choice(
           'wake',

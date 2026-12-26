@@ -8,7 +8,7 @@ import { Icon } from './ui'
 const openModals: object[] = []
 // What does something in a window, unlike a way out of it: the main button, a switch, a choice.
 const DOES = '.btn--primary, .btn--danger, [type="submit"], [role="switch"], [role="radio"], [role="checkbox"], [aria-pressed], [data-use]'
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const FOCUSABLE = 'button:not([disabled], [tabindex="-1"]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 // Closing plays the opening back, quicker (transitions.dev modal: open --duration-fast, close
 // --duration-quick, both from --scale-large): the card shrinks a little as the shade fades, and the

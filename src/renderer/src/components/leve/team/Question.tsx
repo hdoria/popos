@@ -6,6 +6,7 @@ import { useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import { draftAnswer, formatAnswers, isAnswered, type AnswerDraft, type Decision } from '../../../../../shared/questions'
 import { answerQuestion, navigate, personById, personName, toast, useStore, youPerson } from '../../../store'
+import { radioKeys } from '../../../radio-keys'
 import { message as errorText } from '../../Invite'
 import { Face } from '../Home'
 import { Back } from '../Leve'
@@ -150,7 +151,7 @@ export function QuestionPage({ id }: { id: string }): ReactNode {
                 ) : (
                   <>
                     {d.kind === 'multiple' && <p className="lvt-h-question__hint">{L('ui.leve.team.question.youCanMarkMoreThanOne')}</p>}
-                    <div className="lvt-h-options" role={d.kind === 'single' ? 'radiogroup' : 'group'} aria-labelledby={`lvt-h-q${i}`}>
+                    <div className="lvt-h-options" role={d.kind === 'single' ? 'radiogroup' : 'group'} {...radioKeys('picks')} aria-labelledby={`lvt-h-q${i}`}>
                       {(d.options ?? []).map((o, n) => {
                         const on = draft(i).chosen.includes(n) && !(d.kind === 'single' && otherOn[i])
                         return (

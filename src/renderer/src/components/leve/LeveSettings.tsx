@@ -9,6 +9,7 @@ import { REACH_PER_DAY } from '../../../../shared/types'
 import { windowNow } from '../../../../shared/quota-window'
 import { windowless, amAdmin, amOwner, browserSessions, isPersonal, myAccountOn, navigate, setMyName, setViewMode, sharesConnectors, teamMode, toast, updateSettings, useStore, vaultLogins, youPerson } from '../../store'
 import { useMyDevices } from '../../use-my-devices'
+import { radioKeys } from '../../radio-keys'
 import { message as errorText } from '../Invite'
 import { Toggle } from '../Pages'
 import { UsageToggle } from '../UsageSetting'
@@ -141,7 +142,7 @@ function ThemeRow(): ReactNode {
         <Icon name="sun" size={16} />
       </span>
       <span className="lv-set__text">{L('ui.leve.leveSettings.theme')}</span>
-      <div className="segmented" role="radiogroup" aria-label={L('ui.leve.leveSettings.theme')}>
+      <div className="segmented" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.leve.leveSettings.theme')}>
         {(['light', 'dark', 'system'] as const).map((t) => (
           <button key={t} type="button" role="radio" aria-checked={theme === t} className={theme === t ? 'is-active' : ''} onClick={() => updateSettings({ theme: t })}>
             {t === 'light' ? L('ui.leve.leveSettings.light') : t === 'dark' ? L('ui.leve.leveSettings.dark') : L('ui.leve.leveSettings.automatic')}

@@ -4,6 +4,7 @@ import { L, locale } from '../../../shared/lang'
 import { EXECUTION_DAYS, isTeam, type ExecutionFilter, type ExecutionPage, type ExecutionQuery, type ExecutionRow, type ExecutionStep, type RunStatus } from '../../../shared/types'
 import { agentById, amAdmin, loadExecutions, loadExecutionSteps, modelInfo, navigate, reportAccess, useStore } from '../store'
 import { onPostgres, serves, serverTimeZone } from '../served'
+import { radioKeys } from '../radio-keys'
 import { Select } from './Select'
 import { AgentAvatar, durationOrDash, share, shortTime, tokens } from './ui'
 
@@ -57,7 +58,7 @@ function useAtMostEvery<T>(value: T, ms: number): T {
 
 function Choice<T>({ label, options, value, onChange }: { label: string; options: { id: T; label: string }[]; value: T; onChange: (id: T) => void }): ReactNode {
   return (
-    <div className="segmented" role="radiogroup" aria-label={label}>
+    <div className="segmented" role="radiogroup" {...radioKeys('picks')} aria-label={label}>
       {options.map((o) => (
         <button key={o.label} type="button" role="radio" aria-checked={value === o.id} className={value === o.id ? 'is-active' : ''} onClick={() => onChange(o.id)}>
           {o.label}

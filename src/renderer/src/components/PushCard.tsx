@@ -14,6 +14,7 @@ import {
   refreshPush,
 } from "../push";
 import type { PushPlace } from "../push";
+import { radioKeys } from "../radio-keys";
 import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
 import { Card } from "./Pages";
@@ -106,6 +107,7 @@ function Choice({
         aria-label={L("ui.pushCard.title")}
         className="segmented"
         role="radiogroup"
+        {...radioKeys("moves")}
       >
         {PUSH_LEVELS.map((one) => (
           <button

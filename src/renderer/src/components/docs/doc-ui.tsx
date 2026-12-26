@@ -6,6 +6,7 @@ import type { Doc, DocFolder, DocKind, DocsTree } from '../../../../shared/docs'
 import { sectorOf } from '../../../../shared/org'
 import { call } from '../../rpc'
 import { initials, type State } from '../../store'
+import { radioKeys } from '../../radio-keys'
 import { message } from '../Invite'
 import type { MenuItem, MenuState } from '../Dialogs'
 import { Modal } from '../Modal'
@@ -248,7 +249,7 @@ export function FolderPicker({ title, confirm, suggest, current, onPick, onClose
       {tree && rows.length > 0 && (
         <>
           <p className="small muted dc-picker__lead">{L('ui.docs.docUi.pickTheFolder')}</p>
-          <div className="dc-picker__list" role="radiogroup" aria-label={title}>
+          <div className="dc-picker__list" role="radiogroup" {...radioKeys('picks')} aria-label={title}>
             {rows.map(({ folder, depth }) => (
               <button
                 key={folder.id}

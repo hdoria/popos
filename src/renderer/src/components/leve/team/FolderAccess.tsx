@@ -10,6 +10,7 @@ import { noAccess, type DocFolder, type FolderAccess } from '../../../../../shar
 import { isTeam } from '../../../../../shared/types'
 import { call } from '../../../rpc'
 import { toast, useStore } from '../../../store'
+import { radioKeys } from '../../../radio-keys'
 import { message as errorText } from '../../Invite'
 import { Toggle } from '../../Pages'
 import { Icon } from '../../ui'
@@ -22,7 +23,7 @@ const COLLEAGUES = (): [string, string, string] => [L('ui.leve.team.folderAccess
 // One of three, picked with a click. What the row above already gives can't be taken away here.
 function Steps({ labels, value, floor = 0, label, onChange }: { labels: [string, string, string]; value: Step; floor?: Step; label: string; onChange: (step: Step) => void }): ReactNode {
   return (
-    <span className="lvt-seg" role="radiogroup" aria-label={label}>
+    <span className="lvt-seg" role="radiogroup" {...radioKeys('picks')} aria-label={label}>
       {labels.map((text, i) => (
         <button key={i} type="button" role="radio" aria-checked={i === value} disabled={i < floor} className={i === value ? 'is-on' : ''} onClick={() => onChange(i as Step)}>
           {text}

@@ -242,16 +242,6 @@ const lostOf = async (): Promise<string[]> => {
     .map(({ text }) => text);
 };
 
-// The text of what has the focus, and of what gets it at each Tab after that.
-const tabThrough = async (many: number): Promise<string[]> => {
-  const here = (await view.locator(":focus").textContent()) ?? "";
-  if (many <= 1) {
-    return [here];
-  }
-  await view.keyboard.press("Tab");
-  return [here, ...(await tabThrough(many - 1))];
-};
-
 const LANGS = ["en", "pt", "tr"] as const;
 const PICKS = [0, 1, 2, 3] as const;
 const inEach = (widths: readonly number[]): [number, Lang, number][] =>
@@ -308,15 +298,19 @@ describe.skipIf(!browser)("how a routine repeats, in its form", () => {
   );
 
   it.each(LANGS)(
-    "on a phone, in %s, is read in the order Tab goes through",
+    "on a phone, in %s, is read in the order the arrows go through, and is one stop for Tab",
     async (lang) => {
-      await open(390, lang, 0);
+      await open(390, lang, 2);
       const ways = await seen(REPEATS);
       const asRead = ways.toSorted((a, b) => a.top - b.top || a.left - b.left);
-      await view.locator(REPEATS).first().focus();
-      const reached = await tabThrough(ways.length);
-      expect(reached).toStrictEqual(labels());
       expect(asRead.map(({ text }) => text)).toStrictEqual(labels());
+      const focused = view.locator(`${REPEATS}:focus`);
+      await view.locator(REPEATS).nth(2).focus();
+      await expect(focused.count()).resolves.toBe(1);
+      await view.keyboard.press("Tab");
+      await expect(focused.count()).resolves.toBe(0);
+      await view.keyboard.press("Shift+Tab");
+      await expect(focused.textContent()).resolves.toBe(L("ui.routines.once"));
     }
   );
 

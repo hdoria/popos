@@ -1,0 +1,533 @@
+// The groups where a pick is saved at once, or asks before it is: a permission, a role, whose an account is, a model,
+// the look of the app. On each of them, the arrows go through every option and nothing is saved or asked; Space picks.
+// In a form, which is saved by a button of its own, they pick.
+import { parseHTML } from "linkedom";
+import { act, useEffect } from "react";
+import type { ReactNode } from "react";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { State } from "../src/renderer/src/store";
+import { setLang } from "../src/shared/lang";
+import type { Agent, Connector, Person, Settings } from "../src/shared/types";
+import { defaultSettings } from "../src/shared/whatsapp";
+import type { WhatsAppNumber } from "../src/shared/whatsapp";
+import { keyboardOf } from "./helpers/keyboard";
+
+const dom = parseHTML(
+  '<!doctype html><html><body><div id="root"></div></body></html>'
+);
+const { document, window } = dom;
+class Watcher {
+  disconnect = vi.fn<() => void>();
+  observe = vi.fn<() => void>();
+}
+Object.assign(globalThis, {
+  Element: window.Element,
+  HTMLElement: window.HTMLElement,
+  IS_REACT_ACT_ENVIRONMENT: true,
+  IntersectionObserver: Watcher,
+  Node: window.Node,
+  ResizeObserver: Watcher,
+  cancelAnimationFrame: vi.fn<() => void>(),
+  document,
+  localStorage: {
+    getItem: () => null,
+    removeItem: vi.fn<() => void>(),
+    setItem: vi.fn<() => void>(),
+  },
+  matchMedia: () => ({
+    addEventListener: vi.fn<() => void>(),
+    matches: false,
+    removeEventListener: vi.fn<() => void>(),
+  }),
+  requestAnimationFrame: vi.fn<() => number>(),
+  window,
+});
+Object.assign(document, { oninput: null });
+Object.assign(window, { tucano: {} });
+vi.mock(import("open-bot-avatar/dom"), () => ({
+  mountAvatar: () => ({
+    destroy: vi.fn<() => void>(),
+    update: vi.fn<() => void>(),
+  }),
+}));
+const { active, focus, press } = keyboardOf(dom);
+
+// What a page asked of the server, or of the person, and what a part alone was told to change.
+const asked = vi.fn<(what: string, how?: unknown) => void>();
+const answers: Record<string, unknown> = {
+  engineModels: { models: [] },
+  harnessMcps: [],
+  installedApps: [],
+  myDevices: [],
+  openApps: [],
+  ownApp: { redirectUrl: "" },
+  peopleAndRoles: {
+    access: { id: "ana", permissions: [], role: "owner", roles: [] },
+    members: [],
+    people: [],
+    roles: [],
+  },
+  removedPeople: [],
+  vaultKeys: [],
+  vaultLogins: [],
+  voiceStatus: { ownModel: "recommended", ready: true },
+};
+vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
+  ...(await original()),
+  call: vi.fn<(method: string, params?: unknown) => Promise<never>>(
+    async (method, params) => {
+      asked(method, params);
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each page reads its own answer
+      return answers[method] as never;
+    }
+  ),
+}));
+let state: State;
+vi.mock(import("../src/renderer/src/store"), async (original) => ({
+  ...(await original()),
+  ensureTuca: async () => await new Promise<never>(() => {}),
+  useStore: <T,>(select: (s: State) => T): T => select(state),
+}));
+vi.mock(import("../src/renderer/src/components/Dialogs"), async (original) => ({
+  ...(await original()),
+  confirmDialog: async () => {
+    asked("the person");
+    return false;
+  },
+}));
+// The introduction opens with a film.
+vi.mock(import("../src/renderer/src/components/Splash"), () => ({
+  Splash: ({ onDone }) => {
+    useEffect(onDone, [onDone]);
+    return null;
+  },
+}));
+vi.mock(import("../src/renderer/src/push"), async (original) => ({
+  ...(await original()),
+  choosePush: async (level) => {
+    asked("choosePush", level);
+    return true;
+  },
+  offersPush: () => true,
+  pushLevel: async () => "mine",
+  pushPlace: () => "ready",
+  refreshPush: vi.fn<() => Promise<void>>(),
+}));
+
+const { createRoot } = await import("react-dom/client");
+const { AccessPill } =
+  await import("../src/renderer/src/components/AccessPill");
+const { AutonomyPick } =
+  await import("../src/renderer/src/components/AutonomyPick");
+const { DesktopLayoutProvider } =
+  await import("../src/renderer/src/components/DesktopBar");
+const { Intro } = await import("../src/renderer/src/components/Intro");
+const { ServicesPage } =
+  await import("../src/renderer/src/components/leve/Accounts");
+const { Colleague } =
+  await import("../src/renderer/src/components/leve/Colleague");
+const { LeveSettings } =
+  await import("../src/renderer/src/components/leve/LeveSettings");
+const { PeoplePage } =
+  await import("../src/renderer/src/components/leve/team/People");
+const { AgentPage, BrowserClickCard, ConnectorDetails, SettingsPage } =
+  await import("../src/renderer/src/components/Pages");
+const { PeopleRolesPage } =
+  await import("../src/renderer/src/components/PeopleRoles");
+const { PushCard } = await import("../src/renderer/src/components/PushCard");
+const { RoutinesPage } =
+  await import("../src/renderer/src/components/Routines");
+const { InboundCard } =
+  await import("../src/renderer/src/components/WhatsAppParts");
+const { getState } = await import("../src/renderer/src/store");
+
+const ANA: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
+const BIA: Person = { about: "", id: "bia", name: "Bia", role: "member" };
+const LIA: Agent = {
+  archived: false,
+  color: "sky",
+  computer: false,
+  effort: "low",
+  grants: {},
+  handle: "lia",
+  id: "a1",
+  instructions: "",
+  limit: 0,
+  memory: "auto",
+  modelId: "sonnet",
+  name: "Lia",
+  role: "",
+  used: 0,
+};
+const TASKS: Connector = {
+  auth: "none",
+  id: "t1",
+  kind: "remote",
+  name: "Tasks",
+  status: "connected",
+  tools: [],
+  url: "https://tasks.example/mcp",
+};
+const SHOP: WhatsAppNumber = {
+  access: [],
+  chats: [],
+  createdAt: 1,
+  description: "",
+  id: "n1",
+  kind: "qr",
+  name: "Shop",
+  newToday: 0,
+  phone: "5511999990000",
+  sentToday: 0,
+  settings: defaultSettings(),
+  status: "connected",
+};
+
+interface Screen {
+  group: string;
+  // The option Space picks, and what comes of it.
+  picks: [option: string, ...what: unknown[]];
+  settings?: Partial<Settings>;
+  show: () => ReactNode;
+  state?: Partial<State>;
+  // What is pressed for the group to be on the page.
+  under?: () => HTMLElement | null | undefined;
+}
+const inSettings = (tab: string): Pick<Screen, "show" | "state"> => ({
+  show: () => (
+    <DesktopLayoutProvider
+      value={{
+        collapsed: false,
+        concentrate: vi.fn<() => void>(),
+        density: "normal",
+        focus: false,
+        hide: vi.fn<() => void>(),
+        peek: false,
+        resize: (density) => {
+          asked("resize", density);
+        },
+        toggle: vi.fn<() => void>(),
+      }}
+    >
+      <SettingsPage />
+    </DesktopLayoutProvider>
+  ),
+  state: { tabs: { settings: tab } },
+});
+const onAgent = (tab: string): Pick<Screen, "show" | "state"> => ({
+  show: () => <AgentPage id="a1" />,
+  state: { tabs: { agent: tab } },
+});
+const lia = (change: Partial<Agent>): unknown => ({
+  agent: { ...LIA, ...change },
+  channelIds: [],
+});
+const patch = (change: Partial<Settings>): unknown => ({ patch: change });
+
+const SCREENS: Record<string, Screen> = {
+  "a colleague's model": {
+    group: "Model",
+    picks: ["Haiku", "setAgentModels", { agentIds: ["a1"], modelId: "haiku" }],
+    show: () => <Colleague id="a1" />,
+    under: () => document.querySelector(".lv-brain__now button"),
+  },
+  "a person's role": {
+    group: "Role",
+    picks: ["Looks after", "setRole", { id: "bia", role: "admin" }],
+    show: () => <PeoplePage id="bia" />,
+  },
+  "the agents' autonomy": {
+    ...inSettings("agentes"),
+    group: "Autonomy",
+    picks: ["No guardrails", "the person"],
+  },
+  "an agent's computer": {
+    ...onAgent("ferramentas"),
+    group: "This computer",
+    picks: [
+      "Isolated Linux",
+      "saveAgent",
+      lia({ computer: true, computerKind: "linux" }),
+    ],
+  },
+  "an agent's effort": {
+    ...onAgent("perfil"),
+    group: "Reasoning effort",
+    picks: ["High", "saveAgent", lia({ effort: "high" })],
+  },
+  "how far a new agent goes": {
+    group: "How much does Lia do on its own?",
+    picks: ["Does everything", "the person"],
+    show: () => (
+      <AutonomyPick
+        guard
+        name="Lia"
+        onPick={(level) => {
+          asked("autonomy", level);
+        }}
+        value="normal"
+      />
+    ),
+  },
+  "how the agents' browser finds what to click": {
+    group: "Agents’ browser",
+    picks: ["With a classifier", "updateSettings"],
+    show: () => <BrowserClickCard />,
+  },
+  "the density of the app": {
+    ...inSettings("geral"),
+    group: "Display density",
+    picks: ["Comfortable", "resize", "roomy"],
+  },
+  "the dictation model": {
+    ...inSettings("geral"),
+    group: "Dictation model",
+    picks: ["Light", "voiceDownload", { model: "light" }],
+  },
+  "the language in Settings": {
+    ...inSettings("geral"),
+    group: "Idioma · Language",
+    picks: ["Português", "updateSettings", patch({ language: "pt" })],
+  },
+  "the language in the introduction": {
+    group: "Idioma · Language",
+    picks: ["Português", "updateSettings", patch({ language: "pt" })],
+    show: () => <Intro />,
+  },
+  "the look of the app": {
+    ...inSettings("geral"),
+    group: "Color and landscape",
+    picks: ["Beach", "updateSettings", patch({ skin: "praia" })],
+  },
+  "the theme in Leve": {
+    group: "Theme",
+    picks: ["Dark", "updateSettings", patch({ theme: "dark" })],
+    show: () => <LeveSettings />,
+  },
+  "the theme in Settings": {
+    ...inSettings("geral"),
+    group: "Theme",
+    picks: ["Dark", "updateSettings", patch({ theme: "dark" })],
+  },
+  "the theme on the people's page": {
+    group: "Theme",
+    picks: ["Dark", "setMyTheme", { theme: "dark" }],
+    show: () => <PeopleRolesPage />,
+  },
+  "what a message on WhatsApp does": {
+    group: "When a message arrives",
+    picks: ["Only keeps it", "settings", { inbound: "store" }],
+    show: () => (
+      <InboundCard
+        n={SHOP}
+        onSettings={(change) => {
+          asked("settings", change);
+        }}
+      />
+    ),
+  },
+  "what an agent may do with a service": {
+    group: "Tasks",
+    picks: ["Writes", "access", "write"],
+    show: () => (
+      <AccessPill
+        label="Tasks"
+        onChange={(level) => {
+          asked("access", level);
+        }}
+        options={[
+          { label: "Nothing", tone: "off", value: "none" },
+          { label: "Reads", tone: "read", value: "read" },
+          { label: "Writes", tone: "write", value: "write" },
+        ]}
+        value="none"
+      />
+    ),
+    under: () => document.querySelector(".pill-pick__btn"),
+  },
+  "what this device is told of": {
+    group: "Notices with the app closed",
+    picks: ["Everything", "choosePush", "all"],
+    show: () => <PushCard />,
+  },
+  "which of the two apps it is": {
+    ...inSettings("geral"),
+    group: "How it looks",
+    picks: ["Simple", "updateSettings", patch({ viewMode: "leve" })],
+  },
+  "whose an account is": {
+    group: "Whose account it is",
+    picks: [
+      "Each person’s",
+      "setConnectorScope",
+      { id: "t1", scope: "person" },
+    ],
+    show: () => <ConnectorDetails c={TASKS} onClose={vi.fn<() => void>()} />,
+  },
+  "whose an account is, in Leve": {
+    group: "Whose account it is",
+    picks: [
+      "Each person’s",
+      "setConnectorScope",
+      { id: "t1", scope: "person" },
+    ],
+    show: () => <ServicesPage />,
+    under: () =>
+      [...document.querySelectorAll("button")].find((b) =>
+        b.textContent.includes("Tasks")
+      ),
+  },
+};
+
+let root: Root;
+const settled = async (work: () => void): Promise<void> => {
+  await act(async () => {
+    work();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
+  });
+};
+const open = async (screen: Omit<Screen, "picks">): Promise<void> => {
+  const real = getState();
+  const settings = { ...real.settings, ...screen.settings };
+  state = {
+    ...real,
+    agents: [LIA],
+    computers: [],
+    connectors: [TASKS],
+    isolatedComputers: true,
+    people: [ANA, BIA],
+    ready: true,
+    settings: {
+      ...settings,
+      engines: {
+        ...settings.engines,
+        claude: { ...settings.engines.claude, installed: true, loggedIn: true },
+      },
+      language: "en",
+    },
+    you: "ana",
+    ...screen.state,
+  };
+  await settled(() => {
+    root.render(screen.show());
+  });
+  await settled(() => {
+    screen.under?.()?.click();
+  });
+};
+const nameOf = (group: Element): string | undefined =>
+  group.getAttribute("aria-label") ??
+  document.querySelector(
+    `[id="${group.getAttribute("aria-labelledby") ?? ""}"]`
+  )?.textContent;
+const groupOf = (name: string): Element =>
+  [...document.querySelectorAll('[role="radiogroup"]')].find(
+    (group) => nameOf(group) === name
+  )!;
+// Each option the keys go through.
+const walk = async (...keys: string[]): Promise<string[]> => {
+  const been: string[] = [];
+  for (const key of keys) {
+    // oxlint-disable-next-line no-await-in-loop -- one key after the other
+    await press(key);
+    been.push(active().textContent);
+  }
+  return been;
+};
+
+beforeEach(() => {
+  setLang("en");
+  root = createRoot(document.querySelector("#root")!);
+});
+afterEach(async () => {
+  await focus(undefined);
+  await settled(() => {
+    root.unmount();
+  });
+});
+
+describe("where a pick is saved at once, or asks first", () => {
+  it.each(Object.entries(SCREENS))(
+    "the arrows only move over %s",
+    async (_, screen) => {
+      await open(screen);
+      const group = groupOf(screen.group);
+      const options = [
+        ...group.querySelectorAll('[role="radio"]:not(:disabled)'),
+      ].map((option) => option.textContent);
+      const picked = (): (string | null)[] =>
+        [...group.querySelectorAll('[role="radio"]')].map((option) =>
+          option.getAttribute("aria-checked")
+        );
+      const before = picked();
+      asked.mockClear();
+      await focus(group.querySelector('[role="radio"][tabindex="0"]')!);
+      const down = await walk(...options.map(() => "ArrowDown"));
+      const back = await walk(...options.map(() => "ArrowLeft"));
+      expect(new Set(down)).toStrictEqual(new Set(options));
+      expect(new Set(back)).toStrictEqual(new Set(options));
+      await expect(walk("End", "Home")).resolves.toStrictEqual([
+        options.at(-1),
+        options[0],
+      ]);
+      await settled(vi.fn<() => void>());
+      expect(asked).not.toHaveBeenCalled();
+      expect(picked()).toStrictEqual(before);
+
+      const [option, ...what] = screen.picks;
+      const at = options.findIndex((text) => text.startsWith(option));
+      await walk(...options.slice(0, at).map(() => "ArrowRight"));
+      expect(active().textContent).toBe(options[at]);
+      await press(" ");
+      await settled(vi.fn<() => void>());
+      expect(
+        asked.mock.calls.map((call) => call.slice(0, what.length))
+      ).toContainEqual(what);
+    }
+  );
+});
+
+describe("in a form", () => {
+  it("the arrows pick how a routine repeats, and nothing is saved", async () => {
+    await open({
+      group: "Repeat",
+      show: () => <RoutinesPage />,
+      under: () =>
+        [...document.querySelectorAll("button")].find((b) =>
+          b.textContent.includes("New routine")
+        ),
+    });
+    const group = groupOf("Repeat");
+    const picked = (): string | undefined =>
+      group.querySelector('[aria-checked="true"]')?.textContent;
+    const options = [...group.querySelectorAll('[role="radio"]')].map(
+      (option) => option.textContent
+    );
+    asked.mockClear();
+    await focus(group.querySelector('[tabindex="0"]')!);
+    expect([active().textContent, picked()]).toStrictEqual([
+      options[0],
+      options[0],
+    ]);
+    for (const [key, option] of [
+      ["ArrowRight", options[1]],
+      ["End", options.at(-1)],
+      ["ArrowRight", options[0]],
+      ["ArrowLeft", options.at(-1)],
+      ["Home", options[0]],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- one key after the other
+      await press(key);
+      expect([active().textContent, picked()]).toStrictEqual([option, option]);
+    }
+    // The field that comes after is one Tab away, whatever option is picked.
+    await press("ArrowRight");
+    await press("Tab");
+    expect(group.contains(active())).toBeFalsy();
+    expect(asked).not.toHaveBeenCalled();
+  });
+});

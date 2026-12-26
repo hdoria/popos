@@ -21,6 +21,7 @@ import {
   type Routine,
   type RoutineCalls
 } from '../store'
+import { radioKeys } from '../radio-keys'
 import { Modal } from './Modal'
 
 // Where a routine's calls come from: a service on the internet (with its kind of secret), or only
@@ -49,7 +50,7 @@ export const SOURCES = (server = windowless()): { source: Source; label: string;
 export function SourcePicker({ value, onChange, local = true, disabled }: { value: Source | null; onChange: (s: Source) => void; local?: boolean; disabled?: boolean }): ReactNode {
   const list = SOURCES().filter((x) => local || x.source !== 'local')
   return (
-    <div className="hook-src" role="radiogroup" aria-label={L('ui.routineOutside.whereDoesTheCallComeFrom')}>
+    <div className="hook-src" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.routineOutside.whereDoesTheCallComeFrom')}>
       {list.map((x) => (
         <button key={x.source} type="button" role="radio" aria-checked={value === x.source} disabled={disabled} className={`hook-src__opt ${value === x.source ? 'is-on' : ''} ${x.source === 'local' ? 'hook-src__opt--apart' : ''}`} onClick={() => onChange(x.source)}>
           <span className="hook-src__dot" aria-hidden="true" />

@@ -4,6 +4,7 @@
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import { setDelegation, useStore, youPerson } from '../../../store'
+import { radioKeys } from '../../../radio-keys'
 import { message as errorText } from '../../Invite'
 import { useNow } from '../hooks'
 import { PersonFace, firstName, personLine, roleWords } from './bits'
@@ -105,7 +106,7 @@ export function Cover({ bare }: { bare?: boolean } = {}): ReactNode {
         <span className="lvt-pyou__hint">{L('ui.leve.team.peopleYou.onceSomeoneElseHereSeesThe')}</span>
       ) : (
         <>
-          <div className="lvt-pchips" role="radiogroup" aria-label={L('ui.leve.team.peopleYou.whoAnswersForMe')}>
+          <div className="lvt-pchips" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.leve.team.peopleYou.whoAnswersForMe')}>
             {choices.map((p) => (
               <button key={p.id} type="button" role="radio" aria-checked={to === p.id} title={`${p.name} · ${personLine(p)}`} className={`lvt-pchip lvt-pchip--face lvt-pchip--tall ${to === p.id ? 'is-on' : ''}`} onClick={() => setTo(p.id)}>
                 <PersonFace id={p.id} name={p.name} size={26} /> {firstName(p.name)}

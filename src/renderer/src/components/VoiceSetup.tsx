@@ -5,6 +5,7 @@ import { L } from '../../../shared/lang'
 import { updateSettings, useStore, voiceCancelDownload, voiceDownload, voiceStatus, windowless, type VoiceModelId, type VoiceStatus } from '../store'
 import { Icon } from './ui'
 import { serves } from '../served'
+import { radioKeys } from '../radio-keys'
 
 export const VOICE_CHOICES = (): { id: VoiceModelId; name: string; size: string; about: string }[] => [
   { id: 'recommended', name: L('ui.voiceSetup.recommended'), size: '574 MB', about: L('ui.voiceSetup.mostAccurateInAnyLanguage') },
@@ -51,7 +52,7 @@ export function VoiceSetup({ status, after }: { status: VoiceStatus; after?: Rea
     )
   return (
     <div className="voice-setup">
-      <div className="voice-setup__choices" role="radiogroup">
+      <div className="voice-setup__choices" role="radiogroup" {...radioKeys('picks')}>
         {VOICE_CHOICES().map((c) => (
           <button key={c.id} type="button" role="radio" aria-checked={pick === c.id} className={`voice-choice ${pick === c.id ? 'is-on' : ''}`} onClick={() => setPick(c.id)}>
             <span>

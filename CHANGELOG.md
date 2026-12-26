@@ -41,6 +41,7 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 - **Two people changing a channel's agents no longer undo each other.** Someone who had the channel's agents open while another person put one in took it out again on saving, with no word to either. Now only what each person turned is saved, from the channel's window, Leve's group sheet and an agent's page, and the window shows who came in or left meanwhile. The phone apps still send the whole list.
 - **Whoever leaves a closed channel stays out of it.** Someone who had the window of who reads it open, or Leve's group sheet, put that person back on saving, even when they changed only an agent. Now only the people they turned are saved, and opening a channel to everyone or closing it is never sent unless they asked for it. A page open since before the update still sends the whole list, until it is loaded again.
+- **The arrow keys go through a group of options.** Where one option is picked among a few, as in how a routine repeats, the arrows go to the next or the previous one and pick it, and Home and End go to the first and the last. Tab stops at the group once, at the option picked, instead of at each one. Where a pick is saved at once or asks first, as an agent's autonomy, a person's role or whose an account is, the arrows only move and Space picks, so nothing changes on the way.
 
 ## [0.9.0] - 2026-12-24
 

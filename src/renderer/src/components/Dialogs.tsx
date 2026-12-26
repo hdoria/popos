@@ -22,6 +22,7 @@ import { useDesktopLayout } from './DesktopBar'
 import { onPostgres, serves } from '../served'
 import { useChoice, usePeopleChoice } from '../channel-choice'
 import { call } from '../rpc'
+import { radioKeys } from '../radio-keys'
 import type { MessageHit, Person } from '../../../shared/types'
 
 const message = (e: unknown): string => (e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e))
@@ -281,7 +282,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
         <span className="field__label" id="answers-where">
           {L('ui.dialogs.whereTheAgentsAnswer')}
         </span>
-        <div className="choices" role="radiogroup" aria-labelledby="answers-where">
+        <div className="choices" role="radiogroup" {...radioKeys('picks')} aria-labelledby="answers-where">
           {choices.map((c) => (
             <button key={String(c.on)} type="button" role="radio" aria-checked={threads === c.on} className={`choice ${threads === c.on ? 'is-on' : ''}`} onClick={() => setThreadsOn(c.on)}>
               <b>{c.label}</b>

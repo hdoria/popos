@@ -52,6 +52,7 @@ import {
 import { useAgentsOff } from '../agents-off'
 import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { onPostgres, serves, serverTimeZone } from '../served'
+import { radioKeys } from '../radio-keys'
 import { AdminOnly } from './People'
 import { applySource, OutsideSetup, RoutineOutside, sourceHint, sourceOf, SourcePicker, type Source } from './RoutineOutside'
 import { Field, Sheet, Toggle, MoreBox } from './Pages'
@@ -340,7 +341,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
       }
     >
       <div className="rt-bar">
-        <div className="segmented rt-bar__views" role="radiogroup" aria-label={L('ui.routines.howToSeeThem')}>
+        <div className="segmented rt-bar__views" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.routines.howToSeeThem')}>
           {(
             [
               ['week', L('ui.routines.week')],
@@ -1299,7 +1300,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
           <textarea rows={4} value={draft.prompt} placeholder={pg ? L('ui.routines.sumUpWhatWeDidThisWeekIn') : L('ui.routines.eGGiveMeASummaryOfWhatsOpen')} onChange={(e) => set({ prompt: e.target.value })} />
         </Field>
         {!pg && <Field group label={L('ui.routines.whenItRuns')}>
-          <div className="segmented segmented--wide" role="radiogroup" aria-label={L('ui.routines.whenItRuns')}>
+          <div className="segmented segmented--wide" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.routines.whenItRuns')}>
             {(
               [
                 ['clock', L('ui.routines.atATime')],
@@ -1395,7 +1396,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
           <div className="routine-when">
             <div className="routine-when__row">
               <span className="routine-when__k">{L('ui.routines.repeats')}</span>
-              <div className="segmented" role="radiogroup" aria-label={L('ui.routines.repeat')}>
+              <div className="segmented" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.routines.repeat')}>
                 {(
                   [
                     ['week', L('ui.routines.everyWeek')],
@@ -1504,7 +1505,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
         <MoreBox fields title={team ? L('ui.routines.whoSeesItAndWhere') : L('ui.routines.whereToPost')} sub={postsLine} startOpen={pg || (team && scope === 'channel' && !target)}>
         {showScope && (
           <Field group label={L('ui.routines.whoseItIs')} hint={scope === 'channel' ? L('ui.routines.teamsItPostsInTheChannel') : pg ? undefined : L('ui.routines.yoursItRunsOnYourBehalfAnd', { hasOwner: !!(saved?.owner && saved.owner !== you && ownerName), ownerName })}>
-            <div className="segmented segmented--wide" role="radiogroup" aria-label={L('ui.routines.whoseItIs')}>
+            <div className="segmented segmented--wide" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.routines.whoseItIs')}>
               <button type="button" role="radio" aria-checked={scope === 'me'} className={scope === 'me' ? 'is-active' : ''} disabled={locked} onClick={() => set({ scope: 'me' })}>
                 {saved?.owner && saved.owner !== you && ownerName ? L('ui.routines.onlyForOwnername', { ownerName }) : L('ui.routines.justForMe')}
               </button>

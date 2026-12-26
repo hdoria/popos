@@ -35,6 +35,7 @@ import {
   useStore,
   watchRoutine
 } from '../../../store'
+import { radioKeys } from '../../../radio-keys'
 import { AgentAvatar, Icon } from '../../ui'
 import { Composer, MessageList, MessageRow } from '../../Conversation'
 import { message as errorText } from '../../Invite'
@@ -432,7 +433,7 @@ function GroupSettings({ conv, onClose, onLeave }: { conv: Conversation; onClose
         </div>
       )}
       {where === 'pick' && (
-        <div className="lvt-group" role="radiogroup" aria-labelledby="lvt-where">
+        <div className="lvt-group" role="radiogroup" {...radioKeys('picks')} aria-labelledby="lvt-where">
           <span id="lvt-where" className="lvt-group__label">
             {L('ui.leve.team.group.whereTheRepliesShow')}
           </span>
@@ -600,7 +601,7 @@ function LeaveGroup({ conv, onClose, pass }: { conv: Conversation; onClose: () =
       onClose={onClose}
       wide
     >
-      <div className="lvt-group" role="radiogroup" aria-labelledby="lvt-next">
+      <div className="lvt-group" role="radiogroup" {...radioKeys('picks')} aria-labelledby="lvt-next">
         <span id="lvt-next" className="lvt-group__label">
           {L('ui.leve.team.group.whoLooksAfterTheGroupNow')}
         </span>

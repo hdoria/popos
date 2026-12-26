@@ -31,6 +31,7 @@ import {
 } from '../store'
 import { onPostgres, serves } from '../served'
 import { inviteSubject, inviteText, mailtoUrl, whatsappUrl } from '../invite-share'
+import { radioKeys } from '../radio-keys'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
 import { AccessChoice, PersonAccessDialog } from './PersonAccess'
@@ -191,7 +192,7 @@ function InviteForm({ onClose }: { onClose: () => void }): ReactNode {
         <span className="field__label" id="invite-role">
           {L('ui.invite.role')}
         </span>
-        <div className={`choices ${roles.length > 1 ? 'invite-roles' : ''}`} role="radiogroup" aria-labelledby="invite-role">
+        <div className={`choices ${roles.length > 1 ? 'invite-roles' : ''}`} role="radiogroup" {...radioKeys('picks')} aria-labelledby="invite-role">
           {roles.map((r) => (
             <button key={r} type="button" role="radio" aria-checked={role === r} className={`choice ${role === r ? 'is-on' : ''}`} onClick={() => setRole(r)}>
               <b>{roleLabel(r)}</b>

@@ -141,6 +141,7 @@ import { searchSettings, settingsGroups, settingsGroupLabel, settingsStructure, 
 import { workspaceLabel } from '../../../shared/workspaces'
 import exportSkill from '../assets/tucano-export-skill.md?raw'
 import { dayLabel, daySummary, exceptionCount, groupHistory, type HistoryGroup, type HistoryStatus } from '../approval-history'
+import { radioKeys } from '../radio-keys'
 import { ACCESS_REQUEST, CONNECT_ACCOUNT, MAX_RESERVES, REACH_PER_DAY, lastFollower, reservesOf, skillAgentsFor, type Approval, type ConnectorScope, type Reserve } from '../../../shared/types'
 
 // Every page's head, the same on all of them: the title big, inside the content and at the same
@@ -742,7 +743,7 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
               {/* Cursor's models carry the effort in the name (…-high, …-xhigh): no separate pick. */}
               {engine !== 'cursor' && (
                 <Row label={L('ui.pages.reasoningEffort')} sub={L('ui.pages.moreEffortMeansLongerReasoning')}>
-                  <div className="segmented" role="radiogroup" aria-label={L('ui.pages.reasoningEffort')}>
+                  <div className="segmented" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.reasoningEffort')}>
                     {EFFORTS.map((ef) => (
                       <button key={ef.id} type="button" role="radio" aria-checked={draft.effort === ef.id} className={draft.effort === ef.id ? 'is-active' : ''} onClick={() => patch({ effort: ef.id }, true)}>
                         {ef.label}
@@ -1217,7 +1218,7 @@ function ComputerCard({ agentId, name, kind, onChange, grants, onGrant }: { agen
         name={server ? L('ui.pages.server') : L('ui.pages.thisComputer')}
         sub={server ? `${location.host} · ${L('ui.pages.alwaysOn')}` : undefined}
       >
-      <div className="segmented segmented--quiet" role="radiogroup" aria-label={server ? L('ui.pages.server') : L('ui.pages.thisComputer')}>
+      <div className="segmented segmented--quiet" role="radiogroup" {...radioKeys('moves')} aria-label={server ? L('ui.pages.server') : L('ui.pages.thisComputer')}>
         {COMPUTER_CHOICES()
           .filter((c) => c.value !== 'linux' || isolated || kind === 'linux') // on a server without Docker there's none to have
           .map((c) => (
@@ -1627,7 +1628,7 @@ function AutonomyControls({ own, inherited, perAgent, readOnly, onChange }: { ow
   const base: Policy = perAgent ? { agentLevel: level, globalRules: inherited?.actionRules, globalLevel: inherited?.autonomy } : { globalLevel: own.autonomy }
   return (
     <div className="autonomy">
-      <div className="segmented segmented--wide" role="radiogroup" aria-label={L('ui.pages.autonomy')}>
+      <div className="segmented segmented--wide" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.autonomy')}>
         {options.map((o) => (
           <button key={o} role="radio" aria-checked={value === o} className={value === o ? 'is-active' : ''} disabled={readOnly} onClick={() => value !== o && void pick(o === 'default' ? undefined : o)}>
             {o === 'default' ? L('ui.pages.default') : autonomyLabel(o)}
@@ -1976,7 +1977,7 @@ function ApprovalHistory({ approvals }: { approvals: Approval[] }): ReactNode {
     <section className="approvals-history">
       <div className="caps-title">
         <span className="grow">{L('ui.pages.history')}</span>
-        <div className="segmented segmented--quiet" role="radiogroup" aria-label={L('ui.pages.show')}>
+        <div className="segmented segmented--quiet" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.pages.show')}>
           <button role="radio" aria-checked={!only} className={!only ? 'is-active' : ''} onClick={() => setOnly(false)}>
             {L('ui.pages.all')}
           </button>
@@ -2785,7 +2786,7 @@ function ConnectorWhose({ c }: { c: Connector }): ReactNode {
     <div className="connector-whose">
       <div className="row row--between connector-whose__head">
         <strong>{L('ui.pages.whoseAccountItIs')}</strong>
-        <div className="segmented segmented--quiet" role="radiogroup" aria-label={L('ui.pages.whoseAccountItIs')}>
+        <div className="segmented segmented--quiet" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.whoseAccountItIs')}>
           <button role="radio" aria-checked={!personal} disabled={busy} className={personal ? '' : 'is-active'} onClick={() => pick('team')}>
             {L('ui.pages.teams2')}
           </button>
@@ -2884,7 +2885,7 @@ export function AddConnector({ onDone }: { onDone: (id?: string) => void }): Rea
 
   return (
     <Card title={L('ui.pages.newConnector')} lead={L('ui.pages.credentialsAreEncryptedIn')}>
-      <div className="segmented segmented--wide" role="radiogroup" aria-label={L('ui.pages.type')}>
+      <div className="segmented segmented--wide" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.pages.type')}>
         <button role="radio" aria-checked={kind === 'remote'} className={kind === 'remote' ? 'is-active' : ''} onClick={() => setKind('remote')}>
           {L('ui.pages.remoteUrl')}
         </button>
@@ -3273,7 +3274,7 @@ export function Toggle({ on, onChange, disabled, label, describedBy }: { on: boo
 export function LanguagePicker({ className = '', onChange = (language) => updateSettings({ language }) }: { className?: string; onChange?: (language: string) => void }): ReactNode {
   const language = useStore((s) => s.settings.language)
   return (
-    <div className={`segmented lang-picker ${className}`} role="radiogroup" aria-label="Idioma · Language">
+    <div className={`segmented lang-picker ${className}`} role="radiogroup" {...radioKeys('moves')} aria-label="Idioma · Language">
       {LANGS.map((l) => (
         <button key={l} type="button" role="radio" lang={l} aria-checked={language === l} className={language === l ? 'is-active' : ''} onClick={() => language !== l && onChange(l)}>
           {langName(l)}
@@ -3835,7 +3836,7 @@ export function BrowserClickCard(): ReactNode {
       lead={L('ui.pages.findsTheElementAnAgentAsks')}
     >
       <div className="browser-choice">
-        <div className="segmented segmented--wide" role="radiogroup" aria-label={L('ui.pages.agentsBrowser')}>
+        <div className="segmented segmented--wide" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.agentsBrowser')}>
           <button type="button" role="radio" aria-checked={!jobs.browser} className={jobs.browser ? '' : 'is-active'} onClick={() => choose('')}>
             {L('ui.pages.onlyByThePagesText')}
           </button>
@@ -3894,7 +3895,7 @@ function VoiceCard(): ReactNode {
               <>
                 {/* Both models stay on offer once dictation is on: the one in use reads as the
                     picked one, and the other is a click away. */}
-                <div className="voice-setup__choices" role="radiogroup" aria-label={L('ui.pages.dictationModel')}>
+                <div className="voice-setup__choices" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.dictationModel')}>
                   {VOICE_CHOICES().map((c) => (
                     <button key={c.id} type="button" role="radio" aria-checked={status.ownModel === c.id} className={`voice-choice ${status.ownModel === c.id ? 'is-on' : ''}`} onClick={() => void voiceDownload(c.id)}>
                       <span>
@@ -4069,7 +4070,7 @@ export function SettingsPage(): ReactNode {
                   <strong>{L('ui.pages.theme')}</strong>
                   <p className="muted small">{L('ui.pages.systemFollowsTheComputers')}</p>
                 </div>
-                <div className="segmented" role="radiogroup" aria-label={L('ui.pages.theme')}>
+                <div className="segmented" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.theme')}>
                   {(['system', 'light', 'dark'] as const).map((t) => (
                     <button key={t} type="button" role="radio" aria-checked={(settings.theme ?? 'system') === t} className={(settings.theme ?? 'system') === t ? 'is-active' : ''} onClick={() => updateSettings({ theme: t })}>
                       {t === 'system' ? L('ui.pages.system') : t === 'light' ? L('ui.pages.light') : L('ui.pages.dark')}
@@ -4097,7 +4098,7 @@ export function SettingsPage(): ReactNode {
                   <strong>{L('ui.pages.howItLooks')}</strong>
                   <p className="muted small">{L('ui.pages.simpleShowsOnlyTheDayToDay')}</p>
                 </div>
-                <div className="segmented" role="radiogroup" aria-label={L('ui.pages.howItLooks')}>
+                <div className="segmented" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.howItLooks')}>
                   {(['leve', 'completo'] as const).map((m) => (
                     <button key={m} type="button" role="radio" aria-checked={(settings.viewMode ?? 'completo') === m} className={(settings.viewMode ?? 'completo') === m ? 'is-active' : ''} onClick={() => setViewMode(m)}>
                       {m === 'leve' ? L('ui.pages.simple') : L('ui.pages.complete')}
@@ -4622,7 +4623,7 @@ function DensityRow(): ReactNode {
         <strong>{L('ui.desktop.density')}</strong>
         <p className="muted small">{L('ui.desktop.densityHint')}</p>
       </div>
-      <div className="segmented" role="radiogroup" aria-label={L('ui.desktop.density')}>
+      <div className="segmented" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.desktop.density')}>
         {options.map((o) => (
           <button
             key={o.value}
