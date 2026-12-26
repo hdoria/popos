@@ -68,10 +68,8 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
 }));
 
 let state: State;
-const loadOlder = vi.fn<(id: string, through?: string) => Promise<void>>(
-  async () => {
-    await Promise.resolve();
-  }
+const loadOlder = vi.fn<(id: string, through?: string) => Promise<boolean>>(
+  async () => await Promise.resolve(true)
 );
 vi.mock(import("../src/renderer/src/store"), async (original) => ({
   ...(await original()),
@@ -175,6 +173,7 @@ const slowPage = (): (() => Promise<void>) => {
     await new Promise<void>((resolve) => {
       arrived = resolve;
     });
+    return true;
   });
   return async () => {
     await act(async () => {
@@ -387,10 +386,12 @@ describe("the line of a routine's runs with nothing new, on the screen", () => {
       "reading",
       JSON.stringify({ "chat/garden": { id: "no-news:b", offset: -30 } })
     );
+    const end = slowPage();
     await render([d], { older: true });
     expect(loadOlder).toHaveBeenCalledWith(garden.id, "b");
     // The page came with an earlier run of the same line too.
     await render([a, b, c, d], { older: true });
+    await end();
     expect(head()?.textContent).toContain(count(4));
     expect(document.querySelector<HTMLElement>(".messages")?.scrollTop).toBe(
       30

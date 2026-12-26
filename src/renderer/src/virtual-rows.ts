@@ -23,9 +23,12 @@ export function useVirtualRows(
 ) {
   const heights = useRef(new Map<string, number>())
   const pin = useRef<{ id: string; top: number } | null>(null)
-  const [place, move] = useState({ focus, token, id: focus ?? saved })
+  const [place, move] = useState({ focus, token, saved, id: focus ?? saved })
   const jump = focus && (focus !== place.focus || token !== place.token)
-  const id = jump ? focus : place.id
+  // The place to go back to turned out to be another row (return-place.ts): there, unless a message is being shown.
+  const other = saved !== place.saved
+  const kept = other && focus === undefined ? saved : place.id
+  const id = jump ? focus : kept
   const center = id ? keys.indexOf(id) : -1
   const { from, to } = rowRange(keys.length, start, center)
   const first = keys[from]
@@ -38,8 +41,8 @@ export function useVirtualRows(
   const top = space(start, from)
   const bottom = space(to, keys.length)
   useLayoutEffect(() => {
-    if (jump || focus !== place.focus) move({ focus, token, id })
-  }, [jump, id, focus, token, place.focus])
+    if (jump || other || focus !== place.focus) move({ focus, token, saved, id })
+  }, [jump, other, id, focus, token, saved, place.focus])
   useLayoutEffect(() => {
     const el = ref.current
     const was = pin.current
@@ -52,7 +55,7 @@ export function useVirtualRows(
   const track = (el: HTMLDivElement): void => {
     if (keys.length - start < 32) return
     if (follow.current) {
-      if (place.id) move({ focus, token, id: undefined })
+      if (place.id) move({ focus, token, saved, id: undefined })
       return
     }
     const remaining = el.scrollHeight - el.scrollTop - el.clientHeight
@@ -67,7 +70,7 @@ export function useVirtualRows(
         index < 0
           ? Math.min(keys.length - 1, to + Math.floor((bottom - remaining) / ESTIMATE))
           : Math.max(start, from - Math.ceil((top - el.scrollTop) / ESTIMATE))
-      if (keys[next] !== place.id) move({ focus, token, id: keys[next] })
+      if (keys[next] !== place.id) move({ focus, token, saved, id: keys[next] })
       return
     }
     const row = rows[index]!
@@ -83,7 +86,7 @@ export function useVirtualRows(
       if (height > 0) heights.current.set(r.dataset.id!, height)
     })
     if (target.from !== from) pin.current = { id: key, top: boxes[index]!.top }
-    move({ focus, token, id: key })
+    move({ focus, token, saved, id: key })
   }
   return { from, to, top, bottom, track }
 }
