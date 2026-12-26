@@ -21,6 +21,38 @@ const lastLanguage = async (serverId: string): Promise<Language> => {
 };
 
 /**
+ * Speaks the account's language, and keeps it for this phone's next start. Undefined: the server
+ * hasn't said, and it is the one kept. Returns the way to stop, when it is no longer the one to speak.
+ */
+export const speakAs = (
+  serverId: string,
+  said: Language | undefined,
+  speak: (language: Language) => unknown
+): (() => void) => {
+  let alive = true;
+  const start = async (): Promise<void> => {
+    const last = await lastLanguage(serverId);
+    if (alive) {
+      speak(last);
+    }
+  };
+  if (said === undefined) {
+    void start();
+  } else {
+    speak(said);
+    const keeping =
+      said === null
+        ? AsyncStorage.removeItem(keyOf(serverId))
+        : AsyncStorage.setItem(keyOf(serverId), said);
+    // Without it the next start shows the phone's language for a moment.
+    keeping.catch(() => null);
+  }
+  return () => {
+    alive = false;
+  };
+};
+
+/**
  * This phone follows the person's own theme and language, wherever they changed them. The language
  * is the one the server confirmed: undefined until the last one seen here is read.
  */
@@ -43,33 +75,14 @@ export const useAccountLook = (store: Store): Language | undefined => {
     }
   }, [theme]);
 
-  useLayoutEffect(() => {
-    let alive = true;
-    const speak = (language: Language): void => {
-      L10n.setLanguage(language);
-      setSpoken(language);
-    };
-    const start = async (): Promise<void> => {
-      const last = await lastLanguage(serverId);
-      if (alive) {
-        speak(last);
-      }
-    };
-    if (said === undefined) {
-      void start();
-    } else {
-      speak(said);
-      const keeping =
-        said === null
-          ? AsyncStorage.removeItem(keyOf(serverId))
-          : AsyncStorage.setItem(keyOf(serverId), said);
-      // Without it the next start shows the phone's language for a moment.
-      keeping.catch(() => null);
-    }
-    return () => {
-      alive = false;
-    };
-  }, [said, serverId]);
+  useLayoutEffect(
+    () =>
+      speakAs(serverId, said, (language) => {
+        L10n.setLanguage(language);
+        setSpoken(language);
+      }),
+    [said, serverId]
+  );
 
   // Out of this server, the phone's own language again.
   useLayoutEffect(() => () => L10n.setLanguage(null), []);
