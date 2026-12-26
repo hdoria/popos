@@ -23,7 +23,7 @@ import type { AgentService, ReplyOutcome, ReplyTurn } from "../ai/service";
 import { withoutGoal } from "../job-goal";
 import { replyThread } from "../message-routing";
 import type { NewMessage } from "../message-routing";
-import { aloud, firstSentences } from "../spoken";
+import { aloud, firstSentences, unlabeled } from "../spoken";
 import { shareAdministration } from "./administration";
 import type { AgentReplies } from "./agent-replies";
 import { measuredService } from "./ai-services";
@@ -362,7 +362,7 @@ export class AgentVoice {
     this.answering.get(callId)?.abort();
     this.answering.set(callId, mine);
     try {
-      return await answerAloud(
+      const outcome = await answerAloud(
         service,
         {
           asker: person.name,
@@ -375,11 +375,25 @@ export class AgentVoice {
             await onCall(c, callId, agentId);
             return true;
           }),
-          wrote,
+          // Told by the service that each line begins with who said it, a model
+          // was seen to begin with this person nine times in ten. Told
+          // otherwise, it answered in a word.
+          wrote: (text) => {
+            const words = unlabeled(text, person.name);
+            if (words !== undefined) {
+              wrote(words);
+            }
+          },
         },
         this.o.listening ?? LISTENING,
         AbortSignal.any([signal, mine.signal])
       );
+      return outcome.ok
+        ? {
+            ...outcome,
+            text: unlabeled(outcome.text, person.name) ?? outcome.text,
+          }
+        : outcome;
     } finally {
       if (this.answering.get(callId) === mine) {
         this.answering.delete(callId);

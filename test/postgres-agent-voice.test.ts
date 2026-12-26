@@ -472,6 +472,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(written()).resolves.toStrictEqual([]);
     });
 
+    it("never says the person's name as a label, however it comes", async () => {
+      const { rows } = await sql.query<{ name: string }>(
+        "SELECT name FROM people WHERE id = $1",
+        [owner.id]
+      );
+      const name = rows[0]?.name ?? "";
+      const call = await start();
+      model = async ({ wrote }) => {
+        wrote?.(name.slice(0, 2));
+        wrote?.(`${name}: Dá`);
+        return await Promise.resolve({
+          cut: false,
+          ok: true,
+          text: `${name}: Dá 42.`,
+        });
+      };
+      const answer = await reply(call.id);
+      await expect(answer.text()).resolves.toBe(
+        '{"delta":"Dá"}\n{"delta":" 42."}\n{"done":true}\n'
+      );
+      model = async () =>
+        await Promise.resolve({ cut: false, ok: true, text: name });
+      const only = await reply(call.id);
+      await expect(only.text()).resolves.toBe(
+        `${JSON.stringify({ delta: name })}\n{"done":true}\n`
+      );
+    });
+
     it("shows the agent what they said without their name before it", async () => {
       const { rows } = await sql.query<{ name: string }>(
         "SELECT name FROM people WHERE id = $1",
