@@ -3263,8 +3263,8 @@ export function ModelSelect(p: { value: string; onChange: (v: string) => void; j
 }
 
 // `label` names it for a screen reader when no text sits next to it (a card's action, say).
-export function Toggle({ on, onChange, disabled, label }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string }): ReactNode {
-  return <button className={`toggle ${on ? 'is-on' : ''}`} role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />
+export function Toggle({ on, onChange, disabled, label, describedBy }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string; describedBy?: string }): ReactNode {
+  return <button className={`toggle ${on ? 'is-on' : ''}`} role="switch" aria-checked={on} aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={() => onChange(!on)} />
 }
 
 // ---------- Settings ----------

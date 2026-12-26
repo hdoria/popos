@@ -4,7 +4,7 @@
 // here what it leaves out there: a closed channel, a folder or a routine the
 // reader doesn't see. People, connected services and WhatsApp are the owner's
 // and the admins'.
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
 import type { ReactNode } from "react";
 
 import { seesAgent, withTeams } from "../../../shared/access";
@@ -16,6 +16,8 @@ import type { DocsTree } from "../../../shared/docs";
 import { L } from "../../../shared/lang";
 import type { PeopleAndRoles } from "../../../shared/people-view";
 import type { Agent, Person } from "../../../shared/types";
+import { SEARCH_SERVICE } from "../../../shared/web-search";
+import type { WebSearchSettings } from "../../../shared/web-search";
 import { ALL_CHATS } from "../../../shared/whatsapp";
 import type { WhatsAppState } from "../../../shared/whatsapp";
 import {
@@ -53,6 +55,8 @@ const readServices = async (): Promise<ConnectionsView> =>
   await call("connections");
 const readNumbers = async (): Promise<WhatsAppState> =>
   await call("whatsappState");
+const readSearch = async (): Promise<WebSearchSettings> =>
+  await call("webSearch");
 
 interface Row {
   id: string;
@@ -306,6 +310,78 @@ const ReadsWiki = ({
   );
 };
 
+// Why the agent can't be let search now, or why letting it does nothing yet.
+const searchTrouble = (
+  web: boolean,
+  settings: WebSearchSettings | undefined
+): { locks: boolean; why: string } | undefined => {
+  if (!web) {
+    const option = L("ui.agentPage.readWeb");
+    return { locks: true, why: L("ui.agentPage.searchNeedsWeb", { option }) };
+  }
+  const place = L("ui.peopleRoles.title");
+  if (settings === undefined) {
+    return { locks: true, why: L("ui.workspaceManager.loading") };
+  }
+  if (settings.key === null) {
+    return { locks: true, why: L("ui.agentPage.searchNeedsKey", { place }) };
+  }
+  return settings.key.state === "ready"
+    ? undefined
+    : { locks: false, why: L("ui.agentPage.searchKeyStopped", { place }) };
+};
+
+// The search goes with the pages, and takes the installation's key
+// (WebSearchKey.tsx). Locked, it can still be turned off.
+const SearchOfAgent = ({
+  agent,
+  edits,
+  web,
+}: {
+  agent: Agent;
+  edits: AgentEdits;
+  web: boolean;
+}): ReactNode => {
+  const why = useId();
+  const answer = useAnswer(
+    readSearch,
+    useStore((s) => s.connectionsRev)
+  );
+  const on = web
+    ? (edits.webSearch ?? fieldsOf(agent).webSearch)
+    : edits.webSearch === true;
+  const trouble = searchTrouble(web, answer.value);
+  return (
+    <>
+      <div className="agent-page__reads">
+        <span className="grow">{L("ui.agentPage.searchWeb")}</span>
+        <Toggle
+          describedBy={why}
+          disabled={trouble?.locks === true && !on}
+          label={L("ui.agentPage.searchWeb")}
+          on={on}
+          onChange={(webSearch) => {
+            editAgent(agent, { webSearch });
+          }}
+        />
+      </div>
+      <div className="agent-page__reads-why small" id={why}>
+        {web && answer.failed ? (
+          <Waiting answer={answer} />
+        ) : (
+          trouble !== undefined && <p>{trouble.why}</p>
+        )}
+        <p className="muted">
+          {L("ui.agentPage.searchLead", {
+            option: L("ui.postgresAgents.searchWeb"),
+            service: SEARCH_SERVICE,
+          })}
+        </p>
+      </div>
+    </>
+  );
+};
+
 // What leaves the server is decided by the owner and administrators, here as with
 // the connectors.
 const WebOfAgent = ({
@@ -315,24 +391,35 @@ const WebOfAgent = ({
   agent: Agent;
   edits: AgentEdits;
 }): ReactNode => {
-  const on = edits.web ?? fieldsOf(agent).web;
+  const { web: saved, webSearch } = fieldsOf(agent);
+  const on = edits.web ?? saved;
   return (
     <Card lead={L("ui.agentPage.webLead")} title={L("ui.agentPage.web")}>
       {agent.archived ? (
         <p className="small">
-          {L(on ? "ui.agentPage.readsWeb" : "ui.agentPage.noWeb")}
+          {L(on ? "ui.agentPage.readsWeb" : "ui.agentPage.noWeb")}{" "}
+          {serves("webSearch") &&
+            L(webSearch ? "ui.agentPage.searchesWeb" : "ui.agentPage.noSearch")}
         </p>
       ) : (
-        <div className="agent-page__reads">
-          <span className="grow">{L("ui.agentPage.readWeb")}</span>
-          <Toggle
-            label={L("ui.agentPage.readWeb")}
-            on={on}
-            onChange={(web) => {
-              editAgent(agent, { web });
-            }}
-          />
-        </div>
+        <>
+          <div className="agent-page__reads">
+            <span className="grow">{L("ui.agentPage.readWeb")}</span>
+            <Toggle
+              label={L("ui.agentPage.readWeb")}
+              on={on}
+              onChange={(web) => {
+                // The server takes the search away with it, and refuses one
+                // still to save.
+                const drops = !web && edits.webSearch === true;
+                editAgent(agent, { web, ...(drops ? { webSearch } : {}) });
+              }}
+            />
+          </div>
+          {serves("webSearch") && (
+            <SearchOfAgent agent={agent} edits={edits} web={on} />
+          )}
+        </>
       )}
     </Card>
   );

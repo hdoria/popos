@@ -9,6 +9,7 @@ import { AGENT_LIMITS, LASTING_FAILURES } from '../../../shared/agents'
 import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
 import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
+import { SEARCH_SERVICE } from '../../../shared/web-search'
 import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
 import { call } from '../rpc'
 import { serves } from '../served'
@@ -116,7 +117,13 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
 
 // While the AI chooses, the reply holds one of those it may choose: the name says nothing yet.
 function stopped(reply: AgentReplyView, name: string): string {
-  return reply.picked === 'choosing' ? L('ui.channelAnswers.stopped') : L('ui.postgresAgents.stopped', { name })
+  if (reply.picked === 'choosing') {
+    return L('ui.channelAnswers.stopped')
+  }
+  const text = L('ui.postgresAgents.stopped', { name })
+  // No answer comes to show what went out before that.
+  const { webSearches: searches = [] } = reply
+  return searches.length === 0 ? text : `${text} ${L('ui.postgresAgents.stoppedSearched', { searches: searches.map((s) => `“${s}”`).join(', '), service: SEARCH_SERVICE })}`
 }
 
 function directionsFor(reply: AgentReplyView, name: string): string {

@@ -600,3 +600,13 @@
 .web-pages a {
   color: var(--text-2);
 }
+/* What was searched shows whole, however long. */
+.web-pages--searches li {
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  white-space: normal;
+}
+/* What a switch does, or why it is locked, under it. */
+.agent-page__reads-why {
+  margin: -8px 0 12px;
+}

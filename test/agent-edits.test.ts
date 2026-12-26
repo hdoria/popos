@@ -74,6 +74,7 @@ describe("what is not saved on an agent's page", () => {
       name: "Front",
       role: "Greets",
       "skill:k1": false,
+      webSearch: true,
       wiki: "read",
     };
     page.editAgent(agent, edits);
@@ -244,7 +245,7 @@ describe("what is not saved on an agent's page", () => {
       KEY,
       written.replace(
         '{"name":"Front"}',
-        '{"channel:c1":"on","effort":"extreme","look":"blue","name":3,"role":"Ok","skill:k1":null}'
+        '{"channel:c1":"on","effort":"extreme","look":"blue","name":3,"role":"Ok","skill:k1":null,"webSearch":"on"}'
       )
     );
     await reload();

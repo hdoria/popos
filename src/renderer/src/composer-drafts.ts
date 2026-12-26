@@ -34,7 +34,8 @@ function restoreOnce(): void {
         text: d.text,
         ...(typeof d.clientId === 'string' ? { clientId: d.clientId } : {}),
         ...(typeof d.uploadHash === 'string' ? { uploadHash: d.uploadHash } : {}),
-        ...(d.personalDocs === true ? { personalDocs: true as const } : {})
+        ...(d.personalDocs === true ? { personalDocs: true as const } : {}),
+        ...(d.searchWeb === true ? { searchWeb: true as const } : {})
       })
     }
   } catch {}

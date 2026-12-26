@@ -112,6 +112,10 @@ const comes = async (message: Message): Promise<void> => {
   });
 };
 
+// What is left to do about a reply, over the field.
+const lineOver = (): string =>
+  document.querySelector(".agent-status__line")?.textContent ?? "";
+
 describe("an agent at work, where its answer will be", () => {
   let root: ReturnType<typeof createRoot>;
   const show = async (openThread?: string): Promise<void> => {
@@ -187,7 +191,10 @@ describe("an agent at work, where its answer will be", () => {
     ],
     ["en", "file", "Writing the file", "Desk is writing the file."],
     ["en", "computer", "Running code", "Desk is running code on its computer."],
+    ["en", "web", "Reading a page", "Desk is reading a web page."],
+    ["en", "search", "Searching the web", "Desk is searching the web."],
     ["pt", "documents", "Lendo documentos", "Desk está lendo documentos."],
+    ["pt", "search", "Pesquisando na web", "Desk está pesquisando na web."],
     ["pt", "file", "Escrevendo o arquivo", "Desk está escrevendo o arquivo."],
     [
       "pt",
@@ -205,6 +212,30 @@ describe("an agent at work, where its answer will be", () => {
       expect(heard()).toBe(sentence);
     }
   );
+
+  it("says over the field what a stopped answer had searched for, as no message will", async () => {
+    setServed({
+      postgres: { methods: ["snapshot", "agentReplies", "retryAgentReply"] },
+    });
+    await hears(reply({ finishedAt: 2, status: "cancelled" }));
+    expect(lineOver()).toContain(
+      L("ui.postgresAgents.stopped", { name: "Desk" })
+    );
+    expect(lineOver()).not.toContain("Exa");
+    await hears(
+      reply({
+        finishedAt: 2,
+        status: "cancelled",
+        webSearches: ["team plans", "yearly prices"],
+      })
+    );
+    expect(lineOver()).toContain(
+      L("ui.postgresAgents.stoppedSearched", {
+        searches: "“team plans”, “yearly prices”",
+        service: "Exa",
+      })
+    );
+  });
 
   it("names the service in use, and keeps to thinking for anything it doesn't know", async () => {
     await hears(
