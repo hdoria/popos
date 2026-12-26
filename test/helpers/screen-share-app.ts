@@ -145,6 +145,8 @@ const run = async (): Promise<object> => {
   await setTimeout(1000);
 
   const share = new ScreenShare();
+  // What there was as the page got what was picked.
+  let given: object | undefined;
   ses.setPermissionRequestHandler((_page, _permission, done) => {
     done(true);
   });
@@ -156,6 +158,7 @@ const run = async (): Promise<object> => {
       });
       const picked = all.find(({ name }) => name === SHEET);
       const frame = picked && (await share.start(picked, SIGN, page));
+      given ??= shared();
       give(frame === undefined ? null : { video: frame });
     })();
   });
@@ -237,6 +240,7 @@ const run = async (): Promise<object> => {
   const all = {
     closed,
     copyKept,
+    given,
     letGo,
     picks,
     signCrashed,

@@ -49,6 +49,7 @@ const { windowOf } = vi.hoisted(() => ({
         if (url.startsWith("data:") && !fake.signLoads) {
           throw new Error("refused");
         }
+        say("ready-to-show");
       },
       isVisible: () => fake.inSight,
       on: hears,
@@ -64,7 +65,11 @@ const { windowOf } = vi.hoisted(() => ({
       setContentProtection: vi.fn<() => void>(),
       setContentSize: vi.fn<(width: number, height: number) => void>(),
       setVisibleOnAllWorkspaces: vi.fn<() => void>(),
-      showInactive: vi.fn<() => void>(),
+      showInactive: vi.fn<() => void>(() => {
+        if (fake.inSight) {
+          say("show");
+        }
+      }),
       webContents: {
         executeJavaScript: async () => await fake.shows(),
         isBeingCaptured: () => fake.captured,
@@ -115,6 +120,14 @@ let share: InstanceType<typeof ScreenShare>;
 const picked = { id: "window:7:0" } as Electron.DesktopCapturerSource;
 const start = async (): Promise<unknown> =>
   await share.start(picked, "ana.example.com", near);
+// What came of it, with the errors the person is told of as one word.
+const outcome = async (asked: Promise<unknown>): Promise<unknown> => {
+  try {
+    return await asked;
+  } catch {
+    return "couldn't";
+  }
+};
 // The hidden window and the sign of the share that began last.
 const last = (): typeof fake.windows => fake.windows.slice(-2);
 const { platform } = process;
@@ -147,7 +160,6 @@ describe("a screen shared in a call", () => {
     const [relay, sign] = last();
     expect(relay?.setContentSize).toHaveBeenCalledWith(1440, 1080);
     expect(relay?.showInactive).not.toHaveBeenCalled();
-    sign?.say("ready-to-show");
     expect(sign?.showInactive).toHaveBeenCalledOnce();
     expect(open()).toStrictEqual([true, true]);
   });
@@ -271,12 +283,89 @@ describe("a screen shared in a call", () => {
 
   it("waits for its sign to come, but not for long", async () => {
     fake.inSight = false;
-    await start();
-    fake.captured = true;
+    const asked = outcome(start());
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(open()).toStrictEqual([true, true]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(asked).resolves.toBe("couldn't");
+    expect(open()).toStrictEqual([false, false]);
+  });
+
+  it("gives the page nothing before its sign is in sight, and gives it right then", async () => {
+    fake.inSight = false;
+    const given = vi.fn<(frame: unknown) => void>();
+    const asked = (async () => {
+      given(await start());
+    })();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(open()).toStrictEqual([true, true]);
+    expect(given).not.toHaveBeenCalled();
+    fake.inSight = true;
+    last()[1]?.say("show");
+    await asked;
+    expect(given).toHaveBeenCalledWith({ of: "the hidden window" });
+    // From here on, the page has as long as ever to take it.
     vi.advanceTimersByTime(9000);
     expect(open()).toStrictEqual([true, true]);
-    vi.advanceTimersByTime(1000);
-    expect(open()).toStrictEqual([false, false]);
+  });
+
+  it.each([
+    [
+      "its sign crashes",
+      (): void => last()[1]?.say("render-process-gone"),
+      true,
+    ],
+    ["its sign closes", (): void => last()[1]?.close(), true],
+    ["what was picked ends", (): void => last()[0]?.close(), true],
+    [
+      "the app's window closes",
+      (): void => {
+        near.destroy();
+      },
+      false,
+    ],
+    [
+      "the app stops it",
+      (): void => {
+        share.stop();
+      },
+      false,
+    ],
+  ])(
+    "gives the page nothing when %s before the sign is in sight",
+    async (_what, happens, told) => {
+      fake.inSight = false;
+      const asked = outcome(start());
+      await vi.advanceTimersByTimeAsync(600);
+      const both = last();
+      expect(both.map((one) => one.isDestroyed())).toStrictEqual([
+        false,
+        false,
+      ]);
+      happens();
+      await expect(asked).resolves.toBe(told ? "couldn't" : undefined);
+      expect(both.map((one) => one.isDestroyed())).toStrictEqual([true, true]);
+    }
+  );
+
+  it("gives the page nothing when another begins before its sign, or before it shows a thing", async () => {
+    fake.inSight = false;
+    const first = start();
+    await vi.advanceTimersByTimeAsync(600);
+    const [relay, sign] = last();
+    // Two at once, neither of which shows anything yet.
+    const second = start();
+    fake.inSight = true;
+    const third = start();
+    await expect(first).resolves.toBeUndefined();
+    await expect(second).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(third).resolves.toBeDefined();
+    expect([relay, sign].map((one) => one?.isDestroyed())).toStrictEqual([
+      true,
+      true,
+    ]);
+    expect(fake.windows.filter((one) => !one.isDestroyed())).toHaveLength(2);
   });
 
   it("ends once, and leaves the app's window with nothing of it", async () => {
@@ -318,8 +407,7 @@ describe("a screen shared in a call", () => {
 
   it("isn't shared without its sign", async () => {
     fake.signLoads = false;
-    await start();
-    await vi.advanceTimersByTimeAsync(0);
+    await expect(outcome(start())).resolves.toBe("couldn't");
     expect(open()).toStrictEqual([false, false]);
   });
 });

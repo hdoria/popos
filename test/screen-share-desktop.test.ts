@@ -57,6 +57,8 @@ describe.skipIf(!ready)("a window shared in a call", () => {
         notShared: { left: 0, said: "undefined" },
       },
       copyKept: { ...shown, copy: "live" },
+      // The page got nothing before the sign was in sight.
+      given: shown,
       letGo: none,
       // Right after they come up, neither a click nor a key picks anything.
       picks: {

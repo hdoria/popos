@@ -137,7 +137,8 @@ the server kept when the sign-in started. An app from before this link says that
   else. When what they picked can't be shown, the app says so. On Linux with Wayland the system's own window asks first, and the app's then shows what was picked
   there. A Mac that doesn't let the app see the screen gets a message with a way to the system's settings, and the app has to open again after it is allowed.
 - What was picked doesn't go to the page itself (`src/main/screen-share.ts`). The app shows it in a window of its own
-  that nobody sees, and the page gets that window. While the page takes it, or any copy of it, a small window over all
+  that nobody sees, and the page gets that window, once the sign below is in sight. If the sign doesn't come in ten
+  seconds, nothing is shared and the app says so. While the page takes it, or any copy of it, a small window over all
   others, another app that fills the screen included, says at which server it is shared and has a button that stops it.
   That button, the system's own, the shared window closing and the app's window closing all end every copy. So does the
   sign crashing or going out of sight, as when a Mac's app is hidden. Hiding or minimizing the app's window alone

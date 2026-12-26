@@ -178,40 +178,72 @@ function signOf(near: BrowserWindow, server: string): BrowserWindow {
 export class ScreenShare {
   // Ends the one there is.
   private end: (() => void) | undefined;
+  // The one asked for last, until something stops it.
+  private asked: symbol | undefined;
 
-  // What the page gets, or undefined when it couldn't be shown.
+  // What the page gets, once the sign is in sight. Undefined when it was stopped
+  // before; throws when it couldn't be shown, or its sign couldn't.
   async start(
     source: DesktopCapturerSource,
     server: string,
     near: BrowserWindow
   ): Promise<SharedFrame | undefined> {
     this.stop();
+    const asked = Symbol(server);
+    this.asked = asked;
     const relay = await relayOf(source);
-    if (near.isDestroyed()) {
+    if (near.isDestroyed() || this.asked !== asked) {
       relay.destroy();
       return undefined;
     }
-    const sign = signOf(near, server);
+    // oxlint-disable-next-line promise/avoid-new -- the windows tell by events
+    return await new Promise((resolve, reject) => {
+      this.showing(relay, signOf(near, server), near, { reject, resolve });
+    });
+  }
+
+  private showing(
+    relay: BrowserWindow,
+    sign: BrowserWindow,
+    near: BrowserWindow,
+    // Only the first of these counts.
+    page: {
+      reject: (error: Error) => void;
+      resolve: (frame: SharedFrame | undefined) => void;
+    }
+  ): void {
     let taken = false;
     let seen = false;
     let looks = 0;
-    // The page takes it and the sign is in sight: each has some time to begin,
-    // and none to stop. Looked at, since a Mac says that the sign hid when it is
+    // The sign comes, then the page takes it: each has some time to begin, and
+    // none to stop. Looked at, since a Mac says that the sign hid when it is
     // still there, as another app fills the screen, and nothing when the app is
     // hidden right then. Shown again, the sign would bring the app's other
     // windows with it.
-    const looking = setInterval(() => {
+    const look = (): void => {
       looks += 1;
       const late = looks >= LOOKS;
-      const takes = !relay.isDestroyed() && relay.webContents.isBeingCaptured();
       const inSight = !sign.isDestroyed() && sign.isVisible();
-      if ((!takes && (taken || late)) || (!inSight && (seen || late))) {
+      if (!inSight) {
+        if (seen || late) {
+          fail();
+        }
+        return;
+      }
+      if (!seen) {
+        seen = true;
+        looks = 0;
+        page.resolve(relay.webContents.mainFrame);
+        return;
+      }
+      const takes = !relay.isDestroyed() && relay.webContents.isBeingCaptured();
+      if (!takes && (taken || late)) {
         end();
         return;
       }
       taken = takes;
-      seen = inSight;
-    }, LOOK_MS);
+    };
+    const looking = setInterval(look, LOOK_MS);
     let ended = false;
     const end = (): void => {
       // Closing what is left tells of it again.
@@ -219,6 +251,7 @@ export class ScreenShare {
         return;
       }
       ended = true;
+      page.resolve(undefined);
       clearInterval(looking);
       near.removeListener("closed", end);
       if (this.end === end) {
@@ -230,16 +263,26 @@ export class ScreenShare {
         }
       }
     };
+    // Before the page got it, the person is told.
+    const fail = (): void => {
+      if (!ended) {
+        page.reject(new Error("The screen or its sign is gone"));
+        end();
+      }
+    };
     this.end = end;
-    relay.once("closed", end);
-    relay.webContents.once("render-process-gone", end);
-    sign.once("closed", end);
-    sign.webContents.once("render-process-gone", end);
+    // Right as it is shown. A Mac that is locked never says "show".
+    sign.once("ready-to-show", look);
+    sign.once("show", look);
+    relay.once("closed", fail);
+    relay.webContents.once("render-process-gone", fail);
+    sign.once("closed", fail);
+    sign.webContents.once("render-process-gone", fail);
     near.once("closed", end);
-    return relay.webContents.mainFrame;
   }
 
   stop(): void {
+    this.asked = undefined;
     this.end?.();
   }
 }
