@@ -1554,7 +1554,7 @@ describe('agents in a file', () => {
 
   test("an import whose answer never came looks for them in the team, and the server's no is a no", async () => {
     const base = line.call
-    const file = { size: null, bytes: async () => new TextEncoder().encode('{}') }
+    const file = { size: 2, bytes: async () => new TextEncoder().encode('{}') }
     let lost: Error | InstanceType<typeof Refused> = new Refused('nome repetido')
     let team: Json[] = [{ id: 'a', name: 'Ana' }]
     line.call = async (method, params) => {

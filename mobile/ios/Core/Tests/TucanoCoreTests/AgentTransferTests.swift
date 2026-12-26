@@ -329,6 +329,16 @@ struct AgentFileTextTests {
         #expect(parts.joined() == text && parts.allSatisfy { $0.utf16.count <= 1000 } && pieces("").isEmpty)
     }
 
+    @Test("a cut inside what is drawn as one letter loses nothing", arguments: ["👩‍👩‍👧‍👦👩‍👩‍👧‍👦", "🇧🇷🇧🇷🇧🇷", "e\u{301}\u{302}\u{303}a", "a\r\nb\r\n", "👍🏽👍🏽", "नमस्ते", "\u{1112}\u{1161}\u{11AB}\u{1100}", "ab😀cd"])
+    func composed(_ text: String) {
+        for size in 2...text.utf16.count {
+            let start = excerpt(text, lines: 99, length: size).text
+            #expect(start.utf16.count <= size && Array(text.utf16).starts(with: Array(start.utf16)))
+            let parts = pieces(text, size: size)
+            #expect(parts.allSatisfy { $0.utf16.count <= size } && parts.flatMap { Array($0.utf16) } == Array(text.utf16))
+        }
+    }
+
     @Test("one letter with accents without end is cut like any long text") func accents() {
         let text = "a" + String(repeating: "\u{301}", count: 900_000)
         let start = excerpt(text)

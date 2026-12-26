@@ -10,6 +10,9 @@ export const storage = new Map<string, string>()
 /** The notifications in the phone's list. */
 export const notifications = new Map<string, Record<string, unknown>>()
 
+/** The app a file is picked from: the size its open file has, whether it opens, and how many are open. */
+export const provider: { closed: boolean; open: number; size: number | null } = { closed: false, open: 0, size: 0 }
+
 export class Directory {
   readonly path: string
   constructor(...path: string[]) {
@@ -38,6 +41,15 @@ export class File {
   get exists(): boolean {
     return disk.has(this.path)
   }
+  /** What the phone says when the app a file comes from gives no size. */
+  get size(): number {
+    return 0
+  }
+  open(): { size: number | null; close(): void } {
+    if (provider.closed) throw new Error('no handle')
+    provider.open += 1
+    return { size: provider.size, close: () => void (provider.open -= 1) }
+  }
   create(): void {}
   write(value: string): void {
     this.writeSync(value)
@@ -60,6 +72,7 @@ export class File {
   }
 }
 
+export const FileMode = { ReadOnly: 'r' }
 export const Paths = { cache: 'cache', document: 'doc' }
 
 export const randomUUID = (): string => crypto.randomUUID()

@@ -212,7 +212,7 @@ export interface Imported {
   readonly name: string
 }
 
-/** A file picked, not read yet. `size` in bytes, when the phone says it. */
+/** A file picked, not read yet. `size` in bytes; null when no one knows it, and then it isn't read: it could be of any size. */
 export interface FileSource {
   readonly size: number | null
   bytes(): Promise<Uint8Array>
@@ -227,7 +227,8 @@ export class FileProblem extends Error {
 }
 
 async function textOf(source: FileSource): Promise<string> {
-  if (source.size !== null && source.size > AGENT_FILE.bytes) throw new FileProblem('long')
+  if (source.size === null) throw new FileProblem('unread')
+  if (source.size > AGENT_FILE.bytes) throw new FileProblem('long')
   let bytes: Uint8Array
   try {
     bytes = await source.bytes()
