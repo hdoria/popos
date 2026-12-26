@@ -10019,6 +10019,7 @@
   "ui.routines.quietHours": "{n, plural, one {# hour} other {# hours}}",
   "ui.routines.quietRunsWhereItPosts": "It watches the conversation it posts in. Quiet hours and a pause hold it, like any routine.",
   "ui.routines.ran": "Ran",
+  "ui.routines.ranAndIsOff": "It already ran and is off. After saving, turn it on to have it run again.",
   "ui.routines.ranHistorycountTimes": "ran {historyCount} times",
   "ui.routines.ranOnce": "ran once",
   "ui.routines.ranWhen": "ran {when}",

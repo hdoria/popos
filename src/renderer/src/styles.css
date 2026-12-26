@@ -18404,6 +18404,33 @@ button.agent-card__now:hover {
   font-size: 12px;
   color: var(--text-3);
 }
+/* On a phone, the name of a routine that's off has a line of its own, and "ran on" goes under Edit and the switch. */
+@media (max-width: 760px) {
+  .rt-row.is-off > .rt-row__open {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .rt-row.is-off .rt-row__name {
+    flex: 1 0 calc(100% - 32px);
+    max-width: none;
+  }
+  .rt-row.is-off .rt-row__sub {
+    margin-left: 32px;
+  }
+  .rt-row.is-off .rt-row__last {
+    display: none;
+  }
+  .rt-row__acts:has(.rt-row__done) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 4px;
+    width: min-content;
+  }
+  .rt-row__done {
+    order: 1;
+    white-space: nowrap;
+  }
+}
 .rt-offbtn {
   display: inline-flex;
   align-items: center;

@@ -7801,6 +7801,7 @@
   "ui.routines.pickAtLeastOneDay": "En az bir gün seç.",
   "ui.routines.previousWeek": "Önceki hafta (←)",
   "ui.routines.ran": "Çalıştı",
+  "ui.routines.ranAndIsOff": "Zaten çalıştı ve kapalı. Yeniden çalışması için kaydettikten sonra aç.",
   "ui.routines.ranHistorycountTimes": "{historyCount} kez çalıştı",
   "ui.routines.ranOnce": "bir kez çalıştı",
   "ui.routines.ranWhen": "{when} çalıştı",
