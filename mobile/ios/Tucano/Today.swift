@@ -25,6 +25,7 @@ struct TodayScreen: View {
                 VStack(alignment: .leading, spacing: 22) {
                     hello
                     if store.phase == .live && !store.team.isEmpty { teamLine }
+                    AgentsPaused()
                 }
                 if store.phase == .live { WorkSummary() }
                 else if store.phase != .signedOut && !store.conversations.isEmpty {

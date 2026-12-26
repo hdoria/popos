@@ -43,6 +43,7 @@ import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
 import { ChatProposal } from './Proposals';
 import { GoingReplies, ReplyAttempts } from './Replies';
+import { PausedOver } from './Paused';
 import { ArtifactStrip } from './Artifacts';
 import { SummarySheet } from './AgentPanels';
 
@@ -314,6 +315,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
       </Pressable>}
       {dmAgent != null && shownInTest(dmAgent) ? <View style={{ marginHorizontal: 12, marginBottom: 8 }}><AgentInTest agent={dmAgent} /></View> : null}
       <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
+      <PausedOver conversationId={conversationId} threadRootId={threadRootId} />
       <ReplyAttempts key={`attempts|${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} />
       <Composer key={conversationId + '|' + threadRootId} conversationId={conversationId} thread={threadRootId} />
       {channelSettings ? <ChannelSettings id={conversationId} onDismiss={() => setChannelSettings(false)} /> : null}

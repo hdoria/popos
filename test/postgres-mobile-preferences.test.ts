@@ -319,6 +319,39 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     expect(again.me?.about).toBe("Cuida das vendas");
   }, 60_000);
 
+  it("shows the pause to a member, as it changes and at opening", async () => {
+    const owner = await phone(ownerKey);
+    const [agent] = owner.team;
+    if (agent === undefined) {
+      throw new Error("the owner has no agent");
+    }
+    const { key } = await joined("Caio Ficticio");
+    const member = await phone(key);
+    await member.request("openDm", { agentId: agent.id });
+    const direct = (store: PhoneStore): string =>
+      store.conversations.find((c) => !c.isChannel && c.name === agent.id)
+        ?.id ?? "";
+    await waitFor("the conversation", () => direct(member) !== "");
+    const said = (store: PhoneStore): boolean[] => [
+      store.isAdmin,
+      store.paused,
+      store.pausedOver(direct(store), null),
+    ];
+    expect(said(member)).toStrictEqual([false, false, false]);
+
+    await owner.setPaused(true);
+    await waitFor("the pause to arrive", () => member.paused);
+    expect(said(member)).toStrictEqual([false, true, true]);
+    const opened = await phone(key);
+    expect(said(opened)).toStrictEqual([false, true, true]);
+
+    await owner.setPaused(false);
+    await waitFor("the pause to end", () => !member.paused && !opened.paused);
+    expect(said(member)).toStrictEqual([false, false, false]);
+    const again = await phone(key);
+    expect(said(again)).toStrictEqual([false, false, false]);
+  }, 60_000);
+
   it("ends on what the server has when an answer is lost, and says no refusal", async () => {
     line = await lossyLine(origin);
     const { id, key } = await joined("Davi Ficticio");

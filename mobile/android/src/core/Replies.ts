@@ -336,6 +336,16 @@ export class ReplyBook {
     return this.attempts(conversationId, threadId, archived).includes(last) ? null : last
   }
 
+  /**
+   * While agents are paused, whether to say it over the field, by the page's rule (PostgresAgents.tsx ReplyLines):
+   * always to who talks to an agent alone, and in a channel only to who has a reply that the pause stopped there.
+   */
+  pausedOver(conversationId: string, threadId: string | null, alone: boolean): boolean {
+    if (!this.access.paused || alone) return this.access.paused
+    const own = (this.lists.get(conversationId) ?? []).filter((r) => !r.leadOut)
+    return this.access.available && own.some((r) => r.requestId === own[0]?.requestId && r.attempt !== null && (threadId === null || r.threadId === threadId))
+  }
+
   /** The server would refuse another go at this one: it was repeated already, here or on another device, or can't be any more. */
   gone(reply: AgentReply): boolean {
     const list = this.lists.get(reply.conversationId)

@@ -1439,6 +1439,36 @@ describe('a change whose answer never came', () => {
   })
 })
 
+describe('the pause, for who is not an administrator', () => {
+  const alone = { id: 'd', kind: 'dm', name: 'a', members: [] }
+  beforeEach(async () => {
+    const others = line.call
+    line.call = (name, params) => {
+      const answer = others(name, params)
+      if (name !== 'snapshot') return answer
+      return { ...(answer as object), people: [{ id: 'me', name: 'Me', role: 'member' }], conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }, alone, { id: 'p', kind: 'dm', name: 'Bia', members: [] }] }
+    }
+    await store.reload()
+  })
+  const said = (): boolean[] => [store.paused, ...['d', 'c', 'p'].map((id) => store.pausedOver(id, null))]
+
+  test('shows as it opens and as it changes, and goes with it', async () => {
+    expect([store.isAdmin, ...said()]).toEqual([false, false, false, false, false])
+    await news({ type: 'agents_paused', paused: true })
+    expect(said()).toEqual([true, true, false, false])
+    await news({ type: 'agent_replies', conversationId: 'c', replies: [reply('r1', 'cancelled')] })
+    expect(said()).toEqual([true, true, true, false])
+    await news({ type: 'agents_paused', paused: false })
+    expect(said()).toEqual([false, false, false, false])
+    server.settings.paused = true
+    await store.reload()
+    expect(said()).toEqual([true, true, false, false])
+    delete server.settings.paused
+    await store.reload()
+    expect(said()).toEqual([false, false, false, false])
+  })
+})
+
 interface LookCase { name: string; theme: string; black: boolean; steps: string[]; look: string; blackAfter: boolean; sent: string[]; refused: boolean; unsure?: boolean }
 // The same table runs on the iPhone's Core (PreferencesTests.swift).
 const LOOKS: LookCase[] = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../look-cases.json'), 'utf8'))

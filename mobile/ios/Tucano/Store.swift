@@ -739,6 +739,13 @@ final class Store: PreferenceKeeper {
         return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
     }
 
+    /// Agents are paused, and this conversation says so over its field.
+    func pausedOver(_ conversationId: String, thread: String?) -> Bool {
+        _ = replyNews
+        let c = conversation(conversationId)
+        return replyBook.pausedOver(conversationId, thread: thread, alone: c?.isChannel == false && agent(c?.name) != nil)
+    }
+
     /// Another go at it would be refused: it was repeated already, here or on another device.
     func attemptGone(_ reply: AgentReply) -> Bool {
         _ = replyNews

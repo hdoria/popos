@@ -118,7 +118,7 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
-  conversations: { id: string }[];
+  conversations: { id: string; isChannel: boolean; name: string }[];
   createAgent: (
     fields: Record<string, unknown>,
     handleTyped: boolean,
@@ -127,6 +127,7 @@ export interface PhoneStore {
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
   firstSetup: { agentId: string | null; later: boolean } | null;
+  isAdmin: boolean;
   keepDraft: (
     text: string,
     conversationId: string,
@@ -140,6 +141,7 @@ export interface PhoneStore {
   me: { about: string; name: string; picture: string | null } | null;
   messages: ReadonlyMap<string, { conversationId: string; text: string }>;
   paused: boolean;
+  pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
   problem: string | null;
   putOffFirstSetup: () => Promise<void>;

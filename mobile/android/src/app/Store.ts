@@ -1000,6 +1000,12 @@ export class Store {
     return this.phase === 'live' ? this.replyBook.over(conversationId, threadId, (id) => this.agent(id)?.archived === true) : null
   }
 
+  /** Agents are paused, and this conversation says so over its field. */
+  pausedOver(conversationId: string, threadId: string | null): boolean {
+    const c = this.conversation(conversationId)
+    return this.replyBook.pausedOver(conversationId, threadId, c !== null && !c.isChannel && this.agent(c.name) !== null)
+  }
+
   /** Another go at it would be refused: it was repeated already, here or on another device. */
   attemptGone(reply: AgentReply): boolean {
     return this.phase === 'live' && this.replyBook.gone(reply)
@@ -1406,6 +1412,8 @@ export class Store {
   async keepInWiki(messageId: string): Promise<string | null> { return plain(await this.request('wikiKeepMessage', { messageId })) ?? null }
 
   // agents
+  /** An AI service answers for them. */
+  get agentsAnswer(): boolean { return this.s.agentAccess.answers }
   /** May create agents and change them: the server says who, whatever their role. */
   get managesAgents(): boolean { return this.s.agentAccess.manage && this.serves('createAgent', 'updateAgent') }
   /** May take agents out in a file, and bring them in from one: who manages them, as the page has it. */
