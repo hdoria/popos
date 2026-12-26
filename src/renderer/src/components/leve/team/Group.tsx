@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../../../../shared/lang'
 import { onPostgres, serves } from '../../../served'
-import { useAgentChoice } from '../../../channel-agents'
+import { useChoice, usePeopleChoice } from '../../../channel-choice'
 import { isTeam, type Agent, type Conversation } from '../../../../../shared/types'
 import {
   canEditChannel,
@@ -470,23 +470,17 @@ function GroupPeople({ conv, onClose }: { conv: Conversation; onClose: () => voi
   const state = useStore((s) => s)
   const others = othersOf(state)
   const team = state.agents.filter((a) => isTeam(a) && !a.archived)
-  const [everyone, setEveryone] = useState(!conv.people)
-  const [people, setPeople] = useState<string[]>(conv.people ? conv.people.map((p) => p.id).filter((p) => p !== state.you) : [])
-  const { change, has, turn } = useAgentChoice(conv.members)
+  const people = usePeopleChoice(conv, state.you)
+  const { everyone, locked, setEveryone } = people
+  const agents = useChoice(conv.members)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  // What was said to its people stays theirs: a closed group that had someone else doesn't open again.
-  const locked = !!conv.people && conv.people.length > 1
-  const flip = (list: string[], id: string, on: boolean): string[] => (on ? [...list, id] : list.filter((x) => x !== id))
   const save = (): void => {
     if (busy) return
     setBusy(true)
     const jobs: Promise<void>[] = []
-    const was = conv.people ? conv.people.map((p) => p.id).filter((p) => p !== state.you) : null
-    const next = everyone ? null : people
-    // Whoever saves it stays in it: closing someone else's open group doesn't shut them out of it.
-    if (JSON.stringify(was ? [...was].sort() : null) !== JSON.stringify(next ? [...next].sort() : null)) jobs.push(setChannelPeople(conv.id, next && [state.you, ...next]))
-    if (change) jobs.push(setChannelMembers(conv.id, change))
+    if (people.change) jobs.push(setChannelPeople(conv.id, people.change))
+    if (agents.change) jobs.push(setChannelMembers(conv.id, agents.change))
     Promise.all(jobs)
       .then(onClose)
       .catch((e: unknown) => {
@@ -503,7 +497,7 @@ function GroupPeople({ conv, onClose }: { conv: Conversation; onClose: () => voi
             <Icon name="users" size={15} /> {L('ui.leve.team.group.wholeCompany')}
           </Pick>
           {others.map((p) => (
-            <Pick key={p.id} on={everyone || people.includes(p.id)} disabled={everyone} onChange={(on) => setPeople(flip(people, p.id, on))}>
+            <Pick key={p.id} on={everyone || people.has(p.id)} disabled={everyone} onChange={(on) => people.turn(p.id, on)}>
               <PersonFace id={p.id} name={p.name} size={22} /> {firstName(p.name)}
             </Pick>
           ))}
@@ -514,7 +508,7 @@ function GroupPeople({ conv, onClose }: { conv: Conversation; onClose: () => voi
         <span className="lvt-group__label">{L('ui.leve.team.group.colleagues')}</span>
         <div className="lvt-picks">
           {team.map((a) => (
-            <Pick key={a.id} on={has(a.id)} onChange={(on) => turn(a.id, on)}>
+            <Pick key={a.id} on={agents.has(a.id)} onChange={(on) => agents.turn(a.id, on)}>
               <AgentAvatar agent={a} size={22} still /> {a.name}
             </Pick>
           ))}
