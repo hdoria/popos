@@ -13,15 +13,9 @@ extension Store: InviteLine {
     var startsInvites: Bool { me?.isAdmin == true && serves("invitePerson") }
 }
 
-/// What this person may do about invites, as the server last said it.
-struct InviteAccess: Equatable {
-    var rights: InviteRights? // nil until it comes, or while their role changes
-    var lost = false // the last reading failed: what it said before stays
-    var tries = 0
-}
-
 extension View {
-    func inviteAccess(_ access: Binding<InviteAccess>) -> some View { modifier(InviteAccessReader(access: access)) }
+    /// Asks what this person may do about invites, again at each news of the people or the invites.
+    func inviteAccess(_ access: InviteAccess, _ store: Store) -> some View { modifier(InviteAccessReader(access: access, store: store)) }
 
     /// Signed out, nothing of the invites stays on screen.
     fileprivate func closedOut(_ store: Store, _ close: @escaping () -> Void) -> some View {
@@ -30,44 +24,31 @@ extension View {
 }
 
 private struct InviteAccessReader: ViewModifier {
-    @Binding var access: InviteAccess
-    @Environment(Store.self) private var store
-    @State private var said: InviteRights?
-    @State private var reads = Reread()
+    let access: InviteAccess
+    let store: Store
 
     /// A permission given by a role changes no one in the list: the news of the people counts, not the people.
-    private struct Moment: Equatable { let people: Int; let invites: Int; let tries: Int }
+    private struct Moment: Equatable { let people: Int; let invites: Int }
 
     func body(content: Content) -> some View {
         content
-            .task(id: Moment(people: store.peopleRevision, invites: store.invitesRevision, tries: access.tries)) {
-                show()
-                read()
-            }
-            .onChange(of: store.me) { show() } // signed out, there is no one to have them
-    }
-
-    private func read() {
-        guard reads.ask() else { reads.told(); return } // the answer on its way is from before this news
-        Task {
-            let r = try? await store.request("myAccess", as: InviteRights.self)
-            let (keep, again) = reads.ended()
-            if keep {
-                access.lost = r == nil
-                if let r { said = r }
-                show()
-            }
-            if again { read() }
-        }
-    }
-
-    private func show() {
-        guard let said, let me = store.me, said.role == me.role else { access.rights = nil; return }
-        access.rights = said.within(me.limited)
+            .task(id: Moment(people: store.peopleRevision, invites: store.invitesRevision)) { await access.read(store) }
+            .closedOut(store) { access.close() }
     }
 }
 
 private func roleName(_ r: InviteRole) -> String { r == .admin ? String(localized: "Admin") : String(localized: "Membro") }
+
+private func said(_ s: InviteSummary) -> String {
+    var parts = [roleName(s.role), s.about]
+    switch s.sees {
+    case .all: parts.append(String(localized: "Todos os agentes e canais abertos"))
+    case .picked: parts.append(String(localized: "vê só o que você escolheu"))
+    case nil: break
+    }
+    if !s.teams.isEmpty { parts.append(String(localized: "Equipes: \(s.teams.joined(separator: ", "))")) }
+    return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+}
 
 private func title(_ i: OpenInvite) -> String {
     (i.name ?? "").trimmed.ifEmpty(i.role == .admin ? String(localized: "Convite de admin") : String(localized: "Convite de membro"))
@@ -75,8 +56,13 @@ private func title(_ i: OpenInvite) -> String {
 
 private func moment(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated).hour().minute()) }
 
-/// The server's no in its words; anything else is an invite whose link never came.
-private func words(_ e: any Error) -> String { (e as? Refusal)?.why ?? String(localized: "O servidor não devolveu o convite.") }
+/// A button of a row, for a screen reader: every row has the same ones.
+private func spoken(_ action: String, _ i: OpenInvite) -> String {
+    "\(action): \(i.whom ?? "\(title(i)), \(String(localized: "criado em \(moment(i.createdAt))"))")"
+}
+
+/// The server's no in its words; anything else, an answer that can't be read.
+private func words(_ e: any Error, unread: String = String(localized: "O servidor não devolveu o convite.")) -> String { (e as? Refusal)?.why ?? unread }
 
 /// Whom an invite is for, what they do and see; made, its link to send. The form waits for a live
 /// snapshot and for the rights the server says: on a guess, an administrator's invite would go
@@ -87,26 +73,26 @@ struct InviteMaker: View {
     @State private var access = InviteAccess()
     @State private var opened: InviteRights?
 
-    private var known: InviteRights? { store.loaded ? access.rights : nil }
+    private var form: InviteAccess.Form { access.form(store.me, loaded: store.loaded) }
 
     var body: some View {
         Group {
-            if let opened { InviteForm(store: store, opened: opened, now: access.rights) } else { waiting }
+            if let opened { InviteForm(store: store, opened: opened, now: access.rights(store.me)) } else { waiting }
         }
         .tint(Theme.accent)
         .presentationDetents([.large])
-        .inviteAccess($access)
-        .onChange(of: known, initial: true) { if opened == nil, let known, known.issues { opened = known } }
+        .inviteAccess(access, store)
+        .onChange(of: form, initial: true) { if opened == nil, case .open(let rights) = form { opened = rights } }
         .closedOut(store) { dismiss() }
     }
 
     private var waiting: some View {
         NavigationStack {
             Group {
-                if let known, !known.issues {
+                if form == .refused {
                     Text("Você não pode convidar pessoas agora.").font(.system(size: 15)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
-                } else if access.lost {
-                    LoadFailed { access.tries += 1 }
+                } else if form == .lost {
+                    LoadFailed { Task { await access.read(store) } }
                 } else {
                     Text("Carregando…").font(.system(size: 15)).foregroundStyle(Theme.text3)
                 }
@@ -127,7 +113,6 @@ private struct InviteForm: View {
     @State private var teams: [InviteTeam] = []
     @State private var teamsLost = false
     @State private var tries = 0
-    @State private var ready: MadeInvite?
 
     init(store: Store, opened: InviteRights, now: InviteRights?) {
         self.store = store
@@ -138,8 +123,9 @@ private struct InviteForm: View {
 
     var body: some View {
         Group {
-            if let ready { InviteReady(ready: ready) } else { form }
+            if let ready = desk.ready.first { InviteReady(ready: ready) } else { form }
         }
+        .closedOut(store) { desk.close() }
         .task(id: tries) {
             guard store.serves("teams") else { return }
             teamsLost = false
@@ -151,7 +137,7 @@ private struct InviteForm: View {
         }
     }
 
-    private var here: InviteChoices { InviteChoices(agents: store.agents, conversations: store.conversations) }
+    private var here: InviteChoices { InviteChoices(agents: store.agents, conversations: store.conversations, teams: teams) }
 
     private var form: some View {
         let member = draft.role == .member
@@ -274,8 +260,7 @@ private struct InviteForm: View {
     private func make() {
         Task {
             do {
-                guard let made = try await desk.make(draft, opened: opened, now: now, here: here) else { return }
-                ready = made
+                guard try await desk.make(draft, opened: opened, now: now, here: here) != nil else { return }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch { store.problem = words(error) }
         }
@@ -314,6 +299,9 @@ private struct InviteReady: View {
                 }
                 Text(ready.name.isEmpty ? String(localized: "Convite pronto") : String(localized: "Convite pra \(ready.name) pronto"))
                     .font(.display(30, .black)).foregroundStyle(Theme.text).padding(.top, 4)
+                Text(said(ready.summary))
+                    .font(.system(size: 15)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
                 if let mail = ready.mail {
                     Text(mail == .failed
                         ? String(localized: "Foram muitos convites por e-mail em pouco tempo, e este não foi enviado para \(ready.email). Mande você o link.")
@@ -372,7 +360,7 @@ struct InvitesCard: View {
     let rights: InviteRights
     @State private var desk: InviteDesk
     @State private var canceling: OpenInvite?
-    @State private var ready: MadeInvite?
+    @State private var ready: MadeInvite? // the one on screen: the next waits for its sheet to be gone
 
     init(store: Store, rights: InviteRights) {
         self.store = store
@@ -396,15 +384,16 @@ struct InvitesCard: View {
             .card()
         }
         .task(id: store.invitesRevision) { await desk.read() }
-        .closedOut(store) { ready = nil; canceling = nil }
-        .confirmationDialog(canceling.flatMap(named).map { String(localized: "Cancelar o convite pra \($0)?") } ?? String(localized: "Cancelar este convite?"),
+        .closedOut(store) { desk.close(); canceling = nil }
+        .onChange(of: desk.ready.first?.id) { if ready == nil || desk.ready.isEmpty { ready = desk.ready.first } }
+        .confirmationDialog(canceling?.whom.map { String(localized: "Cancelar o convite pra \($0)?") } ?? String(localized: "Cancelar este convite?"),
                             isPresented: Binding(get: { canceling != nil }, set: { if !$0 { canceling = nil } }), titleVisibility: .visible, presenting: canceling) { i in
-            Button("Cancelar convite", role: .destructive) { change { try await desk.revoke(i) } }
+            Button("Cancelar convite", role: .destructive) { cancel(i) }
             Button("Voltar", role: .cancel) {}
         } message: { _ in
             Text("O link para de funcionar. Dá pra convidar de novo quando quiser.")
         }
-        .sheet(item: $ready) { InviteReady(ready: $0) }
+        .sheet(item: $ready, onDismiss: { desk.sent(); ready = desk.ready.first }) { InviteReady(ready: $0) }
     }
 
     private func row(_ i: OpenInvite) -> some View {
@@ -422,21 +411,19 @@ struct InvitesCard: View {
             if rights.handles(i) {
                 Group {
                     if rights.renews(i), store.serves("renewInvite") {
-                        Button("Gerar outro link") {
-                            change { if let made = try await desk.renew(i) { ready = made } }
-                        }
-                        .buttonStyle(SoftButtonStyle())
+                        Button("Gerar outro link") { renew(i) }
+                            .buttonStyle(SoftButtonStyle())
+                            .accessibilityLabel(spoken(String(localized: "Gerar outro link"), i))
                     }
-                    if store.serves("revokeInvite") { Button("Cancelar convite") { canceling = i }.buttonStyle(SoftButtonStyle(text: Theme.danger)) }
+                    if store.serves("revokeInvite") {
+                        Button("Cancelar convite") { canceling = i }
+                            .buttonStyle(SoftButtonStyle(text: Theme.danger))
+                            .accessibilityLabel(spoken(String(localized: "Cancelar convite"), i))
+                    }
                 }
                 .disabled(desk.holds(i.id)).opacity(desk.holds(i.id) ? 0.5 : 1)
             }
         }
-    }
-
-    private func named(_ i: OpenInvite) -> String? {
-        let n = (i.name ?? "").trimmed.ifEmpty(i.about.trimmed)
-        return n.isEmpty ? nil : n
     }
 
     private func line(_ i: OpenInvite) -> String {
@@ -458,8 +445,18 @@ struct InvitesCard: View {
 
     private func day(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated)) }
 
-    private func change(_ work: @escaping () async throws -> Void) {
-        Task { do { try await work() } catch { store.problem = words(error) } }
+    private func renew(_ i: OpenInvite) {
+        Task { do { _ = try await desk.renew(i) } catch { store.problem = words(error) } }
+    }
+
+    private func cancel(_ i: OpenInvite) {
+        Task {
+            do {
+                if try await desk.revoke(i) == .gone {
+                    store.problem = String(localized: "Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.")
+                }
+            } catch { store.problem = words(error, unread: String(localized: "Não deu pra carregar agora.")) }
+        }
     }
 }
 
