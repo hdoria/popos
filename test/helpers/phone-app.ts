@@ -49,12 +49,40 @@ export interface PhoneSummary {
 export interface PhoneProposal {
   decidable: boolean;
   id: string;
+  status: string;
+}
+
+export interface PhoneReply {
+  conversationId: string;
+  id: string;
+  proposal: PhoneProposal | null;
+}
+
+export interface PhoneMessage {
+  id: string;
+  text: string;
 }
 
 export interface PhoneShelf {
   failed: boolean;
   list: { memories: { text: string }[] } | null;
   load: () => Promise<void>;
+}
+
+/** What a routine on the phone's screen can look up. */
+export interface PhoneSourcesShelf {
+  failed: boolean;
+  shared: boolean;
+  sources: { kinds: string[]; review: boolean } | null;
+}
+
+/** What the form of an agent keeps, of what the tests choose. */
+export interface PhoneAgentFields {
+  readonly instructions: string;
+  readonly name: string;
+  readonly role: string;
+  readonly testing: boolean;
+  readonly wiki: string;
 }
 
 /** Who asks for the desks of agents in a file: the Store, in the app. */
@@ -112,6 +140,35 @@ export interface PhoneSkillDesk {
   saveOver: () => Promise<boolean>;
 }
 
+/** A file attached to a message: its bytes in base64. */
+export interface PhoneFile {
+  data: string;
+  mime: string;
+  name: string;
+  size: number;
+}
+
+export interface PhoneMedia {
+  docs: PhoneFile[];
+  images: PhoneFile[];
+}
+
+/** The person let the agents a message calls have its files. */
+export interface PhoneLeave {
+  any: boolean;
+  to: readonly string[];
+}
+
+export interface PhoneSend extends PhoneMedia {
+  id: string;
+  state: "failed" | "queued" | "sending";
+  text: string;
+}
+
+export interface PhoneReleases {
+  release: (id: string) => Promise<boolean>;
+}
+
 /** What the app holds and shows, live. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
@@ -135,14 +192,32 @@ export interface PhoneStore {
     handleTyped: boolean,
     first: boolean
   ) => Promise<string | null>;
+  decideProposal: (
+    reply: PhoneReply,
+    approve: boolean
+  ) => Promise<PhoneProposal | "unconfirmed" | null>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
+  enqueue: (
+    conversationId: string,
+    thread: string | null,
+    text: string,
+    media: PhoneMedia,
+    leave: PhoneLeave | null
+  ) => boolean;
+  fileOffer: (
+    text: string,
+    conversationId: string,
+    files: readonly PhoneFile[]
+  ) => { leave: PhoneLeave | null } | null;
   firstSetup: { agentId: string | null; later: boolean } | null;
   keepDraft: (
     text: string,
     conversationId: string,
     thread: string | null
   ) => void;
+  keepInWiki: (message: PhoneMessage) => Promise<boolean>;
+  keepsInWiki: (message: PhoneMessage) => boolean;
   lacksFirstAgent: boolean;
   language: string | null;
   leftStep: (step: string, later?: boolean) => Promise<void>;
@@ -150,24 +225,32 @@ export interface PhoneStore {
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
+  messageById: (id: string) => PhoneMessage | null;
   messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  notice: string | null;
+  offline: { pending: PhoneSend[] };
   paused: boolean;
   phase: string;
   problem: string | null;
+  proposals: (conversationId?: string) => PhoneReply[];
   putOffFirstSetup: () => Promise<void>;
   removeSkill: (skill: PhoneSkill) => Promise<boolean>;
   request: (
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
+  retryPending: (item: PhoneSend) => void;
   setLanguage: (language: string) => Promise<void>;
   setLook: (look: string, keepBlack: (black: boolean) => void) => Promise<void>;
   setMyName: (name: string) => Promise<void>;
   setMyPicture: (picture: string | null) => Promise<void>;
   setPaused: (paused: boolean) => Promise<void>;
+  servesSources: boolean;
   settings: { raw: Record<string, unknown> };
   skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;
   skillVersions: (id: string) => Promise<{ body: string }[]>;
+  /** Reads it now, and again with the news. Returns how to end it. */
+  showsSources: (shelf: PhoneSourcesShelf) => () => void;
   start: () => void;
   stop: () => void;
   team: { id: string; name: string }[];
@@ -176,7 +259,12 @@ export interface PhoneStore {
 }
 
 export interface PhoneApp {
-  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  Agent: { decode: (json: unknown) => PhoneAgent };
+  AgentReply: { list: (json: unknown) => PhoneReply[] };
+  AgentReleases: new (
+    server: { request: PhoneLink["call"] },
+    changed: () => void
+  ) => PhoneReleases;
   ChannelSummary: PhoneDecoder<object>;
   ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
   ImportDesk: new (team: PhoneTeam) => PhoneImport;
@@ -195,8 +283,12 @@ export interface PhoneApp {
     server: { request: PhoneLink["call"]; you: string },
     agentId: string | null
   ) => PhoneShelf;
+  SourcesShelf: new (store: PhoneStore, routine: object) => PhoneSourcesShelf;
   OpenSummary: { channel: (id: string, summary: object) => PhoneSummary };
-  Routine: { list: PhoneDecoder<object[]> };
+  Routine: {
+    decode: (json: unknown) => object;
+    list: PhoneDecoder<object[]>;
+  };
   Snapshot: PhoneDecoder<{
     conversations: { id: string; isChannel: boolean }[];
     served: { methods: Set<string> | null };
@@ -205,19 +297,47 @@ export interface PhoneApp {
     server: { id: string; origin: string; pin: null },
     token: string
   ) => PhoneStore;
+  agentFields: (
+    agent: PhoneAgent,
+    conversations: readonly never[]
+  ) => PhoneAgentFields;
+  changes: (
+    id: string,
+    was: PhoneAgentFields,
+    now: PhoneAgentFields
+  ) => Record<string, unknown> | null;
+  creation: (
+    fields: PhoneAgentFields,
+    handleTyped: boolean
+  ) => Record<string, unknown>;
   /** Every file the app wrote, by its path. */
   disk: Map<string, string>;
   fetchHttp: PhoneHttp;
+  firstAsked: PhoneAgentFields;
   newAgent: Record<string, unknown>;
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
+  withWiki: (
+    fields: PhoneAgentFields,
+    was: PhoneAgentFields,
+    on: boolean
+  ) => PhoneAgentFields;
 }
 
 const FROM = {
   "app/Store.ts": ["Store"],
   "app/__tests__/phone.ts": ["disk", "storage"],
-  "core/AgentForm.ts": ["newAgent"],
+  "core/AgentForm.ts": [
+    "agentFields",
+    "changes",
+    "creation",
+    "firstAsked",
+    "newAgent",
+    "withWiki",
+  ],
+  "core/AgentRelease.ts": ["AgentReleases"],
   "core/index.ts": [
+    "Agent",
     "AgentReply",
     "ChannelSummary",
     "ExportDesk",
@@ -228,6 +348,7 @@ const FROM = {
     "OpenSummary",
     "Routine",
     "Snapshot",
+    "SourcesShelf",
     "fetchHttp",
   ],
 };

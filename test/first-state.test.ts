@@ -2,7 +2,8 @@
 // (WEB in src/server/index.ts) as the server sends it, with the app's own calls
 // behind it (src/renderer/src/rpc.ts), in a stand-in browser. A server may have
 // taken a request that failed for the page, and then the state still comes on
-// the line of events.
+// the line of events. Or it takes the request, and says there that it could not
+// read the state.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -91,9 +92,11 @@ const settle = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
 const STATE = { you: "ana" };
+const AGAIN = "I couldn't answer now. Try again.";
 
 // A page just loaded, whose app asked for its first state and heard `first`.
-const load = async (first: number) => {
+// Any other request hears `other`.
+const load = async (first: number, other = 502) => {
   const { document } = parseHTML("<html lang='en'><body></body></html>");
   const line = new Line();
   const asked: string[] = [];
@@ -119,7 +122,7 @@ const load = async (first: number) => {
       }
       const isFirst = init.body?.includes('"method":"snapshot"') === true;
       asked.push(isFirst ? "snapshot" : "another");
-      return await answered(isFirst ? first : 502);
+      return await answered(isFirst ? first : other);
     },
     location: {
       reload: () => {
@@ -160,6 +163,12 @@ const load = async (first: number) => {
     asked,
     call,
     document,
+    // As the server says that it could not do what the request with this number
+    // asked. `passing`: what failed may pass, as it marks its first state.
+    fails: async (id: number, passing?: true) => {
+      line.sends({ error: AGAIN, id, ...(passing && { passing }) });
+      await settle();
+    },
     line,
     reloads: () => reloads,
     // The person's device: the server refuses all of it from now on.
@@ -258,6 +267,79 @@ describe("the page's first request", () => {
       expect(tries()).toBeUndefined();
     }
   );
+
+  // How many loads in a row failed before, and the wait of this one.
+  it.each([
+    [0, 1000],
+    [1, 2000],
+    [2, 4000],
+    [3, 8000],
+    [4, 16_000],
+    [5, 30_000],
+    [6, 30_000],
+  ])(
+    "when the server couldn't read the state, with %i loads before it, loads again once, %i ms later",
+    async (before, wait) => {
+      if (before > 0) {
+        kept.set("tucano:first-state-tries", String(before));
+      }
+      const page = await load(204);
+      await page.fails(1, true);
+      // The line stays up, and its beats count for nothing more.
+      page.line.says("ping");
+      page.line.says("ping");
+      page.line.says("ping");
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(page.reloads()).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(page.reloads()).toBe(1);
+      expect(tries()).toBe(String(before + 1));
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(page.reloads()).toBe(1);
+      // An error would only be thrown and lost.
+      expect(page.app()).toBe("waiting");
+    }
+  );
+
+  it("counts one load when the request is lost and the server couldn't read the state either", async () => {
+    const page = await load(502);
+    await vi.advanceTimersByTimeAsync(500);
+    await page.fails(1, true);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(page.reloads()).toBe(0);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.reloads()).toBe(1);
+    expect(tries()).toBe("1");
+  });
+
+  // A refusal has no mark, nor has anything from a server of before it.
+  it("stays, and tells the app, when the server says no to the state", async () => {
+    const page = await load(204);
+    await page.fails(1);
+    expect(page.app()).toStrictEqual(new Error(AGAIN));
+    page.line.says("ping");
+    page.line.says("ping");
+    page.line.says("ping");
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.reloads()).toBe(0);
+    expect(tries()).toBeUndefined();
+  });
+
+  it("tells the app what the server says of any other request, before and after the state", async () => {
+    const page = await load(204, 204);
+    const other = page.call("markRead", { conversationId: "general" });
+    void page.fails(2, true);
+    await expect(other).rejects.toThrow(AGAIN);
+    expect(page.app()).toBe("waiting");
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+    const later = page.call("snapshot");
+    void page.fails(3, true);
+    await expect(later).rejects.toThrow(AGAIN);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(page.reloads()).toBe(0);
+    expect(tries()).toBeUndefined();
+  });
 
   it("loads again at once when the server doesn't know the page's line", async () => {
     const page = await load(410);

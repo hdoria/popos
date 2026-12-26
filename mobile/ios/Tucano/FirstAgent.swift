@@ -4,11 +4,12 @@ import UIKit
 
 /// An owner with an empty team (or anyone making one more agent): the first agent, chosen with the
 /// Tuca by picking what it should take off their hands, not by filling a form. Calls `done` once
-/// the agent exists (or the owner chose to do it later).
+/// the agent exists.
 struct FirstAgentFlow: View {
     @Environment(Store.self) private var store
     let done: () -> Void
     var later: (() -> Void)? // they chose to do it later; without it, `done` too
+    var gone: (() -> Void)? // this person may no longer make one; without it, `done` too
 
     // Asked again as the first, the server answers the one it made. Decided once: making it changes what the server says.
     @State private var first: Bool?
@@ -35,6 +36,7 @@ struct FirstAgentFlow: View {
         .background(Theme.bg.ignoresSafeArea())
         .onAppear { if first == nil { first = store.lacksFirstAgent } }
         .onDisappear { dictation.stop() }
+        .onChange(of: store.managesAgents, initial: true) { if !$1 { (gone ?? done)() } }
         .onChange(of: dictation.problem) { if let p = dictation.problem { problem = p; dictation.problem = nil } }
         .sheet(item: $form, onDismiss: { if made { done() } }) {
             AgentEditor(existing: nil, job: $0.job, first: first == true) { _ in made = true }
@@ -229,6 +231,7 @@ private struct AgentBirth: View {
     let done: () -> Void
     @Environment(Store.self) private var store
     @State private var naming = false
+    @State private var testing = AgentFields.firstAsked.testing
     @State private var busy = false
     @State private var problem: String?
     @FocusState private var nameFocused: Bool
@@ -251,6 +254,9 @@ private struct AgentBirth: View {
                     Spacer(minLength: 0)
                 }
                 card.padding(.top, 20)
+                if store.testsAgents(first: first) {
+                    TestFirst(testing: $testing).padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous)).padding(.top, 14)
+                }
                 if let told { Text(told).font(.footnote).foregroundStyle(Theme.danger).padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading) }
             }
             .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 16)
@@ -260,7 +266,7 @@ private struct AgentBirth: View {
             VStack(spacing: 4) {
                 Button { Task { await call() } } label: {
                     if busy { ProgressView().tint(.white) } else {
-                        Text(t.feminine ? String(localized: "Chamar a \(name) pro time") : String(localized: "Chamar o \(name) pro time")).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(store.testsAgents(first: first) && testing ? String(localized: "Criar") : t.feminine ? String(localized: "Chamar a \(name) pro time") : String(localized: "Chamar o \(name) pro time")).lineLimit(1).minimumScaleFactor(0.8)
                     }
                 }
                 .buttonStyle(.big)
@@ -343,6 +349,7 @@ private struct AgentBirth: View {
         var f = AgentFields()
         f.name = name; f.handle = AgentHandle.free(name, among: others); f.role = t.role; f.instructions = t.instructions
         f.look.take(color: plan.color)
+        f.testing = testing
         return f
     }
     private var wrong: AgentFields.Problem? { fields.problem(since: AgentFields(), of: nil, among: others) }
@@ -357,10 +364,12 @@ private struct AgentBirth: View {
 
     /// The agent, with the template's job. What isn't said here is the server's to fill in.
     private func call() async {
+        guard !busy else { return }
         busy = true
         defer { busy = false }
         do {
             _ = try await store.createAgent(fields, handleTyped: true, first: first)
+            guard store.managesAgents else { return } // closed meanwhile
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             done()
         } catch {

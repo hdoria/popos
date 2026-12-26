@@ -747,6 +747,17 @@ export class ConnectorUse {
   }
 }
 
+// What the request's card said may have come before it, in one word.
+function cameBefore({
+  ranCode,
+  readOutside,
+}: ServiceAction): "both" | "code" | "reading" | undefined {
+  if (ranCode === true) {
+    return readOutside === true ? "both" : "code";
+  }
+  return readOutside === true ? "reading" : undefined;
+}
+
 // A decision, in the team's history: never the arguments or the conversation.
 export async function tellAction(
   c: PoolClient,
@@ -782,11 +793,13 @@ export async function tellAction(
       target: e.action.connectorId,
     });
   }
+  const before = cameBefore(e.action);
   await audit(c, {
     actor: e.actor,
     at: e.at,
     detail: {
       agent: agent?.name ?? "",
+      ...(before === undefined ? {} : { before }),
       name: e.action.service,
       outcome: e.outcome,
       tool: e.action.tool,

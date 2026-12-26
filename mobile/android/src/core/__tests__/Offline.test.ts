@@ -3,8 +3,9 @@ import { speakAs } from '../../app/Account'
 import { shareExport, writeExport } from '../../app/ExportFile'
 import { Links } from '../../app/Links'
 import { Offline, eraseOffline } from '../../app/Offline'
+import { pickedSource } from '../../app/PickedFile'
 import { Servers } from '../../app/Servers'
-import { disk, storage } from '../../app/__tests__/phone'
+import { disk, provider, storage } from '../../app/__tests__/phone'
 import { Snapshot } from '../Models'
 
 vi.mock('@react-native-async-storage/async-storage', () => import('../../app/__tests__/phone'))
@@ -36,6 +37,13 @@ test('restarting keeps a queued thread reply, but never automatically retries an
   expect(reopened.pending[0].docs).toEqual(media.docs)
   reopened.discard(reopened.pending[0])
   expect(new Offline('server').pending.map((p) => p.text)).toEqual(['Beta'])
+})
+
+test('a queued message keeps, over a restart, whether its files go to the agents and to which', () => {
+  const box = new Offline('server')
+  box.enqueue('chat', null, 'Read it', media, { any: true, to: ['lia'] })
+  box.enqueue('chat', null, 'Only here', media)
+  expect(new Offline('server').pending.map((p) => p.leave)).toEqual([{ any: true, to: ['lia'] }, undefined])
 })
 
 test('attachment drafts belong to one server and thread, and forgetting the server removes them', () => {
@@ -159,4 +167,18 @@ test('the app that took the file has a minute to read it, also when the sharing 
   } finally {
     vi.useRealTimers()
   }
+})
+
+test('the size of a file picked is what the phone says, or what the open file has, and never a guess', () => {
+  const size = (said?: number) => pickedSource({ uri: 'content://files/1', size: said }).size
+  provider.size = 9
+  expect([size(5), size(), size(0)]).toEqual([5, 9, 9])
+  // What comes through a pipe has none.
+  provider.size = 0
+  expect(size()).toBeNull()
+  provider.size = null
+  expect(size()).toBeNull()
+  expect(provider.open).toBe(0)
+  provider.closed = true
+  expect(size()).toBeNull()
 })

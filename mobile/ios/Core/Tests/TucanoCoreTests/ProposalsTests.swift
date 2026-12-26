@@ -110,6 +110,45 @@ struct ProposalsTests {
         #expect(!b.waitsOver("m2"))
     }
 
+    @Test("one decided without an answer is told when its end is here, once, and not while it waits or runs")
+    func doubted() throws {
+        var b = book(try proposing("p"))
+        b.doubt("c", "p")
+        #expect(b.doubtful == ["c"] && b.cleared().isEmpty)
+        b.heard("c", [try proposing("p", "running")])
+        #expect(b.cleared().isEmpty)
+        b.heard("c", [try proposing("p", "done")])
+        #expect(b.cleared().map(\.id) == ["p"])
+        #expect(b.doubtful.isEmpty && b.cleared().isEmpty)
+    }
+
+    @Test("one in doubt outlasts a new opening, and goes with its conversation, with another decision and with the person")
+    func doubtEnds() throws {
+        var b = book(try proposing("p"))
+        b.doubt("c", "p")
+        b.open(ReplyAccess(available: true, paused: false))
+        b.forget("other")
+        #expect(b.doubtful == ["c"])
+        b.forget("c")
+        #expect(b.doubtful.isEmpty)
+        b.doubt("c", "p")
+        let first = b.trust("p"), second = b.trust("p")
+        #expect(first && !second)
+        b.doubt("c", "p")
+        b.left()
+        b.open(ReplyAccess(available: true, paused: false))
+        b.heard("c", [try proposing("p", "done")])
+        #expect(b.doubtful.isEmpty && b.cleared().isEmpty && b.ended("c") == nil)
+    }
+
+    @Test("a read says whether it was taken")
+    func taken() throws {
+        var b = book(try proposing("p"))
+        let older = b.reading(), newer = b.reading()
+        let results = [b.read("c", since: newer, [try proposing("p", "done")]), b.read("c", since: older, [try proposing("p")])]
+        #expect(results == [true, false])
+    }
+
     @Test("one the server refused to decide still waits")
     func stillThere() throws {
         var b = book(try proposing("p"))

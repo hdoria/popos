@@ -24,8 +24,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import { shownInTest } from '../core/AgentForm';
 import { FollowsEnd } from '../core/FollowsEnd';
-import { Author, deepEqual, plain, type Agent, type Conversation, type Message, type Routine } from '../core/Models';
+import { Author, deepEqual, type Agent, type Conversation, type Message, type Routine } from '../core/Models';
 import { Help } from '../app/Help';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
@@ -37,6 +38,7 @@ import { Sheet, TopBar } from '../ui/Scaffolds';
 import { alpha, body, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { ChannelSettings } from './Channels';
+import { AgentInTest } from './AgentTest';
 import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
 import { ChatProposal } from './Proposals';
@@ -310,6 +312,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
       {reading && <Pressable accessibilityRole="button" onPress={stopReading} style={{alignSelf:'center', padding:12}}>
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>
       </Pressable>}
+      {dmAgent != null && shownInTest(dmAgent) ? <View style={{ marginHorizontal: 12, marginBottom: 8 }}><AgentInTest agent={dmAgent} /></View> : null}
       <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
       <ReplyAttempts key={`attempts|${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} />
       <Composer key={conversationId + '|' + threadRootId} conversationId={conversationId} thread={threadRootId} />
@@ -700,7 +703,9 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
               setMenu(false);
               void readAloud(text, () => { store.problem = t('Não consegui ler a mensagem em voz alta.'); });
             }} />
-            <MenuItem title={t('Guardar na wiki')} icon={Icons.AutoMirrored.Rounded.LibraryBooks} onClick={() => { setMenu(false); keepInWiki(message, store, haptic); }} />
+            {store.keepsInWiki(message) ? (
+              <MenuItem title={t('Guardar na wiki')} icon={Icons.AutoMirrored.Rounded.LibraryBooks} onClick={() => { setMenu(false); keepInWiki(message, store, haptic); }} />
+            ) : null}
           </>
         ) : null}
         {/* Something an agent or someone else said that shouldn't be there: an e-mail to us. */}
@@ -720,15 +725,11 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
   );
 }
 
-/** Hands a message to the wiki's curator, and says what came of it. */
+/** Copies a message's text to the wiki, and says how it went. */
 function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): void {
   store.launch(async () => {
     try {
-      const said = await store.keepInWiki(message.id);
-      const d = said != null && said.length > 0 ? Number(said) : NaN;
-      const n = Number.isFinite(d) ? Math.trunc(d) : 0;
-      haptic.performHapticFeedback('confirm');
-      store.notice = n === 0 ? t('O curador não achou nada novo pra guardar') : n === 1 ? t('1 mudança na wiki esperando você') : tp('%lld mudanças na wiki esperando você', n);
+      if (await store.keepInWiki(message)) haptic.performHapticFeedback('confirm');
     } catch (e) {
       if (e instanceof Refusal) store.problem = e.why;
       else throw e;

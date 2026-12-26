@@ -31,7 +31,7 @@ class Server {
   }
 }
 const settled = () => new Promise((r) => setTimeout(r, 0))
-const source = (text: string, size: number | null = text.length): FileSource => ({ size, bytes: async () => new TextEncoder().encode(text) })
+const source = (text: string, size = text.length): FileSource => ({ size, bytes: async () => new TextEncoder().encode(text) })
 const written = { agents: ['Ana'], findings: [{ kind: 'secret', text: 'senha: ••••', where: 'Ana' }], more: true, skills: ['contas'], text: '{"segredo":1}' }
 const preview = (name: string, was?: string): JSON => ({
   agents: [{ effort: 'low', handle: name.toLowerCase(), instructions: 'Responda.', look: { color: 'teal' }, name, role: 'Suporte', skills: ['contas'], ...(was !== undefined && { was }) }],
@@ -205,13 +205,14 @@ describe('AgentImportTests', () => {
     expect(desk.done).toEqual([{ id: 'n1', name: 'Faro' }])
   })
 
-  test('a file too big is not even read, nor one with too much text sent', async () => {
+  test('a file too big, or that no one knows how big, is not even read, nor one with too much text sent', async () => {
     const server = new Server()
     const desk = new ImportDesk(server)
     let read = false
     await expect(desk.pick({ size: AGENT_FILE.bytes + 1, bytes: async () => { read = true; return new Uint8Array() } })).rejects.toMatchObject({ problem: 'long' })
-    await expect(desk.pick(source('a'.repeat(AGENT_FILE.text + 1), null))).rejects.toMatchObject({ problem: 'long' })
-    await expect(desk.pick({ size: null, bytes: async () => { throw new Error('gone') } })).rejects.toMatchObject({ problem: 'unread' })
+    await expect(desk.pick({ size: null, bytes: async () => { read = true; return new Uint8Array() } })).rejects.toMatchObject({ problem: 'unread' })
+    await expect(desk.pick(source('a'.repeat(AGENT_FILE.text + 1)))).rejects.toMatchObject({ problem: 'long' })
+    await expect(desk.pick({ size: 1, bytes: async () => { throw new Error('gone') } })).rejects.toMatchObject({ problem: 'unread' })
     expect([read, server.asked.length, desk.reading]).toEqual([false, 0, false])
   })
 

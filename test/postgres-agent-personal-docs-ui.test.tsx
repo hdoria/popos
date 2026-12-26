@@ -65,7 +65,13 @@ afterEach(async () => {
 type Box = { checked: boolean; dispatchEvent: (e: unknown) => boolean }
 const docsBox = (): Box | null => document.querySelector('.composer__bar input[name="sharePersonalDocs"]') as never
 const filesBox = (): Box | null => document.querySelector('.composer__bar input[type="checkbox"]:not([name="sharePersonalDocs"])') as never
-const hint = (): unknown => document.querySelector('[data-hint="personal-docs"]')
+const hint = (): unknown => document.querySelector('[data-hint="personal-docs"]:not([hidden])')
+// What the option is called, and what it says of itself outside its name, as a screen reader hears them.
+const said = (): (string | undefined)[] => {
+  const input = document.querySelector('input[name="sharePersonalDocs"]')
+  const about = document.querySelector(`[id="${input?.getAttribute('aria-describedby')}"]`)
+  return [input?.closest('label')?.textContent, about?.closest('label') ? undefined : about?.textContent]
+}
 const render = async (conversationId: string, members: Agent[]): Promise<void> => {
   await act(async () => root.render(<Composer conversationId={conversationId} members={members} placeholder="Mensagem" />))
 }
@@ -157,6 +163,17 @@ describe('letting a DM agent read my personal Documents for one request', () => 
     expect(docsBox()?.checked).toBe(false)
     await write('dm1', 'e o aditivo?')
     expect(docsBox()?.checked).toBe(false)
+  })
+
+  it('is called by its own words, and says apart what leaves, before it is ticked too', async () => {
+    await render('dm1', [lia])
+    await write('dm1', 'o que diz meu contrato?')
+    const words = [L('ui.agentKnowledge.sharePersonal'), L('ui.agentKnowledge.personalHint')]
+    expect(said()).toStrictEqual(words)
+    expect(hint()).toBeNull()
+    await click(docsBox()!, true)
+    expect(said()).toStrictEqual(words)
+    expect(hint()).not.toBeNull()
   })
 
   it('is taken back when the text, the attachments or the place change', async () => {

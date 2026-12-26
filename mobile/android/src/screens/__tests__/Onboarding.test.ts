@@ -159,6 +159,7 @@ beforeEach(() => {
     launch: (work: () => Promise<unknown>) => void work(),
     leftStep: async (step: OpeningStep, later: boolean) =>
       void left.push([step, later]),
+    managesAgents: true,
     me: { about: "", firstName: "Mia", id: "me", name: "Mia", role: "owner" },
     needsName: false,
     people: [],
@@ -194,6 +195,15 @@ describe("the first opening", () => {
     await expect(titles()).resolves.toContain(DEAL);
     await tap(DEAL);
     await expect(titles()).resolves.toContain(TEAM);
+  });
+
+  test("goes past the first agent when the right to make one goes, without putting it off", async () => {
+    await tap(FOUND);
+    await tap(DEAL);
+    await shown();
+    phone.store.managesAgents = false;
+    await expect(titles()).resolves.toContain(TEAM);
+    expect(left.at(-1)).toStrictEqual(["firstAgent", false]);
   });
 
   test("the agreement goes on again after coming back to it, one step at a time", async () => {

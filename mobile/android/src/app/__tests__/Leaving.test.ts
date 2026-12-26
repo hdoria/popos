@@ -458,6 +458,21 @@ describe('without managing agents any more', () => {
     expect(written()).not.toMatch(/Teo|words of t1/)
   })
 
+  test('what an agent in test asked goes at once, with what it counted, even while the server is still to say', async () => {
+    const asks = (id: string, agentId: string, conversationId: string): Json => ({ id, agentId, conversationId, messageId: null, text: `question ${id}`, options: [], context: null, status: 'open', createdAt: 1 })
+    state = { ...state, inbox: { approvals: [], questions: [asks('q1', 't', 'dt'), asks('q2', 'a', 'da')] } }
+    await store.reload()
+    await news({ type: 'conversation', conversation: { id: 'dt', kind: 'dm', name: 't', owner: 'me', unread: 3 } })
+    expect([store.waitingCount, store.conversation('dt')?.unread]).toEqual([2, 3])
+    const answers = held('inbox')
+    await news(access(false))
+    expect([store.waitingCount, store.conversation('dt')]).toEqual([0, null])
+    answers[0]!({ approvals: [], questions: [asks('q2', 'a', 'da')] })
+    await settled()
+    expect(store.asked.map((q) => q.id)).toEqual(['q2'])
+    expect(written()).not.toMatch(/Teo|words of t1|question q1/)
+  })
+
   test('nothing goes while the permission is there', async () => {
     await news(access(true))
     expect(store.agents.map((a) => [a.id, a.raw.instructions])).toEqual([['a', 'Be brief'], ['t', 'Secret plan']])

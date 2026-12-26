@@ -1619,7 +1619,10 @@ export interface Routine {
   watchers?: string[] // who asked to be told of a channel routine's runs ("me avise")
 }
 
-export type RoutineInput = Pick<Routine, 'name' | 'agentId' | 'conversationId' | 'prompt' | 'schedule' | 'enabled' | 'trigger'> & { id?: string; createdBy?: string; scope?: Routine['scope'] }
+// `wasEnabled` and `wasSchedule`: whether the page showed it on, and its times, when the person opened it to edit, so that
+// saving something else doesn't turn on again one that ran the only time meanwhile (PostgreSQL). Without `wasEnabled`,
+// `enabled` is taken as it comes; without `wasSchedule`, the times are compared with the ones it has by then.
+export type RoutineInput = Pick<Routine, 'name' | 'agentId' | 'conversationId' | 'prompt' | 'schedule' | 'enabled' | 'trigger'> & { id?: string; createdBy?: string; scope?: Routine['scope']; wasEnabled?: boolean; wasSchedule?: Schedule }
 
 // What the routine's message in the conversation remembers about that run.
 export interface RoutineRun {
