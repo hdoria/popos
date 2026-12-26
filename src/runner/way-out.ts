@@ -49,7 +49,8 @@ const MOST_CALLS = 32;
 // fast as it can, and with every box doing so the link still has to get through
 // (WIRE.requests).
 const MOST_ASKED = 2;
-// Each question takes one of those places for at least this long.
+// Each question takes one of those places for at least this long, and each call
+// one of its own, whatever it is for.
 const PACE_MS = 100;
 const AGAIN_MS = 500;
 const CONNECT_MS = 10_000;
@@ -60,7 +61,7 @@ const COUNT_MS = 100;
 const MOST_WAITS = 8;
 // For whoever called to read the last of it.
 const LINGER_MS = 500;
-// Two pipelines on one socket take a few more than Node warns about.
+// Of a call: two pipelines take a few more than Node warns about.
 const LISTENERS = 20;
 
 // Answers with what was checked, whatever it is asked.
@@ -139,6 +140,8 @@ export class WayOut {
   private readonly calls = new Set<Socket>();
   private readonly sites = new Set<Socket>();
   private waiting = 0;
+  // Places of calls that were over sooner than one may be.
+  private resting = 0;
   private asking = 0;
   private readonly turns: (() => void)[] = [];
   private gone = 0;
@@ -189,7 +192,7 @@ export class WayOut {
     while (
       !this.over.signal.aborted &&
       this.waiting < SPARE &&
-      this.waiting + this.calls.size < MOST_CALLS
+      this.waiting + this.resting + this.calls.size < MOST_CALLS
     ) {
       this.waiting += 1;
       void this.wait();
@@ -199,12 +202,21 @@ export class WayOut {
   private async wait(): Promise<void> {
     try {
       const call = await this.o.call(this.over.signal);
+      const from = Date.now();
       this.calls.add(call);
       call.setMaxListeners(LISTENERS);
       call.once("close", () => {
         this.calls.delete(call);
         this.gone += call.bytesRead + call.bytesWritten;
-        this.fill();
+        this.resting += 1;
+        const rested = setTimeout(
+          () => {
+            this.resting -= 1;
+            this.fill();
+          },
+          Math.max(0, PACE_MS - (Date.now() - from))
+        );
+        rested.unref();
       });
       call.on("error", () => {
         call.destroy();
@@ -350,7 +362,6 @@ export class WayOut {
       port,
     });
     this.sites.add(site);
-    site.setMaxListeners(LISTENERS);
     site.on("error", () => {
       site.destroy();
     });

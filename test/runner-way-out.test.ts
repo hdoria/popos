@@ -138,6 +138,8 @@ describe("the way out of a box", () => {
       { allowHalfOpen: true, pauseOnConnect: true },
       (line) => {
         sockets.push(line);
+        // As the link's own way to a box has (boxes.ts).
+        line.once("close", () => {});
         const take = takes.shift();
         if (take === undefined) {
           made.push(line);
@@ -157,6 +159,8 @@ describe("the way out of a box", () => {
       } else if (req.url === "/early") {
         res.writeEarlyHints({ link: "</a.css>; rel=preload" });
         res.end("at last");
+      } else if (req.url === "/silent") {
+        req.resume();
       } else if (req.url === "/hangs-up") {
         res.destroy();
       } else if ((req.url ?? "") in ODD) {
@@ -211,6 +215,9 @@ describe("the way out of a box", () => {
     expect({ method, url }).toStrictEqual({ method: "POST", url: "/a?b=1" });
     expect(headers).toMatchObject({ host: `site.test:${port}`, "x-mine": "1" });
     expect(headers).not.toHaveProperty("proxy-authorization");
+    // The code's own name for it isn't sent as well.
+    const names = asked[0]?.rawHeaders.map((one) => one.toLowerCase());
+    expect(names?.filter((one) => one === "host")).toHaveLength(1);
   });
 
   it.each([
@@ -326,6 +333,51 @@ describe("the way out of a box", () => {
       `GET http://site.test:${port}/early HTTP/1.1\r\nHost: x\r\n\r\n`
     );
     expect(said).toMatch(/^HTTP\/1\.1 200 OK.*at last/su);
+  });
+
+  it("lets go of a site when whoever called is gone", async () => {
+    open();
+    const code = await calls();
+    code.write(
+      `GET http://site.test:${port}/silent HTTP/1.1\r\nHost: x\r\n\r\n`
+    );
+    await soon(() => {
+      expect(asked).toHaveLength(1);
+    });
+    code.resetAndDestroy();
+    await soon(() => {
+      expect(asked[0]?.socket.destroyed).toBeTruthy();
+    });
+  });
+
+  it("says nothing to whoever runs the link, however much goes through", async () => {
+    const told = vi.fn<(warning: Error) => void>();
+    process.on("warning", told);
+    try {
+      open();
+      await Promise.all(
+        Array.from({ length: 12 }, async () => await connects("site.test"))
+      );
+      await setTimeout(20);
+      expect(told).not.toHaveBeenCalled();
+    } finally {
+      process.off("warning", told);
+    }
+  });
+
+  it("gives the place of a call to the next only after a while", async () => {
+    open();
+    const from = Date.now();
+    for (let n = 0; n < 100; n += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const code = await calls();
+      code.resetAndDestroy();
+    }
+    await soon(() => {
+      expect(left).toBeGreaterThan(100);
+    });
+    // Three times round the places there are.
+    expect(Date.now() - from).toBeGreaterThan(250);
   });
 
   it("lets go of a call that nobody ends", async () => {
@@ -471,6 +523,12 @@ describe("the way out of a box", () => {
     ],
     ["a length that isn't one", "POST http://site.test/", "Content-Length: -5"],
     ["a line that isn't a header", "GET http://site.test/", " folded"],
+    ["a space before the colon", "GET http://site.test/", "X : y"],
+    [
+      "too many lines",
+      "GET http://site.test/",
+      Array.from({ length: 200 }, () => "a:").join("\r\n"),
+    ],
     ["a head too long", "GET http://site.test/", `X: ${"a".repeat(40_000)}`],
   ])("takes no request with %s", async (_what, line, header = "X: y") => {
     open();

@@ -5,6 +5,8 @@
 import type { Duplex } from "node:stream";
 
 const HEAD_BYTES = 32_768;
+// Of a head. Reading one takes as long as it has lines, more than bytes.
+const MOST_LINES = 200;
 const END = "\r\n\r\n";
 
 // Up to the empty line, which it leaves out. What comes after goes back to be
@@ -66,12 +68,15 @@ interface Line {
   whole: string;
 }
 
-// Undefined: a line that isn't a header, which another program could read as
-// something else.
+// Undefined: too many lines, or one that isn't a header, which another program
+// could read as something else.
 const linesOf = (
   text: string
 ): { first: string; lines: Line[] } | undefined => {
-  const [first = "", ...rest] = text.split("\r\n");
+  const [first = "", ...rest] = text.split("\r\n", MOST_LINES + 2);
+  if (rest.length > MOST_LINES) {
+    return undefined;
+  }
   const lines: Line[] = [];
   for (const whole of rest) {
     const colon = whole.indexOf(":");
