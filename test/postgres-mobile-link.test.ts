@@ -23,7 +23,7 @@ import type {
 const root = path.join(import.meta.dirname, "..");
 const WITHOUT_PARAMS = {
   ".swift":
-    /\b(?:request|perform|call)\(\s*"(?<name>\w+)"\s*(?:\)|,\s*(?:as|failed):|,\s*\[:\])/gu,
+    /\b(?:request|perform|call|ServerCall)\(\s*"(?<name>\w+)"\s*(?:\)|,\s*(?:as|failed):|,\s*\[:\])/gu,
   ".ts":
     /\b(?:request|act|call)\(\s*'(?<name>\w+)'\s*(?:\)|,\s*(?:\{\s*\}|[A-Z]))/gu,
 };
@@ -96,6 +96,7 @@ describe.skipIf(!builtServerReady)("a phone's line with the server", () => {
     const bare = new Set([
       ...calledBare("mobile/android/src", WITHOUT_PARAMS[".ts"]),
       ...calledBare("mobile/ios/Tucano", WITHOUT_PARAMS[".swift"]),
+      ...calledBare("mobile/ios/Core/Sources", WITHOUT_PARAMS[".swift"]),
     ]);
     // Leaving ends the line: the next test.
     bare.delete("leave");
