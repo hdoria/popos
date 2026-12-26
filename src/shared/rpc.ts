@@ -750,6 +750,8 @@ type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> 
 export const _allEventsListed: _AllListed = true
 
 export type Request = { id: number; method: Method; params: unknown }
-// code: with some refusals, which one it is. passing: with a snapshot the server failed to read, not one it refused, so asking again may work.
+// code: with some refusals, which one it is, and FAILED when it isn't one. passing: with a snapshot the server failed to read, not one it refused, so asking again may work.
+// The server failed at it and nobody knows how far it went: what was asked may be done. A refusal says that nothing was.
+export const FAILED = 'failed'
 export type Response = { id: number; result?: unknown; error?: string; code?: string; passing?: true }
 export type Wire = Response | { event: CoreEvent }
