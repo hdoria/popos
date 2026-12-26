@@ -60,8 +60,8 @@ export class RunnerLine {
   private readonly asked = new Map<string, Asked>();
   private readonly held = new Map<string, Held>();
   private readonly changed: () => void;
-  // What the last answer gave it, until it says what came.
-  private given: readonly Job[] = [];
+  // The ids of what the last answer gave it, until it says what came.
+  private given: readonly string[] = [];
   private link: string | undefined;
   private lost: NodeJS.Timeout | undefined;
   // Something to say before the wait is over.
@@ -160,7 +160,7 @@ export class RunnerLine {
     }
     const jobs = this.queue.splice(0, WIRE.jobs);
     this.news = this.queue.length > 0;
-    this.given = jobs;
+    this.given = jobs.map(({ id }) => id);
     return { hold, jobs };
   }
 
@@ -361,8 +361,8 @@ export class RunnerLine {
   // Of what it says, only the ids of what it was given last are looked for.
   private came(ids: readonly string[]): void {
     const there = new Set(ids);
-    const lost = this.given.filter(
-      ({ id }) => !there.has(id) && this.asked.has(id)
+    const lost = this.given.flatMap((id) =>
+      there.has(id) ? [] : (this.asked.get(id)?.job ?? [])
     );
     this.given = [];
     this.undelivered(lost);

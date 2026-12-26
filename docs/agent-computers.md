@@ -85,7 +85,7 @@ To see what the link says, run `docker compose --file deploy/runner.yaml logs li
 | Not isolated | Run the check above on that machine. It says what each box reaches |
 | An environment didn't answer the check | Wait a minute, since the link checks it again. If it stays so, see whether the box is running with `docker compose --file deploy/runner.yaml ps` |
 
-When you update the server, build the images again from the same version and start the runner again. A server answers only a link that speaks as it does. To any other, the link's log says `The server doesn't answer. Trying again`.
+When you update the server, build the images again from the same version and start the runner again. A server refuses a link whose question it can't read, and that link's log says `The server doesn't answer. Trying again`.
 
 ## Who may use it
 

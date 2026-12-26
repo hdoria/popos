@@ -588,6 +588,10 @@ describe("a runner connected to a server", () => {
       between.closeAllConnections();
       between.close();
     };
+    // It heard the first answer, so the next one is what a test asks for.
+    await soon(() => {
+      expect(said).toContain("Connected to the server");
+    });
     return { line: await connected(), over, way };
   };
 
