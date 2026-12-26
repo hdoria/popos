@@ -743,7 +743,7 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
               {/* Cursor's models carry the effort in the name (…-high, …-xhigh): no separate pick. */}
               {engine !== 'cursor' && (
                 <Row label={L('ui.pages.reasoningEffort')} sub={L('ui.pages.moreEffortMeansLongerReasoning')}>
-                  <div className="segmented" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.reasoningEffort')}>
+                  <div className="segmented" role="radiogroup" {...radioKeys(isNew ? 'picks' : 'moves')} aria-label={L('ui.pages.reasoningEffort')}>
                     {EFFORTS.map((ef) => (
                       <button key={ef.id} type="button" role="radio" aria-checked={draft.effort === ef.id} className={draft.effort === ef.id ? 'is-active' : ''} onClick={() => patch({ effort: ef.id }, true)}>
                         {ef.label}

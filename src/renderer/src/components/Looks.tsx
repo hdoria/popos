@@ -106,7 +106,7 @@ function Looks(): ReactNode {
         <div className="looks__side">
           <h2>{title}</h2>
           <p>{L('ui.looks.clickOneAndWatch')}</p>
-          <SkinGrid value={skin} onPick={(s) => (used('look_try'), setSkin(s))} />
+          <SkinGrid arrows="picks" value={skin} onPick={(s) => (used('look_try'), setSkin(s))} />
           <div className="looks__light" role="group" aria-label={L('ui.pages.theme')}>
             {[false, true].map((d) => (
               <button key={String(d)} type="button" aria-pressed={dark === d} onClick={() => updateSettings({ theme: d ? 'dark' : 'light' })}>

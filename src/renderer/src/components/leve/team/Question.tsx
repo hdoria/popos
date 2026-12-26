@@ -64,9 +64,9 @@ export function QuestionPage({ id }: { id: string }): ReactNode {
   const draft = (i: number): AnswerDraft => drafts[i] ?? EMPTY
   const change = (i: number, patch: Partial<AnswerDraft>): void => setDrafts((all) => decisions.map((_, n) => (n === i ? { ...(all[n] ?? EMPTY), ...patch } : (all[n] ?? EMPTY))))
   const other = (i: number, on: boolean): void => setOtherOn((all) => decisions.map((_, n) => (n === i ? on : !!all[n])))
-  // A choice of one: picking it lets go of what was written; picking "Outra resposta" lets go of the choice.
+  // A choice of one: what was written goes only while "Outra resposta" is the one picked, and stays there for the way back.
   const pick = (i: number, d: Decision, n: number): void => {
-    if (d.kind === 'single') return other(i, false), change(i, { chosen: [n], other: '' })
+    if (d.kind === 'single') return other(i, false), change(i, { chosen: [n] })
     const has = draft(i).chosen.includes(n)
     change(i, { chosen: has ? draft(i).chosen.filter((x) => x !== n) : [...draft(i).chosen, n] })
   }
@@ -75,7 +75,7 @@ export function QuestionPage({ id }: { id: string }): ReactNode {
     if (otherOn[i]) change(i, { other: '' })
     other(i, !otherOn[i])
   }
-  const answers = decisions.map((d, i) => draftAnswer(d, draft(i)))
+  const answers = decisions.map((d, i) => draftAnswer(d, d.kind === 'single' && otherOn[i] !== true ? { ...draft(i), other: '' } : draft(i)))
   const say = decisions.length ? (answers.every((a) => isAnswered(a)) ? formatAnswers(decisions, answers) : '') : text.trim()
   const send = (): void => {
     if (!say || busy) return

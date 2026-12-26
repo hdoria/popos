@@ -105,14 +105,14 @@ describe('several times in one routine, in the editor', () => {
     expect(button(/^Criar rotina$/).disabled).toBe(false)
   })
 
-  it('once takes one time, with no + time', async () => {
+  it('once takes one time, with no + time, and the others are there on the way back', async () => {
     await start()
     await click(button(/^\+ horário$/))
     await click(button(/^Uma vez$/))
     expect(times()).toEqual(['09:00'])
     expect(text()).not.toContain('+ horário')
     await click(button(/^Toda semana$/))
-    expect(times()).toEqual(['09:00'])
+    expect(times()).toEqual(['09:00', '10:00'])
   })
 
   it('turning on a date that has passed says why, instead of nothing', async () => {

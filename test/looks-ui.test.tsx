@@ -96,6 +96,17 @@ describe('trying the looks on', () => {
     expect(store.updateSettings).not.toHaveBeenCalled()
   })
 
+  it('wears each one the arrows go to, without saving it', async () => {
+    await show(state())
+    await wait(LOOKS_AFTER_MS)
+    const key = Object.assign(new window.Event('keydown', { bubbles: true, cancelable: true }), { key: 'ArrowRight' })
+    await act(async () => {
+      document.querySelector('.looks [role="radio"][aria-checked="true"]')!.dispatchEvent(key)
+    })
+    expect(worn()).toBe('praia')
+    expect(store.updateSettings).not.toHaveBeenCalled()
+  })
+
   it('melts one look into the next, and picking another before it ends breaks nothing', async () => {
     const skipped = vi.fn(() => Promise.reject(new Error('Transition was skipped')))
     const melt = vi.fn((update: () => void) => (update(), { ready: skipped(), finished: skipped() }))

@@ -1,15 +1,23 @@
 // The groups where a pick is saved at once, or asks before it is: a permission, a role, whose an account is, a model,
 // the look of the app. On each of them, the arrows go through every option and nothing is saved or asked; Space picks.
-// In a form, which is saved by a button of its own, they pick.
+// In a form, which is saved by a button of its own, they pick, and what was filled in is there on the way back.
 import { parseHTML } from "linkedom";
-import { act, useEffect } from "react";
+import { act, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Answering } from "../src/renderer/src/components/ChannelAnswers";
 import type { State } from "../src/renderer/src/store";
 import { setLang } from "../src/shared/lang";
-import type { Agent, Connector, Person, Settings } from "../src/shared/types";
+import type {
+  Agent,
+  Connector,
+  Conversation,
+  Person,
+  Routine,
+  Settings,
+} from "../src/shared/types";
 import { defaultSettings } from "../src/shared/whatsapp";
 import type { WhatsAppNumber } from "../src/shared/whatsapp";
 import { keyboardOf } from "./helpers/keyboard";
@@ -121,6 +129,8 @@ const { AccessPill } =
   await import("../src/renderer/src/components/AccessPill");
 const { AutonomyPick } =
   await import("../src/renderer/src/components/AutonomyPick");
+const { ChannelAnswersField } =
+  await import("../src/renderer/src/components/ChannelAnswers");
 const { DesktopLayoutProvider } =
   await import("../src/renderer/src/components/DesktopBar");
 const { Intro } = await import("../src/renderer/src/components/Intro");
@@ -132,6 +142,8 @@ const { LeveSettings } =
   await import("../src/renderer/src/components/leve/LeveSettings");
 const { PeoplePage } =
   await import("../src/renderer/src/components/leve/team/People");
+const { QuestionPage } =
+  await import("../src/renderer/src/components/leve/team/Question");
 const { AgentPage, BrowserClickCard, ConnectorDetails, SettingsPage } =
   await import("../src/renderer/src/components/Pages");
 const { PeopleRolesPage } =
@@ -529,5 +541,234 @@ describe("in a form", () => {
     await press("Tab");
     expect(group.contains(active())).toBeFalsy();
     expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("the arrows pick the effort of an agent that isn't created yet", async () => {
+    await open({ group: "Reasoning effort", show: () => <AgentPage /> });
+    const group = groupOf("Reasoning effort");
+    asked.mockClear();
+    await focus(group.querySelector('[tabindex="0"]')!);
+    await press("End");
+    expect(group.querySelector('[aria-checked="true"]')).toBe(active());
+    expect(asked).not.toHaveBeenCalled();
+  });
+});
+
+const button = (text: string): HTMLElement | undefined =>
+  [...document.querySelectorAll("button")].find((b) =>
+    [b.textContent, b.getAttribute("title")].includes(text)
+  );
+// Every option of a group, one after the other, until the one it began at.
+const around = async (name: string, key: string): Promise<void> => {
+  const group = groupOf(name);
+  const count = group.querySelectorAll('[role="radio"]').length;
+  await focus(group.querySelector('[tabindex="0"]')!);
+  const been = await walk(...Array.from({ length: count }, () => key));
+  expect(new Set(been).size).toBe(count);
+};
+const ROOMS = [
+  { id: "dm", kind: "dm", members: ["a1"], name: "a1" },
+  { id: "sales", kind: "channel", members: ["a1", "a2"], name: "sales" },
+  { id: "desk", kind: "channel", members: ["a1", "a2"], name: "desk" },
+] satisfies [Conversation, Conversation, Conversation];
+const LeadField = (): ReactNode => {
+  const [picked, setPicked] = useState<Answering>();
+  return (
+    <>
+      <ChannelAnswersField
+        conv={ROOMS[1]}
+        now={{ agentId: "a2", answers: "lead" }}
+        onChange={setPicked}
+        picked={picked}
+      />
+      <output>{JSON.stringify(picked)}</output>
+    </>
+  );
+};
+// What is in the field of a colleague's question for an answer that isn't one of the options.
+const written = (): string | undefined =>
+  document.querySelector<HTMLInputElement>(".lvt-h-question__other input")
+    ?.value;
+
+// What the form of a routine sends to be saved.
+const saved = async (): Promise<unknown> => {
+  asked.mockClear();
+  await settled(() => {
+    button("Save")?.click();
+  });
+  return asked.mock.calls.find(([method]) => method === "saveRoutine")?.[1];
+};
+
+// The arrows pick each option they go by, and an option may put other fields under it: whoever goes around them all and
+// comes back to where they were finds what was there.
+describe("the way back in a form", () => {
+  const THEO: Agent = { ...LIA, handle: "theo", id: "a2", name: "Theo" };
+  const READS: Connector = {
+    ...TASKS,
+    tools: ["list_tasks", "read_task"].map((name) => ({
+      cls: "read",
+      description: "",
+      enabled: true,
+      highRisk: false,
+      isNew: false,
+      name,
+    })),
+  };
+  const WEEKLY: Routine = {
+    agentId: "a1",
+    conversationId: "desk",
+    createdAt: 1,
+    enabled: false,
+    id: "r1",
+    name: "Stuck orders",
+    owner: "ana",
+    prompt: "See what is stuck.",
+    schedule: { days: [1, 3], time: "09:00", times: ["09:00", "14:00"] },
+    scope: "me",
+  };
+  const edit = async (routine: Routine): Promise<void> => {
+    await open({
+      group: "",
+      show: () => <RoutinesPage />,
+      state: {
+        agents: [LIA, THEO],
+        connectors: [TASKS, { ...READS, id: "t2" }],
+        conversations: ROOMS,
+        routines: [routine],
+      },
+      under: () => button("List"),
+    });
+    // It is off, so that its line has the button.
+    await settled(() => {
+      document.querySelector<HTMLElement>(".rt-offbtn")?.click();
+    });
+    await settled(() => {
+      button("Edit")?.click();
+    });
+  };
+
+  it.each([
+    ["Repeat", WEEKLY],
+    ["Repeat", { ...WEEKLY, schedule: { ...WEEKLY.schedule, monthDay: 31 } }],
+    [
+      "Repeat",
+      {
+        ...WEEKLY,
+        schedule: { date: "2099-03-02", days: [1], once: true, time: "09:00" },
+      },
+    ],
+    ["When it runs", WEEKLY],
+    [
+      "When it runs",
+      {
+        ...WEEKLY,
+        trigger: {
+          args: { label: "agent" },
+          connectorId: "t2",
+          everyMinutes: 60,
+          kind: "poll",
+          tool: "read_task",
+        },
+      },
+    ],
+    ["When it runs", { ...WEEKLY, trigger: { kind: "quiet", minutes: 240 } }],
+    ["Who does it", WEEKLY],
+    ["Whose it is", { ...WEEKLY, conversationId: "" }],
+  ] satisfies [string, Routine][])(
+    "leaves a routine as it was after all of %s, %#",
+    async (name, routine) => {
+      await edit(routine);
+      await around(name, "ArrowRight");
+      await around(name, "ArrowLeft");
+      const { schedule, ...rest } = routine;
+      const { time, times = [time] } = schedule;
+      await expect(saved()).resolves.toMatchObject({
+        routine: {
+          ...rest,
+          conversationId: routine.conversationId || "dm",
+          schedule: { ...schedule, times },
+          trigger: routine.trigger,
+        },
+      });
+    }
+  );
+
+  it("keeps the times of a routine that goes from a day of the month to days of the week", async () => {
+    await edit({ ...WEEKLY, schedule: { ...WEEKLY.schedule, monthDay: 5 } });
+    const group = groupOf("Repeat");
+    await focus(group.querySelector('[tabindex="0"]')!);
+    // Past once and a date, which have one time only.
+    await expect(
+      walk("ArrowRight", "ArrowRight", "ArrowRight")
+    ).resolves.toStrictEqual(["Once", "On a date", "Every week"]);
+    await expect(saved()).resolves.toMatchObject({
+      routine: {
+        schedule: { days: [1, 2, 3, 4, 5], times: ["09:00", "14:00"] },
+      },
+    });
+  });
+
+  it("brings back the agent that leads a channel", async () => {
+    await open({
+      group: "",
+      show: () => <LeadField />,
+      state: { agents: [LIA, THEO] },
+    });
+    const [group] = document.querySelectorAll('[role="radiogroup"]');
+    await focus(group!.querySelector('[tabindex="0"]')!);
+    await walk("ArrowRight", "ArrowRight", "ArrowRight");
+    expect(
+      JSON.parse(document.querySelector("output")!.textContent)
+    ).toStrictEqual({ agentId: "a2", answers: "lead" });
+  });
+
+  it("keeps an answer written by hand, and sends it only while it is the one picked", async () => {
+    await open({
+      group: "",
+      show: () => <QuestionPage id="q1" />,
+      state: {
+        inbox: {
+          approvals: [],
+          questions: [
+            {
+              agentId: "a1",
+              answers: [{ other: "7%" }],
+              askedTo: "ana",
+              createdAt: 1,
+              deadlineAt: 2,
+              decisions: [
+                {
+                  kind: "single",
+                  options: [{ label: "5%" }, { label: "10%" }],
+                  question: "Which discount?",
+                },
+              ],
+              id: "q1",
+              requestedBy: "bia",
+              state: "open",
+              text: "Which discount?",
+            },
+          ],
+        },
+      },
+    });
+    expect(written()).toBe("7%");
+    await around("Which discount?", "ArrowRight");
+    expect(written()).toBe("7%");
+    await press("ArrowLeft");
+    expect([active().textContent, written()]).toStrictEqual(["10%", undefined]);
+    asked.mockClear();
+    await settled(() => {
+      document
+        .querySelector("form")!
+        .dispatchEvent(
+          new window.Event("submit", { bubbles: true, cancelable: true })
+        );
+    });
+    const [, sent] = asked.mock.calls.find(
+      ([method]) => method === "answerQuestion"
+    )!;
+    expect(JSON.stringify(sent)).toContain("10%");
+    expect(JSON.stringify(sent)).not.toContain("7%");
   });
 });

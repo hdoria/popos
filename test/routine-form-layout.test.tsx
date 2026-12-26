@@ -298,7 +298,7 @@ describe.skipIf(!browser)("how a routine repeats, in its form", () => {
   );
 
   it.each(LANGS)(
-    "on a phone, in %s, is read in the order the arrows go through, and is one stop for Tab",
+    "on a phone, in %s, is read in the order of its options, and is one stop for Tab",
     async (lang) => {
       await open(390, lang, 2);
       const ways = await seen(REPEATS);
