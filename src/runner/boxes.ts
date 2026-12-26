@@ -185,12 +185,17 @@ export class Box {
     // end the call.
     o.signal?.throwIfAborted();
     const link = dial(this.socket);
-    const late = AbortSignal.timeout(ms);
-    const over = AbortSignal.any([late, ...(o.signal ? [o.signal] : [])]);
     const stop = (): void => {
       link.destroy();
     };
-    over.addEventListener("abort", stop, { once: true });
+    // A signal of its own (AbortSignal.timeout) would be kept until its time,
+    // however soon the call is over, and a call may have half an hour.
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      stop();
+    }, ms);
+    o.signal?.addEventListener("abort", stop, { once: true });
     let there = false;
     let handed = false;
     link.once("connect", () => {
@@ -224,7 +229,7 @@ export class Box {
       return said;
     } catch (error) {
       o.signal?.throwIfAborted();
-      if (late.aborted) {
+      if (late) {
         throw new BoxError("timeout");
       }
       if (error instanceof BoxError) {
@@ -232,7 +237,8 @@ export class Box {
       }
       throw new BoxError(there ? "broken" : "away");
     } finally {
-      over.removeEventListener("abort", stop);
+      clearTimeout(timer);
+      o.signal?.removeEventListener("abort", stop);
       if (!handed && this.lease?.link !== link) {
         link.destroy();
       }
