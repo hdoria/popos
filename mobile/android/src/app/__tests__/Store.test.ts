@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Connection } from '../../core/Connections'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
@@ -786,6 +786,141 @@ describe('the inbox, with an access that changed', () => {
     held('inbox')
     await news({ type: 'docs' })
     expect([waiting(), store.inboxKnown]).toEqual([['q1'], true])
+  })
+})
+
+describe('the inbox, when a read fails or a time is over', () => {
+  /** What the server sends, with this long left for each question. */
+  const timed = (left: Record<string, number>): Json => ({
+    approvals: [],
+    questions: Object.entries(left).map(([id, ms]) => ({ ...(question(id) as object), deadlineAt: 5_000_000 + ms })),
+    refreshInMs: Math.min(...Object.values(left)),
+  })
+  const after = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+  const reads = (): number => asked('inbox').length
+
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => {
+    store.close()
+    vi.useRealTimers()
+  })
+
+  test('a question dismissed leaves, also with the reads that follow failing, and they are tried again', async () => {
+    const serves = refusing('inbox')
+    const dismissing = store.dismissQuestion(store.asked[0]!)
+    await news({ type: 'agent_replies', conversationId: 'c', replies: [reply('r1', 'done')] })
+    await dismissing
+    await after(0)
+    expect([waiting(), reads()]).toEqual([[], 1])
+    await after(1_999)
+    expect(reads()).toBe(1)
+    await after(1)
+    expect(reads()).toBe(2)
+    await after(3_999)
+    expect(reads()).toBe(2)
+    serves()
+    server.inbox = inbox('q2')
+    await after(1)
+    expect([waiting(), reads()]).toEqual([['q2'], 3])
+    await after(600_000)
+    expect(reads()).toBe(3)
+  })
+
+  test('a read from before it was dismissed does not bring it back', async () => {
+    const answers = held('inbox')
+    await news({ type: 'inbox' })
+    await store.dismissQuestion(store.asked[0]!)
+    answers[0]!(inbox('q1', 'q2'))
+    await after(0)
+    expect(waiting()).toEqual(['q2'])
+  })
+
+  test('one the server refuses to dismiss stays', async () => {
+    refusing('cancelQuestion')
+    await expect(store.dismissQuestion(store.asked[0]!)).rejects.toMatchObject({ why: 'not now' })
+    expect(waiting()).toEqual(['q1'])
+  })
+
+  test('two taps dismiss once, each question on its own, and both hear how it ended', async () => {
+    await news({ type: 'inbox', inbox: inbox('q1', 'q2') })
+    const [q1, q2] = ['q1', 'q2'].map((id) => store.asked.find((q) => q.id === id)!)
+    const answers = held('cancelQuestion')
+    const taps = [store.dismissQuestion(q1!), store.dismissQuestion(q1!), store.dismissQuestion(q2!)]
+    expect(asked('cancelQuestion')).toEqual([{ messageId: 'q1' }, { messageId: 'q2' }])
+    answers[1]!(null)
+    await taps[2]
+    expect(waiting()).toEqual(['q1'])
+    void store.dismissQuestion(q1!)
+    expect(asked('cancelQuestion')).toHaveLength(2)
+    answers[0]!(null)
+    await Promise.all(taps)
+    expect(waiting()).toEqual([])
+  })
+
+  test('nothing is tried while the line is out, and the next one brings the whole state', async () => {
+    refusing('inbox')
+    await news({ type: 'inbox' })
+    await after(0)
+    expect(reads()).toBe(1)
+    await line.hear({ kind: 'down' })
+    await after(600_000)
+    expect(reads()).toBe(1)
+    server.inbox = inbox('q5')
+    await line.hear({ kind: 'hello', client: 'y' })
+    await after(600_000)
+    expect([waiting(), reads()]).toEqual([['q5'], 1])
+  })
+
+  test('a question whose time is over leaves by itself, whatever the phone’s date says', async () => {
+    await news({ type: 'inbox', inbox: timed({ q1: 5_000, q2: 60_000 }) })
+    const redraws = vi.fn()
+    store.subscribe(redraws)
+    vi.setSystemTime(Date.now() + 999_999_999)
+    await after(4_999)
+    expect(waiting().sort()).toEqual(['q1', 'q2'])
+    expect(redraws).not.toHaveBeenCalled()
+    server.inbox = timed({ q2: 55_000 })
+    await after(2)
+    expect([waiting(), reads()]).toEqual([['q2'], 1])
+    expect(redraws).toHaveBeenCalled()
+  })
+
+  test('it leaves without the line too, and as the app comes back from a sleep', async () => {
+    await news({ type: 'inbox', inbox: timed({ q1: 5_000, q2: 60_000, q3: 900_000 }) })
+    await line.hear({ kind: 'down' })
+    await after(5_001)
+    expect(waiting().sort()).toEqual(['q2', 'q3'])
+    refusing('snapshot')
+    store.pause()
+    vi.setSystemTime(Date.now() + 120_000)
+    store.resume()
+    expect(waiting()).toEqual(['q3'])
+    await after(0)
+    expect([waiting(), reads()]).toEqual([['q3'], 0])
+  })
+
+  test.each([['signing out', () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })], ['leaving this Tucano', () => store.stop()]])(
+    'after %s, nothing that was waiting for its turn goes', async (_what, leave) => {
+      await news({ type: 'inbox', inbox: timed({ q1: 5_000 }) })
+      refusing('inbox')
+      await news({ type: 'inbox' })
+      await after(0)
+      expect([reads(), vi.getTimerCount()]).toEqual([1, 1])
+      await leave()
+      expect(vi.getTimerCount()).toBe(0)
+      await after(600_000)
+      expect(reads()).toBe(1)
+    })
+
+  test('a read that fails after signing out leaves nothing to try in the next session', async () => {
+    const answers = held('inbox')
+    await news({ type: 'inbox' })
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    server.inbox = inbox('new')
+    await line.hear({ kind: 'hello', client: 'y' })
+    answers[0]!('not an inbox')
+    await after(600_000)
+    expect([waiting(), reads()]).toEqual([['new'], 1])
   })
 })
 
