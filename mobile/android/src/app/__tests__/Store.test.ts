@@ -278,6 +278,36 @@ describe('a reply while it is written', () => {
     expect(going()).toEqual([])
   })
 
+  test('leaves the screen with its message, before the server is asked again', async () => {
+    await told(writing())
+    // The messages redraw the screens at most ten times a second: this one takes the turn of the next.
+    await news({ type: 'message', message: { id: 'm3', conversationId: 'c', author: { kind: 'human', id: 'me' }, text: 'Hurry', at: 2 } })
+    const others = line.call
+    line.call = (method, params) => (method === 'agentReplies' ? new Promise(() => {}) : others(method, params))
+    const screens: string[][] = []
+    const stop = store.subscribe(() => { screens.push(going()) })
+    await answer('Good morning')
+    await settled()
+    stop()
+    expect(screens[0]).toEqual([])
+  })
+
+  test('shows the words a read brings, in its row and on the screens', async () => {
+    await told(writing('Good'))
+    await settled()
+    const live = store.live(store.goingReplies('c', null)[0]!)
+    const shown: string[] = []
+    let screens = 0
+    const stops = [live.subscribe(() => { shown.push(live.text) }), store.subscribe(() => { screens++ })]
+    server.replies = [writing('Good morning'), reply('r2', 'pending')]
+    store.opened('c')
+    await settled()
+    for (const stop of stops) stop()
+    expect(shown).toEqual(['Good morning'])
+    expect(screens).toBeGreaterThan(0)
+    expect(going()).toEqual(['r2', 'r1'])
+  })
+
   test("goes on when an earlier message of its agent is edited", async () => {
     await answer('So')
     await told(writing())

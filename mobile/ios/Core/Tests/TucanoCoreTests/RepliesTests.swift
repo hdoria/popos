@@ -323,6 +323,7 @@ struct RepliesTests {
         #expect(b.going("c", thread: nil).isEmpty && b.words("c", "r1").isEmpty)
         let since = b.reading()
         b.read("c", since: since, [try reply("r1", "running", #""draft":"Bom dia, Ana. Tudo""#)])
+        #expect(b.words("c", "r1") == "Bom dia, Ana. Tudo")
         _ = b.wrote("c", "r1", "Bom dia, Ana. Tudo certo?")
         #expect(b.words("c", "r1") == "Bom dia, Ana. Tudo certo?")
     }

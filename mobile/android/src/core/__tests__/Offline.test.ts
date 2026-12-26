@@ -78,6 +78,16 @@ test('only the latest 300 messages are cached, without settings, run data or unr
   expect([...disk.values()].join('')).not.toContain('secret')
 })
 
+test('a message that failed is still one offline, and so is a question an agent asked', () => {
+  const box = new Offline('one')
+  box.cache(Snapshot.decode({ messages: [{ id: 'failed', text: 'note', at: 3, failed: true }, { id: 'asked', text: 'note', at: 2, asked: true }, { id: 'plain', text: 'note', at: 1 }] }))
+  expect(box.recent()?.messages.map((m) => [m.id, m.failed, m.asked])).toEqual([
+    ['failed', true, false],
+    ['asked', false, true],
+    ['plain', false, false],
+  ])
+})
+
 test('a message that was taken back is still one offline', () => {
   const box = new Offline('one')
   box.cache(Snapshot.decode({ messages: [{ id: 'kept', text: 'note', at: 1 }, { id: 'taken', text: '', at: 2, deletedAt: 3 }] }))
