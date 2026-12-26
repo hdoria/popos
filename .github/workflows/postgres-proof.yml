@@ -49,8 +49,6 @@ on:
       - 'scripts/postgres-proof.ts'
       - 'scripts/postgres-restore.ts'
       - 'test/postgres-*.test.ts*'
-      - 'mobile/android/src/core/Connections.ts'
-      - 'mobile/android/src/core/Link.ts'
       - 'test/server-postgres-mode.test.ts'
       - 'test/docs-access.test.ts'
       - 'test/docs-prompts.test.ts'

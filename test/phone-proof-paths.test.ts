@@ -13,6 +13,7 @@ const proofs = readdirSync(import.meta.dirname)
   .map((name) => `test/${name}`);
 
 test.each([
+  "mobile/android/src/core/Connections.ts",
   "mobile/android/src/core/Link.ts",
   "mobile/android/src/app/Store.ts",
   "mobile/ios/Tucano/Store.swift",
