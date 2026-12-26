@@ -9,6 +9,21 @@ export interface Address {
 
 const ASK_MS = 2000;
 const TRIES = 2;
+// How a name server says that it has no address for a name.
+const NONE = new Set(["ENODATA", "ENOTFOUND", "EREFUSED", "ESERVFAIL"]);
+
+const isNone = (error: unknown): boolean =>
+  error instanceof Error &&
+  "code" in error &&
+  typeof error.code === "string" &&
+  NONE.has(error.code);
+
+const addressesOf = (both: PromiseSettledResult<string[]>[]): Address[] =>
+  both.flatMap((found) =>
+    found.status === "fulfilled"
+      ? found.value.map((address) => ({ address, family: isIP(address) }))
+      : []
+  );
 
 // Never by the system's own lookup: it takes one of the few threads this whole
 // program has, for as long as a server that never answers makes it wait, and the
@@ -22,19 +37,30 @@ export class Names {
     }
   }
 
-  readonly find = async (host: string): Promise<Address[]> => {
-    const [v4, v6] = await Promise.allSettled([
+  private async both(host: string): Promise<PromiseSettledResult<string[]>[]> {
+    return await Promise.allSettled([
       this.resolver.resolve4(host),
       this.resolver.resolve6(host),
     ]);
-    if (v4.status === "rejected" && v6.status === "rejected") {
+  }
+
+  // Enough to go there.
+  readonly find = async (host: string): Promise<Address[]> => {
+    const both = await this.both(host);
+    if (both.every(({ status }) => status === "rejected")) {
       throw new Error("Nobody knows the name");
     }
-    return [v4, v6].flatMap((found) =>
-      found.status === "fulfilled"
-        ? found.value.map((address) => ({ address, family: isIP(address) }))
-        : []
-    );
+    return addressesOf(both);
+  };
+
+  // All there are, or none when that is what was said. Rejects when a part of
+  // the answer didn't come, since whoever keeps away from them needs them all.
+  readonly said = async (host: string): Promise<Address[]> => {
+    const both = await this.both(host);
+    if (both.some((one) => one.status === "rejected" && !isNone(one.reason))) {
+      throw new Error("Nobody said where the name leads");
+    }
+    return addressesOf(both);
   };
 
   end(): void {

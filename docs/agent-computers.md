@@ -102,7 +102,7 @@ A box never has a network of its own. An environment can be opened with a way ou
 For each connection:
 
 1. The link asks the server. The server checks again [who may use the computer](#who-may-use-it), then the installation's [allowed destinations](postgres-destinations.md). If the person or the agent may no longer use it, the environment ends.
-2. The link looks the name up once. When any address it gives is inside, the connection is refused.
+2. The link looks the name up once. When any address it gives is inside, the connection is refused. While the link can't find out where the server's own names lead, nothing goes out.
 3. The link connects to the address it checked, and never looks the name up again.
 
 | Where the code wants to go | What happens |
@@ -110,7 +110,7 @@ For each connection:
 | A site on the internet, on port 80 or 443 | It goes, unless the installation has a list and the site isn't in it |
 | Another port | Refused, unless the list names it with the port |
 | A private address, another container, the database, Tailscale, the cloud's metadata | Refused, whatever the list says, by address or by a name that leads there |
-| The PopOS server, by the name the link calls and by the one people open | Refused, whatever the list says |
+| The PopOS server, by the name the link calls and by the one people open | Refused, whatever the list says. So are the addresses those names lead to |
 | Another public address of the runner's machine or of your network | It goes as to any site, unless you [name it](#the-machines-own-public-addresses) |
 | A redirect | It is a new connection, so it is checked as one |
 
@@ -119,7 +119,7 @@ The programs in the box find the way out in their usual variables (`HTTPS_PROXY`
 | Limit of an environment | Value |
 | --- | --- |
 | Sent and received, together | About 1 GB, counted ten times a second. Past it, everything open is cut and nothing else goes |
-| Connections at once | 32, with the ones that wait. Each carries one request at a time |
+| Connections at once | 32, with the ones that wait. Each carries one request of plain `http`, and then it is closed |
 | New connections | About 20 a second, 2 questions to the server at once |
 | Time to connect | 10 seconds |
 

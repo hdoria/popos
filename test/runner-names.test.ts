@@ -5,7 +5,7 @@ import type { Socket } from "node:dgram";
 import { lookup as lookUp } from "node:dns/promises";
 import { once } from "node:events";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Kept, rangesOf } from "../src/runner/kept.ts";
 import { Names } from "../src/runner/names.ts";
@@ -54,8 +54,27 @@ describe("a site's name", () => {
     mute.bind(0, "127.0.0.1");
     await once(mute, "listening");
     const names = new Names([`127.0.0.1:${mute.address().port}`]);
-    await expect(names.find("site.test")).rejects.toThrow("Nobody knows");
+    await Promise.all([
+      expect(names.find("site.test")).rejects.toThrow("Nobody knows"),
+      expect(names.said("site.test")).rejects.toThrow("Nobody said"),
+    ]);
   }, 15_000);
+
+  it("has no address when that is what was said", async () => {
+    mute = createSocket("udp4");
+    const said = mute;
+    said.on("message", (question, { address, port }) => {
+      const answer = Buffer.from(question);
+      // An answer, and that there is no such name.
+      answer.writeUInt16BE(0x81_83, 2);
+      said.send(answer, port, address);
+    });
+    said.bind(0, "127.0.0.1");
+    await once(said, "listening");
+    const names = new Names([`127.0.0.1:${said.address().port}`]);
+    await expect(names.said("site.test")).resolves.toStrictEqual([]);
+    await expect(names.find("site.test")).rejects.toThrow("Nobody knows");
+  });
 });
 
 describe("the addresses a box is kept from", () => {
@@ -72,26 +91,57 @@ describe("the addresses a box is kept from", () => {
     }
     return [{ address, family: address.includes(":") ? 6 : 4 }];
   });
+  // What the name servers say, which may be something else.
+  const asSite = vi.fn<(host: string) => Promise<Address[]>>();
   const kept = (own = "link.example"): Kept =>
-    new Kept({ lookup, own, ranges: [["203.0.114.0", 24]] });
+    new Kept({ asSite, lookup, own, ranges: [["203.0.114.0", 24]] });
+
+  beforeEach(() => {
+    lookup.mockClear();
+    asSite.mockReset().mockResolvedValue([]);
+  });
 
   it("are the server's, by both its names, and the ones that were named", async () => {
     const list = await kept().list("popos.example");
-    expect(list.check("93.184.216.34")).toBeTruthy();
-    expect(list.check("2606:4700::1111", "ipv6")).toBeTruthy();
-    expect(list.check("203.0.114.9")).toBeTruthy();
-    expect(list.check("93.184.216.35")).toBeFalsy();
+    expect(list.addresses.check("93.184.216.34")).toBeTruthy();
+    expect(list.addresses.check("2606:4700::1111", "ipv6")).toBeTruthy();
+    expect(list.addresses.check("203.0.114.9")).toBeTruthy();
+    expect(list.addresses.check("93.184.216.35")).toBeFalsy();
+  });
+
+  it("are the server's as a site's name leads there too, and the names themselves", async () => {
+    asSite.mockImplementation(async (host) => {
+      const address = host === "popos.example" ? "93.184.216.40" : "8.8.4.4";
+      return await Promise.resolve([{ address, family: 4 }]);
+    });
+    const list = await kept().list("popos.example");
+    for (const one of ["93.184.216.34", "8.8.4.4", "93.184.216.40"]) {
+      expect(list.addresses.check(one)).toBeTruthy();
+    }
+    expect([...list.names]).toStrictEqual(["link.example", "popos.example"]);
+    // Also when only the name servers know it.
+    asSite.mockResolvedValue([{ address: "93.184.216.41", family: 4 }]);
+    const other = await kept().list("nobody.example");
+    expect(other.addresses.check("93.184.216.41")).toBeTruthy();
+    asSite.mockRejectedValue(new Error("Nobody said"));
+    await expect(kept().list()).rejects.toThrow("Nobody said");
+  });
+
+  it("are asked of no name server when the server goes by its address", async () => {
+    lookup.mockResolvedValueOnce([{ address: "93.184.216.34", family: 4 }]);
+    const list = await kept("93.184.216.34").list();
+    expect(list.addresses.check("93.184.216.34")).toBeTruthy();
+    expect(asSite).not.toHaveBeenCalled();
   });
 
   it("are not told when the server's own can't be, but for a name nobody knows", async () => {
-    await expect(kept("nobody.example").list()).rejects.toThrow("ENOTFOUND");
+    await expect(kept("nobody.example").list()).rejects.toThrow("Nobody knows");
     await expect(kept().list("later.example")).rejects.toThrow("EAI_AGAIN");
     const list = await kept().list("nobody.example");
-    expect(list.check("93.184.216.34")).toBeTruthy();
+    expect(list.addresses.check("93.184.216.34")).toBeTruthy();
   });
 
   it("are looked up once for many, and again after a failure", async () => {
-    lookup.mockClear();
     const one = kept();
     await Promise.all(Array.from({ length: 9 }, async () => await one.list()));
     expect(lookup).toHaveBeenCalledOnce();

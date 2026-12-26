@@ -23,6 +23,8 @@ const NAMES: Record<string, string[]> = {
   "both.test": [PUBLIC, INSIDE],
   "inside.test": [INSIDE],
   "nowhere.test": [],
+  "popos.test": [PUBLIC],
+  "popos.test.": [PUBLIC],
   "same-machine.test": ["127.0.0.9"],
   "site.test": [PUBLIC],
 };
@@ -41,9 +43,12 @@ const soon = async (check: () => void): Promise<void> => {
 
 // What a site may say to bring down whoever listens.
 const ODD: Record<string, string> = {
+  "/again-and-again": "HTTP/1.1 100 X\r\n\r\n".repeat(5000),
   "/large-status": "HTTP/1.1 700 X\r\nContent-Length: 0\r\n\r\n",
+  "/long-head": `HTTP/1.1 200 OK\r\nX: ${"a".repeat(40_000)}\r\n\r\n`,
   "/no-status": "HTTP/1.1 000 X\r\nContent-Length: 0\r\n\r\n",
   "/odd-header": "HTTP/1.1 200 OK\r\nX: a\u0001b\r\nContent-Length: 0\r\n\r\n",
+  "/not-a-header": "HTTP/1.1 200 OK\r\nX: a\nY: b\r\n\r\n",
   "/small-status": "HTTP/1.1 099 X\r\nContent-Length: 0\r\n\r\n",
   "/upgrade": "HTTP/1.1 101 X\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\nmore",
 };
@@ -124,7 +129,10 @@ describe("the way out of a box", () => {
   beforeEach(async () => {
     [asked, ways, sockets, made, takes, left] = [[], [], [], [], [], 0];
     ask.mockReset().mockResolvedValue("yes");
-    kept.mockReset().mockResolvedValue(blocks([["127.0.0.9", 32]]));
+    kept.mockReset().mockResolvedValue({
+      addresses: blocks([["127.0.0.9", 32]]),
+      names: new Set(["popos.test"]),
+    });
     lookup.mockClear();
     box = createServer(
       { allowHalfOpen: true, pauseOnConnect: true },
@@ -146,6 +154,9 @@ describe("the way out of a box", () => {
         res.end(Buffer.alloc(3_000_000));
       } else if (req.url === "/wait") {
         res.write("so far");
+      } else if (req.url === "/early") {
+        res.writeEarlyHints({ link: "</a.css>; rel=preload" });
+        res.end("at last");
       } else if (req.url === "/hangs-up") {
         res.destroy();
       } else if ((req.url ?? "") in ODD) {
@@ -245,28 +256,74 @@ describe("the way out of a box", () => {
     expect(dialed.map(({ destroyed }) => destroyed)).toStrictEqual([true]);
   });
 
-  it("does one thing at a time for a call, whatever it asks for at once", async () => {
+  it("takes one request for each call, and asks nobody about the next", async () => {
     open();
-    const flood = `GET http://site.test:${port}/wait HTTP/1.1\r\nHost: x\r\n\r\n`;
-    // Ended in the middle of what it was saying.
-    await says(flood.repeat(2000)).catch(() => "");
-    expect(ask.mock.calls.length).toBeLessThan(2);
-    expect(asked.length).toBeLessThan(2);
+    const one = `POST http://site.test:${port}/one HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello`;
+    const said = await says(
+      `${one}GET http://other.test:${port}/two HTTP/1.1\r\nCookie: secret\r\n\r\n`
+    );
+    // So that whoever asks waits for nothing more on it.
+    expect(said).toMatch(/^HTTP\/1\.1 200 OK\r\nConnection: close\r\n/u);
+    expect(said).toMatch(/hello(?:\r\n0\r\n\r\n)?$/u);
+    expect(asked.map(({ url }) => url)).toStrictEqual(["/one"]);
+    expect(ask).toHaveBeenCalledOnce();
   });
 
-  it("answers one request after the other on the same call", async () => {
+  it("passes on pieces as they came, both ways", async () => {
+    open();
+    const pieces = `${"1\r\na\r\n".repeat(2000)}0\r\n\r\n`;
+    const said = await says(
+      `POST http://site.test:${port}/ HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n${pieces}`
+    );
+    expect(said).toContain("200 OK");
+    expect(said.match(/a/gu)?.length).toBeGreaterThan(1999);
+  });
+
+  it("reads a request however it is broken up", async () => {
     open();
     const code = await calls();
-    const get = async (path: string): Promise<string> => {
-      const answer = once(code, "data");
-      code.write(
-        `GET http://site.test:${port}${path} HTTP/1.1\r\nHost: x\r\n\r\n`
-      );
-      return String(await answer);
-    };
-    await expect(get("/one")).resolves.toContain("200 OK");
-    await expect(get("/two")).resolves.toContain("200 OK");
-    expect(asked.map(({ url }) => url)).toStrictEqual(["/one", "/two"]);
+    code.setNoDelay(true);
+    const words = `POST http://site.test:${port}/ HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nhi`;
+    for (const one of words) {
+      code.write(one);
+      // oxlint-disable-next-line no-await-in-loop -- each on its own
+      await setTimeout(1);
+    }
+    await expect(text(code)).resolves.toMatch(/\r\n\r\n.*h.*i/su);
+  });
+
+  it("tells who waits to send the rest that they may", async () => {
+    open();
+    const code = await calls();
+    code.write(
+      `POST http://site.test:${port}/ HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n`
+    );
+    const word = String(await once(code, "data"));
+    expect(word).toBe("HTTP/1.1 100 Continue\r\n\r\n");
+    code.write("hello");
+    await expect(text(code)).resolves.toMatch(/^HTTP\/1\.1 200 OK.*hello/su);
+    expect(asked[0]?.headers).not.toHaveProperty("expect");
+  });
+
+  it("leaves out what a site says before its answer", async () => {
+    open();
+    const said = await says(
+      `GET http://site.test:${port}/early HTTP/1.1\r\nHost: x\r\n\r\n`
+    );
+    expect(said).toMatch(/^HTTP\/1\.1 200 OK.*at last/su);
+  });
+
+  it("lets go of a call that nobody ends", async () => {
+    open();
+    const code = await calls();
+    code.write("GET / HTTP/1.1\r\n\r\n");
+    code.resume();
+    // It keeps its own side open.
+    await once(code, "end");
+    const line = sockets.find((one) => one.localPort === portOf(box));
+    await soon(() => {
+      expect(line?.destroyed).toBeTruthy();
+    });
   });
 
   it("asks nothing for a call that is gone, and for few a second", async () => {
@@ -318,7 +375,7 @@ describe("the way out of a box", () => {
       code.write("GET http://site.test/ HTTP/1.1\r\nHost: x\r\n\r\n");
       // oxlint-disable-next-line no-await-in-loop -- time to be heard
       await setTimeout(5);
-      code.destroy();
+      code.resetAndDestroy();
     }
     await expect(connects("site.test")).resolves.toContain("502");
     expect(ask).toHaveBeenCalledTimes(2);
@@ -341,9 +398,11 @@ describe("the way out of a box", () => {
     ["an address inside, written as a number", "167772167"],
     ["the machine the server is on", "same-machine.test"],
     ["the server, by its address", "127.0.0.9"],
+    ["the server, by a name that leads elsewhere from here", "popos.test"],
+    ["the server, by its name with a dot at the end", "POPOS.test."],
   ])("doesn't lead to %s", async (_what, host) => {
     const way = open();
-    await expect(connects(host)).resolves.toBe("HTTP/1.1 403 PopOS");
+    await expect(connects(host)).resolves.toBe("HTTP/1.1 403 Forbidden");
     expect(way.told()).toMatchObject([{ why: "inside" }]);
     expect(asked).toHaveLength(0);
   });
@@ -353,7 +412,9 @@ describe("the way out of a box", () => {
     async (why) => {
       const way = open();
       ask.mockResolvedValue(why);
-      await expect(connects("site.test")).resolves.toBe("HTTP/1.1 403 PopOS");
+      await expect(connects("site.test")).resolves.toBe(
+        "HTTP/1.1 403 Forbidden"
+      );
       const plain = await says(
         `GET http://site.test:${port}/ HTTP/1.1\r\nHost: site.test\r\nConnection: close\r\n\r\n`
       );
@@ -388,11 +449,19 @@ describe("the way out of a box", () => {
     ["a port there isn't", "CONNECT site.test:99999"],
     ["https with no line of its own", "GET https://site.test/"],
     ["no place at all", "GET /"],
-  ])("takes no request with %s", async (_what, line) => {
+    [
+      "two lengths",
+      `POST http://site.test/`,
+      "Content-Length: 5\r\nContent-Length: 6",
+    ],
+    ["a length that isn't one", "POST http://site.test/", "Content-Length: -5"],
+    ["a line that isn't a header", "GET http://site.test/", " folded"],
+    ["a head too long", "GET http://site.test/", `X: ${"a".repeat(40_000)}`],
+  ])("takes no request with %s", async (_what, line, header = "X: y") => {
     open();
     await expect(
-      says(`${line} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)
-    ).resolves.toMatch(/^HTTP\/1\.1 (?:400|502)/u);
+      says(`${line} HTTP/1.1\r\nHost: x\r\n${header}\r\n\r\n`)
+    ).resolves.toMatch(/^(?:HTTP\/1\.1 (?:400|502).*)?$/su);
     expect(ask).not.toHaveBeenCalled();
   });
 
@@ -424,7 +493,7 @@ describe("the way out of a box", () => {
       answers.shift()?.();
     }
     await expect(all).resolves.toStrictEqual(
-      Array.from({ length: 5 }, () => "HTTP/1.1 403 PopOS")
+      Array.from({ length: 5 }, () => "HTTP/1.1 403 Forbidden")
     );
   });
 

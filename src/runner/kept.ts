@@ -5,6 +5,7 @@ import { isIP } from "node:net";
 import type { BlockList } from "node:net";
 
 import { blocks, family } from "../shared/public-address.ts";
+import { Names } from "./names.ts";
 import type { Address } from "./names.ts";
 
 const KEPT_MS = 30_000;
@@ -32,20 +33,41 @@ const isUnknown = (error: unknown): boolean =>
 const system = async (host: string): Promise<Address[]> =>
   await lookup(host, { all: true });
 
+// A name may be written with the dot at its end, and leads to the same place.
+export const plainName = (name: string): string =>
+  name.toLowerCase().replace(/\.$/u, "");
+
+export interface KeptFrom {
+  addresses: BlockList;
+  // As plainName writes them.
+  names: ReadonlySet<string>;
+}
+
+// What a name leads to. system: undefined when nobody knows it.
+interface Found {
+  asSite: Address[];
+  system: Address[] | undefined;
+}
+
 // The server's machine may have more behind its address than what it shows to
-// the internet, and so may the link's own. Looked up as the link itself does to
-// call the server, by one lookup at a time for each name.
+// the internet, and so may the link's own. Its names are looked up in both ways
+// there are, by one lookup at a time for each: as the link itself does to call
+// the server, and as it does for a site. The two may differ, since only the
+// first reads the machine's own list of names (/etc/hosts).
 export class Kept {
   private readonly found = new Map<
     string,
-    { at: number; is: Promise<Address[]> }
+    { at: number; is: Promise<Found> }
   >();
   private readonly o: {
     // By whom the link calls the server. Without its address nothing goes out.
     own: string;
     ranges: [string, number][];
+    // For tests: who looks up, in each way.
+    asSite?: ((host: string) => Promise<Address[]>) | undefined;
     lookup?: ((host: string) => Promise<Address[]>) | undefined;
   };
+  private readonly sites = new Names();
 
   constructor(o: Kept["o"]) {
     this.o = o;
@@ -53,31 +75,51 @@ export class Kept {
 
   // server: what people call it, when it says so. A name nobody knows here
   // leads nowhere.
-  async list(server?: string): Promise<BlockList> {
-    const [own, known] = await Promise.all([
-      this.of(this.o.own),
-      server === undefined
-        ? []
-        : this.of(server).catch((error: unknown) => {
-            if (isUnknown(error)) {
-              return [];
-            }
-            throw error;
-          }),
-    ]);
-    const all = [...own, ...known].map(({ address }): [string, number] => [
-      address,
-      family(address) === "ipv6" ? 128 : 32,
-    ]);
-    return blocks([...this.o.ranges, ...all]);
+  async list(server?: string): Promise<KeptFrom> {
+    const { own, ranges } = this.o;
+    const names = [own, ...(server === undefined ? [] : [server])];
+    const found = await Promise.all(
+      names.map(async (name) => await this.of(name))
+    );
+    if (found[0]?.system === undefined) {
+      throw new Error("Nobody knows the server's name");
+    }
+    const all = found
+      .flatMap(({ asSite, system: known = [] }) => [...known, ...asSite])
+      .map(({ address }): [string, number] => [
+        address,
+        family(address) === "ipv6" ? 128 : 32,
+      ]);
+    return {
+      addresses: blocks([...ranges, ...all]),
+      names: new Set(names.map(plainName)),
+    };
   }
 
-  private async of(name: string): Promise<Address[]> {
+  private async look(name: string): Promise<Found> {
+    const asSite = this.o.asSite ?? this.sites.said;
+    const [known, found] = await Promise.allSettled([
+      (this.o.lookup ?? system)(name),
+      isIP(name) === 0 ? asSite(name) : [],
+    ]);
+    if (known.status === "rejected" && !isUnknown(known.reason)) {
+      throw known.reason;
+    }
+    if (found.status === "rejected") {
+      throw found.reason;
+    }
+    return {
+      asSite: found.value,
+      system: known.status === "fulfilled" ? known.value : undefined,
+    };
+  }
+
+  private async of(name: string): Promise<Found> {
     const before = this.found.get(name);
     if (before !== undefined && Date.now() - before.at < KEPT_MS) {
       return await before.is;
     }
-    const is = (this.o.lookup ?? system)(name);
+    const is = this.look(name);
     this.found.set(name, { at: Date.now(), is });
     try {
       return await is;

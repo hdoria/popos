@@ -82,6 +82,7 @@ class Link {
   constructor(o: ServeOptions) {
     this.o = o;
     this.kept = new Kept({
+      asSite: o.lookup,
       lookup: o.lookup,
       own: bareName(o.url),
       ranges: o.refused ?? [],

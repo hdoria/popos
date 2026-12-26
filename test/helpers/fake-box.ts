@@ -196,7 +196,7 @@ export class FakeBox implements AnyBox {
   // What its code gets for wanting a line to a place: 200, 403 or 502.
   async wants(place: string): Promise<string> {
     const code = await this.calls();
-    code.end(`CONNECT ${place} HTTP/1.1\r\nHost: ${place}\r\n\r\n`);
+    code.write(`CONNECT ${place} HTTP/1.1\r\nHost: ${place}\r\n\r\n`);
     const answer = await text(code);
     return answer.split(" ", 2)[1] ?? "";
   }

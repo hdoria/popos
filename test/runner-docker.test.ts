@@ -25,6 +25,8 @@ const LINK = `${PROJECT}-link-up`;
 const INTERNET = `${PROJECT}-internet`;
 const SITE = `${PROJECT}-site`;
 const SITE_NAME = "site.example";
+// One of its addresses, that whoever runs the link keeps the code from.
+const NAMED = "11.186.0.77";
 const SECRET = "SENTINEL-NOT-A-PASSWORD";
 const images = {
   POPOS_RUNNER_CODE_IMAGE: `${PROJECT}-code`,
@@ -267,27 +269,69 @@ const tried = (at) => new Promise((resolve) => {
 Promise.all(process.argv.slice(1).map(tried)).then((all) => console.log(JSON.stringify(Object.fromEntries(all))));`;
 
 // Says who asked and for what, but for one place, that sends whoever asks to the
-// machine's own metadata.
-const SITE_PROGRAM = `require("node:http").createServer((req, res) => {
+// machine's own metadata, and some that never end what they say. On another port
+// it takes whatever comes.
+const SITE_PROGRAM = `const forever = (to, first, again) => {
+  const lot = again.repeat(20_000);
+  const more = () => { while (to.write(lot)); };
+  to.on("error", () => {}).on("drain", more).write(first);
+  more();
+};
+require("node:http").createServer((req, res) => {
   if (req.url === "/away") { res.writeHead(302, { location: "http://169.254.169.254/latest" }).end(); return; }
   if (req.url === "/odd") { req.socket.end("HTTP/1.1 000 X\\r\\n\\r\\n"); return; }
+  if (req.url === "/pieces") { forever(req.socket, "HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n", "1\\r\\na\\r\\n"); return; }
+  if (req.url === "/still-here") { forever(req.socket, "", "HTTP/1.1 100\\r\\n\\r\\n"); return; }
   let sent = 0;
   req.on("data", (d) => { sent += d.length; }).on("end", () => res.end(req.method + " " + req.headers.host + req.url + " " + sent));
-}).listen(80, "0.0.0.0")`;
+}).listen(80, "0.0.0.0");
+require("node:net").createServer((s) => s.on("error", () => {}).resume()).listen(81, "0.0.0.0");`;
 
-// Asks for more than it waits for, on as many calls as it can.
-const FLOOD = `
+// What code may do with its way out to use up the link, on as many calls as it
+// can: ask for more than it waits for, say or be told something in the smallest
+// pieces there are, or be told for ever that an answer is on its way.
+const ATTACKS: [string, string][] = [
+  [
+    "asking without waiting",
+    `
+host = ["${SITE_NAME}", "flooded.example", f"n{n}.invalid"][n % 3]
+call.sendall(f"GET http://{host}/ HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n".encode() * 5000)
+call.recv(100)`,
+  ],
+  [
+    "being answered in pieces",
+    `
+call.sendall(b"GET http://${SITE_NAME}/pieces HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
+while time.time() < until and call.recv(1000000): pass`,
+  ],
+  [
+    "being told to wait",
+    `
+call.sendall(b"GET http://${SITE_NAME}/still-here HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
+while time.time() < until and call.recv(1000000): pass`,
+  ],
+  [
+    "sending in pieces",
+    `
+call.sendall(b"POST http://${SITE_NAME}:81/ HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n")
+while time.time() < until: call.sendall(b"1\\r\\na\\r\\n" * 20000)`,
+  ],
+  [
+    "opening lines",
+    `
+call.sendall(b"CONNECT ${SITE_NAME}:80 HTTP/1.1\\r\\nHost: x\\r\\n\\r\\nGET /pieces HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
+call.recv(1000000)`,
+  ],
+];
+const attack = (does: string): string => `
 import socket, threading, time
 until = time.time() + 20
 def go(n):
-    host = ["${SITE_NAME}", "flooded.example", f"n{n}.invalid"][n % 3]
-    words = f"GET http://{host}/ HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n".encode() * 5000
     while time.time() < until:
         try:
             with socket.create_connection(("127.0.0.1", 3128), 5) as call:
                 call.settimeout(5)
-                call.sendall(words)
-                call.recv(100)
+${does.trim().replaceAll(/^/gmu, " ".repeat(16))}
         except OSError:
             time.sleep(0.01)
 for n in range(45):
@@ -317,6 +361,7 @@ const served = async (
   const at = server.address();
   const port = typeof at === "object" ? at?.port : undefined;
   const env = {
+    POPOS_REFUSED_ADDRESSES: NAMED,
     POPOS_RUNNER_KEY: key,
     POPOS_SERVER_URL: `http://host.docker.internal:${port}`,
   };
@@ -1002,6 +1047,12 @@ GET ${SITE_NAME}/node 0
         said: "403",
       });
       await expect(
+        sh(`curl -sS -o /dev/null -w '%{http_code}' http://${NAMED}/`)
+      ).resolves.toStrictEqual({
+        refused: [{ place: NAMED, why: "inside" }],
+        said: "403",
+      });
+      await expect(
         sh("curl -sS -o /dev/null -w '%{http_code}' http://listed.example/")
       ).resolves.toStrictEqual({
         refused: [{ place: "listed.example", why: "list" }],
@@ -1015,45 +1066,60 @@ GET ${SITE_NAME}/node 0
     });
   }, 180_000);
 
-  it("take nothing from the others, whatever one does with its way out", async () => {
-    await served(async (line) => {
-      must(docker(["network", "connect", INTERNET, `${PROJECT}-link-1`]));
-      let asked = 0;
-      const reach: Reach = async ({ hostname }) => {
-        asked += 1;
-        return await Promise.resolve(
-          hostname === "flooded.example" ? "list" : "yes"
-        );
-      };
-      const o = { ms: 60_000 };
-      const life = { lifeMs: 120_000, op: "open" } as const;
-      await line.ask({ ...life, env: "other" }, "code", o);
-      const net = { ...life, env: "net", network: true } as const;
-      await line.ask(net, "code", { ...o, reach });
-      const sh = async (env: string, command: string) => {
-        const { ran } = await line.ask(
-          { command, env, op: "run", output: 2000, timeoutMs: 40_000 },
-          "code",
-          o
-        );
-        return ran?.stdout;
-      };
-      await sh("other", "echo mine > /work/kept");
-      const odd = `curl -s -o /dev/null -w '%{http_code}' http://${SITE_NAME}/odd`;
-      await expect(sh("net", odd)).resolves.toBe("502");
-      asked = 0;
-      await sh("net", `python3 -c ${quoted(FLOOD)}`);
-      expect(asked).toBeGreaterThan(0);
-      // About twenty a second.
-      expect(asked).toBeLessThan(600);
-      await expect(sh("other", "cat /work/kept")).resolves.toBe("mine\n");
-      const went = ["{{.RestartCount}}", "{{.State.OOMKilled}}"].join(" ");
-      const link = ["inspect", "--format", went, `${PROJECT}-link-1`];
-      expect(must(docker(link))).toBe("0 false");
-      line.close("net");
-      line.close("other");
-    });
-  }, 180_000);
+  it.each(ATTACKS)(
+    "take nothing from the others by %s",
+    async (_what, does) => {
+      await served(async (line) => {
+        must(docker(["network", "connect", INTERNET, `${PROJECT}-link-1`]));
+        let asked = 0;
+        const reach: Reach = async ({ hostname }) => {
+          asked += 1;
+          return await Promise.resolve(
+            hostname === "flooded.example" ? "list" : "yes"
+          );
+        };
+        const o = { ms: 60_000 };
+        const life = { lifeMs: 120_000, op: "open" } as const;
+        await line.ask({ ...life, env: "other" }, "code", o);
+        const net = { ...life, env: "net", network: true } as const;
+        await line.ask(net, "code", { ...o, reach });
+        const sh = async (env: string, command: string) => {
+          const { ran } = await line.ask(
+            { command, env, op: "run", output: 2000, timeoutMs: 40_000 },
+            "code",
+            o
+          );
+          return ran?.stdout;
+        };
+        await sh("other", "echo mine > /work/kept");
+        const odd = `curl -s -o /dev/null -w '%{http_code}' http://${SITE_NAME}/odd`;
+        await expect(sh("net", odd)).resolves.toBe("502");
+        asked = 0;
+        const attacked = sh("net", `python3 -c ${quoted(attack(does))}`);
+        const until = Date.now() + 20_000;
+        let slowest = 0;
+        while (Date.now() < until) {
+          const from = Date.now();
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await expect(sh("other", "cat /work/kept")).resolves.toBe("mine\n");
+          slowest = Math.max(slowest, Date.now() - from);
+        }
+        await attacked;
+        // On half a processor, which the attack has too.
+        expect(slowest).toBeLessThan(2000);
+        expect(asked).toBeGreaterThan(0);
+        // About twenty a second.
+        expect(asked).toBeLessThan(600);
+        const went = ["{{.RestartCount}}", "{{.State.OOMKilled}}"].join(" ");
+        const link = ["inspect", "--format", went, `${PROJECT}-link-1`];
+        expect(must(docker(link))).toBe("0 false");
+        expect(docker(["logs", `${PROJECT}-link-1`]).stderr).toBe("");
+        line.close("net");
+        line.close("other");
+      });
+    },
+    180_000
+  );
 
   it("leave nothing of a file whose sender stopped in the middle", async () => {
     await expect(waited("slow")).resolves.toStrictEqual({
