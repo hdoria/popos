@@ -104,6 +104,31 @@ export interface PhoneAgent {
   raw: Record<string, unknown>;
 }
 
+/** A file attached to a message: its bytes in base64. */
+export interface PhoneFile {
+  data: string;
+  mime: string;
+  name: string;
+  size: number;
+}
+
+export interface PhoneMedia {
+  docs: PhoneFile[];
+  images: PhoneFile[];
+}
+
+/** The person let the agents a message calls have its files. */
+export interface PhoneLeave {
+  any: boolean;
+  to: readonly string[];
+}
+
+export interface PhoneSend extends PhoneMedia {
+  id: string;
+  state: "failed" | "queued" | "sending";
+  text: string;
+}
+
 export interface PhoneReleases {
   release: (id: string) => Promise<boolean>;
 }
@@ -140,6 +165,18 @@ export interface PhoneStore {
   ) => Promise<string | null>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
+  enqueue: (
+    conversationId: string,
+    thread: string | null,
+    text: string,
+    media: PhoneMedia,
+    leave: PhoneLeave | null
+  ) => boolean;
+  fileOffer: (
+    text: string,
+    conversationId: string,
+    files: readonly PhoneFile[]
+  ) => { leave: PhoneLeave | null } | null;
   firstSetup: { agentId: string | null; later: boolean } | null;
   keepDraft: (
     text: string,
@@ -153,6 +190,7 @@ export interface PhoneStore {
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
   messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  offline: { pending: PhoneSend[] };
   /** This conversation came on screen. */
   opened: (conversationId: string) => void;
   paused: boolean;
@@ -173,6 +211,7 @@ export interface PhoneStore {
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
+  retryPending: (item: PhoneSend) => void;
   setLanguage: (language: string) => Promise<void>;
   setLook: (look: string, keepBlack: (black: boolean) => void) => Promise<void>;
   setMyName: (name: string) => Promise<void>;

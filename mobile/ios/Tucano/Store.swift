@@ -217,12 +217,18 @@ final class Store: PreferenceKeeper {
     func resume() {
         let away = pausedAt.map { Date().timeIntervalSince($0) } ?? 0
         pausedAt = nil
+        if Link.stale(away: away, quiet: 0) { return startOver() }
         Task {
-            if Link.stale(away: away, quiet: await link.quiet()) { await link.reconnect(); return }
+            if Link.stale(away: away, quiet: await link.quiet()) { return startOver() }
             let top = openConversation
             if let top { markRead(top) }
-            if await !link.viewing(top, timeout: 5) { await link.reconnect() }
+            if await !link.viewing(top, timeout: 5) { startOver() }
         }
+    }
+    /// A new line. What is here may be old until its state comes: nothing waiting goes before that.
+    private func startOver() {
+        if phase == .live { phase = .connecting }
+        Task { await link.reconnect() }
     }
     /// The app went away: nothing is on screen for the server.
     func pause() {
@@ -686,19 +692,27 @@ final class Store: PreferenceKeeper {
     /// True once the server has it. A line that broke mid-way may have delivered it anyway: then
     /// it shows up in the conversation in a few seconds, and that counts as sent (no double).
     @discardableResult
-    func send(_ text: String, to conversationId: String, thread: String? = nil, images: [[String: JSON]] = [], files: [[String: JSON]] = []) async -> Bool {
+    func send(_ text: String, to conversationId: String, thread: String? = nil) async -> Bool {
         var p: [String: JSON] = ["conversationId": .string(conversationId), "text": .string(text)]
         if let thread { p["threadId"] = .string(thread) }
-        if !images.isEmpty { p["images"] = .array(images.map { .object($0) }) }
-        // Files that aren't photos go with the message: the server keeps them with it and reads them for the agents.
-        if !files.isEmpty { p["files"] = .array(files.map { .object($0) }) }
-        let outgoing = Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)
+        return await send(p, Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)) ?? false
+    }
+
+    /// The same for one that was waiting, with its files. nil: the line went before it did, and nothing was written. Who
+    /// it calls has to be checked again.
+    func send(_ item: PendingSend) async -> Bool? {
+        await send(item.params, Outgoing(conversation: item.conversation, thread: item.thread, text: item.text, existing: stored.values))
+    }
+
+    private func send(_ p: [String: JSON], _ outgoing: Outgoing) async -> Bool? {
         do {
             try await link.call("sendMessage", p)
             return true
         } catch Link.Failure.refused(let why) {
             problem = String(localized: "Não consegui enviar a mensagem.") + " " + why
             return false
+        } catch Link.Failure.gone {
+            return nil
         } catch {
             for _ in 0..<20 {
                 if stored.values.contains(where: { outgoing.matches($0) && isMine($0.author) }) { return true }
@@ -707,6 +721,17 @@ final class Store: PreferenceKeeper {
             problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.")
             return false
         }
+    }
+
+    func called(by text: String, in conversationId: String) -> [Agent] {
+        Mentions.called(by: text, in: conversation(conversationId), agents: agents, shared: isShared)
+    }
+
+    /// The option to send a message's files to the agents it calls: only once the server said that they answer.
+    func fileOffer(_ draft: ChatDraft, in conversationId: String) -> FileOffer? {
+        _ = replyNews
+        return FileOffer(draft, in: conversation(conversationId), agents: agents, people: people,
+                         replies: loaded ? replyBook.access : nil, computers: computers)
     }
 
     /// Earlier messages of a conversation, from the server, before what's here. False when there are none.

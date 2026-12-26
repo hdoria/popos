@@ -50,6 +50,7 @@ import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
 import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
+import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, newAgent } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
@@ -321,10 +322,10 @@ export class Store {
 
   readonly offline: Offline
   private flushingQueue = false
-  enqueue(chat:string,thread:string|null,text:string,media:MediaDraft):boolean {
+  enqueue(chat:string,thread:string|null,text:string,media:MediaDraft,leave:FileLeave|null=null):boolean {
     if (this.phase === 'signedOut' || this.history.gone(chat)) return false
     try {
-      this.offline.enqueue(chat,thread,text,media)
+      this.offline.enqueue(chat,thread,text,media,leave)
       this.changed()
       void this.flushQueue()
       return true
@@ -348,6 +349,7 @@ export class Store {
     if(this.flushingQueue || this.closed) return
     this.flushingQueue=true
     try {
+      let checked:string|null=null
       while(this.phase==='live' && !this.closed) {
         const item=this.offline.pending.find(p=>p.state==='queued')
         if(!item) break
@@ -356,13 +358,28 @@ export class Store {
           this.changed()
           continue
         }
+        // While it waited, a channel's agents or its people may have changed: its files go to no one else.
+        if(item.leave && !sameAgents(item.leave, this.calledBy(item.text,item.conversation))){
+          this.offline.setState(item,'failed')
+          this.problem=t('A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.')
+          this.changed()
+          continue
+        }
         this.offline.setState(item,'sending')
         this.changed()
         const ok=await this.send(item.text,item.conversation,item.thread,
-          item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})))
+          item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})),{clientId:item.id,...leaveParams(item.leave??null)})
         if(this.closed || !this.offline.pending.includes(item)) return
         if(ok || this.history.gone(item.conversation)) this.offline.discard(item)
-        else this.offline.setState(item,'failed')
+        else if(ok===null && checked!==item.id){
+          checked=item.id
+          this.offline.setState(item,'queued')
+          await this.reload()
+          continue
+        } else {
+          if(ok===null) this.problem=t('Não consegui enviar a mensagem.')
+          this.offline.setState(item,'failed')
+        }
         this.changed()
       }
     } catch {this.problem=t('Não consegui guardar o envio neste aparelho.')}
@@ -478,11 +495,17 @@ export class Store {
     }
     this.registerPush()
     void (async () => {
-      if (Link.stale(away, this.link.quiet())) return this.link.reconnect()
+      if (Link.stale(away, this.link.quiet())) return this.startOver()
       const top = this.openConversation
       if (top !== null) this.markRead(top)
-      if (!(await this.link.viewing(top, true))) this.link.reconnect()
+      if (!(await this.link.viewing(top, true))) this.startOver()
     })()
+  }
+
+  /** A new line. What is here may be old until its state comes: nothing waiting goes before that. */
+  private startOver(): void {
+    if (this.phase === 'live') this.phase = 'connecting'
+    this.link.reconnect()
   }
 
   /** The app went away: nothing is on screen for the server. */
@@ -946,9 +969,11 @@ export class Store {
   /**
    * True once the server has it. A line that broke mid-way may have delivered it anyway: then it
    * shows up in the conversation in a few seconds, and that counts as sent (no double).
+   * `more`: the send's own id, and the leave for the agents to have the files (leaveParams). With a leave, null when the
+   * line went before the message did: nothing was written, and who it calls has to be checked again.
    */
-  async send(text: string, conversationId: string, thread: string | null = null, images: Record<string, JSON>[] = [], files: Record<string, JSON>[] = []): Promise<boolean> {
-    const p: Record<string, JSON> = { conversationId, text }
+  async send(text: string, conversationId: string, thread: string | null = null, images: Record<string, JSON>[] = [], files: Record<string, JSON>[] = [], more: Record<string, JSON> = {}): Promise<boolean | null> {
+    const p: Record<string, JSON> = { conversationId, text, ...more }
     if (thread !== null) p.threadId = thread
     if (images.length > 0) p.images = images
     // Files that aren't photos go with the message: the server keeps them with it and reads them for the agents.
@@ -962,6 +987,7 @@ export class Store {
         this.problem = t('Não consegui enviar a mensagem.') + ' ' + e.why
         return false
       }
+      if (more.shareFiles === true && e instanceof Link.Failure.Gone) return null
       for (let i = 0; i < 20; i++) {
         for (const m of this.stored.values()) if (outgoing.matches(m) && this.isMine(m.author)) return true
         await delay(500)
@@ -969,6 +995,16 @@ export class Store {
       this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
       return false
     }
+  }
+
+  private calledBy(text: string, conversationId: string): Agent[] {
+    return calledBy(text, this.conversation(conversationId), this.agents, this.isShared)
+  }
+
+  /** The option to send a message's files to the agents it calls: only once the server said that they answer. */
+  fileOffer(text: string, conversationId: string, files: readonly AttachedFile[]): FileOffer | null {
+    if (!this.loaded || !this.replyBook.active) return null
+    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => !this.computers.lost && this.computers.standing(a) === 'ready')
   }
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
