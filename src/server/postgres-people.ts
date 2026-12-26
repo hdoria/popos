@@ -86,11 +86,7 @@ export function servePeople(
   const after = (effects: Effects, { invites, leaving }: { invites?: boolean; leaving?: boolean } = {}): void => {
     if (effects.reopenFor) pages.reopenPerson(effects.reopenFor)
     for (const id of effects.reopen ?? []) pages.reopenPerson(id)
-    if (effects.stopped) for (const { id } of effects.notices) pages.suspendPerson(id, effects.stopped)
-    else for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id, leaving)
-    if (effects.routinesOff) {
-      pages.tell({ type: 'routines_changed' })
-    }
+    for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id, { leaving, stopped: effects.stopped })
     void subscriptions?.follow(effects.accounts)
     void pages.peopleChanged()
     for (const id of effects.changedChannels ?? []) {
