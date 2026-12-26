@@ -959,6 +959,54 @@ describe("the server's side of a line", () => {
     expect(again).toHaveBeenCalledWith(NOTHING);
   });
 
+  it("leaves the first its work when both lines break at once", async () => {
+    const line = await up();
+    void problem(line.ask(open("one"), "code", { ms: LIFE }));
+    await line.next("me", says(), never);
+    const cut = new AbortController();
+    void line.next("me", says("one"), cut.signal);
+    void line.next("other", says(), cut.signal);
+    await vi.advanceTimersByTimeAsync(500);
+    cut.abort();
+    await vi.advanceTimersByTimeAsync(1000);
+    void line.next("me", says("one"), never);
+    expect(line.is("me")).toBeTruthy();
+    expect(line.holds("one")).toBeTruthy();
+  });
+
+  it("looks once more before it turns a link away", async () => {
+    const line = await up();
+    const gone = new AbortController();
+    void line.next("me", says(), gone.signal);
+    const heard = hears(line.next("back", says(), never));
+    await vi.advanceTimersByTimeAsync(500);
+    // The server stood still, and hears only afterwards that the first hung up.
+    vi.setSystemTime(Date.now() + 5000);
+    await vi.advanceTimersByTimeAsync(50);
+    gone.abort();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(heard).toHaveBeenCalledWith(NOTHING);
+  });
+
+  it("takes one that asks twice while it waits for one link", async () => {
+    const line = await up();
+    const gone = new AbortController();
+    void line.next("me", says(), gone.signal);
+    const heard = hears(line.next("back", says(), never));
+    await vi.advanceTimersByTimeAsync(500);
+    const again = hears(line.next("back", says(), never));
+    gone.abort();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toHaveBeenCalledWith(NOTHING);
+    // The second one is asked as any other, and hears of the next job.
+    expect(again).not.toHaveBeenCalled();
+    void problem(line.ask(open("one"), "code", { ms: LIFE }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(again).toHaveBeenCalledWith(
+      expect.objectContaining({ hold: ["one"] })
+    );
+  });
+
   it("lets nobody in once its key was taken away", async () => {
     const line = await up();
     void line.next("me", says(), never);
