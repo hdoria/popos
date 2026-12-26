@@ -29,4 +29,14 @@ struct WordsTests {
         Self.$spoken.withValue(english) { #expect(said() == ["Message deleted", "yes", "no", "(skipped)", "Something else: B"]) }
         #expect(said() == portuguese)
     }
+
+    @Test("write a list as the language they are in does")
+    func lists() throws {
+        Words.come(from: { Self.spoken ?? .main })
+        let words = ["Sozinha, ela pode consultar %@.": "By itself, it can look up %@.", "a wiki": "the wiki", "documentos": "documents"]
+        let english = try language("en", words), portuguese = try language("pt-BR", [:])
+        let sources = try JSONDecoder().decode(RoutineSources.self, from: Data(#"{"kinds":["wiki","documents"]}"#.utf8))
+        Self.$spoken.withValue(english) { #expect(sources.said(shared: true).text == "By itself, it can look up the wiki and documents.") }
+        Self.$spoken.withValue(portuguese) { #expect(sources.said(shared: true).text == "Sozinha, ela pode consultar a wiki e documentos.") }
+    }
 }

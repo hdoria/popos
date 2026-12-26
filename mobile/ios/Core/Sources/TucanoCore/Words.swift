@@ -10,4 +10,9 @@ public enum Words {
     public static func come(from bundle: @escaping @Sendable () -> Bundle) { source.withLock { $0 = bundle } }
 
     static var bundle: Bundle { source.withLock { $0 }() }
+    /// How the language of those words writes a list. The app's are in a folder of each language.
+    public static var locale: Locale {
+        let bundle = bundle, folder = bundle.bundleURL
+        return Locale(identifier: folder.pathExtension == "lproj" ? folder.deletingPathExtension().lastPathComponent : bundle.preferredLocalizations.first ?? "pt-BR")
+    }
 }
