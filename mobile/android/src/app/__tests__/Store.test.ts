@@ -4,6 +4,7 @@ import { InviteDraft, InviteRights } from '../../core/Invites'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
+import { standing } from '../../core/Questions'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
@@ -19,7 +20,7 @@ const { line, Refused } = vi.hoisted(() => ({
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
-vi.mock('../Notifications', () => ({ Notifications: { liveServer: null, token: async () => null, watchToken: () => () => {} } }))
+vi.mock('../Notifications', () => ({ Notifications: { liveServer: null, token: async () => null, watchToken: () => () => {}, leave: async () => {} } }))
 vi.mock('../Offline', () => ({
   eraseOffline: () => {},
   Offline: class {
@@ -29,6 +30,7 @@ vi.mock('../Offline', () => ({
     muted = () => []
     recent = () => null
     cache() {}
+    leave() {}
     reset() {}
   },
 }))
@@ -263,6 +265,17 @@ describe('a reply while it is written', () => {
     expect(going()).toEqual([])
     await told(reply('r1', 'done'))
     expect(going()).toEqual([])
+  })
+
+  test("goes on when an earlier message of its agent is edited", async () => {
+    await answer('So')
+    await told(writing())
+    await wrote('Good')
+    server.calls = []
+    await news({ type: 'message_changed', message: { id: 'm2', conversationId: 'c', author: { kind: 'agent', id: 'a' }, text: 'Good morning', at: 2 } })
+    expect(store.messageById('m2')?.text).toBe('Good morning')
+    expect([going(), words(), store.workingIn('c')]).toEqual([['r1'], 'Good', ['a']])
+    expect(asked('agentReplies')).toEqual([])
   })
 
   test('comes back when the message was the answer to someone else', async () => {
@@ -637,6 +650,22 @@ describe('the inbox, with an access that changed', () => {
     answers[1]!(inbox())
     await settled()
     expect([waiting(), store.inboxKnown]).toEqual([[], true])
+  })
+
+  test('a question that is open waits, without its buttons, and closes only once it is known to be gone', async () => {
+    const now = (): string => standing(store.asked, 'q1', store.inboxKnown)
+    const answers = held('inbox')
+    expect(now()).toBe('open')
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+    expect(now()).toBe('unknown')
+    answers[0]!(inbox('q1'))
+    await settled()
+    expect(now()).toBe('open')
+    await news({ type: 'conversation_removed', id: 'x' })
+    expect(now()).toBe('unknown')
+    answers[1]!(inbox('q2'))
+    await settled()
+    expect(now()).toBe('over')
   })
 
   test('a change to documents alone leaves it as it is until the read', async () => {

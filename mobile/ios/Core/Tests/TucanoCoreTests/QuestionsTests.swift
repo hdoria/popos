@@ -67,4 +67,12 @@ struct QuestionsTests {
         #expect(Answer(text: "ok").json == .object(["text": .string("ok")]))
         #expect(Answer.skip.json == .object(["skipped": .bool(true)]))
     }
+
+    @Test("an open question waits while the inbox is unknown, and is over only once it is known to be gone")
+    func standing() throws {
+        let asked = try JSONDecoder().decode([Question].self, from: Data(#"[{"id":"q1"}]"#.utf8))
+        #expect(Standing(of: "q1", asked: asked, known: true) == .open)
+        #expect(Standing(of: "q1", asked: [], known: false) == .unknown)
+        #expect(Standing(of: "q1", asked: [], known: true) == .over)
+    }
 }

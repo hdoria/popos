@@ -93,13 +93,15 @@ struct AnswerSheet: View {
                             }
                         }
                     }
-                    if !open {
-                        Text("Carregando…").font(.subheadline).foregroundStyle(Theme.text3)
-                    } else if !question.decisions.isEmpty {
-                        // With decisions, their card: answered there.
+                    if !open { Text("Carregando…").font(.subheadline).foregroundStyle(Theme.text3) }
+                    if !question.decisions.isEmpty {
+                        // With decisions, their card: answered there. It stays, out of sight, while the inbox is unknown:
+                        // the answers given and not sent yet are only there.
                         AskCard(messageId: question.id, questions: question.decisions, saved: question.answers,
                                 badge: question.askedTo == store.you ? String(localized: "Esperando você") : String(localized: "Respondendo no lugar de \(store.name(ofPerson: question.askedTo))")) { dismiss() }
-                    } else {
+                            .frame(height: open ? nil : 0, alignment: .top).clipped()
+                            .disabled(!open).accessibilityHidden(!open)
+                    } else if open {
                         MarkdownView(text: question.text).foregroundStyle(Theme.text)
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -130,10 +132,11 @@ struct AnswerSheet: View {
         .onAppear { focused = question.decisions.isEmpty }
         // Answered elsewhere (another phone, the page, someone covering): nothing left to do here. After an access
         // that changed, only what was typed stays until the inbox is read again and says whether the question does.
-        .onChange(of: store.inboxKnown && !open) { if $1 { dismiss() } }
+        .onChange(of: standing == .over) { if $1 { dismiss() } }
     }
 
-    private var open: Bool { store.asked.contains { $0.id == question.id } }
+    private var standing: Standing { Standing(of: question.id, asked: store.asked, known: store.inboxKnown) }
+    private var open: Bool { standing == .open }
 
     private var context: String {
         let requester = question.requestedBy.isEmpty || question.requestedBy == store.you ? nil : String(localized: "a pedido de \(store.name(ofPerson: question.requestedBy))")
