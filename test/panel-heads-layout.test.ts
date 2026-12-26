@@ -129,7 +129,7 @@ const stack =
       <h3 class="approval__title">Página</h3>${words("told")}</div></div>
     <div class="tool-proposals__item"><div class="approval approval--pending">
       <h3 class="approval__title" data-see="next">Página</h3>${words("waiting")}
-      <div class="approval__actions"><button class="btn btn--primary">Aprovar</button></div></div></div>
+      <div class="approval__actions"><button class="btn btn--primary" data-see="approve">Aprovar</button></div></div></div>
   </div>
   <div class="composer-wrap" data-see="field"><div class="composer" style="height: 90px"></div></div></section></div>`);
 
@@ -144,16 +144,32 @@ interface Seen {
   top: number;
 }
 
-// Where each part that a test asks for is. A hidden one takes no room, at the window's corner.
+// Where each part that a test asks for is. A hidden one takes no room, at the window's corner. `down`: the part whose
+// place is scrolled to its end before, with the wheel over it.
 const look = async (
   width: number,
-  html: string
+  html: string,
+  down?: string
 ): Promise<(what: string) => Seen> => {
   const view = await browser?.newPage({ viewport: { height: 700, width } });
   if (!view) {
     throw new Error("no browser");
   }
   await view.setContent(html);
+  if (down !== undefined) {
+    await view.locator(`[data-see="${down}"]`).hover();
+    await view.mouse.wheel(0, 2000);
+    await view.waitForFunction(
+      () =>
+        [...document.querySelectorAll("[data-see]")].some(
+          (e) =>
+            e.scrollTop > 0 &&
+            e.scrollTop + e.clientHeight >= e.scrollHeight - 1
+        ),
+      undefined,
+      { timeout: 5000 }
+    );
+  }
   const found = await view.locator("[data-see]").evaluateAll((all) =>
     all.map((element): [string, Seen] => {
       const { bottom, left, right, top } = element.getBoundingClientRect();
@@ -333,6 +349,15 @@ describe.skipIf(!browser)("a decided proposal", () => {
       // Its words were read before it was decided. The other's still are to be.
       expect(at("told").bottom - at("told").top).toBeLessThan(80);
       expect(at("waiting").bottom - at("waiting").top).toBe(260);
+    }
+  );
+
+  it.each(PHONES)(
+    "at %i, scrolls to the button of the one that waits",
+    async (width) => {
+      const at = await look(width, stack, "next");
+      expect(at("approve").top).toBeGreaterThan(at("stack").top);
+      expect(at("approve").bottom).toBeLessThanOrEqual(at("stack").bottom);
     }
   );
 });

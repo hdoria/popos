@@ -637,7 +637,7 @@ describe('a proposal over the field on PostgreSQL', () => {
     })
     expect(calls.at(-1)).toMatchObject({ method: 'decideApproval', params: { decision: how === 'approve' ? 'approved' : 'refused', id: `${name}-${page}` } })
   }
-  // Those whose words leave the room to one that waits.
+  // Those whose words leave the room to the others.
   const told = (): (string | undefined)[] => [...document.querySelectorAll<HTMLElement>('.tool-proposals__item--told [data-proposal]')].map((card) => card.dataset.proposal?.replace(`-${page}`, ''))
   const outcome = (name: string): string | null | undefined => document.querySelector(`[data-proposal="${name}-${page}"] .approval__decided`)?.textContent
   // Made, with the channel to open.
@@ -772,7 +772,7 @@ describe('a proposal over the field on PostgreSQL', () => {
     hear('dm', made('p3', 3), made('p2', 2), made('p1', 1))
     // p3 was already there when p2 ended: they are told together.
     expect(cards()).toStrictEqual(['p2', 'p3'])
-    expect(told()).toStrictEqual([])
+    expect(told()).toStrictEqual(['p2', 'p3'])
     hear('dm', ...without(made('p3', 3)), made('p2', 2), made('p1', 1))
     expect(cards()).toStrictEqual(['p2'])
   })
@@ -801,6 +801,7 @@ describe('a proposal over the field on PostgreSQL', () => {
       done.unshift(made(name, at))
       hear('dm', ...done)
       expect(cards()).toStrictEqual([name])
+      expect(told()).toStrictEqual([])
     }
     // The next one has the last result beside it while it waits.
     hear('dm', asked('p5', 'pending', 5), ...done)

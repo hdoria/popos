@@ -163,9 +163,7 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
         <h3 className="approval__title" tabIndex={-1}>
           {L('ui.toolApprovals.remember', { agent: agent ?? L('ui.pages.agent') })}
         </h3>
-        <p className="approval__why approval__notes" role="region" aria-label={L('ui.toolApprovals.memoryWords')}>
-          {proposal.text}
-        </p>
+        <ScrolledText label={L('ui.toolApprovals.memoryWords')} text={proposal.text} />
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.memoryHere')}</p>}
       </>
     )
@@ -579,11 +577,10 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
     .filter((r, at, listed) => stillWaits(r) || ((at === 0 || decidedOf(r).has(r.proposal!.id)) && !isOver(r, at, listed)))
     .reverse()
   if (!shown.length) return null
-  const oneWaits = shown.some(stillWaits)
   return (
     <div className="tool-proposals tool-proposals--stack" role="region" aria-label={L('ui.toolApprovals.region')}>
       {shown.map((r) => (
-        <div key={r.proposal!.id} className={`tool-proposals__item ${oneWaits && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
+        <div key={r.proposal!.id} className={`tool-proposals__item ${shown.length > 1 && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
           <ToolProposalCard
             agentId={r.agentId}
             proposal={r.proposal!}

@@ -330,7 +330,7 @@
   padding: 0 20px 8px;
   overflow-y: auto;
 }
-/* Decided, with another that waits: its words were read, and leave the room to that one. They still scroll. */
+/* Decided, with others beside it: its words were read, and leave them the room. They still scroll. */
 .tool-proposals
   .tool-proposals__item--told
   :is(.approval__notes, .approval__sent) {
