@@ -26,6 +26,13 @@ struct ServedTests {
         #expect(try !served(json).all(["send"]))
     }
 
+    @Test func aConversationIsSilencedOnlyWhereThereAreNoticesToSilence() throws {
+        let push = try served(#"{"postgres":{"methods":["setPush"]}}"#)
+        #expect(push.silences("a", muted: ["a"]) && !push.silences("b", muted: ["a"]))
+        #expect(Served().silences("a", muted: ["a"]))
+        #expect(try !served(#"{"postgres":{"methods":["sendMessage"]}}"#).silences("a", muted: ["a"]))
+    }
+
     @Test func aNullListIsNoList() throws {
         #expect(try served(#"{"postgres":null}"#).all(["send"]))
     }

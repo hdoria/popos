@@ -600,6 +600,7 @@ final class Store: PreferenceKeeper {
 
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
     func serves(_ need: String...) -> Bool { served.all(need) }
+    func silenced(_ conversationId: String) -> Bool { served.silences(conversationId, muted: muted) }
     /// May create agents and change them: the server says who, whatever their role.
     var managesAgents: Bool { agentAccess.manage && serves("createAgent", "updateAgent") }
     /// An AI service can write what a new agent does, from a few words.
@@ -1716,7 +1717,7 @@ final class Store: PreferenceKeeper {
     }
 
     private func notify(title: String, body: String, conversationId: String?) {
-        if let conversationId, muted.contains(conversationId) || history.gone(conversationId) { return }
+        if let conversationId, silenced(conversationId) || history.gone(conversationId) { return }
         if UIApplication.shared.applicationState == .active, conversationId != nil, conversationId == openConversation { return }
         if UIApplication.shared.applicationState == .background && pushReady { return }
         let content = UNMutableNotificationContent()

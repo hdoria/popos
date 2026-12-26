@@ -789,6 +789,15 @@ describe('the inbox, with an access that changed', () => {
   })
 })
 
+test('a conversation silenced shows as one only while the server sends notices to silence', async () => {
+  store.muted = ['c']
+  expect(store.silenced('c')).toBe(false)
+  server.methods = [...server.methods!, 'setPush']
+  await store.reload()
+  expect([store.silenced('c'), store.silenced('other')]).toEqual([true, false])
+  expect(store.muted).toEqual(['c'])
+})
+
 describe('the inbox, when a read fails or a time is over', () => {
   /** What the server sends, with this long left for each question. */
   const timed = (left: Record<string, number>): Json => ({

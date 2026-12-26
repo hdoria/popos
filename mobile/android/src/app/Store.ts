@@ -591,7 +591,7 @@ export class Store {
           return
         }
         if (!this.foreground && this.registeredToken != null) return
-        if (incoming.conversationId && (this.muted.includes(incoming.conversationId) || this.history.gone(incoming.conversationId))) return
+        if (incoming.conversationId && (this.silenced(incoming.conversationId) || this.history.gone(incoming.conversationId))) return
         void Notifications.post(this.server, incoming.title, incoming.body, incoming.conversationId, this.openConversation, this.foreground)
         break
       case 'response':
@@ -911,6 +911,7 @@ export class Store {
 
   /** This Tucano answers every one of these methods: an entry that leads to another isn't shown. */
   serves(...need: string[]): boolean { return this.s.served.all(...need) }
+  silenced(conversationId: string): boolean { return this.s.served.silences(conversationId, this.muted) }
 
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
   private get onPostgres(): boolean { return this.s.served.methods !== null }

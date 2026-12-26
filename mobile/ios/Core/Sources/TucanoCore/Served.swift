@@ -14,4 +14,8 @@ public struct Served: Equatable, Sendable {
 
     /// Every one of them is answered.
     public func all(_ need: [String]) -> Bool { methods?.isSuperset(of: need) ?? true }
+
+    /// The person silenced this conversation, and that does something here. Where the server takes no push, it sends no
+    /// notice to silence, and the way to undo it isn't there: nothing shows it. The choice is kept for one that does.
+    public func silences(_ conversationId: String, muted: [String]) -> Bool { all(["setPush"]) && muted.contains(conversationId) }
 }
