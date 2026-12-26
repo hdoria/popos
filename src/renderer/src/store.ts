@@ -86,6 +86,7 @@ import { requesterDecides } from '../../shared/actions'
 import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
 import { asChanged, forgetChanged, noteChanged } from './changed-messages'
 import { call, connect, disconnect } from './rpc'
+import { NoAnswer } from './rpc-errors'
 import { onPostgres, serves, setServed } from './served'
 import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
@@ -1374,6 +1375,19 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   return view
 }
 
+// The first state. None when the network lost it: a browser's page then starts over by itself (startOver in
+// src/server/index.ts), so an opening that ended there is no error. A refusal still is.
+async function firstState(): Promise<Snapshot | undefined> {
+  try {
+    return await call('snapshot')
+  } catch (error) {
+    if (error instanceof NoAnswer) {
+      return undefined
+    }
+    throw error
+  }
+}
+
 export async function start(): Promise<void> {
   window.tucano.onNavigate((id, thread) => {
     // A notice can outlive what it was about: whoever left that conversation stays where they are.
@@ -1427,7 +1441,10 @@ export async function start(): Promise<void> {
   }
   const workspace = !web && window.tucano.workspaces?.list().then((w) => w.selected, () => undefined)
   await connect(apply)
-  const snap = await call('snapshot')
+  const snap = await firstState()
+  if (snap === undefined) {
+    return
+  }
   setServed(snap)
   inboxRead++
   clearTimeout(inboxRetry)
