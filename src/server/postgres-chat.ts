@@ -50,6 +50,7 @@ import type { PostgresWebSearch } from '../core/postgres/web-search'
 import type { ReadPage } from '../core/postgres/web-use'
 import { firstSetup } from '../core/postgres/first-setup'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
+import { pruneMade } from '../core/postgres/made-once'
 import { pruneReceipts } from '../core/postgres/message-store'
 import { readProfiles, type Opening } from '../core/postgres/opening'
 import type { Stopped } from '../core/postgres/person-suspension'
@@ -66,6 +67,7 @@ import { isLang, L, lang, type Lang } from '../shared/lang'
 import { isPersonalFold } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
 import { isSkin } from '../shared/skins'
+import { FAILED } from '../shared/rpc'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { isPage, openEventStream } from './event-stream'
@@ -169,6 +171,14 @@ const reply = (line: Line, wire: Wire, done: () => void, thoughMuted = false): v
 // (post, create_channels) is one too: its words are the catalog's.
 const isRefusal = (error: unknown): error is Refusal | AdministrationRefusal | AgentRefusal =>
   error instanceof Refusal || error instanceof AdministrationRefusal || error instanceof AgentRefusal
+
+// Which refusal it was, when it says, or that it wasn't one.
+const codeOf = (error: unknown): { code?: string } => {
+  if (!isRefusal(error)) {
+    return { code: FAILED }
+  }
+  return (error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}
+}
 
 // Calls that end a session or a device: they run whatever their line holds.
 const NEVER_WAITS = new Set(['leave', 'removeDevice'])
@@ -429,6 +439,7 @@ export class PostgresChatPages {
   private async forgetOldSends(): Promise<void> {
     try {
       await pruneReceipts(this.pool, Date.now())
+      await pruneMade(this.pool, Date.now())
     } catch (error) {
       this.log('receipt-expiry', error)
     }
@@ -783,7 +794,7 @@ export class PostgresChatPages {
                 reply(line, { id, result }, done, NEVER_WAITS.has(method))
               },
               (error: unknown) => {
-                reply(line, { id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) }, done)
+                reply(line, { id, error: this.said(method, error), ...codeOf(error) }, done)
               }
             )
           },

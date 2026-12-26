@@ -364,7 +364,7 @@ export const routineWatchers = pgTable(
   (t) => [primaryKey({ columns: [t.routineId, t.personId] })]
 )
 
-// 0101: which sources its runs looked something up in, never what they read there (routine-used-sources.ts). The id of
+// 0102: which sources its runs looked something up in, never what they read there (routine-used-sources.ts). The id of
 // a folder or of a connector, and '' for the wiki.
 export const routineUsedSources = pgTable(
   'routine_used_sources',
@@ -587,6 +587,25 @@ export const replyReceipts = pgTable(
     check('reply_receipts_tool_check', sql.raw(`(tool = ANY (${textArray(RECEIPT_TOOLS)}))`)),
     check('reply_receipts_status_check', sql.raw(`(status = ANY (ARRAY['ok'::text, 'failed'::text]))`)),
     check('reply_receipts_calls_check', sql.raw(`((calls IS NULL) OR ((jsonb_typeof(calls) = 'array'::text) AND (tool IS NULL)))`))
+  ]
+)
+
+// 0101: what a person asked to have made with an id of the page's own, by the ids of what was made (made-once.ts).
+export const madeReceipts = pgTable(
+  'made_receipts',
+  {
+    personId: text('person_id').notNull().references(() => people.id, { onDelete: 'cascade' }),
+    method: text('method').notNull(),
+    clientId: text('client_id').notNull(),
+    contentHash: text('content_hash').notNull(),
+    made: text('made').array().notNull().default(sql.raw("'{}'::text[]")),
+    at: int8('at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.personId, t.method, t.clientId] }),
+    check('made_receipts_method_check', sql.raw('((length(method) >= 1) AND (length(method) <= 100))')),
+    check('made_receipts_client_id_check', sql.raw('((length(client_id) >= 1) AND (length(client_id) <= 100))')),
+    check('made_receipts_content_hash_check', sql.raw('(length(content_hash) = 64)'))
   ]
 )
 

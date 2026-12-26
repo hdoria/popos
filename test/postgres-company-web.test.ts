@@ -438,7 +438,7 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
       const asked = provider.asked.length;
       const bare = await get("sign-in/company/callback?code=x&state=y");
       expect(bare.status).toBe(410);
-      expect(bare.headers.get("cache-control")).toBe("no-store");
+      expect(bare.headers.get("cache-control")).toBe("no-store, no-transform");
       expect(provider.asked).toHaveLength(asked);
       const { cookie, state } = await left();
       const before = provider.asked.length;

@@ -101,7 +101,7 @@ After the first run that can't look it up, the agent writes to whoever saved the
 - **It is forgotten** when the routine's request, agent or destination changes, and when someone else saves it: they may never have known of that source. Another name, other times, or turning it off and on keep it.
 - **It waits** while whoever saved the routine [can no longer run it](#what-a-run-looks-up), or can't have a conversation with the agent, and while [every agent is paused](postgres-agents.md#pausing-every-agent).
 
-`routine_used_sources` ([migration 0101](../db/migrations/0101_routine_used_sources.sql)) keeps which sources, by their ids, and nothing of what was read. `keepUsed` writes it with the answer of a run, and `tellLost` compares it with what the routine has after each run and deletes what it tells in the transaction of that message, both in `src/core/postgres/routine-used-sources.ts`. A run from before that migration left nothing there, so its routine says nothing of what it had lost by then.
+`routine_used_sources` ([migration 0102](../db/migrations/0102_routine_used_sources.sql)) keeps which sources, by their ids, and nothing of what was read. `keepUsed` writes it with the answer of a run, and `tellLost` compares it with what the routine has after each run and deletes what it tells in the transaction of that message, both in `src/core/postgres/routine-used-sources.ts`. A run from before that migration left nothing there, so its routine says nothing of what it had lost by then.
 
 ## Its place among the answers
 

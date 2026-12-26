@@ -31,8 +31,8 @@ export function serveWikiSources(pages: Pick<PostgresChatPages, 'onAccess' | 're
     changed()
     return source
   })
-  pages.register('wikiAddFile', async ({ person, params, now }) => {
-    const source = await store.addFile(person.id, checked('wikiAddFile', params), now)
+  pages.register('wikiAddFile', async ({ person, params, now, stopped }) => {
+    const source = await store.addFile(person.id, checked('wikiAddFile', params), now, stopped)
     changed()
     return source
   })
