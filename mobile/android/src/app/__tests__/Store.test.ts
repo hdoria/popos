@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import type { Connection } from '../../core/Connections'
+import { type Connection, Connections } from '../../core/Connections'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
 import { Conversation, type DecodableLike, type JSON as Json, Routine, decodeWith } from '../../core/Models'
@@ -19,12 +19,13 @@ import { Store } from '../Store'
  * The replies, the proposals, the inbox and the invites between the Store and the server: what goes up (each call and its
  * parameters) and what the news that comes down changes. The Link is the only thing invented.
  */
-const { erased, line, Refused } = vi.hoisted(() => ({
+const { erased, line, Refused, Timeout } = vi.hoisted(() => ({
   erased: [] as string[],
   line: { call: (_method: string, _params: unknown): unknown => null, hear: (_: unknown): unknown => null },
   Refused: class {
     constructor(readonly why: string, readonly code: string | null = null) {}
   },
+  Timeout: class {},
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...with_: unknown[]) => [x, ...with_].join('|'), L10n: { isEnglish: false } }))
@@ -45,7 +46,7 @@ vi.mock('../Offline', () => ({
 }))
 vi.mock('../../core/Link', () => ({
   Link: class {
-    static Failure = { Refused, SignedOut: class {}, Offline: class {} }
+    static Failure = { Refused, SignedOut: class {}, Offline: class {}, Timeout }
     incoming = (hear: (i: unknown) => unknown) => {
       line.hear = hear
       return () => {}
@@ -1273,6 +1274,149 @@ describe('the connected services', () => {
     ends[0]!.bring({ kind: 'refused', why: 'Not yours.' })
     await end
     expect(store.problem).toBe('Not yours.')
+  })
+
+  /** The line falls before the answer to one method; what the server has by then is `has` (undefined: the line stays down). */
+  const lost = (name: string, has?: Json): void => {
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'connections' && has === undefined) throw new Error('no line')
+      const answer = others(method, params)
+      if (method !== name) return answer
+      server.answers.connections = has ?? null
+      throw new Error('the line fell')
+    }
+  }
+  const one = (more: Record<string, Json>): Json => ({ connections: [row('c1', more)], callback: '', signedIn: [] })
+  const DOUBT = 'A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.'
+  const NOT_KNOWN = 'Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.'
+  const actions: { name: string; act: () => Promise<boolean>; done: Json; undone: Json | null; failed: string }[] = [
+    { name: 'checkConnection', act: () => store.checkConnection(found('c1')), done: one({ checkedAt: 2 }), undone: null, failed: 'Não consegui conferir.' },
+    { name: 'renameConnection', act: () => store.renameConnection(found('c1'), ' New '), done: one({ name: 'New' }), undone: one({}), failed: 'Não consegui mudar o nome.' },
+    { name: 'removeConnection', act: () => store.removeConnection(found('c1')), done: list(), undone: one({}), failed: 'Não consegui remover.' },
+    { name: 'setConnectionAccess', act: () => store.setConnectionAccess(found('c1'), 'a', 'write'), done: one({ access: [{ agentId: 'a', level: 'write' }] }), undone: one({}), failed: 'Não consegui mudar o acesso.' },
+  ]
+  test.each(actions)('$name, with its answer lost, is told by what the server has', async ({ name, act, done, undone, failed }) => {
+    const others = line.call
+    await as('admin')
+    lost(name, done)
+    expect(await act()).toBe(true)
+    expect(store.problem).toBeNull()
+    expect(store.connections).toEqual(Connections.decode(done))
+
+    if (undone !== null) {
+      line.call = others
+      await as('admin')
+      lost(name, undone)
+      expect(await act()).toBe(false)
+      expect(store.problem).toContain(failed)
+      expect(store.connections).toEqual(Connections.decode(undone))
+    }
+
+    // With no way to read it either, nobody knows: that is neither a yes nor a no.
+    line.call = others
+    await as('admin')
+    store.problem = null
+    lost(name)
+    expect(await act()).toBe(false)
+    expect(store.problem).toBe(DOUBT)
+    expect(ids()).toEqual(['c1'])
+    expect(store.changingConnection('c1')).toBe(false)
+
+    // The server's own no is said as one, and asks nothing more.
+    line.call = others
+    await as('admin')
+    const answers = held(name)
+    const no = act()
+    answers[0]!.fail('Not that.')
+    expect(await no).toBe(false)
+    expect(store.problem).toContain('Not that.')
+    expect(asked('connections')).toHaveLength(1)
+  })
+
+  test('a service whose answer was lost is connected if it is new there, and else nobody knows', async () => {
+    const others = line.call
+    const typed = { url: 'https://x.example/mcp', name: 'X', auth: 'none' }
+    await as('admin')
+    lost('connectService', list('c1', 'c2'))
+    expect(await store.connect({ kind: 'address' }, typed)).toEqual({ kind: 'connected' })
+    expect(ids()).toEqual(['c1', 'c2'])
+    for (const has of [list('c1'), undefined]) {
+      line.call = others
+      await as('admin')
+      lost('connectService', has)
+      await expect(store.connect({ kind: 'address' }, typed)).rejects.toMatchObject({ why: NOT_KNOWN })
+      expect(store.changingConnection('')).toBe(false)
+    }
+  })
+
+  test('with its answer lost, a change is held until it is known, and says nothing to who lost the right meanwhile', async () => {
+    await as('admin')
+    lost('removeConnection', list())
+    const reads = held('connections')
+    const removed = store.removeConnection(found('c1'))
+    await settled()
+    expect(store.changingConnection('c1')).toBe(true)
+    expect(await store.removeConnection(found('c1'))).toBe(false)
+    await people('member')
+    reads[0]!.bring(list('c1'))
+    expect(await removed).toBe(false)
+    expect([store.connections, store.problem, store.notice]).toEqual([null, null, null])
+  })
+
+  test('with its answer lost and the list refused, a change says nothing: whoever asked no longer manages them', async () => {
+    await as('admin')
+    lost('renameConnection', list('c1'))
+    const reads = held('connections')
+    const renamed = store.renameConnection(found('c1'), 'New')
+    await settled()
+    reads[0]!.fail('Not yours.')
+    expect(await renamed).toBe(false)
+    expect([store.connections, store.problem]).toEqual([null, null])
+  })
+
+  test('of two reads at once, the older never takes the place of the newer', async () => {
+    await as('admin')
+    lost('removeConnection', list())
+    const reads = held('connections')
+    void store.readConnections()
+    const removed = store.removeConnection(found('c1'))
+    await settled()
+    reads[1]!.bring(list())
+    expect(await removed).toBe(true)
+    reads[0]!.bring(list('c1'))
+    await settled()
+    expect(ids()).toEqual([])
+  })
+
+  test('the same link delivered twice at once is finished once, and the first no stays the reason', async () => {
+    await as('admin')
+    const back = { origin: 'http://localhost', code: 'c', state: 's' }
+    const ends = held('GET connectors/callback')
+    const first = store.finishSignIn(back)
+    expect(await store.finishSignIn(back)).toEqual({ kind: 'inDoubt' })
+    expect(store.problem).toBeNull()
+    expect(ends).toHaveLength(1)
+    ends[0]!.bring({ kind: 'refused', why: 'It said no.' })
+    await first
+    const again = store.finishSignIn(back)
+    ends[1]!.bring({ kind: 'refused', why: 'Unknown or used.' })
+    await again
+    expect(store.problem).toBe('It said no.')
+    expect(store.refusedSignIn).toEqual({ state: 's', why: 'It said no.' })
+  })
+
+  test('how a sign-in ended is not for who managed them meanwhile and lost the right', async () => {
+    await as('member')
+    const ends = held('GET connectors/callback')
+    // The app was just opened by the link: it doesn't know yet that this person manages them.
+    const end = store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })
+    await people('admin')
+    await settled()
+    await people('member')
+    ends[0]!.bring({ kind: 'connected', name: 'Linear' })
+    expect(await end).toEqual({ kind: 'connected', name: 'Linear' })
+    expect([store.notice, store.problem]).toEqual([null, null])
   })
 
   test('a sign-in that came back by the browser is finished here, and says how it ended', async () => {

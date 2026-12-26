@@ -282,7 +282,7 @@ public struct ProfileChange: Sendable {
     }
 
     /// A name as the server keeps it (src/shared/names.ts): what it has may not be what was typed.
-    private static func asServerKeeps(_ name: String) -> String {
+    static func asServerKeeps(_ name: String) -> String {
         let seen = name.precomposedStringWithCompatibilityMapping.unicodeScalars.filter { !invisible($0) }
         return seen.split(whereSeparator: \.properties.isWhitespace).map { String($0) }.joined(separator: " ")
     }

@@ -29,6 +29,10 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         let c = try answer([row()]).decode(Connections.self)
         #expect(c.callback == "https://ana.example.com/connectors/callback")
         #expect(c.signedIn == ["s1"])
+        // A server from before it says nothing of those refused.
+        #expect(c.refused.isEmpty)
+        let newer = try JSON.object(["connections": .array([row()]), "refused": .array([.string("s2"), .string("s3")])]).decode(Connections.self)
+        #expect(newer.refused == ["s2", "s3"])
         let linear = try #require(c.find("c1"))
         #expect(linear.name == "Linear" && linear.catalog == "linear" && linear.auth == .oauth && linear.state == .ready)
         #expect(linear.reads == 3 && linear.writes == 2 && linear.leftOut == 1 && linear.checkedAt == 5)
@@ -74,6 +78,82 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
     @Test func aReadThatEndedLetsTheNextOneBeAskedFor() {
         var work = ConnectionWork()
         #expect(work.read() && work.ended(in: work.session) == false && work.read())
+    }
+
+    @Test func showsNoReadOverOneAskedForAfterIt() {
+        var work = ConnectionWork()
+        let first = work.turn(), second = work.turn(), third = work.turn()
+        let shown = [work.stands(second), work.stands(first), work.stands(third)]
+        #expect(shown == [true, false, true])
+    }
+
+    @Test func isFinishedOnceForEachWayBackAndAgainAfterItEnded() {
+        var work = ConnectionWork()
+        let begun = [work.finish("s1"), work.finish("s1"), work.finish("s2")]
+        #expect(begun == [true, false, true])
+        work.finished("s1")
+        let after = [work.finish("s1"), work.finish("s2")]
+        #expect(after == [true, false])
+    }
+
+    @Test func isNoLongerTheirsToHearForWhoLostTheRightOrLeft() {
+        var work = ConnectionWork()
+        // Someone who never managed them: each news of the people says so again.
+        let never = work.hearer
+        work.forget()
+        #expect(work.hearer == never)
+        // Asked for before the app knew who this is, and the right came and went meanwhile.
+        _ = work.read()
+        #expect(work.hearer == never)
+        work.forget()
+        #expect(work.hearer != never)
+        let member = work.hearer
+        work.forget()
+        #expect(work.hearer == member)
+        work.forget(left: true)
+        #expect(work.hearer != member)
+    }
+}
+
+/// The same cases in Connections.test.ts.
+@Suite struct AskedOfConnectionsTests {
+    private func now(_ rows: [String: JSON]...) throws -> Connections { try answer(rows.map { row($0) }).decode(Connections.self) }
+
+    @Test func isToldByWhatTheServerHas() throws {
+        let here = try now([:]), none = try now(), other = try now(["id": .string("c2")]), byAddress = try now(["catalog": .null])
+        let cases: [(was: String, asked: AskedOfConnections, has: Connections?, went: AskedOfConnections.Went)] = [
+            ("a name it has", .rename("c1", " My\u{200B}  service "), try now(["name": .string("My service")]), .done),
+            ("a name it does not have", .rename("c1", "Mine"), here, .undone),
+            ("a name for one removed", .rename("c1", "Mine"), none, .undone),
+            ("one removed", .remove("c1"), other, .done),
+            ("one still there", .remove("c1"), here, .undone),
+            ("an access it has", .access("c1", agent: "a", .read), here, .done),
+            ("an access taken away", .access("c1", agent: "b", .none), here, .done),
+            ("an access it does not have", .access("c1", agent: "a", .write), here, .undone),
+            ("an access to one removed", .access("c1", agent: "a", .none), none, .undone),
+            ("one checked since", .check("c1", since: 4), here, .done),
+            // The server asks the service meanwhile, and may still be at it.
+            ("one not checked yet", .check("c1", since: 5), here, .unknown),
+            ("a check of one removed", .check("c1", since: 5), none, .undone),
+            ("one connected again since", .again("c1", since: 4), here, .done),
+            ("one not connected again yet", .again("c1", since: 5), here, .unknown),
+            ("a new one of the catalog", .connect(catalog: "linear", origin: nil, had: ["c0"]), here, .done),
+            ("one of the catalog that was there", .connect(catalog: "linear", origin: nil, had: ["c1"]), here, .unknown),
+            ("a new one of another service", .connect(catalog: "notion", origin: nil, had: []), here, .unknown),
+            ("a new one at that address", .connect(catalog: nil, origin: "https://mcp.linear.app", had: []), byAddress, .done),
+            ("a new one at another address", .connect(catalog: nil, origin: "https://x.example", had: []), byAddress, .unknown),
+            ("a new one, and the list was never read before", .connect(catalog: "linear", origin: nil, had: nil), here, .unknown),
+            ("anything, with nothing read since", .remove("c1"), nil, .unknown),
+        ]
+        for c in cases { #expect(c.asked.went(by: c.has) == c.went, "\(c.was)") }
+    }
+
+    @Test func namesTheServiceToConnectAndWhatWasThereBefore() throws {
+        let list = try now([:]), entry = try catalog().entry("slack")
+        let slack = try #require(entry)
+        #expect(ServiceTarget.service(slack).asked([:], has: list) == .connect(catalog: "slack", origin: nil, had: ["c1"]))
+        #expect(ServiceTarget.address.asked(["url": " https://MCP.example.com:443/mcp?k=1 "], has: nil) == .connect(catalog: nil, origin: "https://mcp.example.com", had: nil))
+        #expect(try ServiceTarget.again(one(), nil).asked([:], has: list) == .again("c1", since: 5))
     }
 }
 
@@ -214,18 +294,23 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         form.answered(page, now: at)
         let waited = try #require(form.waited)
         let later = at.addingTimeInterval(600), mine = RefusedSignIn(state: "st-1", why: "No.")
-        #expect(waited.wait(now: later.addingTimeInterval(-1), signedIn: [], refused: nil) == .waiting)
-        #expect(waited.wait(now: at, signedIn: ["s1", "other"], refused: nil) == .waiting)
-        #expect(waited.wait(now: at, signedIn: ["s1", "s9"], refused: nil) == .connected)
-        #expect(waited.wait(now: at, signedIn: [], refused: RefusedSignIn(state: "st-2", why: "No.")) == .waiting)
-        #expect(waited.wait(now: at, signedIn: [], refused: mine) == .over("No."))
-        #expect(waited.wait(now: later, signedIn: [], refused: nil) == .over(nil))
+        #expect(waited.wait(now: later.addingTimeInterval(-1), signedIn: [], turnedDown: [], refused: nil) == .waiting)
+        #expect(waited.wait(now: at, signedIn: ["s1", "other"], turnedDown: [], refused: nil) == .waiting)
+        #expect(waited.wait(now: at, signedIn: ["s1", "s9"], turnedDown: [], refused: nil) == .connected)
+        #expect(waited.wait(now: at, signedIn: [], turnedDown: [], refused: RefusedSignIn(state: "st-2", why: "No.")) == .waiting)
+        #expect(waited.wait(now: at, signedIn: [], turnedDown: [], refused: mine) == .over("No."))
+        #expect(waited.wait(now: later, signedIn: [], turnedDown: [], refused: nil) == .over(nil))
+        // Refused at the service's page: the server says which, and only this one ends. What it said here says more.
+        #expect(waited.wait(now: at, signedIn: [], turnedDown: ["s1", "other"], refused: nil) == .waiting)
+        #expect(waited.wait(now: at, signedIn: [], turnedDown: ["s1", "s9"], refused: nil) == .refused)
+        #expect(waited.wait(now: later, signedIn: [], turnedDown: ["s9"], refused: nil) == .refused)
+        #expect(waited.wait(now: at, signedIn: [], turnedDown: ["s9"], refused: mine) == .over("No."))
         // The server's word that it connected is worth more than either.
-        #expect(waited.wait(now: later, signedIn: ["s9"], refused: mine) == .connected)
+        #expect(waited.wait(now: later, signedIn: ["s9"], turnedDown: ["s9"], refused: mine) == .connected)
         // A page that names no state is nobody's refusal.
         var bare = filled()
         bare.answered(.page("https://linear.app/oauth", signIn: "s9"), now: at)
-        #expect(bare.waited?.wait(now: at, signedIn: [], refused: RefusedSignIn(state: "", why: "No.")) == .waiting)
+        #expect(bare.waited?.wait(now: at, signedIn: [], turnedDown: [], refused: RefusedSignIn(state: "", why: "No.")) == .waiting)
     }
 }
 
@@ -263,6 +348,46 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         for body in ["", "<h2>", #"{"name":"Linear"}"#] { #expect(SignInEnd(status: 401, body: Data(body.utf8)) == .signedOut) }
     }
 
+    @Test func refusedTwiceIsSaidOnceTheFirstNoIsTheOneThatSaysWhy() {
+        let first = RefusedSignIn(state: "s1", why: "It said no.", after: nil)
+        #expect(first == RefusedSignIn(state: "s1", why: "It said no."))
+        #expect(RefusedSignIn(state: "s1", why: "Unknown or used.", after: first) == first)
+        #expect(RefusedSignIn(state: "s2", why: "Too late.", after: first) == RefusedSignIn(state: "s2", why: "Too late."))
+    }
+
+    @Test func opensAnotherServerOnlyWhenASignInIsUnderWayThere() throws {
+        let back = try #require(SignInReturn(good))
+        let home = try #require(URL(string: "https://ana.example.com")), elsewhere = try #require(URL(string: "https://bia.example.com"))
+        typealias Candidate = SignInReturn.Candidate
+        let ana = Candidate(id: "ana", origin: home, key: true), twin = Candidate(id: "twin", origin: home, key: true), bia = Candidate(id: "bia", origin: elsewhere, key: true)
+        func go(_ servers: [Candidate], _ open: String?, _ underWay: String...) -> SignInReturn.Place { back.place(among: servers, open: open) { underWay.contains($0) } }
+        #expect(go([bia, ana], "bia", "ana") == .server("ana"))
+        #expect(go([bia, ana], "bia") == .notStarted && go([bia, ana], "bia", "bia") == .notStarted && go([bia, ana], nil) == .notStarted)
+        // Nothing changes on the screen for the one already open, and the server says how it ends.
+        #expect(go([bia, ana], "ana") == .server("ana"))
+        // Two accounts of one server: the one that started it.
+        #expect(go([ana, twin], "ana", "twin") == .server("twin") && go([ana, twin], "twin") == .server("twin"))
+        #expect(go([bia], "bia", "bia") == .notHere && go([Candidate(id: "ana", origin: home, key: false)], "ana", "ana") == .notHere)
+    }
+
+    @Test func isWaitedForAsLongAsTheServerKeepsASignInAlsoAfterTheAppWasClosed() throws {
+        let at = Date(timeIntervalSince1970: 1_000)
+        func after(_ seconds: TimeInterval) -> Date { at.addingTimeInterval(seconds) }
+        var begun = SignInsUnderWay()
+        begun.begin("ana", now: at)
+        begun.begin("bia", now: after(60))
+        let read = SignInsUnderWay(kept: begun.kept)
+        for kept in [begun, read] {
+            #expect(kept.has("ana", now: after(599)) && !kept.has("ana", now: after(600)))
+            #expect(kept.has("bia", now: after(600)) && !kept.has("other", now: at))
+        }
+        // The ones that passed are let go, and a clock set back holds none for longer.
+        #expect(!begun.has("ana", now: after(-60)))
+        begun.begin("other", now: after(600))
+        #expect(begun.kept.keys.sorted() == ["bia", "other"])
+        for bad: [String: Any]? in [nil, [:], ["ana": "1"], ["ana": [1]]] { #expect(!SignInsUnderWay(kept: bad).has("ana", now: at)) }
+    }
+
     @Test func hasItsLinkOpenedByThisAppAsTheSystemIsToldAtBuildTime() throws {
         let tucano = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Tucano/Info.plist")
         let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: tucano), format: nil) as? [String: Any]
@@ -296,7 +421,7 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
                 var refused = refused, signedIn: [String] = []
                 if case .refused(let why)? = end { refused = RefusedSignIn(state: "s1", why: why) }
                 if case .connected? = end { signedIn = ["i1"] }
-                return (waited.wait(now: now, signedIn: signedIn, refused: refused), refused)
+                return (waited.wait(now: now, signedIn: signedIn, turnedDown: [], refused: refused), refused)
             }
             let first = try #require(SignInReturn(good)), (form1, refused) = says(c.end)
             #expect(form1 == c.form, "\(c.was)")

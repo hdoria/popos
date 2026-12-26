@@ -1,5 +1,7 @@
 import { type JSON, DecodingError, arr, at, listOf, num, obj, parseJSON, str } from './Models'
 import { Pairing } from './Pairing'
+import { asServerKeeps } from './Preferences'
+import { Reread } from './Reread'
 import { type URI, parseURI } from './URI'
 
 /**
@@ -71,21 +73,117 @@ function decodeConnection(json: JSON): Connection {
   }
 }
 
-/** The answer to `connections`: the services, where a sign-in comes back to, and the sign-ins that ended. */
+/** The answer to `connections`: the services, where a sign-in comes back to, and which of this person's sign-ins ended, connected or refused. */
 export class Connections {
   constructor(
     readonly list: readonly Connection[],
     readonly callback: string,
     readonly signedIn: readonly string[],
+    readonly refused: readonly string[] = [], // an older server says nothing of these
   ) {}
 
   /** An answer without the list is refused: read as an empty one, it would say that nothing is connected. */
   static decode(json: JSON): Connections {
-    return new Connections(listOf(decodeConnection)(at(obj(json), 'connections') ?? null), str(at(obj(json), 'callback')) ?? '', texts(at(obj(json), 'signedIn')))
+    const o = obj(json)
+    return new Connections(listOf(decodeConnection)(at(o, 'connections') ?? null), str(at(o, 'callback')) ?? '', texts(at(o, 'signedIn')), texts(at(o, 'refused')))
   }
 
   find(id: string): Connection | null {
     return this.list.find((c) => c.id === id) ?? null
+  }
+}
+
+/**
+ * What is under way with the services: one read at a time, and one change at a time to each thing. It starts over
+ * with each session and each time the right to them is lost: an answer to something older is let go, and holds
+ * nothing back.
+ */
+export class ConnectionWork {
+  private _session = 0
+  private _hearer = 0
+  private managed = false
+  private reads = new Reread()
+  private changing = new Set<string>()
+  private readonly finishing = new Set<string>()
+  private turns = 0
+  private shown = 0
+
+  get session(): number { return this._session }
+  /** Who hears how a sign-in ended: another one once somebody who managed the services lost the right, or left. Whoever never managed them is told all the same. */
+  get hearer(): number { return this._hearer }
+
+  forget({ left = false }: { left?: boolean } = {}): void {
+    if (this.managed || left) this._hearer += 1
+    this.managed = false
+    this._session += 1
+    this.reads = new Reread()
+    this.changing = new Set()
+  }
+
+  /** Asks for a read, which only who manages the services does. False: one is on its way, and another follows it. */
+  read(): boolean {
+    this.managed = true
+    return this.reads.ask()
+  }
+  /** The read asked for in that session ended: whether to ask for another now. Null: it is an older one's. */
+  ended(session: number): boolean | null { return session === this._session ? this.reads.ended().again : null }
+
+  /** The place of one read among all, taken as it is asked for. */
+  turn(): number { return ++this.turns }
+  /** Whether what that read brought may be shown. False: one asked for after it already is. */
+  stands(turn: number): boolean {
+    if (turn < this.shown) return false
+    this.shown = turn
+    return true
+  }
+
+  isChanging(key: string): boolean { return this.changing.has(key) }
+  /** False: it is being changed already. */
+  change(key: string): boolean {
+    if (this.changing.has(key)) return false
+    this.changing.add(key)
+    return true
+  }
+  /** The change begun in that session ended. False: it is an older one's. */
+  changed(key: string, session: number): boolean {
+    if (session !== this._session) return false
+    this.changing.delete(key)
+    return true
+  }
+
+  /** False: the same way back came twice, and the first is still being finished: that one says how it ends. */
+  finish(state: string): boolean {
+    if (this.finishing.has(state)) return false
+    this.finishing.add(state)
+    return true
+  }
+  finished(state: string): void { this.finishing.delete(state) }
+}
+
+/** What was asked of the server, for when its answer never comes. `since`: when it had last checked the service; `had`: what was connected, or null when that was never read. */
+export type AskedOfConnections =
+  | { readonly kind: 'check' | 'again'; readonly id: string; readonly since: number }
+  | { readonly kind: 'rename'; readonly id: string; readonly name: string }
+  | { readonly kind: 'remove'; readonly id: string }
+  | { readonly kind: 'access'; readonly id: string; readonly agentId: string; readonly level: ConnectionLevel }
+  | { readonly kind: 'connect'; readonly catalog: string | null; readonly origin: string | null; readonly had: readonly string[] | null }
+
+/** Whether it went through, by what the server has now (null: it couldn't be read). `unknown`: nobody can tell; the server may still be at it. */
+export function howItWent(asked: AskedOfConnections, has: Connections | null): 'done' | 'undone' | 'unknown' {
+  if (has === null) return 'unknown'
+  if (asked.kind === 'connect') {
+    const { had, catalog, origin } = asked
+    if (had === null) return 'unknown'
+    const isIt = (c: Connection): boolean => !had.includes(c.id) && (catalog === null ? c.catalog === null && c.origin === origin : c.catalog === catalog)
+    return has.list.some(isIt) ? 'done' : 'unknown'
+  }
+  const c = has.find(asked.id)
+  if (asked.kind === 'remove') return c === null ? 'done' : 'undone'
+  if (c === null) return 'undone'
+  switch (asked.kind) {
+    case 'rename': return c.name === asServerKeeps(asked.name) ? 'done' : 'undone'
+    case 'access': return (c.access[asked.agentId] ?? 'none') === asked.level ? 'done' : 'undone'
+    default: return c.checkedAt > asked.since ? 'done' : 'unknown'
   }
 }
 
@@ -169,6 +267,23 @@ export function connectParams(target: ServiceTarget, typed: Typed): Record<strin
   }
 }
 
+/** The same, for when its answer never comes; `has`: what was connected before it, null when that was never read. */
+export function askedToConnect(target: ServiceTarget, typed: Typed, has: Connections | null): AskedOfConnections {
+  if (target.kind === 'again') {
+    const { id, checkedAt } = target.connection
+    return { kind: 'again', id, since: has?.find(id)?.checkedAt ?? checkedAt }
+  }
+  const had = has === null ? null : has.list.map((c) => c.id)
+  if (target.kind === 'service') return { kind: 'connect', catalog: target.entry.id, origin: null, had }
+  return { kind: 'connect', catalog: null, origin: placeOf((typed.url ?? '').trim()), had }
+}
+
+/** Where an address is, as the server writes it: scheme://host[:port]. */
+function placeOf(address: string): string | null {
+  const place = /^https?:\/\/[^/?#\s]+/i.exec(address)?.[0]
+  return place === undefined ? null : Pairing.origin(place)
+}
+
 /** Connected; or the service's page to sign in at, and this sign-in's name on the server; or it needs the company's own app. */
 export type ConnectOutcome = { readonly kind: 'connected' } | { readonly kind: 'page'; readonly page: string; readonly signIn: string } | { readonly kind: 'needsApp' }
 export function connectOutcome(json: JSON): ConnectOutcome {
@@ -192,18 +307,25 @@ export function signInPage(page: string): { readonly url: string; readonly host:
 export type WaitedSignIn = { readonly page: string; readonly signIn: string; readonly since: number }
 /** One the server refused to finish, by the state it came back with. */
 export type RefusedSignIn = { readonly state: string; readonly why: string }
+/** The first no to a sign-in is the one that says why: the server knows nothing more of it, and to the same link again says only that. */
+export const refusedSignIn = (last: RefusedSignIn | null, state: string, why: string): RefusedSignIn => (last?.state === state ? last : { state, why })
 
 /** How long the server keeps a sign-in (docs/postgres-connectors.md). */
 const SIGN_IN_MS = 10 * 60_000
 
-/** `over`: nothing more comes of it, and it has to start again. `why`: the server's words; null when its time passed. */
-export type SignInWait = { readonly kind: 'waiting' } | { readonly kind: 'connected' } | { readonly kind: 'over'; readonly why: string | null }
-export function signInWait(w: WaitedSignIn, is: { readonly now: number; readonly signedIn: readonly string[]; readonly refused: RefusedSignIn | null }): SignInWait {
+/** `refused`, `over`: nothing more comes of it, and it has to start again. `why`: the server's words; null when its time passed. */
+export type SignInWait = { readonly kind: 'waiting' } | { readonly kind: 'connected' } | { readonly kind: 'refused' } | { readonly kind: 'over'; readonly why: string | null }
+/** `turnedDown`: those the server says it refused, wherever the person said no. `refused`: the one this app was refused, with the words. */
+export function signInWait(
+  w: WaitedSignIn,
+  is: { readonly now: number; readonly signedIn: readonly string[]; readonly turnedDown: readonly string[]; readonly refused: RefusedSignIn | null },
+): SignInWait {
   if (is.signedIn.includes(w.signIn)) return { kind: 'connected' }
   // The page carries the state its way back will have: another sign-in's end says nothing of this one.
   const uri = parseURI(w.page)
   const state = (uri === null ? null : queryOf(uri))?.get('state') ?? ''
   if (is.refused !== null && state !== '' && is.refused.state === state) return { kind: 'over', why: is.refused.why }
+  if (is.turnedDown.includes(w.signIn)) return { kind: 'refused' }
   return is.now - w.since >= SIGN_IN_MS ? { kind: 'over', why: null } : { kind: 'waiting' }
 }
 
@@ -291,6 +413,44 @@ export const SignInReturn = {
     if (status === 400 && why !== undefined) return { kind: 'refused', why }
     return { kind: 'inDoubt' }
   },
+}
+
+/** Until when a sign-in begun on this phone may come back, by server. Kept on the phone: the system may close the app behind the browser. */
+export type SignInsUnderWay = Readonly<Record<string, number>>
+export const SignInsUnderWay = {
+  begun(kept: SignInsUnderWay, server: string, now: number): SignInsUnderWay {
+    return { ...Object.fromEntries(Object.entries(kept).filter(([id, until]) => id !== server && until > now)), [server]: now + SIGN_IN_MS }
+  },
+  at(kept: SignInsUnderWay, server: string, now: number): boolean {
+    const left = (new Map(Object.entries(kept)).get(server) ?? 0) - now
+    return left > 0 && left <= SIGN_IN_MS // more than that, and the phone's clock was set back
+  },
+  read(kept: string | null): SignInsUnderWay {
+    try {
+      const all: unknown = JSON.parse(kept ?? '{}')
+      if (typeof all !== 'object' || all === null || Array.isArray(all)) return {}
+      return Object.fromEntries(Object.entries(all).filter((e): e is [string, number] => typeof e[1] === 'number'))
+    } catch {
+      return {}
+    }
+  },
+}
+
+/**
+ * Which server finishes a way back. Any page can have the system open such a link, so it opens another server than
+ * the one on the screen only when a sign-in is under way there. `open`: null when none is on the screen.
+ */
+export function whereToFinish(
+  back: SignInReturn,
+  servers: readonly { readonly id: string; readonly origin: string; readonly key: boolean }[],
+  open: string | null,
+  underWay: (id: string) => boolean,
+): { readonly kind: 'server'; readonly id: string } | { readonly kind: 'notStarted' } | { readonly kind: 'notHere' } {
+  const its = servers.filter((s) => s.key && Pairing.origin(s.origin) === back.origin).map((s) => s.id)
+  if (its.length === 0) return { kind: 'notHere' }
+  const waiting = its.filter(underWay)
+  const id = open !== null && its.includes(open) && (waiting.length === 0 || waiting.includes(open)) ? open : waiting[0]
+  return id === undefined ? { kind: 'notStarted' } : { kind: 'server', id }
 }
 
 // MARK: the catalog

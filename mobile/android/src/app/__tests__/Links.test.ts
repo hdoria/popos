@@ -135,3 +135,18 @@ test('what was kept and reads as something else counts for nothing', async () =>
     expect(await opened(back('s1'))).toBe(back('s1'))
   }
 })
+
+test('a sign-in begun here is expected back on its server for 10 minutes, also after the system closed the app', async () => {
+  await opened(null)
+  let { Links } = await import('../Links')
+  expect(Links.signInUnderWay('ana')).toBe(false)
+  Links.signInBegun('ana')
+  for (const minutes of [0, 9, 10]) {
+    await opened(back('s1'))
+    ;({ Links } = await import('../Links'))
+    const begun = Date.now()
+    vi.setSystemTime(begun + minutes * 60_000)
+    expect([Links.signInUnderWay('ana'), Links.signInUnderWay('bia')]).toEqual([minutes < 10, false])
+    vi.setSystemTime(begun)
+  }
+})

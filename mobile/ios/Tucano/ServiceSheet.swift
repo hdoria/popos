@@ -18,7 +18,7 @@ struct ServiceSheet: View {
     }
 
     private var busy: Bool { store.changingConnection(again?.id ?? "") }
-    private var wait: WaitedSignIn.Wait? { service.waited?.wait(now: now, signedIn: store.connections?.signedIn ?? [], refused: store.refusedSignIn) }
+    private var wait: WaitedSignIn.Wait? { service.waited?.wait(now: now, signedIn: store.connections?.signedIn ?? [], turnedDown: store.connections?.refused ?? [], refused: store.refusedSignIn) }
     private var error: String? { failed ?? (service.missingApp ? String(localized: "Preencha o Client ID do aplicativo para continuar.") : nil) }
 
     var body: some View {
@@ -120,8 +120,19 @@ struct ServiceSheet: View {
             now = Date()
             service.answered(out, now: now)
             if out == .connected { dismiss() }
-            if service.waited != nil { store.problem = nil }
+            if service.waited != nil {
+                store.problem = nil
+                SignInsUnderWay.here.begin(store.server.id.uuidString, now: now)
+            }
         } catch { failed = error.localizedDescription }
+    }
+}
+
+extension SignInsUnderWay {
+    /// This phone's, across launches: a way back from one of them may open its server (Home).
+    static var here: SignInsUnderWay {
+        get { SignInsUnderWay(kept: UserDefaults.standard.dictionary(forKey: "signInsUnderWay")) }
+        set { UserDefaults.standard.set(newValue.kept, forKey: "signInsUnderWay") }
     }
 }
 
@@ -199,10 +210,19 @@ private struct SignInStep: View {
     let again: () -> Void
     @Environment(\.openURL) private var openURL
 
+    /// Nothing more comes of it, and why.
+    private var ended: String? {
+        switch wait {
+        case .waiting, .connected: nil
+        case .refused: String(localized: "A entrada foi recusada. Nada foi conectado.")
+        case .over(let why): why ?? String(localized: "O prazo de 10 minutos para entrar passou.")
+        }
+    }
+
     var body: some View {
-        if case .over(let why) = wait {
+        if let ended {
             Section {
-                Text(why ?? String(localized: "O prazo de 10 minutos para entrar passou.")).foregroundStyle(Theme.danger)
+                Text(ended).foregroundStyle(Theme.danger)
                 Button("Começar de novo", systemImage: "arrow.clockwise", action: again)
             }
         } else if let safe = SignInPage(page) {

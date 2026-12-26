@@ -73,19 +73,21 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
     public var checks: Bool { state != .unreadable }
 }
 
-/// The answer to `connections`: the services, where a sign-in comes back to, and the sign-ins that ended.
+/// The answer to `connections`: the services, where a sign-in comes back to, and which of this person's sign-ins ended, connected or refused.
 /// One without the list is refused: read as an empty one, it would say that nothing is connected.
 public struct Connections: Decodable, Equatable, Sendable {
     public let list: [Connection]
     public let callback: String
     public let signedIn: [String]
+    public let refused: [String] // an older server says nothing of these
 
-    private enum Key: CodingKey { case connections, callback, signedIn }
+    private enum Key: CodingKey { case connections, callback, signedIn, refused }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Key.self)
         list = try c.decode([Connection].self, forKey: .connections)
         callback = c.value(.callback, "")
         signedIn = c.value(.signedIn, [])
+        refused = c.value(.refused, [])
     }
 
     public func find(_ id: String) -> Connection? { list.first { $0.id == id } }
@@ -96,20 +98,44 @@ public struct Connections: Decodable, Equatable, Sendable {
 /// let go, and holds nothing back.
 public struct ConnectionWork: Sendable {
     public private(set) var session = 0
+    /// Who hears how a sign-in ended: another one once somebody who managed the services lost the right, or left.
+    /// Whoever never managed them is told all the same.
+    public private(set) var hearer = 0
+    private var managed = false
     private var reads = Reread()
     private var changing: Set<String> = []
+    private var finishing: Set<String> = []
+    private var turns = 0
+    private var shown = 0
     public init() {}
 
-    public mutating func forget() {
+    public mutating func forget(left: Bool = false) {
+        if managed || left { hearer += 1 }
+        managed = false
         session += 1
         reads = Reread()
         changing = []
     }
 
-    /// Asks for a read. False: one is on its way, and another follows it.
-    public mutating func read() -> Bool { reads.ask() }
+    /// Asks for a read, which only who manages the services does. False: one is on its way, and another follows it.
+    public mutating func read() -> Bool {
+        managed = true
+        return reads.ask()
+    }
     /// The read asked for in that session ended: whether to ask for another now. Nil: it is an older one's.
     public mutating func ended(in session: Int) -> Bool? { session == self.session ? reads.ended().again : nil }
+
+    /// The place of one read among all, taken as it is asked for.
+    public mutating func turn() -> Int {
+        turns += 1
+        return turns
+    }
+    /// Whether what that read brought may be shown. False: one asked for after it already is.
+    public mutating func stands(_ turn: Int) -> Bool {
+        guard turn >= shown else { return false }
+        shown = turn
+        return true
+    }
 
     public func isChanging(_ key: String) -> Bool { changing.contains(key) }
     /// False: it is being changed already.
@@ -119,6 +145,42 @@ public struct ConnectionWork: Sendable {
         guard session == self.session else { return false }
         changing.remove(key)
         return true
+    }
+
+    /// False: the same way back came twice, and the first is still being finished: that one says how it ends.
+    public mutating func finish(_ state: String) -> Bool { finishing.insert(state).inserted }
+    public mutating func finished(_ state: String) { finishing.remove(state) }
+}
+
+/// What was asked of the server, for when its answer never comes. `since`: when it had last checked the service;
+/// `had`: what was connected, or nil when that was never read.
+public enum AskedOfConnections: Equatable, Sendable {
+    case check(String, since: Double)
+    case again(String, since: Double)
+    case rename(String, String)
+    case remove(String)
+    case access(String, agent: String, ConnectionLevel)
+    case connect(catalog: String?, origin: String?, had: [String]?)
+
+    /// Whether it went through. `unknown`: nobody can tell; the server may still be at it.
+    public enum Went: Sendable { case done, undone, unknown }
+
+    /// By what the server has now; nil: it couldn't be read.
+    public func went(by has: Connections?) -> Went {
+        guard let has else { return .unknown }
+        switch self {
+        case .check(let id, let since):
+            guard let c = has.find(id) else { return .undone }
+            return c.checkedAt > since ? .done : .unknown
+        case .again(let id, let since): return Self.check(id, since: since).went(by: has)
+        case .rename(let id, let name): return has.find(id)?.name == ProfileChange.asServerKeeps(name) ? .done : .undone
+        case .remove(let id): return has.find(id) == nil ? .done : .undone
+        case .access(let id, let agent, let level): return has.find(id)?.level(of: agent) == level ? .done : .undone
+        case .connect(let catalog, let origin, let had):
+            guard let had else { return .unknown }
+            let isThere = has.list.contains { !had.contains($0.id) && $0.catalog == catalog && (catalog != nil || $0.origin == origin) }
+            return isThere ? .done : .unknown
+        }
     }
 }
 
@@ -204,6 +266,18 @@ public enum ServiceTarget: Equatable, Sendable {
         }
         return p
     }
+
+    /// The same, for when its answer never comes; `has`: what was connected before it, nil when that was never read.
+    public func asked(_ typed: [String: String], has: Connections?) -> AskedOfConnections {
+        let had = has?.list.map(\.id)
+        switch self {
+        case .again(let c, _): return .again(c.id, since: has?.find(c.id)?.checkedAt ?? c.checkedAt)
+        case .service(let s): return .connect(catalog: s.id, origin: nil, had: had)
+        case .address:
+            let address = URLComponents(string: (typed["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+            return .connect(catalog: nil, origin: address.flatMap(Pairing.origin(of:))?.absoluteString, had: had)
+        }
+    }
 }
 
 /// Connected; or the service's page to sign in at, and this sign-in's name on the server; or it needs the company's own app.
@@ -241,17 +315,19 @@ public struct WaitedSignIn: Equatable, Sendable {
     public let signIn: String
     public let since: Date
 
-    /// `over`: nothing more comes of it, and it has to start again; with the server's words, or nil when its time passed.
-    public enum Wait: Equatable, Sendable { case waiting, connected, over(String?) }
+    /// `refused`, `over`: nothing more comes of it, and it has to start again; with the server's words, or nil when its time passed.
+    public enum Wait: Equatable, Sendable { case waiting, connected, refused, over(String?) }
 
     /// How long the server keeps a sign-in (docs/postgres-connectors.md).
-    private static let kept: TimeInterval = 10 * 60
+    static let kept: TimeInterval = 10 * 60
 
-    public func wait(now: Date, signedIn: [String], refused: RefusedSignIn?) -> Wait {
+    /// `turnedDown`: those the server says it refused, wherever the person said no. `refused`: the one this app was refused, with the words.
+    public func wait(now: Date, signedIn: [String], turnedDown: [String], refused: RefusedSignIn?) -> Wait {
         if signedIn.contains(signIn) { return .connected }
         // The page carries the state its way back will have: another sign-in's end says nothing of this one.
         let state = formQuery(page)?["state"] ?? ""
         if let refused, !state.isEmpty, refused.state == state { return .over(refused.why) }
+        if turnedDown.contains(signIn) { return .refused }
         return now.timeIntervalSince(since) >= Self.kept ? .over(nil) : .waiting
     }
 }
@@ -261,6 +337,10 @@ public struct RefusedSignIn: Equatable, Sendable {
     public let state: String
     public let why: String
     public init(state: String, why: String) { self.state = state; self.why = why }
+    /// The first no to a sign-in is the one that says why: the server knows nothing more of it, and to the same link again says only that.
+    public init(state: String, why: String, after last: RefusedSignIn?) {
+        self.init(state: state, why: last?.state == state ? last?.why ?? why : why)
+    }
 }
 
 /// The form that connects a service, from the first field to the wait for its page. A key is in it only until it goes up.
@@ -323,10 +403,45 @@ public struct SignInReturn: Equatable, Sendable {
     /// Started on the server at that address, which is the only one that can finish it.
     public func isOf(_ server: URL) -> Bool { URLComponents(url: server, resolvingAgainstBaseURL: false).flatMap(Pairing.origin(of:)) == origin }
 
+    /// A server on this phone. `key`: it is still connected to it.
+    public struct Candidate: Sendable {
+        let id: String, origin: URL, key: Bool
+        public init(id: String, origin: URL, key: Bool) { self.id = id; self.origin = origin; self.key = key }
+    }
+    public enum Place: Equatable, Sendable { case server(String), notStarted, notHere }
+
+    /// Which server finishes it. Any page can have the system open such a link, so it opens another server than the
+    /// one on the screen only when a sign-in is under way there. `open`: nil when none is on the screen.
+    public func place(among servers: [Candidate], open: String?, underWay: (String) -> Bool) -> Place {
+        let its = servers.filter { $0.key && isOf($0.origin) }.map(\.id)
+        guard !its.isEmpty else { return .notHere }
+        let waiting = its.filter(underWay)
+        if let open, its.contains(open), waiting.isEmpty || waiting.contains(open) { return .server(open) }
+        return waiting.first.map(Place.server) ?? .notStarted
+    }
+
     /// What is asked of the server, under its own address.
     var path: String {
         let q = [("code", code), ("state", state)] + (iss.map { [("iss", $0)] } ?? [])
         return "connectors/callback?" + q.map { "\($0)=\(encoded($1))" }.joined(separator: "&")
+    }
+}
+
+/// Until when a sign-in begun on this phone may come back, by server. Kept on the phone: the system may close the app
+/// behind the browser. Only the server's id, and nothing of the sign-in.
+public struct SignInsUnderWay: Equatable, Sendable {
+    public private(set) var kept: [String: Double] = [:] // seconds since 1970
+    public init() {}
+    public init(kept: [String: Any]?) { self.kept = (kept ?? [:]).compactMapValues { $0 as? Double } }
+
+    public mutating func begin(_ server: String, now: Date) {
+        kept = kept.filter { $1 > now.timeIntervalSince1970 }
+        kept[server] = now.addingTimeInterval(WaitedSignIn.kept).timeIntervalSince1970
+    }
+
+    public func has(_ server: String, now: Date) -> Bool {
+        let left = (kept[server] ?? 0) - now.timeIntervalSince1970
+        return left > 0 && left <= WaitedSignIn.kept // more than that, and the phone's clock was set back
     }
 }
 
