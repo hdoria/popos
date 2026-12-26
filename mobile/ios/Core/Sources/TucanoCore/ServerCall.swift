@@ -92,9 +92,13 @@ extension ServerCall {
         if let expectedHash, !expectedHash.isEmpty { p["expectedHash"] = .string(expectedHash) }
         return ServerCall("wikiSave", p)
     }
-    public static func wikiRemove(_ title: String) -> Self { ServerCall("wikiRemove", ["title": .string(title)]) }
+    /// Refused when the page isn't the one `seen` any more.
+    public static func wikiRemove(_ seen: WikiPage) -> Self { ServerCall("wikiRemove", ["title": .string(seen.title), "expectedHash": .string(seen.hash)]) }
     public static func wikiHistory(_ title: String) -> Self { ServerCall("wikiHistory", ["title": .string(title)]) }
-    public static func wikiRestore(_ version: WikiVersion) -> Self { ServerCall("wikiRestore", ["id": .number(Double(version.id))]) }
+    /// The same. `seen`: nil when the page was gone, which the server reads in an empty one.
+    public static func wikiRestore(_ version: WikiVersion, over seen: WikiPage?) -> Self {
+        ServerCall("wikiRestore", ["id": .number(Double(version.id)), "expectedHash": .string(seen?.hash ?? "")])
+    }
 
     /// `state`: pending, applied, conflict.
     public static func wikiChanges(_ state: String) -> Self { ServerCall("wikiChanges", ["state": .string(state)]) }

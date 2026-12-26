@@ -216,11 +216,12 @@ struct WikiHistoryScreen: View {
     let title: String
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var versions: [WikiVersion] = []
+    @State private var history: WikiHistory?
+    @State private var attempt = 0
     @State private var open: WikiVersion?
 
     var body: some View {
-        List(versions) { v in
+        List(history?.versions ?? []) { v in
             Button { open = v } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(["create": String(localized: "Criada"), "edit": String(localized: "Editada"), "delete": String(localized: "Apagada")][v.action ?? ""] ?? String(localized: "Mudou")) \(When.ago(v.at))").font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
@@ -231,9 +232,9 @@ struct WikiHistoryScreen: View {
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Histórico")
-        .task { versions = ((try? await store.request(.wikiHistory(title), as: [WikiVersion].self)) ?? []).sorted { $0.at > $1.at } }
+        .task(id: attempt) { if let read = try? await store.wikiDesk.history(title), !Task.isCancelled { history = read } }
         .sheet(item: $open) { v in
-            WikiVersionSheet(version: v) {
+            WikiVersionSheet(title: title, version: v, seen: history?.page, changed: { attempt += 1 }) {
                 store.wikiRevision += 1
                 open = nil
                 dismiss()
@@ -246,13 +247,19 @@ struct WikiHistoryScreen: View {
     }
 }
 
-/// One version of a page, to read and go back to. A refusal shows here: the app's alert can't come over a sheet.
+/// One version of a page, to read and go back to, over the page as it was `seen` with it. A refusal shows here: the app's
+/// alert can't come over a sheet. `changed`: someone changed the page first, and the history has more now.
 struct WikiVersionSheet: View {
+    let title: String
     let version: WikiVersion
+    @State var seen: WikiPage?
+    let changed: () -> Void
     let restored: () -> Void
     @Environment(Store.self) private var store
     @State private var busy = false
     @State private var error: String?
+    @State private var now: WikiPage? // as someone left it meanwhile, nil when they deleted it
+    @State private var asking = false
 
     var body: some View {
         NavigationStack {
@@ -262,22 +269,37 @@ struct WikiVersionSheet: View {
                 .toolbar {
                     if version.after != nil {
                         ToolbarItem(placement: .confirmationAction) {
-                            SavingButton("Voltar a esta", busy: busy) { Task { await restore() } }
+                            SavingButton("Voltar a esta", busy: busy) { Task { await restore(over: seen) } }
                         }
                     }
                 }
                 .interactiveDismissDisabled(busy)
         }
         .tint(Theme.accent)
+        .alert(now == nil ? "A página foi apagada" : "A página mudou", isPresented: $asking) {
+            Button("Voltar mesmo assim", role: now == nil ? nil : .destructive) { Task { await restore(over: now) } }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text(now == nil
+                ? "Ela foi apagada depois que você abriu o histórico. Se voltar a esta versão, a página é criada de novo."
+                : "Esta página recebeu uma mudança depois que você abriu o histórico. Se voltar a esta versão, o texto de agora sai da página e fica no histórico.")
+        }
     }
 
-    private func restore() async {
+    private func restore(over page: WikiPage?) async {
         busy = true
-        defer { busy = false }
         error = nil
         do {
-            try await store.request(.wikiRestore(version))
-            restored()
-        } catch { self.error = String(localized: "Não consegui voltar a esta versão. \(error.localizedDescription)") }
+            let end = try await store.wikiDesk.restore(title, version, over: page)
+            if end == .busy { return } // already on its way, which ends the wait
+            busy = false
+            guard case .changed(let left) = end else { return restored() }
+            now = left
+            asking = true
+            changed()
+        } catch {
+            busy = false
+            self.error = String(localized: "Não consegui voltar a esta versão. \(error.localizedDescription)")
+        }
     }
 }

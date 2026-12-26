@@ -10383,6 +10383,134 @@
         }
       }
     },
+    "A página mudou": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page changed"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A página mudou"
+          }
+        }
+      }
+    },
+    "A página foi apagada": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page was deleted"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A página foi apagada"
+          }
+        }
+      }
+    },
+    "Esta página recebeu uma mudança depois que você a abriu. Se apagar, essa mudança sai junto. Tudo fica no histórico.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page got a change after you opened it. If you delete it, that change goes too. Everything stays in the history."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta página recebeu uma mudança depois que você a abriu. Se apagar, essa mudança sai junto. Tudo fica no histórico."
+          }
+        }
+      }
+    },
+    "Esta página recebeu uma mudança depois que você abriu o histórico. Se voltar a esta versão, o texto de agora sai da página e fica no histórico.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page got a change after you opened the history. If you go back to this version, the current text leaves the page and stays in the history."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta página recebeu uma mudança depois que você abriu o histórico. Se voltar a esta versão, o texto de agora sai da página e fica no histórico."
+          }
+        }
+      }
+    },
+    "Ela foi apagada depois que você abriu o histórico. Se voltar a esta versão, a página é criada de novo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It was deleted after you opened the history. If you go back to this version, the page is created again."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ela foi apagada depois que você abriu o histórico. Se voltar a esta versão, a página é criada de novo."
+          }
+        }
+      }
+    },
+    "Apagar mesmo assim": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete anyway"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar mesmo assim"
+          }
+        }
+      }
+    },
+    "Voltar mesmo assim": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go back anyway"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voltar mesmo assim"
+          }
+        }
+      }
+    },
+    "Ver a página": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See the page"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ver a página"
+          }
+        }
+      }
+    },
     "Não consegui voltar a esta versão. %@": {
       "localizations": {
         "en": {

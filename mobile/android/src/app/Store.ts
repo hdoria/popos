@@ -49,6 +49,7 @@ import { Served } from '../core/Served'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
 import { Turns } from '../core/Turns'
+import { WikiDesk } from '../core/WikiDesk'
 import { AgentAccess } from '../core/AgentAccess'
 import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
@@ -1421,9 +1422,7 @@ export class Store {
   async redoWikiChange(id: string): Promise<void> { await this.request('wikiRedoChange', { id }) }
 
   // the wiki's pages, what it is made from and its review
-  removeWikiPage(title: string): Promise<void> { return this.act('wikiRemove', { title }, t('Não consegui apagar.')) }
-  /** A page as it was in one of its versions. */
-  async restoreWikiPage(version: number): Promise<void> { await this.request('wikiRestore', { id: version }) }
+  readonly wikiDesk = new WikiDesk(this)
   async saveWikiSchema(text: string): Promise<void> { await this.request('wikiSaveSchema', { text }) }
   async addWikiNote(text: string, title: string): Promise<void> { await this.request('wikiAddNote', { text, ...(title.length > 0 && { title }) }) }
   async addWikiLink(url: string): Promise<void> { await this.request('wikiAddLink', { url }) }

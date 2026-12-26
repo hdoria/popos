@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
-import { Conversation, type DecodableLike, type JSON as Json, Routine, decodeWith } from '../../core/Models'
+import { Conversation, type DecodableLike, type JSON as Json, Routine, WikiPage, WikiVersion, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
 import { SourcesShelf } from '../../core/RoutineSources'
@@ -900,8 +900,8 @@ describe('what goes up', () => {
     await store.addWikiFile('a.txt', 'AA')
     await store.ingestAgain('s1')
     expect(await store.keepInWiki('m1')).toBe('2')
-    await store.removeWikiPage('Prices')
-    await store.restoreWikiPage(3)
+    await store.wikiDesk.remove(WikiPage.decode({ title: 'Prices', hash: 'h1' }))
+    await store.wikiDesk.restore('Prices', WikiVersion.decode({ id: 3, at: 1 }), WikiPage.decode({ title: 'Prices', hash: 'h2' }))
     await store.saveWikiSchema('One page for each client')
     await store.undoWikiChange('w1')
     await store.redoWikiChange('w1')
@@ -914,8 +914,8 @@ describe('what goes up', () => {
       ['wikiAddFile', { name: 'a.txt', data: 'AA' }],
       ['wikiIngestAgain', { id: 's1' }],
       ['wikiKeepMessage', { messageId: 'm1' }],
-      ['wikiRemove', { title: 'Prices' }],
-      ['wikiRestore', { id: 3 }],
+      ['wikiRemove', { title: 'Prices', expectedHash: 'h1' }],
+      ['wikiRestore', { id: 3, expectedHash: 'h2' }],
       ['wikiSaveSchema', { text: 'One page for each client' }],
       ['wikiUndoChange', { id: 'w1' }],
       ['wikiRedoChange', { id: 'w1' }],

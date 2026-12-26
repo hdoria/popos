@@ -28,6 +28,7 @@ import {
   type WikiPage,
   type WikiPageInfo,
 } from '../core/Models';
+import type { PageChanged, WikiHistory } from '../core/WikiDesk';
 import { inline, MarkdownView } from '../ui/Components';
 import { card, GroupLabel, Icon, IconTile, Icons, Pill, PillButton, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
@@ -425,7 +426,10 @@ export function WikiPageScreen({ title }: { title: string }) {
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null); // couldn't ask, or the server said no: not the same as a page that doesn't exist
   const [editing, setEditing] = useState(false);
-  const [removing, setRemoving] = useState(false);
+  const [removing, setRemoving] = useState<WikiPage | null>(null); // as it was when it was asked for: news of it still comes in behind
+  const [changed, setChanged] = useState<PageChanged | null>(null); // someone changed it before it was deleted
+  const [busy, setBusy] = useState(false);
+  const left = useLeft();
   const [attempt, setAttempt] = useState(0);
   const pageNow = useRef(page);
   pageNow.current = page;
@@ -454,6 +458,24 @@ export function WikiPageScreen({ title }: { title: string }) {
     })();
     return () => { alive = false; };
   }, [store.wikiRevision, live, attempt]);
+
+  const remove = (seen: WikiPage) => {
+    setBusy(true);
+    store.launch(async () => {
+      try {
+        const end = await store.wikiDesk.remove(seen);
+        if (end === null) return; // already on its way, which ends the wait
+        setBusy(false);
+        store.wikiRevision++;
+        if (end === 'done') nav.close(Route.Wiki(title));
+        else if (left.current) store.problem = `${t('Não consegui apagar.')} ${t('A página mudou')}.`;
+        else setChanged(end);
+      } catch (e) {
+        setBusy(false);
+        store.problem = e instanceof Refusal && !e.offline ? `${t('Não consegui apagar.')} ${e.why}` : t('Não consegui apagar.');
+      }
+    });
+  };
 
   const p = page;
   let shown: ReactNode;
@@ -504,14 +526,14 @@ export function WikiPageScreen({ title }: { title: string }) {
         title=""
         onBack={() => nav.back()}
         actions={
-          p != null ? (
+          busy ? <YouSpinner style={{ margin: 12 }} /> : p != null ? (
             <YouBarMenu
               icon={Icons.MoreHoriz}
               label={t('Mais')}
               items={[
                 new YouMenuItem(t('Editar'), Icons.Edit, false, () => setEditing(true)),
                 new YouMenuItem(t('Histórico'), Icons.History, false, () => nav.open(Route.WikiHistory(p.title))),
-                new YouMenuItem(t('Apagar página'), Icons.Delete, true, () => setRemoving(true)),
+                new YouMenuItem(t('Apagar página'), Icons.Delete, true, () => setRemoving(p)),
               ]}
             />
           ) : null
@@ -519,25 +541,43 @@ export function WikiPageScreen({ title }: { title: string }) {
       >
         {shown}
       </Screen>
-      {removing ? (
+      {removing != null ? (
         <Confirm
           title={t('Apagar %@?', title)}
           message={t('Fica no histórico; dá pra voltar.')}
           action={t('Apagar')}
           destructive
-          onDismiss={() => setRemoving(false)}
-          onConfirm={() => {
-            store.launch(async () => {
-              await store.removeWikiPage(title);
-              store.wikiRevision++;
-            });
-            nav.back();
-          }}
+          onDismiss={() => setRemoving(null)}
+          onConfirm={() => remove(removing)}
+        />
+      ) : null}
+      {changed?.now != null ? (
+        <PageChangedAsk
+          message={t('Esta página recebeu uma mudança depois que você a abriu. Se apagar, essa mudança sai junto. Tudo fica no histórico.')}
+          action={t('Apagar mesmo assim')}
+          cancel={t('Ver a página')}
+          onDismiss={() => setChanged(null)}
+          onConfirm={() => { if (changed.now != null) remove(changed.now); }}
         />
       ) : null}
       {editing && p != null ? <WikiEditor page={p} saved={(saved) => setPage(saved)} onDismiss={() => setEditing(false)} /> : null}
     </>
   );
+}
+
+/** Someone changed the page first: nothing was done, and the person says whether to do it over that change. */
+function PageChangedAsk({ gone = false, ...ask }: { gone?: boolean; message: string; action: string; cancel?: string; onDismiss: () => void; onConfirm: () => void }) {
+  return <Confirm title={gone ? t('A página foi apagada') : t('A página mudou')} destructive={!gone} {...ask} />;
+}
+
+/** Whether this screen is gone, for an answer that comes after. */
+function useLeft(): { readonly current: boolean } {
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => { left.current = true; };
+  }, []);
+  return left;
 }
 
 /** Pages that cite this one, each a link to it. */
@@ -911,17 +951,19 @@ export function WikiHistoryScreen({ title }: { title: string }) {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
-  const [versions, setVersions] = useState<WikiVersion[]>([]);
-  const [open, setOpen] = useState<WikiVersion | null>(null);
+  const [{ page, versions }, setHistory] = useState<WikiHistory>({ page: null, versions: [] });
+  const [open, setOpen] = useState<{ version: WikiVersion; seen: WikiPage | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let alive = true;
     void (async () => {
-      let list: WikiVersion[] = [];
-      try { list = await store.request('wikiHistory', { title }, WikiVersion.list); } catch { list = []; }
-      if (alive) setVersions([...list].sort((a, b) => b.at - a.at));
+      try {
+        const read = await store.wikiDesk.history(title);
+        if (alive) setHistory(read);
+      } catch { /* What was here stays. */ }
     })();
     return () => { alive = false; };
-  }, [title]);
+  }, [title, attempt]);
   const by = (who: string | null): string => {
     switch (who) {
       case 'me': return t('Você');
@@ -943,7 +985,7 @@ export function WikiHistoryScreen({ title }: { title: string }) {
                 row={(v: WikiVersion) => {
                   const action = v.action === 'create' ? t('Criada') : v.action === 'edit' ? t('Editada') : v.action === 'delete' ? t('Apagada') : t('Mudou');
                   return (
-                    <YouRow onClick={() => setOpen(v)}>
+                    <YouRow onClick={() => setOpen({ version: v, seen: page })}>
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={[body(15, 'medium'), { color: T.text }]}>{`${action} ${When.ago(v.at)}`}</Text>
                         <Text numberOfLines={2} style={[body(12), { color: T.text3 }]}>{by(v.by) + (v.reason != null ? ` · ${v.reason}` : '')}</Text>
@@ -958,12 +1000,15 @@ export function WikiHistoryScreen({ title }: { title: string }) {
       </Screen>
       {open != null ? (
         <WikiVersionSheet
-          version={open}
+          title={title}
+          version={open.version}
+          seen={open.seen}
           onDismiss={() => setOpen(null)}
+          changed={() => setAttempt((a) => a + 1)}
           restored={() => {
             store.wikiRevision++;
             setOpen(null);
-            nav.back();
+            nav.close(Route.WikiHistory(title));
           }}
         />
       ) : null}
@@ -971,41 +1016,62 @@ export function WikiHistoryScreen({ title }: { title: string }) {
   );
 }
 
-/** One version of a page, to read and go back to. A refusal shows here, inside the sheet. */
-export function WikiVersionSheet({ version, onDismiss, restored }: { version: WikiVersion; onDismiss: () => void; restored: () => void }) {
+/**
+ * One version of a page, to read and go back to, over the page as it was `seen` with it. A refusal shows here, inside
+ * the sheet. `changed`: someone changed the page first, and the history has more now.
+ */
+export function WikiVersionSheet({ title, version, seen, onDismiss, changed, restored }: { title: string; version: WikiVersion; seen: WikiPage | null; onDismiss: () => void; changed: () => void; restored: () => void }) {
   const store = useStore();
   const T = useTheme();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState<PageChanged | null>(null);
+  const restore = (over: WikiPage | null) => {
+    setBusy(true);
+    setError(null);
+    store.launch(async () => {
+      try {
+        const end = await store.wikiDesk.restore(title, version, over);
+        if (end === null) return; // already on its way, which ends the wait
+        setBusy(false);
+        if (end === 'done') return restored();
+        setAsking(end);
+        changed();
+      } catch (e) {
+        setBusy(false);
+        setError(t('Não consegui voltar a esta versão. %@', youWords(e)));
+      }
+    });
+  };
   return (
-    <Sheet
-      onDismiss={onDismiss}
-      title={When.ago(version.at)}
-      cancel={null}
-      confirm={version.after != null ? t('Voltar a esta') : null}
-      busy={busy}
-      dismissable={!busy}
-      onCancel={() => { if (!busy) onDismiss(); }}
-      onConfirm={() => {
-        setBusy(true);
-        setError(null);
-        store.launch(async () => {
-          try {
-            await store.restoreWikiPage(version.id);
-            restored();
-          } catch (e) {
-            setError(t('Não consegui voltar a esta versão. %@', youWords(e)));
-          } finally {
-            setBusy(false);
-          }
-        });
-      }}
-    >
-      {error != null ? <Text style={[body(13), { color: T.danger, alignSelf: 'stretch', padding: 8 }]}>{error}</Text> : null}
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20 }}>
-        <MarkdownView text={version.after ?? t('(apagada)')} size={15} />
-      </ScrollView>
-    </Sheet>
+    <>
+      <Sheet
+        onDismiss={onDismiss}
+        title={When.ago(version.at)}
+        cancel={null}
+        confirm={version.after != null ? t('Voltar a esta') : null}
+        busy={busy}
+        dismissable={!busy}
+        onCancel={() => { if (!busy) onDismiss(); }}
+        onConfirm={() => restore(seen)}
+      >
+        {error != null ? <Text style={[body(13), { color: T.danger, alignSelf: 'stretch', padding: 8 }]}>{error}</Text> : null}
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20 }}>
+          <MarkdownView text={version.after ?? t('(apagada)')} size={15} />
+        </ScrollView>
+      </Sheet>
+      {asking != null ? (
+        <PageChangedAsk
+          gone={asking.now == null}
+          message={asking.now == null
+            ? t('Ela foi apagada depois que você abriu o histórico. Se voltar a esta versão, a página é criada de novo.')
+            : t('Esta página recebeu uma mudança depois que você abriu o histórico. Se voltar a esta versão, o texto de agora sai da página e fica no histórico.')}
+          action={t('Voltar mesmo assim')}
+          onDismiss={() => setAsking(null)}
+          onConfirm={() => restore(asking.now)}
+        />
+      ) : null}
+    </>
   );
 }
 

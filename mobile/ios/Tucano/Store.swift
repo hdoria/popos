@@ -1081,6 +1081,9 @@ final class Store: PreferenceKeeper {
     func request<T: Decodable>(_ call: ServerCall, as type: T.Type) async throws -> T { try await request(call.method, call.params, as: type) }
     func perform(_ call: ServerCall, failed: String) async { await act(call.method, call.params, failed: failed) }
 
+    /// Deletes pages and brings versions back, over what the person saw.
+    @ObservationIgnored private(set) lazy var wikiDesk = WikiDesk(self)
+
     // the wiki's pending changes
     func wikiChanges(state: String = "pending") async throws -> [WikiChange] { try await request(.wikiChanges(state), as: [WikiChange].self) }
     func applyWikiChange(_ id: String) async throws -> WikiChange { try await request(.wikiApplyChange(id), as: WikiChange.self) }

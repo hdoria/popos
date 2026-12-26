@@ -56,7 +56,7 @@ const PASSED_ON: Record<string, string[]> = {
     'Advanced.swift: request(method)', 'Link.swift: call(method)', 'LoginSheet.swift: request(method)', 'ServerCall.swift: call(c.method)',
     'ServerCall.swift: call(c.method)', 'Store.swift: act(call.method)', 'Store.swift: act(method)', 'Store.swift: call(message)', 'Store.swift: call(method)',
     'Store.swift: call(method)', 'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)',
-    'Store.swift: request(method)', 'Store.swift: request(method)',
+    'Store.swift: request(method)', 'Store.swift: request(method)', 'WikiDesk.swift: request(call)',
   ],
   Android: [
     'Advanced.tsx: request(method)', 'Advanced.tsx: request(method)', 'Store.ts: act(method)', 'Store.ts: call(method)',

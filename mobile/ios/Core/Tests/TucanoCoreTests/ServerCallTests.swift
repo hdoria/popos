@@ -64,9 +64,11 @@ struct ServerCallTests {
         try goes(.wikiSave("Hours", body: "New", kind: "fact", expectedHash: "h1"), "wikiSave", #"{"title":"Hours","body":"New","kind":"fact","expectedHash":"h1"}"#)
         try goes(.wikiSave("Hours", body: "New", kind: "", expectedHash: nil), "wikiSave", #"{"title":"Hours","body":"New"}"#)
         try goes(.wikiHistory("Hours"), "wikiHistory", #"{"title":"Hours"}"#)
-        try goes(.wikiRemove("Hours"), "wikiRemove", #"{"title":"Hours"}"#)
+        let page = try JSONDecoder().decode(WikiPage.self, from: Data(#"{"title":"Hours","hash":"h1"}"#.utf8))
+        try goes(.wikiRemove(page), "wikiRemove", #"{"title":"Hours","expectedHash":"h1"}"#)
         let version = try JSONDecoder().decode(WikiVersion.self, from: Data(#"{"id":3,"at":1}"#.utf8))
-        try goes(.wikiRestore(version), "wikiRestore", #"{"id":3}"#)
+        try goes(.wikiRestore(version, over: page), "wikiRestore", #"{"id":3,"expectedHash":"h1"}"#)
+        try goes(.wikiRestore(version, over: nil), "wikiRestore", #"{"id":3,"expectedHash":""}"#)
     }
 
     @Test func aChangeOfTheWikiIsDecidedByItsId() throws {
