@@ -6,12 +6,13 @@ import type { Call, EnteredCall } from "../../shared/calls";
 import type { CoreEvent } from "../../shared/rpc";
 import { onCameraOff, readWants, troubleOf } from "./call-devices";
 import type { DeviceKind, Trouble, Wants } from "./call-devices";
-import type { Media, MediaNews, Seat } from "./call-media";
+import type { AgentDoing, Media, MediaNews, Seat } from "./call-media";
 import { callIn, callNow, isIn, noCallIn, openedWithCalls } from "./calls";
 import { call as rpc } from "./rpc";
 import { watched } from "./watched";
 
 export interface Mine {
+  agents: ReadonlyMap<string, AgentDoing>;
   callId: string;
   conversationId: string;
   entry: string;
@@ -108,7 +109,7 @@ async function lost(entry: string): Promise<void> {
   const now = mine.get();
   if (now?.entry === entry) {
     media = undefined;
-    change(entry, { line: "retrying", seats: new Map() });
+    change(entry, { agents: new Map(), line: "retrying", seats: new Map() });
     change(entry, { line: await whyLost(now) });
     keep(mine.get());
   }
@@ -260,6 +261,7 @@ async function come(
   const before = mine.get();
   hangUp();
   const now: Mine = {
+    agents: new Map(),
     callId,
     conversationId,
     entry,

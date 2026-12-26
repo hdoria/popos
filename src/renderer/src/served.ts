@@ -9,9 +9,14 @@ export const serverTimeZone = (): string | undefined => zone
 
 let methods: ReadonlySet<Method> | null = null
 
+// Whether agents have a voice in calls here (docs/adr/0019).
+let voiced = false
+export const agentsSpeak = (): boolean => voiced
+
 export function setServed(snap: Pick<Snapshot, 'postgres'>): void {
   zone = snap.postgres ? (snap.postgres.timeZone ?? 'UTC') : undefined
   methods = snap.postgres ? new Set(snap.postgres.methods) : null
+  voiced = snap.postgres?.agentVoice === true
 }
 
 // Whether every one of these methods answers here.

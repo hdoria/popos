@@ -239,6 +239,7 @@ export class PostgresChatPages {
   private readonly watching = new Set<() => void>()
   // Told of each conversation where a reply was queued, began or ended (onReplies).
   private readonly followingReplies = new Set<(conversationId: string) => void>()
+  private agentVoice = false
   private accessRevision = 0
   // The latest news of access and of teams on their way out, so the older of the two never arrives last.
   private accessNews: Promise<void> = Promise.resolve()
@@ -451,6 +452,11 @@ export class PostgresChatPages {
     clearInterval(this.pruning)
     for (const line of this.lines.values()) line.end()
     await Promise.all([this.clock.stop(), this.replies.stop(), this.tools.stop(), Promise.allSettled(this.active)])
+  }
+
+  // Agents have a voice in calls here (docs/adr/0019): every opening from now on says so.
+  offerAgentVoice(): void {
+    this.agentVoice = true
   }
 
   // The methods that answer, in a fixed order.
@@ -945,6 +951,9 @@ export class PostgresChatPages {
       if (setup) {
         snap.postgres.firstSetup = setup
       }
+    }
+    if (snap.postgres && this.agentVoice) {
+      snap.postgres.agentVoice = true
     }
     if (snap.postgres && guestOf(prefs) !== null) {
       const received = await this.replies.arrival(person.id)
