@@ -48,7 +48,8 @@ export function TeamScreen() {
   const insets = useSafeAreaInsets();
   const haptics = rememberHaptics();
   const { width } = useWindowDimensions();
-  const [part, setPart] = useState(0); // 0 Agentes, 1 Pessoas, 2 Wiki
+  const [picked, setPart] = useState(0); // 0 Agentes, 1 Pessoas, 2 Wiki
+  const part = picked === 2 && !store.has('wiki') ? 0 : picked;
   const [creating, setCreating] = useState(false);
   const [meeting, setMeeting] = useState(false); // the Tuca making a new agent with you
   const [importing, setImporting] = useState(false);
@@ -83,7 +84,7 @@ export function TeamScreen() {
           ) : null}
         </View>
         <SegmentedTrack
-          titles={[t('Agentes'), t('Pessoas'), t('Wiki')]}
+          titles={[t('Agentes'), t('Pessoas'), ...(store.has('wiki') ? [t('Wiki')] : [])]}
           selected={part}
           onSelect={(i: number) => {
             if (part !== i) { haptics.selection(); setPart(i); }
@@ -531,7 +532,7 @@ export function connectorIcon(name: string): IconName {
 function AgentRoutines({ store, a, edit }: { store: Store; a: Agent; edit: (r: Routine) => void }) {
   const T = useTheme();
   const mine = store.routines.filter((r) => r.agentId === a.id).sort((x, y) => (x.nextAt ?? Infinity) - (y.nextAt ?? Infinity) || 0);
-  if (mine.length === 0) return null;
+  if (mine.length === 0 || !store.has('routines')) return null;
   return (
     <View style={{ gap: 10 }}>
       <GroupLabel text={feminine(a) ? t('Faz sozinha') : t('Faz sozinho')} />

@@ -14,7 +14,7 @@ struct FindResults: View {
         let files = store.artifacts.filter { (($0.title ?? "") + " " + $0.name).localizedCaseInsensitiveContains(query) }
         let documents = store.waitingDocuments.filter { ($0.doc.name + " " + ($0.doc.summary ?? "")).localizedCaseInsensitiveContains(query) }
         let agents = store.team.filter { ($0.name + " " + $0.role + " " + $0.handle).localizedCaseInsensitiveContains(query) }
-        let routines = store.routines.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        let routines = !store.has(.routines) ? [] : store.routines.filter { $0.name.localizedCaseInsensitiveContains(query) }
         LazyVStack(alignment: .leading, spacing: 14) {
             if looking { ProgressView().frame(maxWidth: .infinity) }
             if missing {
