@@ -41,6 +41,14 @@ struct SkillsTests {
         #expect(!form.ready)
     }
 
+    @Test("a deleted skill's screen leaves its own place, and not the one the person went to meanwhile")
+    func closing() {
+        let tabs: [[String]] = [["today"], ["skills", "skill", "memory"], ["skill"], []]
+        let left: [[String]] = [["today"], ["skills", "memory"], [], []]
+        #expect(tabs.closing("skill") == left)
+        #expect(tabs.closing("other") == tabs)
+    }
+
     @Test("every other change says the revision it was made over")
     func revisions() throws {
         let s = try skill()

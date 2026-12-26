@@ -204,3 +204,8 @@ public final class SkillBook {
         return end
     }
 }
+
+extension Array where Element: RangeReplaceableCollection, Element.Element: Equatable {
+    /// The stacks of screens without this one, whose subject is gone: out of the tab it is in, and every other screen stays.
+    public func closing(_ gone: Element.Element) -> [Element] { map { stack in Element(stack.filter { $0 != gone }) } }
+}

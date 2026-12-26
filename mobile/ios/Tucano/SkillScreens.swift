@@ -10,9 +10,17 @@ extension Agent {
     var followerName: String { archived ? String(localized: "\(name) · Arquivado") : name }
 }
 
+/// Takes a screen out of the tab it is in (Root).
+struct CloseRoute {
+    var paths: Binding<[[Route]]>?
+    @MainActor func callAsFunction(_ gone: Route) {
+        guard let paths, paths.wrappedValue.contains(where: { $0.contains(gone) }) else { return }
+        paths.wrappedValue = paths.wrappedValue.closing(gone)
+    }
+}
+
 extension EnvironmentValues {
-    /// Takes a screen out of the tab it is in (Root).
-    @Entry var closeRoute: @MainActor (Route) -> Void = { _ in }
+    @Entry var closeRoute = CloseRoute()
 }
 
 /// The skills: recipes the team follows. Everyone reads the ones in use; an admin writes them.
