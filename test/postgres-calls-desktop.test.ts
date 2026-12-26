@@ -397,7 +397,9 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
   }, 120_000);
 
   it("comes back without the camera when they touch another thing in the new window before it does", async () => {
-    // The page, without its scripts until the touch.
+    await waitFor("Ana, to begin with", seesAna);
+    // The page, without its scripts until the touch. Nothing can be asked in it
+    // meanwhile: Electron waits for it to load.
     const touched = latch();
     let waiting = 0;
     await app.context().route("**/*.js", async (route) => {
@@ -406,18 +408,20 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       await route.continue();
     });
     await inApp("location.reload()");
-    await closeWindow();
-    await waitFor(
-      "her page without its scripts",
-      async () => await Promise.resolve(waiting > 0)
-    );
-    await openWindow();
-    await touch();
-    await setTimeout(300);
-    await expect(
-      inApp("document.querySelectorAll('button').length")
-    ).resolves.toBe(0);
-    touched.open();
+    try {
+      await waitFor(
+        "her page without its scripts",
+        async () => await Promise.resolve(waiting > 0)
+      );
+      // The page before would have been told.
+      await closeWindow();
+      await setTimeout(1000);
+      await openWindow();
+      await touch();
+      await setTimeout(300);
+    } finally {
+      touched.open();
+    }
     await seen("the camera off", button("Ligar a câmera"));
     await setTimeout(2000);
     await goesOnHearing();
