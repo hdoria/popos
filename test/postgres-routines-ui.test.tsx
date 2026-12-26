@@ -70,6 +70,17 @@ const fill = async () => {
 }
 const save = () => click(button('createRoutine')!)
 const off = () => act(async () => agentNews({ type: 'agent_access', access: { service: 'unavailable', manage: false } }))
+// It ran on the 9th and turned itself off. By now it is the 10th, at 08:00.
+const ranOn = (date: string | undefined, patch: Partial<Routine> = {}): Routine => ({
+  ...personal, enabled: false, lastAt: Date.parse('2027-03-09T09:00:00Z'),
+  schedule: { days: [5], time: '09:00', once: true, ...(date === undefined ? {} : { date }) }, ...patch
+})
+const offRow = (): HTMLElement => find('.rt-row.is-off')
+const openList = async (routine: Routine): Promise<void> => {
+  await render({ conversations: [dm], routines: [routine] })
+  await click(button('list')!)
+  await click(find('.rt-offbtn'))
+}
 
 describe('routines on PostgreSQL', () => {
   beforeEach(() => {
@@ -85,6 +96,8 @@ describe('routines on PostgreSQL', () => {
     root = createRoot(document.getElementById('root')!)
   })
   afterEach(async () => {
+    // The page keeps the view picked last.
+    await click(button('week') ?? document.body)
     await act(async () => root.unmount())
     setServed({})
     setAgentAccess(undefined)
@@ -295,6 +308,122 @@ describe('routines on PostgreSQL', () => {
     await click(find('.cal-pop [role=switch]'))
     expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: personal.id, enabled: false } }]])
     expect(call.mock.calls[0]).not.toHaveProperty('1.routine.wasEnabled')
+  })
+
+  it('lets a routine that ran its only time be turned on where it is, once it has a date still to come', async () => {
+    const done = ranOn('2027-03-09')
+    await openList(done)
+    expect(offRow().textContent).toContain(L('ui.routines.ranWhen', { when: '' }).trim())
+    expect(offRow().querySelector('[role=switch]')).toBeNull()
+    await click(offRow().querySelector('.rt-open')!)
+    expect(find('.cal-pop [role=switch]')).toBeNull()
+
+    await click(icon('edit'))
+    await type(document.querySelector('.routine-form input[type=date]')!, '2027-03-12')
+    expect(find('.routine-form').textContent).toContain(word('ranAndIsOff'))
+    await click(button('save')!)
+    // Nothing turns it on by itself: the server keeps it off, and the row says so.
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: done.id, enabled: false, wasEnabled: false, schedule: { date: '2027-03-12' } } }]])
+    const moved = ranOn('2027-03-12')
+    await render({ routines: [moved] })
+    expect(offRow().textContent).not.toContain(L('ui.routines.ranWhen', { when: '' }).trim())
+    expect(offRow().querySelector('[role=switch]')?.getAttribute('aria-checked')).toBe('false')
+    await click(offRow().querySelector('.rt-open')!)
+    expect(find('.cal-pop [role=switch]').getAttribute('aria-checked')).toBe('false')
+
+    call.mockClear()
+    await click(find('.cal-pop [role=switch]'))
+    await click(offRow().querySelector('[role=switch]')!)
+    const on = ['saveRoutine', { routine: { id: done.id, enabled: true, schedule: moved.schedule } }]
+    expect(call.mock.calls).toMatchObject([on, on])
+  })
+
+  it('keeps one that ran and has another date in its week, off, and turns it on from there', async () => {
+    await render({ conversations: [dm], routines: [ranOn('2027-03-12')] })
+    expect(find('.cal__ev.is-off').textContent).toContain('09:00')
+    expect(find('.cal-foot')).not.toBeNull()
+    await click(find('.cal__ev.is-off'))
+    expect(find('.cal-pop__when').textContent).toContain(word('offWouldRun'))
+    await click(find('.cal-pop [role=switch]'))
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { enabled: true, schedule: { date: '2027-03-12' } } }]])
+    // The card stays open, and stops saying that it is off.
+    await render({ routines: [ranOn('2027-03-12', { enabled: true, nextAt: Date.parse('2027-03-12T09:00:00Z') })] })
+    expect(find('.cal-pop__when').textContent).toContain(word('willRun2'))
+  })
+
+  it.each(['2027-03-09', '2027-03-12', undefined])('shows the run of one that turned itself off as done, not as turned off (its date by now: %s)', async (date) => {
+    const at = Date.parse('2027-03-09T09:00:00Z')
+    await render({ conversations: [dm], routines: [ranOn(date)], messages: { [dm.id]: [{ id: 'ran', conversationId: dm.id, author: { kind: 'routine', id: personal.id }, text: 'Review the garden log.', at }] } })
+    const run = find('.cal__ev.is-past')
+    expect(run.textContent).toContain('09:00')
+    expect(run.classList.contains('is-off')).toBeFalsy()
+  })
+
+  it.each([
+    { why: 'repeats', routine: { ...personal, enabled: false, lastAt: 1 } },
+    { why: 'never ran', routine: ranOn('2027-03-12', { lastAt: undefined }) }
+  ])('doesn’t say in the form that it already ran when it $why', async ({ routine }) => {
+    await openList(routine)
+    await click(offRow().querySelector('.text-btn')!)
+    expect(find('.routine-form').textContent).not.toContain(word('ranAndIsOff'))
+    await click(button('cancel')!)
+  })
+
+  it.each([{ why: 'its date is over', date: '2027-03-09' }, { why: 'it had no date', date: undefined }])('keeps one that is done out of the week and of the ones that are off: $why', async ({ date }) => {
+    await render({ conversations: [dm], routines: [ranOn(date)] })
+    expect(find('.cal__ev')).toBeNull()
+    expect(find('.cal-foot')).toBeNull()
+  })
+
+  // With no date it always has a next matching day, so it says both: that it ran, and that it can run once more.
+  it('lets one with no date be turned on again for its next day, and still says that it ran', async () => {
+    const done = ranOn(undefined)
+    await openList(done)
+    expect(offRow().textContent).toContain(L('ui.routines.ranWhen', { when: '' }).trim())
+    await click(offRow().querySelector('.rt-open')!)
+    expect(find('.cal-pop [role=switch]').getAttribute('aria-checked')).toBe('false')
+    await click(offRow().querySelector('[role=switch]')!)
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: done.id, enabled: true, schedule: { days: [5], time: '09:00', once: true } } }]])
+  })
+
+  it.each(['name', 'request'])('turns nothing on when only its %s changes', async (what) => {
+    const done = ranOn('2027-03-09')
+    await openList(done)
+    await click(offRow().querySelector('.text-btn')!)
+    await type(document.querySelector(what === 'name' ? '.routine-form input' : '.routine-form textarea')!, 'Watering')
+    await click(button('save')!)
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { enabled: false, wasEnabled: false, schedule: { date: '2027-03-09' } } }]])
+    await render({ routines: [{ ...done, [what === 'name' ? 'name' : 'prompt']: 'Watering' }] })
+    expect(offRow().querySelector('[role=switch]')).toBeNull()
+  })
+
+  it('says in the form why one given another date that already passed can’t be turned on', async () => {
+    await openList(ranOn('2027-03-08'))
+    await click(offRow().querySelector('.text-btn')!)
+    await type(document.querySelector('.routine-form input[type=date]')!, '2027-03-09')
+    expect(find('.routine-when [role=alert]').textContent).toBe(word('thatDateHasAlreadyPassed'))
+    expect(find('.routine-form').textContent).not.toContain(word('ranAndIsOff'))
+    await click(button('save')!)
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { enabled: false } }]])
+    await render({ routines: [ranOn('2027-03-09')] })
+    expect(offRow().querySelector('[role=switch]')).toBeNull()
+  })
+
+  // 09:00 on the 10th is still to come in UTC, and over in Auckland, where it is already 21:00.
+  it.each([
+    { timeZone: 'UTC', toCome: true },
+    { timeZone: 'Pacific/Auckland', toCome: false }
+  ])('counts whether its date is still to come by the clock of the server ($timeZone)', async ({ timeZone, toCome }) => {
+    setServed({ postgres: { methods, timeZone } })
+    await openList(ranOn('2027-03-10'))
+    expect(offRow().querySelector('[role=switch]') !== null).toBe(toCome)
+  })
+
+  it('refuses to turn it on as any other: with the agent out of reach, or for whoever can’t change it', async () => {
+    await openList(ranOn('2027-03-12', { conversationId: 'gone' }))
+    expect(offRow().querySelector('[role=switch]')!.hasAttribute('disabled')).toBeTruthy()
+    await render({ conversations: [channel], routines: [ranOn('2027-03-12', { scope: 'channel', conversationId: channel.id })] })
+    expect(offRow().querySelector('[role=switch]')).toBeNull()
   })
 
   it('makes and changes routines while agents are paused, and runs none', async () => {

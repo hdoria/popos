@@ -38,6 +38,8 @@ com `TUCANO_TEST_SEND=<nome de um agente>` também manda uma mensagem e acompanh
 com `TUCANO_TEST_MANAGE=1` cria e apaga um canal, uma rotina e uma skill de teste;
 com `TUCANO_TEST_MORE=1` lê uso, wiki (revisão, fontes, modelo, histórico), arquivos dos agentes e envia um arquivo pequeno.
 Com `TUCANO_TEST_INVITE=<link de convite>`, o teste consome o convite e cria uma pessoa no servidor.
+Com `TUCANO_TEST_QUIET=<id de uma rotina>`, roda essa rotina duas vezes: a primeira deve trazer novidade, a segunda não.
+Quem prepara o servidor para isso é `test/postgres-phone-routine-runs.test.ts`, na raiz do repositório.
 Use um servidor de teste separado para essas operações.
 
 ## Só em desenvolvimento

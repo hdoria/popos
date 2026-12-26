@@ -3,6 +3,7 @@ import { useVirtualRows } from '../virtual-rows'
 import { readingPosition, rememberReading } from '../session'
 import { captureThoughtLine, restoreThoughtLine, type ThoughtLine } from '../thought-reading'
 import { L, lang, locale } from '../../../shared/lang'
+import { noNewsPhrase } from '../../../shared/routine-news'
 import { overMonthlyLimit } from '../../../shared/limits'
 import { sectorName } from '../../../shared/org'
 import { seesChannel } from '../../../shared/access'
@@ -1783,7 +1784,7 @@ function TryAgain({ messageId }: { messageId: string }): ReactNode {
   )
 }
 
-// What a routine asked, posted at its time; the agent's reply comes next.
+// What a routine asked, posted at its time; the agent's reply comes next, or here, that it found nothing new.
 function RoutineMessage({ message, replies }: { message: Message; replies?: Message[] }): ReactNode {
   const exists = useStore((s) => s.routines.some((r) => message.author.kind === 'routine' && r.id === message.author.id))
   const info = message.routine
@@ -1815,6 +1816,7 @@ function RoutineMessage({ message, replies }: { message: Message; replies?: Mess
         <div className="md">
           <MessageMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(message.text)}</MessageMarkdown>
         </div>
+        {message.noNews === true && <p className="msg__no-news">{noNewsPhrase()}</p>}
         {replies && <ThreadLink message={message} replies={replies} />}
       </div>
     </article>
@@ -4625,7 +4627,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const onComputers = allOn(computing)
   const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => onComputers || !isFile(a) || /\.pdf$/i.test(a.name))
   const offered = { any: onComputers, items: images, to: calleeIds }
-  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared } = useFilesChoice(draft, shareable, offered)
+  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared } = useFilesChoice({ draft, text }, shareable, offered)
   const words = filesWords(onComputers, callees.length)
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these

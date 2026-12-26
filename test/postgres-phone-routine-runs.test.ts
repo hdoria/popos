@@ -1,5 +1,7 @@
-// A routine's run on the phone (docs/postgres-routines.md, "Changed while it runs"): the Android app's own Store and
-// Link, against a real server. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+// A routine's run on the phone (docs/postgres-routines.md, "A run with nothing new" and "Changed while it runs"): the
+// Android app's own Store and Link, against a real server. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1. On a
+// Mac, also the iPhone app's core, by a test of its own (LiveTests.swift).
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
@@ -39,6 +41,8 @@ const owner: Person = {
   name: "Ana",
   role: "owner",
 };
+// What signs their phones in, of the shape that the apps take.
+const KEY = "key-of-the-owners-phone";
 const cut: ReplyOutcome = {
   cut: true,
   ok: true,
@@ -48,8 +52,47 @@ const cut: ReplyOutcome = {
 type Step = () => Promise<ReplyOutcome> | ReplyOutcome;
 const fails: Step = () => ({ ok: false, reason: "unavailable" });
 const isCut: Step = () => cut;
+const says =
+  (text: string): Step =>
+  () => ({ cut: false, ok: true, text, tokens: 1 });
+const NEWS = "Two calls opened";
+const findsNews = says(NEWS);
+const findsNothing = says("Nothing new.");
 // What the AI service does with the next request.
 let answer = fails;
+
+const IPHONE = path.join(import.meta.dirname, "../mobile/ios/Core");
+
+// Everything that a test of the iPhone app's core printed, also when it failed.
+const iphone = async (
+  suite: string,
+  settings: Record<string, string>
+): Promise<string> =>
+  // oxlint-disable-next-line promise/avoid-new -- execFile takes a callback, and promisified it hides the output of a failure
+  await new Promise((resolve) => {
+    execFile(
+      "swift",
+      ["test", "--filter", suite],
+      {
+        cwd: IPHONE,
+        env: { ...process.env, ...settings },
+        maxBuffer: 2 ** 24,
+        timeout: 300_000,
+      },
+      (error, stdout, stderr) => {
+        resolve(`${stdout}\n${stderr}\n${error?.message ?? ""}`);
+      }
+    );
+  });
+
+// Whether each request of a routine here is marked, the oldest first.
+const marks = (store: PhoneStore, conversationId: string): boolean[] =>
+  [...store.messages.values()]
+    .filter(
+      (m) => m.conversationId === conversationId && m.author.kind === "routine"
+    )
+    .toSorted((a, b) => a.at - b.at)
+    .map((m) => m.noNews);
 
 const changesHeard = (page: Page): number =>
   page.events().filter((e) => e.type === "routines_changed").length;
@@ -94,7 +137,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
         const who =
           req.headers["x-person"] ??
-          req.headers.cookie?.replace(/^tucano=/u, "");
+          (req.headers.cookie === `tucano=${KEY}` ? owner.id : null);
         if (who !== owner.id || !pages.handles(url.pathname)) {
           res.writeHead(401).end();
           return;
@@ -144,13 +187,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { id } = await boss.call<Routine>("saveRoutine", {
         routine: input,
       });
-      const store: PhoneStore = new app.Store(
-        { id: randomUUID(), origin, pin: null },
-        owner.id
-      );
-      closing.push(() => {
-        store.stop();
-      });
+      const server = { id: randomUUID(), origin, pin: null };
+      // The app as it opens on this phone, with what an earlier one left there.
+      const open = (): PhoneStore => {
+        const opened = new app.Store(server, KEY);
+        closing.push(() => {
+          opened.stop();
+        });
+        return opened;
+      };
+      const store = open();
       store.start();
       await waitFor("the phone opens", () => store.phase === "live");
       store.opened(dm);
@@ -163,7 +209,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
       };
       const offered = () => store.replyAttempts(dm, null).map((r) => r.attempt);
-      return { dm, id, offered, run, save, store };
+      return { dm, id, offered, open, run, save, store };
     };
     type Setup = Awaited<ReturnType<typeof setup>>;
 
@@ -247,5 +293,60 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       go.open();
       expect(d.offered()).toStrictEqual([]);
     }, 90_000);
+
+    it("marks the request of a run with nothing new, at once and when the app opens again, and no other", async () => {
+      const d = await setup();
+      answer = findsNews;
+      await d.run();
+      await waitFor("the answer shows", () =>
+        [...d.store.messages.values()].some(
+          (m) => m.conversationId === d.dm && m.text === NEWS
+        )
+      );
+      expect(marks(d.store, d.dm)).toStrictEqual([false]);
+
+      const go = latch();
+      answer = async () => {
+        await go.opened;
+        return await findsNothing();
+      };
+      await d.run();
+      await waitFor(
+        "the request shows",
+        () => marks(d.store, d.dm).length === 2
+      );
+      expect(marks(d.store, d.dm)).toStrictEqual([false, false]);
+      go.open();
+      await waitFor("it is marked", () => marks(d.store, d.dm).at(-1) === true);
+      expect(marks(d.store, d.dm)).toStrictEqual([false, true]);
+
+      d.store.stop();
+      const again = d.open();
+      again.start();
+      await waitFor("the phone opens again", () => again.phase === "live");
+      expect(marks(again, d.dm)).toStrictEqual([false, true]);
+      again.stop();
+      // Not started, it has only the copy that the phone keeps.
+      expect(marks(d.open(), d.dm)).toStrictEqual([false, true]);
+    }, 90_000);
+
+    it.skipIf(process.platform !== "darwin")(
+      "marks the same requests in the iPhone app's core",
+      async () => {
+        const d = await setup();
+        const steps = [findsNews, findsNothing];
+        answer = async () => await (steps.shift() ?? fails)();
+        const said = await iphone("LiveQuietRunTests", {
+          TUCANO_TEST_LINK: `${origin}/?token=${KEY}`,
+          TUCANO_TEST_QUIET: d.id,
+        });
+        // A filter that finds no test, or one that is skipped, ends well too.
+        expect(said).toContain(
+          'Test "a run with nothing new marks its request, live and when the app opens again; an answered one doesn\'t" passed'
+        );
+        expect(steps).toStrictEqual([]);
+      },
+      330_000
+    );
   }
 );

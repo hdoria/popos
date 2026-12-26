@@ -186,6 +186,7 @@ let reached = true;
 // The way to the media, while it opens.
 let reaching: Promise<void> | undefined;
 let refuses: string | undefined;
+let refusalWords = "";
 // A device waiting for the person to allow it.
 let allowing: Promise<void> | undefined;
 vi.mock(import("../src/renderer/src/call-media"), () => ({
@@ -202,6 +203,7 @@ vi.mock(import("../src/renderer/src/call-media"), () => ({
         agents: new Map(),
         line: "on",
         seats: new Map(),
+        shown: undefined,
         silent: false,
         ...news,
       });
@@ -219,7 +221,7 @@ vi.mock(import("../src/renderer/src/call-media"), () => ({
         media.push(`${kind} ${on ? "on" : "off"}`);
         await allowing;
         if (refuses !== undefined) {
-          throw new DOMException("", refuses);
+          throw new DOMException(refusalWords, refuses);
         }
       },
     };
@@ -462,6 +464,15 @@ const enter = async (conversation: Conversation): Promise<void> => {
   );
 };
 
+// Whether this browser can show the screen, which a phone's can't.
+const showsScreens = (can: boolean): void => {
+  if (can) {
+    Object.assign(navigator.mediaDevices, { getDisplayMedia: noop });
+  } else {
+    Reflect.deleteProperty(navigator.mediaDevices, "getDisplayMedia");
+  }
+};
+
 const talk = async (): Promise<void> => {
   await show(LIAS, { voice: true });
   await click("Call");
@@ -479,6 +490,64 @@ const pass = (ms: number): void => {
   });
 };
 
+// What the page says when sharing the screen ends this way.
+const shareTrouble = async (name: string, message = ""): Promise<unknown> => {
+  refuses = name;
+  refusalWords = message;
+  await click("Share your screen");
+  return document.querySelector(".call-trouble")?.textContent;
+};
+
+// In the desktop app, whose window can close; `told` are who hears of it.
+// `closed`: what the app answers of whether it closed since the camera was on.
+const inAppWindow = (
+  closed: () => Promise<unknown> = async () => await Promise.resolve(false)
+): {
+  closeWindow: () => Promise<void>;
+  // How many times nobody was left to hear of it.
+  deaf: () => number;
+  told: Set<() => void>;
+} => {
+  const told = new Set<() => void>();
+  let deaf = 0;
+  Object.assign(window, {
+    tucanoDesktop: {
+      camera: true,
+      onWindowClosed: (off: () => void) => {
+        told.add(off);
+        return () => {
+          told.delete(off);
+          deaf += told.size === 0 ? 1 : 0;
+        };
+      },
+      windowClosed: closed,
+    },
+  });
+  return {
+    closeWindow: async () => {
+      await settle(() => {
+        for (const off of told) {
+          off();
+        }
+      });
+    },
+    deaf: () => deaf,
+    told,
+  };
+};
+
+const KEPT_CALL =
+  '{"callId":"call-sales","entry":"entry-0","camera":true,"microphone":true}';
+
+// The page opened again, in the call it was in.
+const reloaded = async (as = KEPT_CALL): Promise<void> => {
+  opening.type = "reload";
+  kept.set("tucano.inCall", as);
+  await show(SALES, {
+    calls: [callIn(SALES, [joined("ana"), joined("me")])],
+  });
+};
+
 describe("the screens of a call", () => {
   beforeEach(() => {
     const at = document.createElement("div");
@@ -490,6 +559,7 @@ describe("the screens of a call", () => {
     devices.audio = undefined;
     devices.video = undefined;
     refuses = undefined;
+    refusalWords = "";
     allowing = undefined;
     permitting = undefined;
     reaching = undefined;
@@ -783,6 +853,394 @@ describe("the screens of a call", () => {
       await click("Turn the camera on");
       expect(words()).toContain("The app has no permission to use the camera.");
       expect(words()).not.toContain("The browser blocked");
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("offers to share the screen only where that can be done", async () => {
+    await enter(SALES);
+    // As on a phone.
+    expect(named("Share your screen")).toBeUndefined();
+    showsScreens(true);
+    try {
+      await enter(SALES);
+      expect(named("Share your screen")?.disabled).toBeFalsy();
+      Object.assign(window, { tucanoDesktop: { camera: true } });
+      await enter(SALES);
+      expect(named("Share your screen")).toBeUndefined();
+      Object.assign(window, { tucanoDesktop: { camera: true, screen: true } });
+      await enter(SALES);
+      expect(named("Share your screen")).toBeDefined();
+    } finally {
+      showsScreens(false);
+    }
+  });
+
+  it("turns the camera off with the app's window, before the call and in it, and says nothing went wrong", async () => {
+    const { closeWindow, told } = inAppWindow();
+    try {
+      await show(SALES);
+      await click("Meet");
+      await click("Turn the camera on");
+      expect(open).toBe(2);
+      // Nobody is in a call yet: the microphone goes off too.
+      await closeWindow();
+      expect(open).toBe(0);
+      expect(named("Unmute the microphone")).toBeDefined();
+      await click("Turn the camera on");
+      await click("Start");
+      expect(media.at(-1)).toBe("camera on");
+      await closeWindow();
+      expect(media.at(-1)).toBe("camera off");
+      expect(named("Turn the camera on")).toBeDefined();
+      expect(kept.get("tucano.inCall")).toContain('"camera":false');
+      expect(words()).not.toContain("The camera didn't");
+      await click("Leave the call");
+      expect(told.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("says why the screen couldn't be shared, and nothing to whoever chose not to", async () => {
+    showsScreens(true);
+    try {
+      await enter(SALES);
+      const denied = "Permission denied";
+      await expect(
+        shareTrouble("NotAllowedError", denied)
+      ).resolves.toBeUndefined();
+      await expect(
+        shareTrouble("NotAllowedError", `${denied} by system`)
+      ).resolves.toContain("doesn't let the browser show the screen");
+      await expect(shareTrouble("NotFoundError")).resolves.toContain(
+        "doesn't let the browser show the screen"
+      );
+      await expect(shareTrouble("NotReadableError")).resolves.toContain(
+        "couldn't be shared"
+      );
+      await expect(shareTrouble("NetworkError")).resolves.toContain(
+        "didn't reach the call"
+      );
+      await expect(
+        shareTrouble("NotAllowedError", denied)
+      ).resolves.toBeUndefined();
+      expect(named("Leave the call")).toBeDefined();
+    } finally {
+      showsScreens(false);
+    }
+  });
+
+  it("tells whoever shares their screen, who can stop there, and doesn't share it again by itself", async () => {
+    showsScreens(true);
+    try {
+      await enter(SALES);
+      await click("Share your screen");
+      const own = {
+        muted: false,
+        screen: PICTURE,
+        speaking: false,
+        unheard: false,
+      };
+      await settle(() => {
+        hear({ seats: new Map([["me", own]]) });
+      });
+      expect(words()).toContain("You are sharing your screen.");
+      // Shown to them too, it would hold itself, over and over.
+      expect(document.querySelector(".call-screen")).toBeNull();
+      expect(named("Stop sharing your screen")).toBeDefined();
+      expect(kept.get("tucano.inCall")).not.toContain("screen");
+      await click("Stop");
+      expect(media.slice(-2)).toStrictEqual(["screen on", "screen off"]);
+      await settle(() => {
+        hear({});
+      });
+      expect(words()).not.toContain("You are sharing your screen.");
+    } finally {
+      showsScreens(false);
+    }
+  });
+
+  it("shows someone else's screen, says whose it is, and marks who shares", async () => {
+    await enter(SALES);
+    await under(callIn(SALES, [joined("me"), joined("ana")]));
+    const seat = { muted: false, speaking: false, unheard: false };
+    const shares = new Map([["ana", { ...seat, screen: PICTURE }]]);
+    await settle(() => {
+      hear({ seats: shares, shown: "ana" });
+    });
+    expect(document.querySelector(".call-screen")?.textContent).toBe(
+      "Ana Prado is sharing their screen"
+    );
+    expect(lastSeat()).toContain("Sharing the screen:Ana Prado");
+    await settle(() => {
+      hear({ seats: new Map([["ana", seat]]) });
+    });
+    expect(document.querySelector(".call-screen")).toBeNull();
+    expect(lastSeat()).not.toContain("Sharing");
+    // The line gone, nothing of it stays on screen.
+    await settle(() => {
+      hear({ seats: shares, shown: "ana" });
+    });
+    await settle(() => {
+      hear({ line: "lost" });
+    });
+    expect(document.querySelector(".call-screen")).toBeNull();
+  });
+
+  it("leaves the camera off when the app's window closes while the call still connects", async () => {
+    const { closeWindow } = inAppWindow();
+    try {
+      const held = latch();
+      reaching = held.opened;
+      await show(SALES);
+      await click("Meet");
+      await click("Turn the camera on");
+      await click("Start");
+      expect(media.at(-1)).toContain("open");
+      await closeWindow();
+      await settle(held.open);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("leaves the camera off when the app's window closes while the microphone waits to be allowed", async () => {
+    const { closeWindow } = inAppWindow();
+    try {
+      const held = latch();
+      allowing = held.opened;
+      await show(SALES);
+      await click("Meet");
+      await click("Turn the camera on");
+      await click("Start");
+      expect(media.at(-1)).toBe("microphone on");
+      await closeWindow();
+      await settle(held.open);
+      expect(media).not.toContain("camera on");
+      expect(named("Turn the camera on")).toBeDefined();
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it.each(["NotReadableError", "NotFoundError"])(
+    "says nothing of a camera that was opening as the app's window closed (%s)",
+    async (refusal) => {
+      const { closeWindow } = inAppWindow();
+      try {
+        await enter(SALES);
+        const held = latch();
+        allowing = held.opened;
+        refuses = refusal;
+        await click("Turn the camera on");
+        await closeWindow();
+        await settle(held.open);
+        expect(media.slice(-2)).toStrictEqual(["camera on", "camera off"]);
+        expect(named("Turn the camera on")).toBeDefined();
+        expect(document.querySelector(".call-trouble")).toBeNull();
+      } finally {
+        Reflect.deleteProperty(window, "tucanoDesktop");
+      }
+    }
+  );
+
+  it.each([
+    [
+      "closed as the page opened again",
+      async () => await Promise.resolve(true),
+    ],
+    [
+      "may have, and the app doesn't say",
+      async () => await Promise.reject(new Error("No handler registered")),
+    ],
+    [
+      "may have, and the app says neither yes nor no",
+      async () => await Promise.resolve("no"),
+    ],
+  ])(
+    "comes back with the camera off when the app's window %s",
+    async (_what, closed) => {
+      inAppWindow(closed);
+      try {
+        await reloaded();
+        expect(media).toContain("microphone on");
+        expect(media).not.toContain("camera on");
+        expect(kept.get("tucano.inCall")).toContain('"camera":false');
+      } finally {
+        Reflect.deleteProperty(window, "tucanoDesktop");
+      }
+    }
+  );
+
+  it("comes back, with the camera off, when the app never says whether its window closed", async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ["setTimeout", "clearTimeout"],
+    });
+    const never = latch();
+    inAppWindow(async () => {
+      await never.opened;
+    });
+    try {
+      await reloaded();
+      expect(methods()).toStrictEqual([]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await settle();
+      expect(methods()).toStrictEqual(["joinCall"]);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+      expect(kept.get("tucano.inCall")).toContain('"camera":false');
+    } finally {
+      vi.useRealTimers();
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("comes back with the camera off in an app that can't say whether its window closed", async () => {
+    Object.assign(window, { tucanoDesktop: { camera: true } });
+    try {
+      await reloaded();
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("comes back with the camera on when the app's window never closed since", async () => {
+    const closed = vi.fn<() => Promise<unknown>>().mockResolvedValue(false);
+    inAppWindow(closed);
+    try {
+      await reloaded();
+      expect(media).toContain("camera on");
+      expect(closed).toHaveBeenCalledOnce();
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("asks nothing of the app's window to come back without the camera, or to come in", async () => {
+    const closed = vi.fn<() => Promise<unknown>>().mockResolvedValue(true);
+    inAppWindow(closed);
+    try {
+      await reloaded(KEPT_CALL.replace("true", "false"));
+      expect(media).toStrictEqual([
+        "open /calls/call-sales/entry-1",
+        "microphone on",
+      ]);
+      await click("Leave the call");
+      media.length = 0;
+      await show(PAIR);
+      const entering = enterCall(
+        { conversationId: "pair" },
+        { camera: true, microphone: true }
+      );
+      await settle();
+      await entering;
+      expect(media).toContain("camera on");
+      expect(closed).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("hears the app's window at every moment from coming in or back until it leaves", async () => {
+    const { deaf } = inAppWindow();
+    try {
+      await show(SALES);
+      const entering = enterCall(
+        { conversationId: "sales" },
+        { camera: true, microphone: true }
+      );
+      await settle();
+      await entering;
+      expect(media).toContain("camera on");
+      expect(deaf()).toBe(0);
+      await click("Leave the call");
+      expect(deaf()).toBe(1);
+      await reloaded();
+      expect(media.at(-1)).toBe("camera on");
+      expect(deaf()).toBe(1);
+      await click("Leave the call");
+      expect(deaf()).toBe(2);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("waits for the app before it comes back, and hears the window close meanwhile", async () => {
+    const answer = latch();
+    const { closeWindow, told } = inAppWindow(async () => {
+      await answer.opened;
+      return false;
+    });
+    try {
+      await reloaded();
+      expect(methods()).toStrictEqual([]);
+      await closeWindow();
+      await settle(answer.open);
+      expect(methods()).toStrictEqual(["joinCall"]);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+      await click("Leave the call");
+      expect(told.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("comes in with the camera off when the app's window closes before the server answers", async () => {
+    const { closeWindow, told } = inAppWindow();
+    try {
+      await show(SALES);
+      const held = latch();
+      answers.startCall = async () => {
+        await held.opened;
+        return { ...callIn(SALES, [joined("me")]), entry: "entry-1" };
+      };
+      await click("Meet");
+      await click("Turn the camera on");
+      await click("Start");
+      await closeWindow();
+      await settle(held.open);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+      expect(kept.get("tucano.inCall")).toContain('"camera":false');
+      expect(named("Turn the camera on")).toBeDefined();
+      await click("Leave the call");
+      expect(told.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("comes back after a reload with the camera off when the app's window closes meanwhile", async () => {
+    const { closeWindow, told } = inAppWindow();
+    try {
+      const held = latch();
+      checking = held.opened;
+      opening.type = "reload";
+      kept.set(
+        "tucano.inCall",
+        '{"callId":"call-sales","entry":"entry-0","camera":true,"microphone":true}'
+      );
+      await show(SALES, {
+        calls: [callIn(SALES, [joined("ana"), joined("me")])],
+      });
+      expect(methods()).toStrictEqual([]);
+      await closeWindow();
+      await settle(held.open);
+      expect(methods()).toStrictEqual(["joinCall"]);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+      await click("Leave the call");
+      expect(told.size).toBe(0);
     } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }
@@ -1316,6 +1774,24 @@ describe("the screens of a call", () => {
     await settle(held.open);
     expect(methods()).toStrictEqual([]);
     expect(media).toStrictEqual([]);
+  });
+
+  it("doesn't come back when this device is signed out before the app answers for its window", async () => {
+    closeWithAccess(root);
+    const answer = latch();
+    inAppWindow(async () => {
+      await answer.opened;
+      return false;
+    });
+    try {
+      await reloaded();
+      await signOut();
+      await settle(answer.open);
+      expect(methods()).toStrictEqual([]);
+      expect(media).toStrictEqual([]);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
   });
 
   it("leaves the media that opens only after they left", async () => {

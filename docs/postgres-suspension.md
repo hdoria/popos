@@ -2,7 +2,7 @@
 
 Suspender uma conta tira todo o acesso da pessoa na hora e guarda o que é dela. Reativar devolve a conta com um link novo. Remover é outra coisa: tira a pessoa das equipes e dos papéis e não tem volta.
 
-As regras ficam em `suspendPerson` e `reactivatePerson`, em `src/core/postgres/administration.ts`. O que para na hora fica em `src/core/postgres/person-suspension.ts`. A [decisão sobre a coluna `active`](adr/0009-conta-suspensa.md) explica por que a verificação fica num lugar só.
+As regras ficam em `suspendPerson` e `reactivatePerson`, em `src/core/postgres/administration.ts`. O que para na hora fica em `src/core/postgres/person-suspension.ts`. A parte das respostas, aprovações, perguntas e rotinas (`stopWorkOf`) vale também para quem é [removido ou sai](postgres-person-exit.md#what-ends-at-once). A [decisão sobre a coluna `active`](adr/0009-conta-suspensa.md) explica por que a verificação fica num lugar só.
 
 ## Quem pode
 

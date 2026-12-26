@@ -16,12 +16,12 @@ import type { Agent, EngineId, Routine, Settings } from '../src/shared/types'
 afterEach(() => setLang('pt'))
 
 describe('the no-news phrase', () => {
-  it('is the phrase alone, in either language, whatever the case, accents or formatting around it', () => {
-    for (const t of ['Sem novidade.', 'sem novidade', '**Sem novidade.**', '  Sem novidades!  ', '“Sem novidade”', 'SEM NOVIDADE', 'Nothing new.', 'nothing new', '_Nothing new_']) expect(isNoNews(t), t).toBe(true)
+  it('is the phrase alone, in any of the languages, whatever the case, accents or formatting around it', () => {
+    for (const t of ['Sem novidade.', 'sem novidade', '**Sem novidade.**', '  Sem novidades!  ', '“Sem novidade”', 'SEM NOVIDADE', 'Nothing new.', 'nothing new', '_Nothing new_', 'Yeni bir şey yok.', 'YENİ BİR ŞEY YOK', '“yeni bir şey yok”']) expect(isNoNews(t), t).toBe(true)
   })
 
   it('anything more than the phrase is news', () => {
-    for (const t of ['', 'Sem novidade no GitHub, mas a CI quebrou.', 'Nada novo.', 'Sem novidade. Uma issue nova: #530', 'Nothing new on GitHub, but CI is red.', 'novidade']) expect(isNoNews(t), t).toBe(false)
+    for (const t of ['', 'Sem novidade no GitHub, mas a CI quebrou.', 'Nada novo.', 'Sem novidade. Uma issue nova: #530', 'Nothing new on GitHub, but CI is red.', 'novidade', 'Yeni bir şey yok, ama bir hata var.']) expect(isNoNews(t), t).toBe(false)
   })
 
   it('a reply is only no news when nothing else came with it', () => {
@@ -37,6 +37,8 @@ describe('the no-news phrase', () => {
     expect(noNewsPhrase()).toBe('Sem novidade.')
     setLang('en')
     expect(noNewsPhrase()).toBe('Nothing new.')
+    setLang('tr')
+    expect(noNewsPhrase()).toBe('Yeni bir şey yok.')
   })
 })
 

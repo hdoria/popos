@@ -3,6 +3,7 @@
 // Two ways to see them: the week (the default), where every run sits at its own hour, and a light
 // list that starts with what needs me.
 import { L, locale } from '../../../shared/lang'
+import { noNewsPhrase } from '../../../shared/routine-news'
 import type { BoardReplyProgress } from '../../../shared/agents'
 import { nodeOf } from '../../../shared/node-link'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -58,7 +59,7 @@ import { AgentAvatar, Icon, ownColor, shiftWeek, startOfWeek, weekRange } from '
 import { Modal } from './Modal'
 import { AgentFaces, FACES } from './AgentFaces'
 import { Select } from './Select'
-import { calledWords, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
+import { calledWords, canTurnOn, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
 import { RoutineSources } from './RoutineSources'
 
@@ -312,7 +313,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   // Dimmed: another agent's (with one picked), or one that went fine while looking at what failed.
   const dim = (list: Occ[]): boolean => list.every((o) => !mine(o.agentId)) || (onlyProblems && !list.some((o) => markOf(o) === 'bad'))
   const watching = routines.filter((r) => r.enabled && r.trigger)
-  const off = routines.filter((r) => !r.enabled && !finished(r))
+  const off = routines.filter((r) => !r.enabled && !finished(r, now))
   // The agent picked is offered even with no routine: the filter is also how to undo it.
   const people = agents.filter((a) => a.id === only || routines.some((r) => r.agentId === a.id))
 
@@ -533,15 +534,17 @@ function runsOf(messages: Message[], routines: Routine[], replies?: BoardReplyPr
     if (pg && (!r || r.trigger)) return
     const progress = replies?.find((p) => p.requestId === ask.id)
     let reply: Message | undefined
-    for (let j = i + 1; j < messages.length && !reply; j++) {
+    // One with nothing new left no reply: what comes in its thread later answers someone else.
+    for (let j = i + 1; j < messages.length && !reply && ask.noNews !== true; j++) {
       const m = messages[j]!
       // A server reply belongs to the request's thread. The next line by the same agent can be unrelated.
       if (m.author.kind === 'agent' && (pg ? m.threadId === ask.id && (!progress?.answerId || progress.answerId === m.id) : !r || m.author.id === r.agentId)) reply = m
     }
     const agentId = r?.agentId ?? (reply?.author.kind === 'agent' ? reply.author.id : undefined)
     if (!agentId) return
-    const status = progress ? progressStatus[progress.status] : reply?.run?.status
-    out.push({ key: ask.id, routine: r, name: r?.name ?? ask.routine?.name ?? L('ui.routines.routine'), agentId, at: calendarAt(ask.at), conversationId: ask.conversationId, status, replyId: reply?.id, reply })
+    const replied = progress ? progressStatus[progress.status] : reply?.run?.status
+    const status = ask.noNews === true ? 'done' : replied
+    out.push({ key: ask.id, routine: r, name: r?.name ?? ask.routine?.name ?? L('ui.routines.routine'), agentId, at: calendarAt(ask.at), conversationId: ask.conversationId, status, replyId: reply?.id, reply, ...(ask.noNews === true ? { noNews: true as const } : {}) })
   })
   return out
 }
@@ -554,10 +557,10 @@ function planned(routines: Routine[], week: number, now: number): Occ[] {
   for (const r of routines) {
     if (r.trigger) continue
     // A one-off (a date too) is at its next time; a repeating one, each time it falls in the week.
-    // While it's off the core keeps no next time, so it is read from its own clock — unless it ran.
+    // While it's off the core keeps no next time, so it is read from its own clock — unless it's finished.
     const times: number[] = []
     if (r.schedule.once) {
-      const at = r.nextAt ?? (r.lastAt ? undefined : nextRun(r.schedule, Math.max(week, now) - 1))
+      const at = r.nextAt ?? (finished(r, now) ? undefined : nextRun(r.schedule, Math.max(week, now) - 1))
       if (at !== undefined) times.push(at)
     } else for (let t = nextRun(r.schedule, Math.max(week, now) - 1); t !== undefined && t < dayAt(week, 7); t = nextRun(r.schedule, t)) times.push(t)
     for (const t of times) if (t > now) out.push({ key: `${r.id}-${t}`, routine: r, name: r.name, agentId: r.agentId, at: t, conversationId: r.conversationId, upcoming: true })
@@ -565,8 +568,16 @@ function planned(routines: Routine[], week: number, now: number): Occ[] {
   return out
 }
 
+// How a run that happened went, in words.
+const wentWords = (o: Occ): string | undefined => {
+  if (o.noNews === true) {
+    return noNewsPhrase()
+  }
+  return o.status && LAST()[o.status]?.label
+}
+
 // A run's state in words, for a tick's or a block's tooltip.
-const statusWords = (o: Occ): string => (o.upcoming ? (isOff(o) ? L('ui.routines.off') : L('ui.routines.willRun')) : (o.status && LAST()[o.status]?.label) || '')
+const statusWords = (o: Occ): string => (o.upcoming ? (isOff(o) ? L('ui.routines.off') : L('ui.routines.willRun')) : wentWords(o) ?? '')
 
 function Calendar({
   days,
@@ -888,7 +899,8 @@ function RoutineList({
                     {mayChange(r) && serves('saveRoutine') && <button className="text-btn" onClick={() => onEdit(r)}>
                       {L('ui.routines.edit')}
                     </button>}
-                    {finished(r) ? <span className="rt-row__done">{L('ui.routines.ranWhen', { when: when(calendarAt(r.lastAt!), now) })}</span> : <RoutineToggle r={r} access={access} />}
+                    {finished(r, now) && <span className="rt-row__done">{L('ui.routines.ranWhen', { when: when(calendarAt(r.lastAt!), now) })}</span>}
+                    {canTurnOn(r, now) && <RoutineToggle r={r} access={access} />}
                   </span>
                 </div>
               ))}
@@ -1002,9 +1014,12 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   const live = occ.status === 'working' || history.at(-1)?.status === 'working'
   const where = access.pg && (!conv || conv.archived) ? L('ui.board.channelUnavailable') : conv?.kind === 'channel' ? `#${conv.name}` : 'DM'
   const status = occ.status ? LAST()[occ.status] : undefined
+  const went = wentWords(occ)
   const happened = !occ.upcoming && occ.at > 0
   const now = calendarNow()
   const go = (o: Occ): void => (onClose(), openRun(o))
+  const seeRun = occ.noNews === true ? L('ui.routines.openTheConversation') : L('ui.routines.seeTheReply')
+  const seeWords = happened ? seeRun : L('ui.routines.seeTheLastOne')
 
   return (
     <div ref={ref} className="cal-pop" style={pos ? { left: pos.left, top: pos.top } : { visibility: 'hidden', left: 0, top: 0 }}>
@@ -1014,7 +1029,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
           {agent?.name ?? L('ui.routines.agent')} · {where}
         </span>
         <span className="grow" />
-        {r && !finished(r) && <RoutineToggle r={r} access={access} />}
+        {r && canTurnOn(r, now) && <RoutineToggle r={r} access={access} />}
         <button className="icon-btn" title={L('ui.routines.closeEsc')} onClick={onClose}>
           <Icon name="x" size={14} />
         </button>
@@ -1024,10 +1039,10 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
         {happened ? (
           <span>
             {L('ui.routines.ran')} {when(occ.at, now)}
-            {status && <span className={`cal-pop__status ${status.tone}`}> · {status.label}</span>}
+            {status && <span className={`cal-pop__status ${status.tone}`}> · {went}</span>}
           </span>
         ) : occ.upcoming ? (
-          <span>{isOff(occ) ? L('ui.routines.offWouldRun') : L('ui.routines.willRun2')} {when(occ.at, now)}</span>
+          <span>{isOff({ ...occ, routine: r ?? occ.routine }) ? L('ui.routines.offWouldRun') : L('ui.routines.willRun2')} {when(occ.at, now)}</span>
         ) : null}
         {r && <span className="cal-pop__rule">{describeRoutine(r, connector?.name)}</span>}
         {!r && <span className="cal-pop__rule">{L('ui.routines.thisRoutineWasDeleted')}</span>}
@@ -1054,7 +1069,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
             <button
               key={h.key}
               className={h.status === 'working' ? 'is-live' : h.status && WAITS.has(h.status) ? 'is-wait' : h.status && OK_STATUSES.has(h.status) ? 'is-ok' : h.status ? 'is-bad' : ''}
-              title={`${when(h.at, now)}${h.status && LAST()[h.status] ? ` · ${LAST()[h.status]!.label}` : ''}`}
+              title={`${when(h.at, now)}${wentWords(h) ? ` · ${wentWords(h)}` : ''}`}
               onClick={() => go(h)}
             />
           ))}
@@ -1082,7 +1097,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
             )}
             {(happened || history.length > 0) && (
               <button className="btn btn--sm" onClick={() => go(happened ? occ : history.at(-1)!)}>
-                {happened ? L('ui.routines.seeTheReply') : L('ui.routines.seeTheLastOne')}
+                {seeWords}
               </button>
             )}
             <span className="grow" />
@@ -1185,6 +1200,8 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const past = mode === 'date' && !!draft.schedule.date && validTime(draft.schedule.time) && dateAt(draft.schedule.date, draft.schedule.time) <= calendarNow()
   // One already saved whose date passed with the form open: the server leaves it on or off as it is, so the rest can change.
   const sameTime = pg && draft.schedule === draft.wasSchedule
+  // A one-off that turned itself off as it ran. Another time doesn't turn it on, and the person may not know it's off.
+  const ranAndIsOff = !locked && !draft.enabled && draft.wasSchedule?.once === true && saved?.lastAt !== undefined
   const toggleDay = (d: number): void => set({ schedule: { ...draft.schedule, days: days.includes(d) ? days.filter((x) => x !== d) : [...days, d] } })
   // A lent computer isn't offered: a check that runs on its own would read it for someone else (core/routines.ts).
   const connectors = useStore((s) => s.connectors.filter((c) => !nodeOf(c.url) && c.tools.some((t) => t.cls === 'read' && t.enabled)))
@@ -1480,6 +1497,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
                 </>
               )}
             </p>
+            {ranAndIsOff && !timeError && !past && !noDays && <p className="hint hint--text">{L('ui.routines.ranAndIsOff')}</p>}
           </div>
         )}
         {/* On PostgreSQL who reads it is always in sight: a channel that went away asks for another there. */}

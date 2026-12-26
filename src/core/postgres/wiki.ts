@@ -233,11 +233,12 @@ export class PostgresWiki {
     return (await presentPerson(c, actorId, askedAt)) ?? notAllowed()
   }
 
-  protected read<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>): Promise<T> {
+  // `askedAt`: see presentPerson.
+  protected read<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>, askedAt?: number): Promise<T> {
     return transaction(
       this.pool,
       async (c) => {
-        const person = await this.actor(c, actorId)
+        const person = await this.actor(c, actorId, askedAt)
         return fn(drizzleOn(c), person)
       },
       READ

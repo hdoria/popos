@@ -789,6 +789,22 @@
         }
       }
     },
+    "Envio não confirmado": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not confirmed as sent"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Envio não confirmado"
+          }
+        }
+      }
+    },
     "Equipes": {
       "localizations": {
         "en": {
@@ -972,36 +988,36 @@
         }
       }
     },
-    "Não pede entrada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It asks for no sign-in"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não pede entrada"}}}},
-    "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I don't know whether the service was connected. Check the list before you try again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo."}}}},
-    "O convite também vai por e-mail para %@. Se não puder ser enviado, a lista de convites avisa.": {
+    "Não conseguimos confirmar o envio do e-mail": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The invite is also going to %@ by email. If it can't be sent, the invite list says so."
+            "value": "We couldn't confirm that the email was sent"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O convite também vai por e-mail para %@. Se não puder ser enviado, a lista de convites avisa."
+            "value": "Não conseguimos confirmar o envio do e-mail"
           }
         }
       }
     },
-    "O e-mail não foi enviado": {
+    "Não pede entrada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It asks for no sign-in"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não pede entrada"}}}},
+    "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I don't know whether the service was connected. Check the list before you try again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo."}}}},
+    "O convite também vai por e-mail para %@. Se não der para confirmar o envio, a lista de convites avisa.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The email wasn't sent"
+            "value": "The invite is also going to %@ by email. If we can't confirm that it was sent, the invite list says so."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O e-mail não foi enviado"
+            "value": "O convite também vai por e-mail para %@. Se não der para confirmar o envio, a lista de convites avisa."
           }
         }
       }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefCallback } from "react";
 
-import { useStore } from "../../store";
+import { getState, useStore } from "../../store";
 
 // What Tab stops at. A title or a row takes the focus only from code.
 const STOP =
@@ -13,7 +13,7 @@ interface OpenSheet {
   // The sheet open then: the one under this one, or the one that turned into it.
   before: OpenSheet | undefined;
 }
-// Newest last: Tab belongs to the one on top only.
+// Newest last: Tab and Esc belong to the one on top only.
 const openSheets: OpenSheet[] = [];
 
 // A window of the whole app (Modal) opens over a sheet, and keeps its own focus.
@@ -90,8 +90,9 @@ const giveBack = (closed: OpenSheet): void => {
 // The keyboard in a sheet, as Modal does for the windows of the whole app. What
 // this returns goes on the sheet's box: as it opens, the focus goes to what
 // asks for it (`autoFocus`), or to the title, which needs `tabIndex={-1}`; Tab
-// stays inside; and as it closes, the focus goes back to what opened it.
-export function useSheetFocus(): RefCallback<HTMLElement> {
+// stays inside; Esc asks to close it, as a click beside it does; and as it
+// closes, the focus goes back to what opened it.
+export function useSheetFocus(onClose: () => void): RefCallback<HTMLElement> {
   // Read before the box is on the page: `autoFocus` acts as it gets there.
   // oxlint-disable-next-line react/hook-use-state -- it never changes
   const [sheet] = useState<OpenSheet>(() => ({
@@ -99,6 +100,11 @@ export function useSheetFocus(): RefCallback<HTMLElement> {
     opener: typeof document === "undefined" ? null : document.activeElement,
   }));
   const shown = useRef<HTMLElement>(null);
+  // The one given last: each time the page is drawn, it may be another.
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  }, [onClose]);
   // A sheet may open under a window of the whole app (a service's sign-in turns
   // the sheet into the next one): it takes the focus once that window goes.
   const covered = useStore((s) => s.dialog !== null);
@@ -120,6 +126,19 @@ export function useSheetFocus(): RefCallback<HTMLElement> {
         }
         if (event.key === "Tab") {
           keepTab(box, event);
+        } else if (event.key === "Escape") {
+          // Not the one that gives up on a character being composed, nor one
+          // still held down since it closed what was over the sheet, nor one
+          // for the search over it, which hears Esc only with the focus in its
+          // field.
+          if (
+            !event.isComposing &&
+            !event.repeat &&
+            getState().dialog?.kind !== "search"
+          ) {
+            event.preventDefault();
+            close.current();
+          }
         } else if (
           event.key === "Enter" &&
           event.repeat &&

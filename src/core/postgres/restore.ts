@@ -11,7 +11,7 @@ import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import { forgetWordsOf } from './proposal-words'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, runners, skills, toolApprovals, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, runners, skills, toolApprovals, webSearch, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -89,11 +89,13 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     // The registry omits changes to read grants. Any agent's access may have been revoked
     // since the copy, including grants held by archived agents or on nested folders.
     await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))
-    await db.update(agents).set({ web: false }).where(eq(agents.web, true))
+    await db.update(agents).set({ web: false, webSearch: false }).where(eq(agents.web, true))
     await db.delete(documentFolderAgentAccess)
     await db.update(documentFolders).set({ allAgents: null }).where(isNotNull(documentFolders.allAgents))
     // A key may have been replaced or removed since the copy. It answers again once an administrator checks it.
     await db.update(aiConnections).set({ status: 'review' })
+    // Nor does anyone search the web with the key of the copy before that.
+    await db.update(webSearch).set({ status: 'review' })
     // A subscription's sign-in is never in a copy (docs/adr/0012): its person signs in to it again. They may have
     // stopped answering everyone through it since the copy.
     await db.update(aiAccounts).set({ status: 'signed-out', limitedUntil: null, usage: null, audience: 'owner' })

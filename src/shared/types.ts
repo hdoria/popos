@@ -118,6 +118,9 @@ export interface Agent {
   computer: boolean // has a computer (spec §13): see computerKind for which
   computerKind?: ComputerKind // 'linux' (default): an isolated container; 'mac': this Mac, as the user (spec §23)
   web?: boolean // searches the web and reads pages with the CLI's own tools (spec §16); on unless false
+  // PostgreSQL: it also searches the web, with the installation's key (docs/adr/0018-paginas-da-web.md). `web` there is only
+  // for pages its person points to.
+  webSearch?: true
   browser?: boolean // drives a browser of its own: opens, clicks, types (spec §24); off unless true
   apps?: AgentApp[] // the person's own apps it may use (Notes, Mail…), each to read or to read and change
   askRequester?: ActionKind[] // kinds of action whose ok the person who asked gives themselves; the rest (and paying, always) waits for whoever looks after the agent
@@ -767,12 +770,16 @@ export interface Message {
   pickedWhy?: string
   // PostgreSQL, on an agent's answer: the addresses of the web pages it read, as the server opened them. None: it has no list.
   webPages?: string[]
+  // PostgreSQL, on an agent's answer: what it searched the web for, word for word as the server sent it out.
+  webSearches?: string[]
   // PostgreSQL, on an agent's message: it is the note left in place of an answer it couldn't finish.
   failed?: true
   // PostgreSQL, on an agent's message: it is a question it asked, open or not.
   asked?: true
   // PostgreSQL: it was said out loud, in a call with an agent (docs/adr/0019).
   spoken?: true
+  // PostgreSQL, on a routine's request: its run found nothing new, and ended without a message (routine-news.ts).
+  noNews?: true
   version?: { n: number; of: number } // edited after an agent answered: the version shown (and read by the agents), of how many
   threadArchivedAt?: number // on the message that started a thread: set aside, one line in the conversation until something new is said in it
 }
@@ -1907,6 +1914,8 @@ export interface ExecutionRow {
   tools: number
   routine?: true // a routine's run: what the team did alone (Leve counts it apart)
   noWork?: true // it stopped to ask (an ok, a question) or had nothing new: Leve doesn't count it as work done
+  // A run with nothing new left no message: the request that says so.
+  ask?: string
   askedBy?: string // work another agent handed it: that agent's id
   blocked?: string // it said it couldn't do that work, and why (cant_do)
 }
