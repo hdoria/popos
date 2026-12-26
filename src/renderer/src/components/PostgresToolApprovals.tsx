@@ -378,7 +378,10 @@ function WhereItWent({ proposal }: { proposal: ToolProposalView }): ReactNode {
   )
 }
 
-export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposalView; agentId: string }): ReactNode {
+// How many decisions were sent from this page: only the last one takes the keyboard along.
+let sent = 0
+
+export function ToolProposalCard({ agentId, onDecide, proposal }: { agentId: string; onDecide?: () => void; proposal: ToolProposalView }): ReactNode {
   const agent = useStore((s) => agentById(s, agentId))
   const [asking, setAsking] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
@@ -397,20 +400,35 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
     }
     wasOpen.current = open
   }, [open])
+  const ended = proposal.status === 'pending' ? undefined : proposal.status
+  // This card's, while its end is awaited.
+  const mine = useRef<number>(undefined)
+  // The buttons go once it is decided, and the keyboard's place with them: it goes on from the title. Whoever went on
+  // to something else meanwhile, another card too, stays there.
+  useEffect(() => {
+    if (ended && mine.current === sent && (document.activeElement ?? document.body) === document.body) {
+      focusOn(card.current, TITLE)
+    }
+    mine.current = undefined
+  }, [ended])
   const decide = (how: 'approved' | 'refused'): void => {
     if (asking) return
     setAsking(true)
     setUnconfirmed(false)
+    sent += 1
+    mine.current = sent
+    onDecide?.()
     void decideApproval(proposal.id, how, undefined, undefined, undefined, how === 'approved' ? own?.texts : undefined).then((ok) => {
       setAsking(false)
       setUnconfirmed(!ok)
       if (ok) {
         dropProposalDraft(proposal.id)
+      } else {
+        mine.current = undefined
       }
     })
   }
   const status = STATUS_KEYS[proposal.status]
-  const ended = proposal.status === 'pending' ? undefined : proposal.status
   return (
     <div className={`approval approval--${proposal.state} ${status.tone === 'error' ? 'approval--error' : ''} ${proposal.result === 'not_run' ? 'approval--not-run' : ''}`} data-proposal={proposal.id} ref={card}>
       <div className="approval__head">
@@ -474,11 +492,13 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
 }
 
 // The proposals whose cards don't come back while the page is open, by conversation: those this person closed, and those
-// that had ended, before or after, with a newer one on the list. That one may leave it, with the message that asked for
-// it or with its file, and the one before is the first again.
+// that gave way to a newer one on the list (isOver). That one may leave it, with the message that asked for it or with
+// its file, and the one before is the first again.
 const pastCards = new Map<string, ReadonlySet<string>>()
 
 const isPast = ({ conversationId, proposal }: AgentReplyView): boolean => proposal !== undefined && pastCards.get(conversationId)?.has(proposal.id) === true
+
+const stillWaits = ({ proposal }: AgentReplyView): boolean => proposal?.status === 'pending'
 
 // A call still running has yet to say how it went.
 const hasEnded = ({ proposal }: AgentReplyView): boolean => proposal !== undefined && proposal.status !== 'pending' && proposal.status !== 'running'
@@ -489,6 +509,36 @@ const closeCard = ({ conversationId, proposal }: AgentReplyView): void => {
   }
 }
 
+// Those this person decided on this page, by conversation, each with when the newest one on the list was asked for as it
+// ended: they are told how it ended whatever else is on the list. Marked as they press, since the news of the end may
+// come before the answer to it.
+const decidedCards = new Map<string, ReadonlyMap<string, number | undefined>>()
+
+const decidedOf = ({ conversationId }: AgentReplyView): ReadonlyMap<string, number | undefined> => decidedCards.get(conversationId) ?? new Map<string, number | undefined>()
+
+const markDecided = (reply: AgentReplyView): void => {
+  if (reply.proposal) {
+    decidedCards.set(reply.conversationId, new Map([...decidedOf(reply), [reply.proposal.id, undefined]]))
+  }
+}
+
+const askedAt = ({ proposal }: AgentReplyView): number => proposal?.createdAt ?? 0
+
+// Of a list of those with a proposal, newest first: whether this one's card is over. The newest one's is there until they
+// close it. That of an older one they decided too, or until another that was asked for after it ended has ended as well.
+function isOver(reply: AgentReplyView, at: number, listed: AgentReplyView[]): boolean {
+  if (isPast(reply)) {
+    return true
+  }
+  if (at === 0 || !hasEnded(reply)) {
+    return false
+  }
+  const decided = decidedOf(reply)
+  const id = reply.proposal?.id ?? ''
+  const newestThen = decided.get(id)
+  return !decided.has(id) || (newestThen !== undefined && listed.some((r) => hasEnded(r) && askedAt(r) > newestThen))
+}
+
 // With each list, newest first. Only what is still on it is remembered.
 function leaveBehind(replies: AgentReplyView[]): void {
   const [latest] = replies
@@ -496,11 +546,20 @@ function leaveBehind(replies: AgentReplyView[]): void {
   if (!latest) {
     return
   }
-  const past = replies.filter((r) => r.proposal).filter((r, at) => isPast(r) || (at > 0 && hasEnded(r)))
+  const listed = replies.filter((r) => r.proposal)
+  const past = listed.filter(isOver)
+  const newest = Math.max(...listed.map(askedAt))
+  const decided = decidedOf(latest)
+  const kept = listed.flatMap((r): [string, number | undefined][] => {
+    const id = r.proposal?.id ?? ''
+    return decided.has(id) && !past.includes(r) ? [[id, decided.get(id) ?? (hasEnded(r) ? newest : undefined)]] : []
+  })
   pastCards.set(latest.conversationId, new Set(past.flatMap((r) => r.proposal?.id ?? [])))
+  decidedCards.set(latest.conversationId, new Map(kept))
 }
 
-// Over the field: this person's pending proposals here, oldest first, and the last one that ended until they close it.
+// Over the field, oldest first: this person's pending proposals here, those they decided on this page and the last one
+// that ended, until they close it.
 export function ToolProposals({ replies }: { replies: AgentReplyView[] }): ReactNode {
   const [, drawAgain] = useReducer((times: number) => times + 1, 0)
   useEffect(() => {
@@ -515,16 +574,23 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
     }
   }, [replies])
   if (!serves('decideApproval')) return null
-  const withProposal = replies.filter((r) => r.proposal)
-  const pending = withProposal.filter((r) => r.proposal!.status === 'pending').reverse()
-  const last = withProposal.slice(0, 1).filter((r) => r.proposal!.status !== 'pending' && !isPast(r))
-  const shown = [...pending, ...last]
+  const shown = replies
+    .filter((r) => r.proposal)
+    .filter((r, at, listed) => stillWaits(r) || ((at === 0 || decidedOf(r).has(r.proposal!.id)) && !isOver(r, at, listed)))
+    .reverse()
   if (!shown.length) return null
+  const oneWaits = shown.some(stillWaits)
   return (
-    <div className="tool-proposals" role="region" aria-label={L('ui.toolApprovals.region')}>
+    <div className="tool-proposals tool-proposals--stack" role="region" aria-label={L('ui.toolApprovals.region')}>
       {shown.map((r) => (
-        <div key={r.proposal!.id} className="tool-proposals__item">
-          <ToolProposalCard proposal={r.proposal!} agentId={r.agentId} />
+        <div key={r.proposal!.id} className={`tool-proposals__item ${oneWaits && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
+          <ToolProposalCard
+            agentId={r.agentId}
+            proposal={r.proposal!}
+            onDecide={() => {
+              markDecided(r)
+            }}
+          />
           {hasEnded(r) && (
             <button
               className="icon-btn icon-btn--sm tool-proposals__close"

@@ -321,6 +321,21 @@
   margin: 0 auto 8px;
   box-sizing: border-box;
 }
+/* Where the window has no room for all the cards they scroll, and the field stays in sight under them. As wide as the
+   others, with the room for the shadows inside. */
+.tool-proposals--stack {
+  width: 100%;
+  max-width: calc(var(--chat-w) + 40px);
+  margin-bottom: 0;
+  padding: 0 20px 8px;
+  overflow-y: auto;
+}
+/* Decided, with another that waits: its words were read, and leave the room to that one. They still scroll. */
+.tool-proposals
+  .tool-proposals__item--told
+  :is(.approval__notes, .approval__sent) {
+  max-height: 72px;
+}
 /* As wide as its card at most (.approval, in styles.css: --hang in a conversation), for the close button to be in the
    card's corner. */
 .tool-proposals__item {
