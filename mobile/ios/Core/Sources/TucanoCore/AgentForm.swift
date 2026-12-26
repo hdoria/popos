@@ -200,10 +200,6 @@ public struct AgentFields: Equatable, Sendable {
         }
     }
 
-    /// How the server refuses a name or a handle in use, in each of its languages: its answer brings no code to this app.
-    private static let nameInUse = ["That name or handle is already in use.", "Esse nome ou identificador já está em uso."]
-    public static func nameInUse(_ why: String) -> Bool { nameInUse.contains(why) }
-
     /// Why an agent just made isn't shown: this person has no access to it, or the agents couldn't be read after it.
     public enum Unseen: Equatable, Sendable { case noAccess, notRead, notReadNorPlaced }
     public func unseen(read: Bool) -> Unseen { read ? .noAccess : testing || channels.isEmpty ? .notRead : .notReadNorPlaced }

@@ -246,10 +246,6 @@ export function madeAfterAll(lost: LostCreation | null, name: string, agents: re
 export const mayBeMade = (lost: LostCreation | null, name: string, me: Person | null, read: boolean): boolean =>
   lost !== null && nameKey(name) === nameKey(lost.asked.name) && (!read || me === null || me.limited)
 
-/** How the server refuses a name or a handle in use, in each of its languages: its answer brings no code to this app. */
-const NAME_IN_USE: readonly string[] = ['That name or handle is already in use.', 'Esse nome ou identificador já está em uso.']
-export const nameInUse = (why: string): boolean => NAME_IN_USE.includes(why)
-
 /** Why an agent just made isn't shown: this person has no access to it, or the agents couldn't be read after it (`read`). */
 export const unseen = (f: AgentFields, read: boolean): 'no-access' | 'not-read' | 'not-read-nor-placed' =>
   read ? 'no-access' : f.testing || f.channels.size === 0 ? 'not-read' : 'not-read-nor-placed'

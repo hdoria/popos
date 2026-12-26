@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import {
   type AgentFields, AgentLimits, JobDraft, agentFields, agreed, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
-  firstAsked, inTest, isReleased, madeAfterAll, mayBeMade, nameInUse, newAgent, openForm, overwritten, readsWiki, savesForm, shownInTest, takeDraft, unseen, wikiChoices, wikiKnown, wikiReading,
+  firstAsked, inTest, isReleased, madeAfterAll, mayBeMade, newAgent, openForm, overwritten, readsWiki, savesForm, shownInTest, takeDraft, unseen, wikiChoices, wikiKnown, wikiReading,
   withAvatar, withColor, withWiki,
 } from '../AgentForm'
 import { AGENT_MEMORY_LIMIT } from '../AgentMemories'
@@ -300,13 +300,6 @@ test('a name in use may be of the agent whose answer never came, only while this
   expect(mayBeMade(lost, 'Ana', null, true)).toBe(true)
   expect(mayBeMade(lost, 'Bia', picked, true)).toBe(false)
   expect(mayBeMade(null, 'Ana', picked, true)).toBe(false)
-})
-
-test('the refusal of a name is known by the words of the server, in each of its languages', () => {
-  // test/mobile-agent-name-taken.test.ts, at the root, holds the file to the server.
-  const said = JSON.parse(readFileSync(new URL('../../../../../test/fixtures/agent-name-taken.json', import.meta.url), 'utf8')) as Record<string, string>
-  expect(Object.values(said).map(nameInUse)).toEqual([true, true])
-  expect(nameInUse('Você não pode fazer isso.')).toBe(false)
 })
 
 test('an agent made and not shown is a matter of access only when the agents were read after it', () => {

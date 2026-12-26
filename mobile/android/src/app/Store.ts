@@ -47,13 +47,14 @@ import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
 import type { SourcesShelf } from '../core/RoutineSources'
 import { Served } from '../core/Served'
+import { nameTaken } from '../core/SignInDesk'
 import { SkillBook, type SkillChange, SkillDesk, SkillLibrary } from '../core/Skills'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
 import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
-import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, mayBeMade, nameInUse, newAgent, unseen } from '../core/AgentForm'
+import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, mayBeMade, newAgent, unseen } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
 import { AiHere, type AiReach, type Audience, type Subscription } from '../core/AiAccounts'
 import { type AiChoice, AiOptions, choiceKey, decodeChoice } from '../core/AiOptions'
@@ -82,7 +83,7 @@ export class Refusal extends Error {
 /** The refusal is of an agent's name or handle: the form says it next to them. */
 export class NameTaken extends Refusal {
   constructor(why: string) {
-    super(why)
+    super(why, false, 'name-taken')
     this.name = 'NameTaken'
   }
 }
@@ -1612,7 +1613,7 @@ export class Store {
   madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
   /** Tells the refusal of a name apart from the others. */
   private async naming<T>(call: Promise<T>): Promise<T> {
-    try { return await call } catch (e) { throw e instanceof Refusal && nameInUse(e.why) ? new NameTaken(e.why) : e }
+    try { return await call } catch (e) { throw e instanceof Refusal && nameTaken(e) ? new NameTaken(e.why) : e }
   }
   /**
    * Makes the agent; asked again after an answer that never came, goes on with the one it made. Null when this phone was

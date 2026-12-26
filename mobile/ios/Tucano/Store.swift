@@ -1259,14 +1259,14 @@ final class Store: PreferenceKeeper {
         } catch let r as Refusal where r.offline {
             if visit == self.visit { lostCreation = LostCreation(asked: f, before: before) }
             throw r
-        } catch let r as Refusal where AgentFields.nameInUse(r.why) {
+        } catch let r as Refusal where nameTaken(r) {
             guard lostCreation?.mayBeMade(named: f.name, me: me, read: read) == true else { throw NameTaken(why: r.why) }
             throw NameTaken(why: String(localized: "Esse nome já está em uso, talvez pelo agente que você acabou de criar e ainda não vê. Confirme com o dono ou um administrador antes de criar outro."))
         }
     }
     /// Tells the refusal of a name apart from the others.
     private func sendAgent(_ p: [String: JSON]) async throws {
-        do { try await request("updateAgent", p) } catch let r as Refusal where AgentFields.nameInUse(r.why) { throw NameTaken(why: r.why) }
+        do { try await request("updateAgent", p) } catch let r as Refusal where nameTaken(r) { throw NameTaken(why: r.why) }
     }
     /// Gives an agent in test to the team: true once it has it, false when there is nothing to say.
     func releaseAgent(_ id: String) async throws -> Bool { try await agentReleases.release(id) }

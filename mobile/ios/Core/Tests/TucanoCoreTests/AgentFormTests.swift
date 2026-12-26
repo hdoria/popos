@@ -384,14 +384,6 @@ struct AgentFormTests {
         #expect(!lost.mayBeMade(named: "Bia", me: picked, read: true))
     }
 
-    @Test func theRefusalOfANameIsKnownByTheWordsOfTheServerInEachOfItsLanguages() throws {
-        // test/mobile-agent-name-taken.test.ts, at the root, holds the file to the server.
-        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../../test/fixtures/agent-name-taken.json").standardizedFileURL
-        let said = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))
-        #expect(said.values.map(AgentFields.nameInUse) == [true, true])
-        #expect(!AgentFields.nameInUse("Você não pode fazer isso."))
-    }
-
     @Test func anAgentMadeAndNotShownIsAMatterOfAccessOnlyWhenTheAgentsWereReadAfterIt() {
         var f = AgentFields()
         #expect(f.unseen(read: true) == .noAccess)

@@ -183,6 +183,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(named("Nico")).resolves.toHaveLength(1);
     }, 90_000);
 
+    it("tells a name in use apart from the other refusals, as the form is created and as it is changed", async () => {
+      const store = await phoneOf(owner);
+      await boss.call("createAgent", { name: "Rui" });
+      const fields = { ...app.newAgent, instructions: "Escreva.", name: "Rui" };
+      await expect(
+        store.createAgent(fields, false, false)
+      ).rejects.toMatchObject({ code: "name-taken", name: "NameTaken" });
+
+      const { id } = await boss.call<Agent>("createAgent", { name: "Teo" });
+      await waitFor("the phone hears of it", () => store.agent(id) !== null);
+      const agent = store.agent(id);
+      if (agent === null) {
+        throw new Error("The phone doesn't have the agent");
+      }
+      const was = app.agentFields(agent, []);
+      await expect(
+        store.updateAgent(agent, was, { ...was, name: "Rui" })
+      ).rejects.toMatchObject({ code: "name-taken", name: "NameTaken" });
+      await expect(named("Rui")).resolves.toHaveLength(1);
+    }, 90_000);
+
     it("asks before a role replaces the one someone else gave meanwhile, and replaces it when told to", async () => {
       const { id } = await boss.call<Agent>("createAgent", {
         name: "Lia",

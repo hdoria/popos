@@ -27,7 +27,7 @@ vi.mock('../../app/Offline', () => ({
 vi.mock('../Link', () => ({
   Link: class {
     call = call
-    static Failure = { Refused: class { constructor(readonly why: string) {} }, SignedOut: class {}, Timeout: class {} }
+    static Failure = { Refused: class { constructor(readonly why: string, readonly code: string | null = null) {} }, SignedOut: class {}, Timeout: class {} }
   },
 }))
 
@@ -120,7 +120,7 @@ test('a change sends what changed, and nothing when nothing did', async () => {
 })
 
 test('a refusal reaches the form in the words of the server', async () => {
-  const { store } = await open(team(manager), { updateAgent: () => { throw new Link.Failure.Refused('That name or handle is already in use.') } })
+  const { store } = await open(team(manager), { updateAgent: () => { throw new Link.Failure.Refused('That name or handle is already in use.', 'name-taken') } })
   const a = store.agents[0]
   const was = agentFields(a, store.conversations)
   await expect(store.updateAgent(a, was, { ...was, name: 'Ana' })).rejects.toEqual(new NameTaken('That name or handle is already in use.'))
@@ -395,7 +395,7 @@ const losing = () => {
   return {
     names,
     createAgent: (p: Record<string, JSON>): JSON => {
-      if (names.includes(p.name)) throw new Link.Failure.Refused(IN_USE)
+      if (names.includes(p.name)) throw new Link.Failure.Refused(IN_USE, 'name-taken')
       names.push(p.name)
       throw new Error('offline')
     },
@@ -412,18 +412,19 @@ test('asked again for one made that this person does not see, it is made once, a
 })
 
 test('a name in use says only that to who lost no answer, and to who would see the agent', async () => {
-  const { store } = await open(picked(), { createAgent: () => { throw new Link.Failure.Refused(IN_USE) } })
+  const { store } = await open(picked(), { createAgent: () => { throw new Link.Failure.Refused(IN_USE, 'name-taken') } })
   await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toEqual(new NameTaken(IN_USE))
   const { store: all } = await open(team(manager), { createAgent: losing().createAgent })
   await expect(all.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
   await expect(all.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toEqual(new NameTaken(IN_USE))
 })
 
-test('another refusal of an agent is no matter of its name', async () => {
-  const { store } = await open(team(manager), { createAgent: () => { throw new Link.Failure.Refused('Não.') } })
+test.each([['Não.', null], ['Não.', 'not-allowed'], [IN_USE, null]])('another refusal of an agent is no matter of its name: %s, %s', async (why, code) => {
+  const { store } = await open(team(manager), { createAgent: () => { throw new Link.Failure.Refused(why, code) } })
   const refused = await store.createAgent({ ...newAgent, name: 'Ana' }, false).catch((e: unknown) => e)
   expect(refused).toBeInstanceOf(Refusal)
   expect(refused).not.toBeInstanceOf(NameTaken)
+  expect(refused).toMatchObject({ why })
 })
 
 test('given back, the access offers it again', async () => {
