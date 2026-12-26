@@ -196,6 +196,17 @@ struct AgentFilesTests {
         #expect(sending(nil).reaches([bob]))
     }
 
+    @Test("one whose line went is checked again once, and nothing stays of a conversation the person lost")
+    func after() {
+        #expect(PendingSend.after(true, lost: false, checked: false) == .over)
+        #expect(PendingSend.after(false, lost: false, checked: false) == .failed)
+        #expect(PendingSend.after(nil, lost: false, checked: false) == .again)
+        #expect(PendingSend.after(nil, lost: false, checked: true) == .failed)
+        for sent in [true, false, nil] {
+            for checked in [true, false] { #expect(PendingSend.after(sent, lost: true, checked: checked) == .over) }
+        }
+    }
+
     @MainActor @Test("the server hears of a leave only when there is one, with the message's own id, also after it was kept")
     func params() throws {
         for (leave, more) in [(nil, [:]), (FileLeave(any: false, to: ["lia"]), ["shareFiles": .bool(true)]),

@@ -377,11 +377,12 @@ describe('RepliesTests', () => {
     expect(broken?.kind === 'event' ? broken.event : null).toBeNull()
   })
 
-  test('a whole answer is not the note left in place of one, nor a question', () => {
+  test('a whole answer is not the note left in place of one, nor a question, nor one taken back', () => {
     expect(agentMessage('Pronto.').isAnswer).toBe(true)
     expect(agentMessage('Não consegui.', { failed: true }).isAnswer).toBe(false)
     expect(agentMessage('Qual prazo?', { asked: true }).isAnswer).toBe(false)
     expect(agentMessage('').isAnswer).toBe(false)
+    expect(agentMessage('Pronto.', { deletedAt: 9 }).isAnswer).toBe(false)
     expect(agentMessage('Oi', { author: { kind: 'person', id: 'p' } }).isAnswer).toBe(false)
   })
 })

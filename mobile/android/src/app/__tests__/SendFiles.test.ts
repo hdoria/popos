@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { FileLeave } from '../../core/AgentFiles'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
-import type { MediaDraft, PendingSend } from '../Offline'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
+import { disk, storage } from './phone'
 
-/** A message with files on its way out: what goes up, once or again, and what stops it. The Link is the only thing invented. */
+/** A message with files on its way out: what goes up, once or again, and what stops it. Only the Link and the phone itself are invented. */
 const { line, Refused, Offline, Gone } = vi.hoisted(() => ({
   line: {
     call: (_method: string, _params: unknown): unknown => null,
@@ -20,33 +20,14 @@ const { line, Refused, Offline, Gone } = vi.hoisted(() => ({
   Offline: class {},
   Gone: class {},
 }))
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
+vi.mock('@react-native-async-storage/async-storage', () => import('./phone'))
+vi.mock('expo-crypto', () => import('./phone'))
+vi.mock('expo-file-system', () => import('./phone'))
+vi.mock('expo-linking', () => ({}))
+vi.mock('expo-notifications', () => import('./phone'))
+vi.mock('react-native', () => import('./phone'))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../../core/L', async (original) => ({ ...(await original<object>()), delay: async () => {} }))
-vi.mock('../Notifications', () => ({ Notifications: { liveServer: null, token: async () => null, watchToken: () => () => {} } }))
-vi.mock('../Offline', () => ({
-  eraseOffline: () => {},
-  Offline: class {
-    pending: PendingSend[] = []
-    chatPins = () => new Set<string>()
-    favorites = () => []
-    muted = () => []
-    recent = () => null
-    cache() {}
-    reset() {
-      this.pending = []
-    }
-    enqueue(conversation: string, thread: string | null, text: string, media: MediaDraft, leave: FileLeave | null = null) {
-      this.pending.push({ id: `send-${this.pending.length + 1}`, conversation, thread, text, ...media, ...(leave && { leave }), created: 1, state: 'queued' })
-    }
-    setState(item: PendingSend, state: PendingSend['state']) {
-      item.state = state
-    }
-    discard(item: PendingSend) {
-      this.pending = this.pending.filter((p) => p !== item)
-    }
-  },
-}))
 vi.mock('../../core/Link', () => ({
   Link: class {
     static Failure = { Refused, SignedOut: class {}, Offline, Gone }
@@ -89,6 +70,8 @@ const news = async (event: Json): Promise<void> => {
   await line.hear(Incoming.parse('message', JSON.stringify({ event })))
 }
 beforeEach(async () => {
+  disk.clear()
+  storage.clear()
   agents = [{ id: 'lia', name: 'Lia', handle: 'lia' }, { id: 'bob', name: 'Bob', handle: 'bob' }]
   conversations = [{ id: 'c', kind: 'channel', name: 'team', members: ['lia'] }, { id: 'd', kind: 'dm', name: 'lia' }]
   postgres = { methods: ['agentsWithComputer', 'agentComputers'], agents: { service: 'available' } }
@@ -119,8 +102,9 @@ beforeEach(async () => {
 describe('a message with files', () => {
   test('says nothing of a leave the person didn’t give', async () => {
     store.enqueue('d', null, 'read', media)
+    const clientId = store.offline.pending[0]!.id
     await settled()
-    expect(sent).toEqual([{ conversationId: 'd', text: 'read', files, clientId: 'send-1' }])
+    expect(sent).toEqual([{ conversationId: 'd', text: 'read', files, clientId }])
   })
 
   test('carries the leave as it was given, in a thread too, and is gone from the queue', async () => {
@@ -129,8 +113,8 @@ describe('a message with files', () => {
     store.enqueue('c', 'root', '@lia read', media, { any: true, to: ['lia'] })
     await settled()
     expect(sent).toEqual([
-      { conversationId: 'd', text: 'read', files, clientId: 'send-1', shareFiles: true },
-      { conversationId: 'c', threadId: 'root', text: '@lia read', files, clientId: 'send-1', shareFiles: true, shareAnyFile: true },
+      { conversationId: 'd', text: 'read', files, clientId: expect.any(String), shareFiles: true },
+      { conversationId: 'c', threadId: 'root', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareAnyFile: true },
     ])
     expect(store.offline.pending).toEqual([])
   })
@@ -145,7 +129,7 @@ describe('a message with files', () => {
     await settled()
     expect(sent).toHaveLength(2)
     expect(sent[1]).toEqual(sent[0])
-    expect(sent[0]).toMatchObject({ clientId: 'send-1', shareFiles: true })
+    expect(sent[0]).toMatchObject({ clientId: expect.any(String), shareFiles: true })
     expect(store.offline.pending).toEqual([])
   })
 
@@ -254,6 +238,19 @@ describe('a message with files', () => {
       expect(sent).toHaveLength(2)
       expect(sent[1]).toEqual(sent[0])
       expect(store.offline.pending).toEqual([])
+    })
+
+    test('and not to a conversation the person lost: nothing of it stays', async () => {
+      answer = () => {
+        void news({ type: 'conversation_removed', id: 'c' })
+        throw new Gone()
+      }
+      store.enqueue('c', null, 'read', media, leave)
+      await settled()
+      expect(sent).toHaveLength(1)
+      expect(store.offline.pending).toEqual([])
+      expect([...disk].flat().join()).not.toContain(PDF.data)
+      expect(store.problem).toBeNull()
     })
 
     test('and is not tried for ever', async () => {

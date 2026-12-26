@@ -54,6 +54,16 @@ public struct PendingSend: Identifiable, Codable, Sendable {
     /// Whether the agents it calls now are the ones the person let have its files.
     public func reaches(_ called: [Agent]) -> Bool { leave.map { $0.to.sorted() == called.map(\.id).sorted() } ?? true }
 
+    /// What becomes of it once it was sent.
+    public enum After: Sendable { case over, again, failed }
+
+    /// `sent`: nil when its line went before it did. `lost`: the person lost the conversation meanwhile, and nothing for it
+    /// stays here. `checked`: it was already checked again.
+    public static func after(_ sent: Bool?, lost: Bool, checked: Bool) -> After {
+        if sent == true || lost { return .over }
+        return sent == nil && !checked ? .again : .failed
+    }
+
     /// What sendMessage takes. Its id goes along: asked again, the server writes the message once.
     public var params: [String: JSON] {
         var p: [String: JSON] = ["conversationId": .string(conversation), "text": .string(text), "clientId": .string(id.uuidString)]

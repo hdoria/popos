@@ -54,8 +54,8 @@ beforeEach(() => {
     e: Conversation.decode({ id: 'e', kind: 'dm', name: 'lia' }),
   }
   phone.store = {
-    draft: () => '', draftsLoaded: true, keepDraft: () => {}, people: [], team: agents, phase: 'live',
-    offline: { draft: () => ({ images: [], docs }), saveDraft: () => {}, pending: [] },
+    draft: () => '', draftsLoaded: true, keepDraft: () => {}, keepMedia: () => {}, people: [], team: agents, phase: 'live',
+    offline: { draft: () => ({ images: [], docs }), pending: [] },
     conversation: (id: string) => rooms[id], title: () => '', computers: { read }, enqueue,
     fileOffer: (text: string, id: string, files: AttachedFile[]) =>
       fileOffer(text, files, calledBy(text, rooms[id]!, agents, true), (a) => computing.includes(a.id)),

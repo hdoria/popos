@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import TucanoCore
 import UIKit
@@ -20,7 +21,7 @@ struct InviteSheet: View {
     @FocusState private var focus: Field?
     private enum Field { case name, other }
 
-    private static let roles = [String(localized: "Atendimento"), String(localized: "Vendas"), String(localized: "Marketing"), String(localized: "Financeiro")]
+    private static var roles: [String] { [String(localized: "Atendimento"), String(localized: "Vendas"), String(localized: "Marketing"), String(localized: "Financeiro")] }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -150,40 +151,96 @@ struct InviteSheet: View {
     }
 }
 
-/// The owner's first time on a server: their name, so the team and the agents know who they are.
+/// Who you are here: your name, what you do, and your picture. The owner's first time on a server
+/// asks only for the first two, so the team and the agents know who they are.
 struct NameSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @State private var known = false
     @State private var name = ""
     @State private var about = ""
+    @State private var was: String? // what they do, as the sheet opened
+    @State private var photo: PhotosPickerItem?
+    @State private var busy = false
     @State private var problem: String?
 
     var body: some View {
         NavigationStack {
             Form {
+                if known {
+                    Section {
+                        HStack(spacing: 16) {
+                            PersonFace(person: store.me, size: 72)
+                            VStack(alignment: .leading, spacing: 10) {
+                                let choose = store.me?.picture == nil ? String(localized: "Escolher foto") : String(localized: "Trocar foto")
+                                PhotosPicker(selection: $photo, matching: .images) { Text(choose) }
+                                if store.me?.picture != nil {
+                                    Button("Tirar foto", role: .destructive) { save { try await store.setMyPicture(nil) } }
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
                 Section {
                     TextField("Seu nome", text: $name).textContentType(.name)
+                        .onChange(of: name) { before, now in name = limited(before, now, max: 60, saved: store.me?.name ?? "") }
                     TextField("O que você faz (opcional)", text: $about, axis: .vertical)
+                        .onChange(of: about) { before, now in about = limited(before, now, max: 200, saved: was ?? "") }
                 } footer: {
                     Text("É como as pessoas e os agentes vão te chamar. \"O que você faz\" ajuda os agentes a saber quando perguntar pra você.")
                 }
                 if let problem { Section { Text(problem).foregroundStyle(Theme.danger) } }
             }
-            .navigationTitle("Como te chamam?").navigationBarTitleDisplayMode(.inline)
+            .disabled(busy)
+            .navigationTitle(known ? String(localized: "Seu perfil") : String(localized: "Como te chamam?")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Agora não") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(known ? String(localized: "Cancelar") : String(localized: "Agora não")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Salvar") {
-                        Task {
-                            do { try await store.setMyName(name.trimmingCharacters(in: .whitespaces), about: about); dismiss() } catch { problem = error.localizedDescription }
+                        save {
+                            let said = trimmed(about)
+                            // Only what changed: what they do stays as it is on the server.
+                            try await store.setMyName(trimmed(name), about: said == trimmed(was ?? "") ? nil : said)
+                            dismiss()
                         }
                     }
-                    .fontWeight(.semibold).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .fontWeight(.semibold).disabled(busy || trimmed(name).isEmpty)
+                }
+            }
+            .onChange(of: photo) {
+                guard let photo else { return }
+                self.photo = nil
+                save {
+                    guard let data = try? await photo.loadTransferable(type: Data.self), let picture = await ProfilePicture.square(data) else {
+                        problem = String(localized: "Não consegui usar essa foto. Tente outra.")
+                        return
+                    }
+                    try await store.setMyPicture(picture)
                 }
             }
         }
         .tint(Theme.accent)
-        .presentationDetents([.medium])
-        .onAppear { if name.isEmpty { name = store.me?.name ?? "" } }
+        .presentationDetents([.medium, .large])
+        .onAppear {
+            guard was == nil else { return }
+            known = !store.needsName && store.me?.name.isEmpty == false
+            name = store.me?.name ?? ""
+            about = store.me?.about ?? ""
+            was = about
+        }
+    }
+
+    private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// One at a time: a second tap doesn't send it again.
+    private func save(_ what: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        problem = nil
+        Task {
+            defer { busy = false }
+            do { try await what() } catch { problem = error.localizedDescription }
+        }
     }
 }

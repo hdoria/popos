@@ -57,7 +57,10 @@ public final class ChatDraft {
 
     public func finishSend(accepted: Bool) {
         defer { posting = false }
-        guard accepted else { return }
+        if accepted { clear() }
+    }
+
+    public func clear() {
         text = ""
         images = []
         docs = []

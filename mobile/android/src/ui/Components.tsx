@@ -30,7 +30,7 @@ export function agentHex(agent: Agent): string {
 const gradient = (from: Color, to: Color) => `linear-gradient(to bottom right, ${from}, ${to})`;
 
 /** A data: URL's picture, the way the Kotlin decodes it (anything else isn't a picture). */
-function pictureOf(dataUrl: string | null | undefined): string | null {
+export function pictureOf(dataUrl: string | null | undefined): string | null {
   if (!dataUrl) return null;
   return dataUrl.startsWith('data:image') && dataUrl.indexOf(',') > 0 ? dataUrl : null;
 }
@@ -140,12 +140,14 @@ export function GroupFace({ agents, size = 52, working = false, ring }: { agents
   );
 }
 
-/** A person: their initials on their color, the same color on every phone. */
+/** A person: their picture, or their initials on their color, the same color on every phone. */
 export function PersonFace({ person, size = 36 }: { person: Person | null | undefined; size?: number }) {
   const words = (person?.name ?? '?').split(' ').filter((w) => w.length > 0);
   const initials = words.slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '?';
   const tint = personTint(person?.id);
   const label = person?.name ?? t('Alguém');
+  const picture = pictureOf(person?.picture);
+  if (picture !== null) return <Image source={{ uri: picture }} contentFit="cover" accessible accessibilityLabel={label} style={{ width: size, height: size, borderRadius: size / 2 }} />;
   return (
     <View
       accessible

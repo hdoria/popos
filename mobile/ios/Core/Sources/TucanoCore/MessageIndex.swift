@@ -1,5 +1,5 @@
 /// Keep ids, not copies of the text: a change replaces a message in one place.
-public struct MessageIndex {
+public struct MessageIndex: Sendable {
     private struct Group {
         var ids: [String] = []
         var latest: String?

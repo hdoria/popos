@@ -25,6 +25,10 @@ export type AgentFields = {
   /** low | medium | high */
   readonly effort: string
   readonly web: boolean
+  /** none | read: what it reads of the team's wiki. Another, from a newer server, stays until the person chooses. */
+  readonly wiki: string
+  /** Seen only by who manages agents. Said when it is made; from then on only `releaseAgent` changes it. */
+  readonly testing: boolean
   /** Null: the installation's default. */
   readonly ai: AiChoice | null
   readonly channels: ReadonlySet<string>
@@ -32,8 +36,11 @@ export type AgentFields = {
 
 /** A new agent, before anything is typed: what the server gives one that says nothing. */
 export const newAgent: AgentFields = {
-  name: '', handle: '', role: '', instructions: '', look: { color: 'teal' }, effort: 'low', web: false, ai: null, channels: new Set(),
+  name: '', handle: '', role: '', instructions: '', look: { color: 'teal' }, effort: 'low', web: false, wiki: 'none', testing: false, ai: null, channels: new Set(),
 }
+
+/** What the form of a new agent opens with: in test first, as on the page. */
+export const firstAsked: AgentFields = { ...newAgent, testing: true }
 
 const channelsOf = (agentId: string, conversations: readonly Conversation[]): string[] =>
   conversations.filter((c) => c.isChannel && c.members.includes(agentId)).map((c) => c.id)
@@ -53,13 +60,23 @@ export function agentFields(a: Agent, conversations: readonly Conversation[]): A
     },
     effort: str(at(a.raw, 'effort')) ?? 'low',
     web: bool(at(a.raw, 'web')) === true,
+    wiki: str(at(a.raw, 'wiki')) ?? newAgent.wiki,
+    testing: inTest(a),
     ai: decodeChoice(at(a.raw, 'ai')),
     channels: new Set(channelsOf(a.id, conversations)),
   }
 }
 
-/** In test, until the page releases it to the team: the server leaves it out of any channel, and says nothing. */
+/** In test, until it is released to the team: the server leaves it out of any channel, and says nothing. */
 export const inTest = (a: Agent): boolean => at(a.raw, 'testing') === true
+/** Said to be in test: one in the archive is only archived. */
+export const shownInTest = (a: Agent): boolean => inTest(a) && !a.archived
+
+export const readsWiki = (f: AgentFields): boolean => f.wiki === 'read'
+/** This app can say what the agent reads of the wiki. */
+export const wikiKnown = (f: AgentFields): boolean => readsWiki(f) || f.wiki === newAgent.wiki
+/** Reading the wiki, or not. Not reading it again leaves one this app doesn't know as it was. */
+export const withWiki = (f: AgentFields, was: AgentFields, on: boolean): AgentFields => ({ ...f, wiki: on ? 'read' : readsWiki(was) ? newAgent.wiki : was.wiki })
 
 /** The look in another of the team's colors, or in the agent's own (`#rrggbb`), kept over the one of the team's it had. */
 export function withColor(look: AgentLook, color: string): AgentLook {
@@ -89,6 +106,8 @@ export function creation(f: AgentFields, handleTyped: boolean): Params {
     ...(f.role.trim().length > 0 && { role: f.role }),
     ...(f.ai !== null && { ai: aiParam(f.ai) }),
     ...(f.effort !== newAgent.effort && { effort: f.effort }),
+    ...(f.wiki !== newAgent.wiki && { wiki: f.wiki }),
+    ...(f.testing && { testing: true }),
   }
 }
 
@@ -102,6 +121,7 @@ export function changes(id: string, was: AgentFields, now: AgentFields): Params 
     ...(!deepEqual(now.look, was.look) && { look: lookParam(now.look) }),
     ...(now.effort !== was.effort && { effort: now.effort }),
     ...(now.web !== was.web && { web: now.web }),
+    ...(now.wiki !== was.wiki && { wiki: now.wiki }),
     ...(!sameChoice(now.ai, was.ai) && { ai: now.ai === null ? null : aiParam(now.ai) }),
   }
   return Object.keys(p).length === 0 ? null : { id, ...p }
