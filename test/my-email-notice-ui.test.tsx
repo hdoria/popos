@@ -632,6 +632,9 @@ const alert = (): string =>
   document.querySelector("#here [role=alert]")?.textContent ?? "";
 const row = (): string =>
   document.querySelector("#here .my-email")?.textContent ?? "";
+// What the field for the code says of it.
+const label = (): string =>
+  document.querySelector("#here .field__label")?.textContent ?? "";
 // Only the read that left first, or all of them but that one.
 const answersFirst = async (found: object): Promise<void> => {
   const [first, ...later] = held;
@@ -667,6 +670,23 @@ describe("a code that could not be sent", () => {
     await click(L("ui.myEmail.change"));
   };
 
+  it("is not said to be sent while its notice is up", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe(unsent);
+    expect(label()).toBe(L("shared.signIn.code"));
+    // Nor with something else said in the notice's place.
+    await typeCode();
+    await answers("confirmMyEmail", wrong);
+    expect(alert()).toBe(L("shared.signIn.wrongCode", { left: 4 }));
+    expect(label()).toBe(L("shared.signIn.code"));
+    // It went the next time it was tried.
+    await news();
+    await answers("myEmail", { result: PENDING });
+    expect(label()).toBe(sent);
+  });
+
   // The mail server may have taken it, and only its answer was lost.
   it.each([
     ["en", "We couldn’t confirm that the code was sent to"],
@@ -677,6 +697,29 @@ describe("a code that could not be sent", () => {
     const said = inLang(lang, () => L("ui.myEmail.unsent", { email }));
     expect(said).toContain(words);
     expect(said).toContain(email);
+  });
+
+  // A screen reader says an alert when it comes to the page, not when it stays.
+  it("is announced again for the next code, and at no other read", async () => {
+    const notices = new Set<Element | null>();
+    const drawnBy = async (found: MyEmail): Promise<number> => {
+      await answers("myEmail", { result: found });
+      expect(alert()).toBe(unsent);
+      notices.add(document.querySelector("#here [role=alert]"));
+      return notices.size;
+    };
+    await opensForm();
+    await asks();
+    await expect(drawnBy(UNSENT)).resolves.toBe(1);
+    await news();
+    await expect(drawnBy(UNSENT)).resolves.toBe(1);
+    await seconds(1);
+    await click(L("shared.signIn.resend"));
+    await answers("askMyEmail", { result: CODE });
+    const next = { ...CODE, resendAt: 2, unsent: true };
+    await expect(drawnBy({ ...OLD, pending: next })).resolves.toBe(2);
+    await news();
+    await expect(drawnBy({ ...OLD, pending: next })).resolves.toBe(2);
   });
 
   it("is told by the read that began last, when it comes last", async () => {
