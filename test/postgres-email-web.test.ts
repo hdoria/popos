@@ -546,8 +546,39 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.unrouteAll({ behavior: "ignoreErrors" });
       expect(asked).toBeGreaterThan(1);
       expect(lostOpenings).toBeGreaterThan(lost);
-      expect(problems.slice(thrown)).toContain(NO_ANSWER);
-      expect(wentWrong()).toStrictEqual([]);
+      expect(problems.slice(thrown)).toStrictEqual([]);
+      await desk.context().close();
+    },
+    LATE
+  );
+
+  it(
+    "opens a page that lost only the answer to the first thing it asks for",
+    async () => {
+      const desk = await ownerPage();
+      const thrown = problems.length;
+      const answers: number[] = [];
+      // As after five losses in a row: the page waits 30 s to start over, more
+      // than the state takes to come on a slow machine.
+      await desk.evaluate(() => {
+        sessionStorage.setItem("tucano:first-state-tries", "5");
+      });
+      await desk.route("**/rpc?*", async (route) => {
+        if (!opens(route.request())) {
+          await route.continue();
+          return;
+        }
+        await route.abort("internetdisconnected");
+        // The page has heard of the loss, and the server gets it all the same.
+        const answer = await route.fetch();
+        answers.push(answer.status());
+      });
+      await desk.reload();
+      await desk.locator(APP).waitFor();
+      await desk.unrouteAll({ behavior: "ignoreErrors" });
+      // Asked for once: the page didn't load again.
+      expect(answers).toStrictEqual([204]);
+      expect(problems.slice(thrown)).toStrictEqual([]);
       await desk.context().close();
     },
     LATE
