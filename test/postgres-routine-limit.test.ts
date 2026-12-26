@@ -161,6 +161,32 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('the limit and the log of
       await refusedAsFull(save(member, { ...moving, agentId: 'scribe' }))
     })
 
+    // What counts is whether it ends up on, not what the page asked: a page may be older than the last change.
+    it('saves another name from a page that still shows on one that is off by now', async () => {
+      await fill(MAX_AGENT_ROUTINES, 1)
+      await expect(save(owner, filled(MAX_AGENT_ROUTINES + 1, { wasEnabled: true }))).resolves.toMatchObject({ name: 'Edited', enabled: false })
+      await expect(on()).resolves.toBe(MAX_AGENT_ROUTINES)
+    })
+
+    it('refuses one moved from another agent by a page that still shows it off, when it is on by now', async () => {
+      await fill(MAX_AGENT_ROUTINES)
+      await fill(1, 0, 'other')
+      await refusedAsFull(save(owner, filled(0, { id: 'other-1', enabled: false, wasEnabled: false })))
+      await expect(Promise.all([on(), on('other')])).resolves.toStrictEqual([MAX_AGENT_ROUTINES, 1])
+    })
+
+    it('refuses to turn on again, with another time, one that ran the only time', async () => {
+      await fill(MAX_AGENT_ROUTINES, 1)
+      const wasSchedule = { days: [1], time: '09:00', once: true }
+      const id = `scribe-${MAX_AGENT_ROUTINES + 1}`
+      await sql.query('UPDATE routines SET schedule = $2 WHERE id = $1', [id, wasSchedule])
+      const again = filled(MAX_AGENT_ROUTINES + 1, { schedule: { ...wasSchedule, time: '10:00' }, wasEnabled: true, wasSchedule })
+      await refusedAsFull(save(owner, again))
+      await expect(on()).resolves.toBe(MAX_AGENT_ROUTINES)
+      await remove(owner, 'scribe-1')
+      await expect(save(owner, again)).resolves.toMatchObject({ id, enabled: true })
+    })
+
     it('counts no routine from before full schedules, which stays paused until someone saves it', async () => {
       await fill(MAX_AGENT_ROUTINES)
       await sql.query("UPDATE routines SET schedule = NULL WHERE id = 'scribe-1'")
