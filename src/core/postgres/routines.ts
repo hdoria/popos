@@ -18,7 +18,7 @@ import type { Ended } from './message-edits'
 import { sees } from './opening'
 import { Refusal } from './refusal'
 import { cleanRoutine, scheduleNext } from './routine-rules'
-import { endRuns } from './routine-runs'
+import { endRuns, outdatesRuns } from './routine-runs'
 import { agents, conversationPeople, conversations, routines, routineWatchers } from './schema'
 import { transaction } from './transaction'
 
@@ -152,9 +152,9 @@ export async function insertRoutine(db: Tx, owner: string, input: RoutineInput, 
 }
 
 // Saves a routine by the rule of its editor, in the caller's transaction: the editor's own, or the decision on one an
-// agent proposed (tool-approvals.ts), which already holds the conversation. Any save of one that exists, turning it off
-// included, ends its runs: `ended` has the answers they were writing, for the caller to drop their calls once it
-// committed. A new one has none.
+// agent proposed (tool-approvals.ts), which already holds the conversation. A save that turns off one that exists, or
+// changes what its runs answer (`outdatesRuns`), ends them: `ended` has the answers they were writing, for the caller to
+// drop their calls once it committed. Any other save, and a new routine, end none.
 export async function saveRoutine(c: PoolClient, personId: string, input: RoutineInput, now: number): Promise<{ routine: Routine; ended: Ended[] }> {
   await shareAdministration(c)
   const person = await actor(c, personId)
@@ -177,13 +177,16 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   const db = drizzleOn(c)
   // Only a routine turned on takes a place: a new one, one that was off, or one that comes from another agent.
   // An agent already past the limit keeps its routines, which can still be edited, turned off and deleted.
-  const keepsPlace = prev && prev.row.agentId === agentId && routineFromRow(prev.row).enabled
-  // Before the agent's turn, which waits for no other lock afterwards.
-  const ended = prev ? await endRuns(db, prev.row, now) : []
-  if (enabled && !keepsPlace) await requireRoutineRoom(db, agentId)
+  const wasOn = prev !== undefined && routineFromRow(prev.row).enabled
+  const keepsPlace = wasOn && prev.row.agentId === agentId
   const cleaned = { ...target, name, prompt, schedule, enabled }
+  // Decided once for both: ending the runs under way, and the revision that refuses new attempts at the others.
+  const outdated = prev !== undefined && outdatesRuns({ ...prev.row, enabled: wasOn }, cleaned)
+  // Before the agent's turn, which waits for no other lock afterwards.
+  const ended = outdated ? await endRuns(db, prev.row, now) : []
+  if (enabled && !keepsPlace) await requireRoutineRoom(db, agentId)
   if (!prev) return { routine: await insertRoutine(db, personId, cleaned, now), ended }
-  const fields = { ...scheduleFields(personId, cleaned, now), revision: sql`${routines.revision} + 1` }
+  const fields = { ...scheduleFields(personId, cleaned, now), revision: prev.row.revision + Number(outdated) }
   const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
   await record(db, personId, now, 'routine.updated', updated!)
   const routine = routineFromRow(updated!)

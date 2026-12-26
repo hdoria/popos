@@ -1,6 +1,7 @@
 // A routine that is saved, or turned off, once a run of it began (docs/postgres-routines.md, "Changed while it runs"), on
-// a real queue and PostgreSQL: that run ends there, posts nothing and is not taken up again, and the next one asks what
-// the routine says now. The provider is the test's own: it does what each step says, and keeps what it was sent.
+// a real queue and PostgreSQL. When it was turned off, or says something else, that run ends there, posts nothing and is
+// not taken up again, and the next one asks what the routine says now. When it says the same, the run goes on. The
+// provider is the test's own: it does what each step says, and keeps what it was sent.
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -53,6 +54,8 @@ const { owner } = FIXTURE;
 const PAGE = "Open calls";
 const OLD = "Sum up the open calls";
 const NEW = "Sum up the closed calls";
+const OTHER = "Sum up every call";
+const ONCE = { days: [1], once: true, time: "09:00" };
 const ANSWER = "Seven calls wait";
 const GONE = { reason: "revoked", status: "refused", text: null };
 
@@ -145,7 +148,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     // A channel with an agent that reads the wiki and a routine of an administrator's, saved the way the server does it.
     const setup = async (...steps: Step[]) => {
       const sent: ReplyRequest[] = [];
+      const calls: Promise<ReplyOutcome>[] = [];
       const heard: ChatDelivery[] = [];
+      const told: { conversationId: string; personId: string }[] = [];
       const service: AgentService = {
         model: "test",
         reply: async (request, signal) => {
@@ -154,10 +159,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           if (step === undefined) {
             throw new Error("One call more than expected");
           }
-          return await step(request, signal);
+          const call = Promise.resolve(step(request, signal));
+          calls.push(call);
+          return await call;
         },
       };
       server = agentChat(pool, {
+        changed: (personId, conversationId) => {
+          told.push({ conversationId, personId });
+        },
         deliver: (out) => {
           heard.push(...out);
         },
@@ -185,13 +195,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         name: handle,
         wiki: "read",
       });
+      const spare = await agents.create(owner, {
+        handle: `${handle}-spare`,
+        name: `${handle}-spare`,
+      });
       const writer = await join("admin");
       const reader = await join("member");
       const channelOf = async (): Promise<string> =>
         await new PostgresChannels(pool, chat).createChannel(
           { id: owner },
           {
-            agentIds: [agent.id],
+            agentIds: [agent.id, spare.id],
             name: `calls-${(made += 1)}`,
             people: [writer, reader],
           }
@@ -245,8 +259,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       const settled = async (message: Message | undefined) => {
         await replies.idle();
+        // A call that was dropped: the reply is over before the provider comes back.
+        await Promise.allSettled(calls);
         await chat.idle();
         return await reply(message);
+      };
+      const revision = async (): Promise<number | undefined> => {
+        const { rows } = await pool.query<{ revision: number }>(
+          "SELECT revision FROM routines WHERE id = $1",
+          [id]
+        );
+        return rows[0]?.revision;
+      };
+      // Whom the server tells to read their answers again while this goes on, by the time it is done.
+      const toldBy = async (change: () => Promise<unknown>) => {
+        const before = told.length;
+        await change();
+        return told.slice(before);
       };
       // Whether the page offers another attempt at the last of their answers.
       const offered = async (): Promise<boolean> => {
@@ -266,11 +295,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         reader,
         replies,
         reply,
+        revision,
         routines,
         save,
         sent,
         settled,
+        spare,
         start,
+        toldBy,
         writer,
       };
     };
@@ -323,18 +355,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         const ended: unknown[] = [];
         change = async (signal) => {
-          await save(d);
+          const told = await d.toldBy(async () => await save(d));
           // Before the provider comes back: the call was dropped too.
           const { rows } = await pool.query<{ reason: string; status: string }>(
             "SELECT status, reason FROM agent_replies WHERE conversation_id = $1",
             [d.channel]
           );
-          ended.push(...rows, signal.aborted);
+          // What the page of whoever asked reads once told, whoever saved it.
+          const read = await d.replies.replies(owner, d.channel);
+          ended.push(...rows, signal.aborted, told, ...read);
         };
         await expect(d.settled(await d.start())).resolves.toMatchObject(GONE);
-        expect(ended).toStrictEqual([
+        expect(ended).toMatchObject([
           { reason: "revoked", status: "refused" },
           true,
+          [{ conversationId: d.channel, personId: owner }],
+          { reason: "revoked", status: "refused" },
         ]);
         expect(d.sent).toHaveLength(1);
         expect(asked(d.sent[0])).toBe(OLD);
@@ -389,8 +425,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
-    it("ends a new attempt under way too, and one stopped by its person stays stopped", async () => {
+    it("ends a new attempt under way at once too, and one stopped by its person stays stopped", async () => {
       let change = nothing;
+      const ended: unknown[] = [];
       const d = await setup(
         failing,
         during(async (signal) => {
@@ -399,18 +436,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       const start = await d.start();
       const failed = await d.settled(start);
-      change = async () => await d.save();
+      change = async (signal) => {
+        const told = await d.toldBy(async () => await d.save({ prompt: NEW }));
+        // Before the provider comes back.
+        ended.push(await d.reply(start), signal.aborted, told);
+      };
       await d.replies.retry(owner, failed?.id ?? "");
       const again = await d.settled(start);
       expect(again).toMatchObject(GONE);
       expect(again?.id).not.toBe(failed?.id);
+      expect(ended).toStrictEqual([
+        again,
+        true,
+        [{ conversationId: d.channel, personId: owner }],
+      ]);
       expect(d.sent).toHaveLength(2);
 
       await d.replies.stop();
       const stopped = await d.start();
       const { id = "" } = (await d.reply(stopped)) ?? {};
       await d.replies.cancel(owner, id);
-      await d.save();
+      await d.save({ prompt: OLD });
       await expect(d.reply(stopped)).resolves.toMatchObject({
         reason: null,
         status: "cancelled",
@@ -421,6 +467,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     const harmless: { save: (d: Setup) => Promise<unknown>; what: string }[] = [
+      {
+        save: async (d) => await d.save(),
+        what: "it is saved as it was",
+      },
+      {
+        save: async (d) => await d.save({ name: "Calls of the week" }),
+        what: "only its name changes",
+      },
+      {
+        save: async (d) =>
+          await d.save({ schedule: { days: [2, 4], time: "10:30" } }),
+        what: "only its time changes",
+      },
+      {
+        // The server keeps it without them.
+        save: async (d) => await d.save({ prompt: `  ${OLD}\n ` }),
+        what: "its request comes with spaces around it",
+      },
       {
         save: async (d) => {
           await d.routines.watch(d.reader, d.id, true);
@@ -440,9 +504,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             ...d.input,
             name: "Another",
           });
-          await d.routines.save(d.writer, { ...d.input, id: other.id });
+          await d.routines.save(d.writer, {
+            ...d.input,
+            id: other.id,
+            prompt: NEW,
+          });
         },
-        what: "another routine of the same agent there is saved",
+        what: "another routine of the same agent there changes",
       },
       {
         // Only an administrator changes a channel's.
@@ -471,13 +539,102 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           status: "done",
           text: ANSWER,
         });
+        await expect(d.revision()).resolves.toBe(0);
+      },
+      60_000
+    );
+
+    it("can still be tried again when the routine was saved since, but says the same", async () => {
+      const d = await setup(failing, answer);
+      const start = await d.start();
+      const failed = await d.settled(start);
+      await d.save({ name: "Calls of the week" });
+      await expect(d.offered()).resolves.toBeTruthy();
+      await d.replies.retry(owner, failed?.id ?? "");
+      await expect(d.settled(start)).resolves.toMatchObject({
+        status: "done",
+        text: ANSWER,
+      });
+    }, 60_000);
+
+    // Of one that is off, or that the clock turned off as this run began: nobody turns it off by saving it so.
+    const whileOff: {
+      ends: boolean;
+      save: (d: Setup) => Promise<unknown>;
+      what: string;
+    }[] = [
+      {
+        ends: false,
+        save: async (d) => await d.save({ enabled: false, name: "Calls once" }),
+        what: "is saved and stays off",
+      },
+      {
+        ends: false,
+        save: async (d) => await d.save({ enabled: true }),
+        what: "is turned on",
+      },
+      {
+        ends: true,
+        save: async (d) => {
+          await d.save({ enabled: true });
+          await d.save({ enabled: false });
+        },
+        what: "is turned on and then off",
+      },
+      {
+        ends: true,
+        save: async (d) => await d.save({ enabled: false, prompt: NEW }),
+        what: "stays off with another request",
+      },
+    ];
+    const starts: {
+      off: Partial<RoutineInput>;
+      run: (d: Setup) => Promise<Message | undefined>;
+      which: string;
+    }[] = [
+      {
+        off: { schedule: ONCE },
+        run: async (d) => await d.due(),
+        which: "that runs only once",
+      },
+      {
+        off: { enabled: false },
+        run: async (d) => await d.start(d.writer),
+        which: "that was off",
+      },
+    ];
+
+    it.each(
+      starts.flatMap((start) =>
+        whileOff.map((change) => ({
+          ...start,
+          ...change,
+          outcome: change.ends ? "ends" : "goes on",
+        }))
+      )
+    )(
+      "$outcome when a routine $which $what",
+      async ({ ends, off, run, save }) => {
+        let change = nothing;
+        const d = await setup(
+          during(async (signal) => {
+            await change(signal);
+          }, answer)
+        );
+        await d.save(off);
+        const before = await d.revision();
+        change = async () => await save(d);
+        await expect(d.settled(await run(d))).resolves.toMatchObject(
+          ends ? GONE : { reason: null, status: "done", text: ANSWER }
+        );
+        await expect(d.revision()).resolves.toBe((before ?? 0) + Number(ends));
       },
       60_000
     );
 
     it("goes on when the clock turns off the one it ran for the only time, and can be tried again", async () => {
       const d = await setup(failing, answer);
-      await d.save({ schedule: { days: [1], once: true, time: "09:00" } });
+      await d.save({ schedule: ONCE });
       const start = await d.due();
       const failed = await d.settled(start);
       expect(failed?.status).toBe("failed");
@@ -511,48 +668,61 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
-    it("ends every run under way each time it is saved, however soon after the last one", async () => {
+    it("ends every run under way each time it changes, however soon after the last one", async () => {
       const { open, opened } = latch();
       const wait: Step = during(async () => {
         await opened;
       }, answer);
       const d = await setup(wait, wait, answer);
       const first = await d.start();
-      await d.save({ prompt: NEW });
+      // Two at once that say the same change it once.
+      await Promise.all([d.save({ prompt: NEW }), d.save({ prompt: NEW })]);
+      await expect(d.reply(first)).resolves.toMatchObject(GONE);
+      await expect(d.revision()).resolves.toBe(1);
       const second = await d.start(d.writer);
-      await Promise.all([d.save({ prompt: NEW }), d.save({}, owner)]);
-      const over = [await d.reply(first), await d.reply(second)];
-      expect(over).toMatchObject([GONE, GONE]);
+      await d.save({ prompt: NEW });
+      await expect(d.reply(second)).resolves.toMatchObject({ reason: null });
+      await Promise.all([d.save({ prompt: OTHER }), d.save({}, owner)]);
+      await expect(d.reply(second)).resolves.toMatchObject(GONE);
+      await expect(d.revision()).resolves.toBe(3);
       open();
       await expect(d.settled(first)).resolves.toMatchObject(GONE);
       await expect(d.settled(second)).resolves.toMatchObject(GONE);
-      const { rows } = await pool.query(
-        "SELECT revision FROM routines WHERE id = $1",
-        [d.id]
-      );
-      expect(rows).toStrictEqual([{ revision: 3 }]);
       await expect(d.settled(await d.start())).resolves.toMatchObject({
         status: "done",
       });
     }, 60_000);
 
-    it("ends where it ran when the routine goes to another channel meanwhile", async () => {
-      let change = nothing;
-      const ended: unknown[] = [];
-      const d = await setup(
-        during(async (signal) => {
-          await change(signal);
-        }, answer)
-      );
-      const other = await d.channelOf();
-      const start = await d.start();
-      change = async () => {
-        await d.save({ conversationId: other }, owner);
-        ended.push(await d.reply(start));
-      };
-      await expect(d.settled(start)).resolves.toMatchObject(GONE);
-      expect(ended).toMatchObject([GONE]);
-    }, 60_000);
+    it.each([
+      {
+        to: async (d: Setup) => ({ conversationId: await d.channelOf() }),
+        what: "to another channel",
+      },
+      {
+        to: async (d: Setup) => await Promise.resolve({ agentId: d.spare.id }),
+        what: "to another agent",
+      },
+    ])(
+      "ends where it ran when the routine goes $what meanwhile",
+      async ({ to }) => {
+        let change = nothing;
+        const ended: unknown[] = [];
+        const d = await setup(
+          during(async (signal) => {
+            await change(signal);
+          }, answer)
+        );
+        const other = await to(d);
+        const start = await d.start();
+        change = async () => {
+          await d.save(other);
+          ended.push(await d.reply(start));
+        };
+        await expect(d.settled(start)).resolves.toMatchObject(GONE);
+        expect(ended).toMatchObject([GONE]);
+      },
+      60_000
+    );
 
     it("posts the whole answer when the save comes while it is being posted", async () => {
       const d = await setup(
@@ -625,14 +795,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const first = await d.start();
       const failed = await d.settled(first);
       expect(failed?.status).toBe("failed");
-      // Nobody saved it since: it goes on, and can be tried again.
+      // It says the same since: it goes on, and can be tried again.
+      await d.save();
       await d.replies.retry(owner, failed?.id ?? "");
       await expect(d.settled(first)).resolves.toMatchObject({ status: "done" });
 
       const second = await d.settled(await d.start());
       change = async () => {
         await old();
-        await d.save();
+        await d.save({ prompt: NEW });
       };
       await expect(d.settled(await d.start())).resolves.toMatchObject(GONE);
       await expect(
@@ -643,7 +814,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("tells no page which version of the routine a run is of", async () => {
       const d = await setup(answer);
-      await d.save();
+      await d.save({ prompt: NEW });
       const start = await d.start();
       await d.settled(start);
       const { rows } = await pool.query(

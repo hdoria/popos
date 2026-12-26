@@ -342,7 +342,7 @@ export const routines = pgTable(
     nextAt: int8('next_at'),
     lastAt: int8('last_at'),
     createdAt: int8('created_at').notNull(),
-    // 0098: how many times it was saved. A run goes on only while it is the one it began with.
+    // 0098: how many saves ended its runs (outdatesRuns). A run goes on only while it is the one it began with.
     revision: integer('revision').notNull().default(0)
   },
   (t) => [

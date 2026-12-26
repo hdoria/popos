@@ -2324,20 +2324,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "SELECT id FROM routines WHERE conversation_id = $1",
         [d.channel]
       );
-      const turnOff = async (): Promise<void> => {
+      const turnOff = async (prompt: string): Promise<void> => {
         await new PostgresRoutines(s.pool).save(owner, {
           agentId: d.agent.id,
           conversationId: d.channel,
           enabled: false,
           id: rows[0]?.id ?? "",
           name: "Issues",
-          prompt: "Sum up the open issues",
+          prompt,
           schedule: { days: [1], time: "09:00" },
           scope: "channel",
         });
       };
       // While the service says what it offers: the call never leaves.
-      fake.beforeList = turnOff;
+      fake.beforeList = async () => {
+        await turnOff("Sum up the open issues");
+      };
       await expect(
         d.run([read(), say("Two pears")], owner)
       ).resolves.toMatchObject(gone);
@@ -2347,7 +2349,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
       // While it answers the call: what it says goes nowhere.
       fake.answers[READ.name] = async () => {
-        await turnOff();
+        // It is off by now: another request ends it.
+        await turnOff("Sum up the closed issues");
         return text("Two pears are open");
       };
       await expect(

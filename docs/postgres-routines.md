@@ -35,7 +35,7 @@ A shared routine has two people: whoever saved it last wrote the request, and Ru
 - **In a DM** both are the same person: the folders they see, and nothing personal of theirs. A run never reads a personal folder, a note, the summary of the DM or what the agent remembers. An earlier thread of that DM can still quote one of them, where the same person already reads it.
 - **In a channel** everyone who reads the answer must have the source too, as in any answer there, people who are offline included. For a connected service, everyone there must see the agent.
 - **The recent messages of a channel** are the ones both read. In a closed channel they start when the later of the two came in, or when it closed. Once whoever wrote it no longer reads the channel, only the request goes, and an answer that was cut can't be continued.
-- **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine. Saving the routine [ends its run](#changed-while-it-runs), so nobody comes to answer for a request they didn't write.
+- **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine. Someone else saving the routine [ends its run](#changed-while-it-runs), so nobody comes to answer for a request they didn't write.
 
 The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one. Its answer goes in a thread under its own request, and a run in a channel takes only the recent messages outside threads, so the next one doesn't get that answer. Nor can it look that thread up: a [search](postgres-agents.md#looking-up-an-earlier-thread) finds only threads that a person opened.
 
@@ -80,14 +80,22 @@ Runs still wait for each other, and an account that answers one call at a time m
 
 ## Changed while it runs
 
-Saving a routine ends what it is running, whatever changed: its request, its time, or only being turned off. A run that was waiting or under way posts nothing, looks nothing else up and calls the provider no more. Whoever it ran for reads that the answer was cancelled. The next run, on its schedule or with Run now, asks what the routine says by then. A provider can still charge for the call that was dropped.
+A save ends what the routine is running when someone turns it off, or when the answer being written would no longer be the one it asks for:
 
-- **A new attempt** at an answer from before the save is refused, and so is continuing one that was cut. A page that opens the conversation after the save offers neither. One under way ends with the runs.
+- its request changed;
+- its agent or its destination changed;
+- someone else saved a shared one, even as it was. A run reads only what [both its people](#what-a-run-looks-up) may have, and now whoever wrote the request is another.
+
+A run that was waiting or under way then posts nothing, looks nothing else up and calls the provider no more. Whoever it ran for reads that the answer was cancelled. The next run, on its schedule or with Run now, asks what the routine says by then. A provider can still charge for the call that was dropped.
+
+- **Any other save ends nothing:** one that changes nothing, or only the name or the times. The request counts as the server keeps it, so spaces around it are no change.
+- **One that was already off** isn't turned off by a save. That includes one that runs only once, which the clock turns off as its run starts: that run goes on when only the name or the date changes, or when the routine is turned on again. Another request still ends it, and so does turning the routine on and then off.
+- **A new attempt** at an answer from before a change that ends the runs is refused, and so is continuing one that was cut. A page that opens the conversation after that offers neither. One under way ends with the runs.
 - **What was already posted** stays.
-- **What ends nothing:** watching the routine or not, the clock turning off one that runs only once, and another run of the same routine.
+- **Nor do these end a run:** watching the routine or not, and another run of the same routine.
 - **When whoever saved it leaves or is suspended,** the routine is turned off without being saved. Their own runs end. One that another administrator started goes on with [its request alone](#what-a-run-looks-up), if it had looked nothing up and taken no other message. Otherwise it ends too.
 
-Each save adds one to `routines.revision` ([migration 0098](../db/migrations/0098_routine_revisions.sql)) and ends those answers in its own transaction (`endRuns` in `src/core/postgres/routine-runs.ts`). The request of a run keeps the revision it began with, in `messages.routine_revision`, which no page gets. `stillAsked` compares the two before each call to the provider, each reading and the post, and for a new attempt. A request from before that migration has no revision and counts as 0, which every routine had until its next save.
+`outdatesRuns` in `src/core/postgres/routine-runs.ts` decides it for `saveRoutine`. A save that ends the runs adds one to `routines.revision` ([migration 0098](../db/migrations/0098_routine_revisions.sql)) and ends those answers in its own transaction (`endRuns`, in the same file). The request of a run keeps the revision it began with, in `messages.routine_revision`, which no page gets. `stillAsked` compares the two before each call to the provider, each reading and the post, and for a new attempt. A request from before that migration has no revision and counts as 0, which every routine had until its next such save.
 
 ## Dispatch and recovery
 
@@ -99,4 +107,4 @@ While [every agent is paused](postgres-agents.md#pausing-every-agent) the clock 
 
 After downtime only the latest missed time is eligible. A delay over two minutes marks the run late. A slot over 12 hours old passes without posting. A failed permission check pauses the routine. After access returns, review and enable the schedule to resume it. Older records without a schedule also appear paused until someone saves them. A queue failure rolls back the message and deadline together. A provider failure after commit follows the [usual reply rules](postgres-agents.md). The agent's note says what happened and, when another run may help, that the routine runs again at its next time or with Run now. It asks nobody to repeat the request, since nobody is there.
 
-The scheduled agent alone receives the request, including when the prompt mentions someone else. A DM routine sends its prompt without previous messages, personal notes or the DM summary. A channel routine takes the channel's recent messages that [both its people read](#what-a-run-looks-up). [What it looks up](#what-a-run-looks-up) comes on top of that. The server checks access again before dispatch and before posting. Taking the agent out of the channel, or saving or deleting the routine, can prevent an answer. A provider can still charge for work already sent.
+The scheduled agent alone receives the request, including when the prompt mentions someone else. A DM routine sends its prompt without previous messages, personal notes or the DM summary. A channel routine takes the channel's recent messages that [both its people read](#what-a-run-looks-up). [What it looks up](#what-a-run-looks-up) comes on top of that. The server checks access again before dispatch and before posting. Taking the agent out of the channel, or changing or deleting the routine, can prevent an answer. A provider can still charge for work already sent.

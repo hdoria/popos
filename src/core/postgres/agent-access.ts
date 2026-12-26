@@ -71,9 +71,9 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   // Recheck before dispatch and publication. An edit since then chose no other agent: what counts is how the message was sent.
   let routine: Asked['routine']
   if (rows[0].author_kind === 'routine') {
-    // The prompt never chooses an agent. Saving, turning off, removing or moving the routine, unpinning the
-    // agent or revoking the caller's role stops both dispatch and publication, and a new attempt. A run from before
-    // they kept the routine's revision (0098) is of the one every routine had then, 0.
+    // The prompt never chooses an agent. A save that outdates the run (outdatesRuns), removing or moving the routine,
+    // unpinning the agent or revoking the caller's role stops both dispatch and publication, and a new attempt. A run
+    // from before they kept the routine's revision (0098) is of the one every routine had then, 0.
     // An offer is read in a read-only snapshot, which takes no lock.
     routine = (await c.query<NonNullable<Asked['routine']>>(
       `SELECT id, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3 AND revision = coalesce($4, 0)${purpose === 'offer' ? '' : ' FOR SHARE'}`,
