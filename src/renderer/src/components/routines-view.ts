@@ -24,9 +24,10 @@ export const FAILED: ReadonlySet<RunStatus> = new Set(['failed', 'limit_reached'
 export const WAITS: ReadonlySet<RunStatus> = new Set(['waiting_approval', 'waiting_input'])
 const OK: ReadonlySet<RunStatus> = new Set(['done'])
 
-// A routine the person turned off, as against one that turned itself off by running its single time:
-// it keeps its place in the week, greyed, so it can be turned back on from its own panel.
-export const isOff = (o: Pick<Occ, 'routine'>): boolean => !!o.routine && !o.routine.enabled && !finished(o.routine)
+// A routine that's off keeps its place in the week, greyed, so it can be turned back on from its own panel. Not the run
+// of a one-off, which turned itself off by running: that one is done.
+export const isOff = (o: Pick<Occ, 'routine' | 'upcoming'>): boolean =>
+  !!o.routine && !o.routine.enabled && (o.upcoming === true || o.routine.schedule.once !== true)
 
 // How one run looks as a tick or a dot: done, failed, waiting on me, running, still to come, or stopped.
 export type Mark = 'ok' | 'bad' | 'wait' | 'live' | 'todo' | 'off'
@@ -48,8 +49,14 @@ export type Sections = { needs: Need[]; next: Upcoming[]; off: Routine[] }
 
 const DAY_MS = 86_400_000
 
-// A one-off that already ran: off by itself, done rather than turned off.
-export const finished = (r: Routine): boolean => !r.enabled && !!r.schedule.once && !!r.lastAt && !r.trigger
+// A one-off that already ran and has no other date still to come: off by itself, done rather than turned off. One with no
+// date is done too, since nothing says whether it was given another time after it ran.
+export const finished = (r: Routine, now: number): boolean =>
+  !r.enabled && !!r.schedule.once && !!r.lastAt && !r.trigger && (r.schedule.date === undefined || nextRun(r.schedule, now) === undefined)
+
+// Whether it has the button to turn it on: all but one that's done with its only date. With no date, its day comes again.
+// One that never ran keeps the button after its date too, and the core says why it refuses.
+export const canTurnOn = (r: Routine, now: number): boolean => !finished(r, now) || r.schedule.date === undefined
 
 // When it runs next: what the core keeps, or worked out from its clock; none for a trigger or while off.
 export const nextOf = (r: Routine, now: number): number | undefined => (!r.enabled || r.trigger ? undefined : (r.nextAt ?? nextRun(r.schedule, now)))

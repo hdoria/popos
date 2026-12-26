@@ -3,8 +3,10 @@
 // through is in test/runner-docker.test.ts, and who may use one in
 // test/postgres-computers.test.ts.
 import { once } from "node:events";
-import { createServer, request as requestTo } from "node:http";
+import { createServer, IncomingMessage, request as requestTo } from "node:http";
 import type { ClientRequest, Server } from "node:http";
+import type { Socket } from "node:net";
+import { json } from "node:stream/consumers";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -703,23 +705,82 @@ describe("a runner connected to a server", () => {
       await expect(went).resolves.toBe("broken");
     });
 
-    it("ends what it was asked when the question broke off on the way back", async () => {
+    // A question whose answer has begun to come, and how each job in it goes:
+    // more than fits on its way to someone who doesn't read.
+    const flooded = async () => {
       await given(run("one", "hello"));
       const line = runners.line("runner");
-      const gone = begin("runner/next", "", undefined);
-      gone.end(JSON.stringify({ boxes: state, hold: ["one"] }));
+      const asking = begin("runner/next", "", undefined);
+      asking.end(JSON.stringify({ boxes: state, hold: ["one"] }));
       await soon(() => {
         expect(line.requests).toBe(1);
       });
-      // More than fits on its way to someone who doesn't read.
       const jobs = Array.from(
         { length: 200 },
         async () => await problem(ask(line, run("one", "x".repeat(60_000))))
       );
-      await once(gone, "response");
-      gone.destroy();
+      const came: unknown[] = await once(asking, "response");
+      const [answer] = came;
+      if (!(answer instanceof IncomingMessage)) {
+        throw new TypeError("The question was not answered");
+      }
+      return { answer, asking, jobs, line };
+    };
+
+    it("ends what it was asked when the question broke off on the way back", async () => {
+      const { asking, jobs } = await flooded();
+      asking.destroy();
       const went = await Promise.all(jobs);
       expect(new Set(went)).toStrictEqual(new Set(["not-open"]));
+    });
+
+    // As before Node 24.20 and 26.7, whichever runs this. Windows takes a whole
+    // answer at once, however long, so there it is never cut off midway.
+    it.skipIf(process.platform === "win32")(
+      "ends it too where an answer cut off midway counts as written",
+      async () => {
+        server.prependListener("request", (_req, res) => {
+          Object.defineProperty(res, "writableFinished", { value: true });
+        });
+        const { asking, jobs } = await flooded();
+        asking.destroy();
+        const went = await Promise.all(jobs);
+        expect(new Set(went)).toStrictEqual(new Set(["not-open"]));
+      }
+    );
+
+    it("keeps what it was asked when it hung up with the whole answer", async () => {
+      let there: Socket | undefined;
+      server.on("request", (req) => {
+        there = req.socket;
+      });
+      const { answer, jobs, line } = await flooded();
+      const { socket } = answer;
+      const next = nextOf(await json(answer));
+      expect(next?.jobs).toHaveLength(200);
+      await soon(() => {
+        expect(line.requests).toBe(0);
+      });
+      socket.resetAndDestroy();
+      await soon(() => {
+        expect(there?.closed).toBeTruthy();
+      });
+      // Its environment is still there, and nothing is given twice.
+      await expect(question()).resolves.toStrictEqual({
+        hold: ["one"],
+        jobs: [],
+      });
+      const ran = {
+        code: 0,
+        cut: false,
+        stderr: "",
+        stdout: "",
+        timedOut: false,
+      };
+      const path = `runner/answer?job=${next?.jobs[0]?.id}`;
+      const answered = await statusOf(path, JSON.stringify({ ok: true, ran }));
+      expect(answered).toBe(204);
+      await expect(jobs[0]).resolves.toBe("none");
     });
 
     it("gives nothing to a question that hung up as soon as it was asked", async () => {

@@ -1,5 +1,6 @@
-// A page's tabs stay at the top while it scrolls, and on a phone the menu's button is there too. Which one is over the
-// other, and what a finger reaches, needs a browser.
+// A page's tabs, and the groups of the settings, stay at the top while it scrolls, and on a phone the menu's button is
+// there too, as it is over the way back of a page in Leve. Which one is over the other, and what a finger reaches, needs
+// a browser.
 import { existsSync, readFileSync } from "node:fs";
 
 import { parseHTML } from "linkedom";
@@ -9,6 +10,11 @@ import type { ReactNode } from "react";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { InHub } from "../src/renderer/src/components/hub-context";
+import {
+  settingsGroups,
+  settingsStructure,
+  settingsTabStructure,
+} from "../src/renderer/src/settings-structure";
 import { inLang, L } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
 
@@ -23,6 +29,9 @@ Object.assign(globalThis, {
 const { flushSync } = await import("react-dom");
 const { createRoot } = await import("react-dom/client");
 const { Page, Tabs } = await import("../src/renderer/src/components/Pages");
+const { glideTo, SettingsGroups, SettingsJumps, SettingsSubject } =
+  await import("../src/renderer/src/components/SettingsLayout");
+const { Back } = await import("../src/renderer/src/components/leve/Leve");
 const drawn = (what: ReactNode): string => {
   const at = dom.document.createElement("div");
   const root = createRoot(at);
@@ -57,6 +66,7 @@ const css = [
   "desktop",
   "rail",
   "leve",
+  "leve-team",
   "completo",
   "postgres-agents",
 ]
@@ -108,12 +118,58 @@ const hubPage = (): ReactNode => (
   </section>
 );
 
+// The settings, open at the first group (SettingsPage, in Pages.tsx).
+const settingsPage = (): ReactNode => {
+  const sections = settingsStructure({
+    admin: true,
+    owner: true,
+    servers: true,
+    team: true,
+  });
+  const shown = settingsTabStructure("geral", sections);
+  return (
+    <Page
+      actions={<button type="button">Search</button>}
+      title={L("ui.pages.settings")}
+    >
+      <div className="settings-page">
+        <div className="settings-sticky">
+          <SettingsGroups
+            current="geral"
+            groups={settingsGroups(sections)}
+            onPick={vi.fn<() => void>()}
+          />
+          <SettingsJumps sections={shown} />
+        </div>
+        {shown.map((section) => (
+          <SettingsSubject key={section.id} section={section}>
+            {LINES.slice(0, 20).map((line) => (
+              <p className="line" key={line}>
+                {line}
+              </p>
+            ))}
+          </SettingsSubject>
+        ))}
+      </div>
+    </Page>
+  );
+};
+
+const notice = (
+  <div className="server-wait">
+    <p>The server is slow to answer.</p>
+  </div>
+);
 const noticedPage = (): ReactNode => (
   <>
-    <div className="server-wait">
-      <p>The server is slow to answer.</p>
-    </div>
+    {notice}
     {agentPage()}
+  </>
+);
+const noticedSettings = (): ReactNode => (
+  <>
+    {notice}
+    {settingsPage()}
   </>
 );
 
@@ -132,8 +188,9 @@ const open = async (
   where = BROWSER,
   {
     lang = "en",
+    leve = false,
     main = agentPage,
-  }: { lang?: Lang; main?: () => ReactNode } = {}
+  }: { lang?: Lang; leve?: boolean; main?: () => ReactNode } = {}
 ): Promise<View> => {
   const view = await browser?.newPage({ viewport: { height: 700, width } });
   if (!view) {
@@ -144,8 +201,9 @@ const open = async (
   const shown = inLang(lang, () => drawn(main()));
   await view.setContent(`<!doctype html>${openingFor(where, width)}
     <style>${fonts}${style} * { animation: none !important }</style>
-    <div id="root"><div class="app"><button class="mobile-nav">Menu</button><aside class="sidebar"></aside>
-    <main class="main">${shown}</main></div></div>`);
+    <div id="root"><div class="app ${leve ? "lv" : ""}"><button class="mobile-nav">Menu</button>
+    <aside class="${leve ? "lv-side" : "sidebar"}"></aside>
+    <main class="${leve ? "lv-main" : "main"}">${shown}</main></div></div>`);
   await view.evaluate(async () => {
     await document.fonts.ready;
     document.addEventListener("click", ({ target }) => {
@@ -197,6 +255,44 @@ const tapStart = async (
   return await view.evaluate(() => document.body.dataset.tapped);
 };
 
+// What there is beside the menu's button and above what stays at the top, and the colors of it and of the page.
+const seenAbove = async (
+  view: View,
+  width: number
+): Promise<{ colors: string[]; seen: string[] }> => {
+  const menu = await box(view, ".mobile-nav");
+  const above = await view.locator(".page__scroll").evaluate(
+    (page, [right, end]) =>
+      // Its head goes by first, with its button, and then its text.
+      [40, 60, 80, 100, 120, 600, 610, 620, 630].flatMap((top) => {
+        page.scrollTop = top;
+        return [56, right / 2, right - 24].flatMap((x) =>
+          [1, end / 2, end].map(
+            (y) => document.elementFromPoint(x, y)?.className ?? "nothing"
+          )
+        );
+      }),
+    [width, menu.bottom] as const
+  );
+  const seen = new Set(above);
+  // On a Mac, it is as far to the right as the first of these.
+  seen.delete("mobile-nav");
+  // The groups of the settings bring some room of their own.
+  seen.delete("settings-sticky");
+  const colors = await view.evaluate(() =>
+    [
+      { of: ".main" },
+      { of: ".page__scroll", part: "::before" },
+      { of: ".settings-sticky" },
+    ].flatMap(({ of, part }) =>
+      [...document.querySelectorAll(of)].map(
+        (what) => getComputedStyle(what, part).backgroundColor
+      )
+    )
+  );
+  return { colors: [...new Set(colors)], seen: [...seen] };
+};
+
 const PHONES = [390, 320].flatMap((width) =>
   [BROWSER, NOTCHED, MAC].map((where): [number, string] => [width, where])
 );
@@ -227,36 +323,10 @@ describe.skipIf(!browser)("the tabs of a page on a phone", () => {
     "at %i, in %s, have nothing of the page showing above them",
     async (width, where) => {
       const view = await open(width, where);
-      const menu = await box(view, ".mobile-nav");
-      const above = await view.locator(".page__scroll").evaluate(
-        (page, [right, end]) =>
-          // Its head goes by first, with its button, and then its text.
-          [40, 60, 80, 100, 120, 600, 610, 620, 630].flatMap((top) => {
-            page.scrollTop = top;
-            return [56, right / 2, right - 24].flatMap((x) =>
-              [1, end / 2, end].map(
-                (y) => document.elementFromPoint(x, y)?.className
-              )
-            );
-          }),
-        [width, menu.bottom] as const
-      );
-      const seen = new Set(above);
-      // On a Mac, it is as far to the right as the first of these.
-      seen.delete("mobile-nav");
-      expect([...seen]).toStrictEqual(["page__scroll"]);
-      // What stands there is of the page's own color, so nothing shows through.
-      const [band, paper] = await view.evaluate(() =>
-        [
-          getComputedStyle(
-            document.querySelector(".page__scroll") ?? document.body,
-            "::before"
-          ),
-          getComputedStyle(document.querySelector(".main") ?? document.body),
-        ].map(({ backgroundColor }) => backgroundColor)
-      );
-      expect(band).toMatch(/^rgb\(/u);
-      expect(band).toBe(paper);
+      const { colors, seen } = await seenAbove(view, width);
+      expect(seen).toStrictEqual(["page__scroll"]);
+      // All of the page's own color, so nothing shows through.
+      expect(colors).toStrictEqual([expect.stringMatching(/^rgb\(/u)]);
       await view.close();
     }
   );
@@ -318,4 +388,195 @@ describe.skipIf(!browser)("the tabs of a page elsewhere", () => {
     expect(apart(bar, menu)).toBeTruthy();
     await view.close();
   });
+});
+
+const GROUPS = ".settings-groups__bar button";
+
+// How far below the bar a subject's title stops once it is chosen: the app's own function, run by the browser.
+const stopsAt = async (view: View, id: string): Promise<number> => {
+  await view.evaluate(
+    `(${glideTo.toString()})(document.querySelector(".page__scroll"), "${id}", false, { current: null })`
+  );
+  const bar = await box(view, ".settings-sticky");
+  const title = await box(view, `#settings-${id}-title`);
+  return title.top - bar.bottom;
+};
+
+describe.skipIf(!browser)("the groups of the settings on a phone", () => {
+  it.each(
+    PHONES.flatMap(([width, where]) =>
+      (["en", "pt", "tr"] as const).map((lang): [number, string, Lang] => [
+        width,
+        where,
+        lang,
+      ])
+    )
+  )(
+    "at %i, in %s, stay clear of the menu's button while it scrolls, in %s",
+    async (width, where, lang) => {
+      const view = await open(width, where, { lang, main: settingsPage });
+      await scrollTo(view, 600);
+      const menu = await box(view, ".mobile-nav");
+      const groups = await boxes(view, GROUPS);
+      expect(groups.map((group) => apart(group, menu))).toStrictEqual(
+        Array.from({ length: 5 }, () => true)
+      );
+      // No further down than they need.
+      const bar = await box(view, ".settings-groups__bar");
+      expect(bar.top - menu.bottom).toBeGreaterThanOrEqual(0);
+      expect(bar.top - menu.bottom).toBeLessThan(8);
+      const first = await box(view, GROUPS);
+      await expect(tapStart(view, first)).resolves.toBe(
+        inLang(lang, () => L("ui.settingsStructure.you"))
+      );
+      await view.close();
+    }
+  );
+
+  it.each(PHONES)(
+    "at %i, in %s, have nothing of the page showing above them",
+    async (width, where) => {
+      const view = await open(width, where, { main: settingsPage });
+      const { colors, seen } = await seenAbove(view, width);
+      expect(seen).toStrictEqual(["page__scroll"]);
+      // All of the page's own color, so nothing shows through.
+      expect(colors).toStrictEqual([expect.stringMatching(/^rgb\(/u)]);
+      await view.close();
+    }
+  );
+
+  it.each(PHONES)(
+    "at %i, in %s, leave the title of a chosen subject right below them",
+    async (width, where) => {
+      const view = await open(width, where, { main: settingsPage });
+      const below = await stopsAt(view, "app-notifications");
+      expect(below).toBeGreaterThanOrEqual(16);
+      expect(below).toBeLessThan(24);
+      await view.close();
+    }
+  );
+});
+
+describe.skipIf(!browser)("the groups of the settings elsewhere", () => {
+  // A window has a strip at its top to drag it by, and a click there would not reach them.
+  it.each([
+    ["on a computer", 1280, BROWSER, settingsPage, 28],
+    ["on a phone, below a notice", 390, BROWSER, noticedSettings, 0],
+    ["in a Mac's window, below one", 390, MAC, noticedSettings, 28],
+  ] as const)(
+    "stop at the page's top %s",
+    async (_, width, where, main, distance) => {
+      const view = await open(width, where, { main });
+      await scrollTo(view, 600);
+      const bar = await box(view, ".settings-sticky");
+      const page = await box(view, ".page__scroll");
+      const menu = await box(view, ".mobile-nav");
+      expect(bar.top - page.top).toBe(distance);
+      expect(apart(bar, menu)).toBeTruthy();
+      const below = await stopsAt(view, "app-notifications");
+      expect(below).toBeGreaterThanOrEqual(16);
+      expect(below).toBeLessThan(24);
+      await view.close();
+    }
+  );
+});
+
+const back = (): ReactNode => (
+  <Back label={L("ui.leve.leve.settings")} to={{ kind: "settings" }} />
+);
+// The pages of Leve with a way back near the menu's button.
+const LEVE: [string, () => ReactNode][] = [
+  [
+    "a page of Completo",
+    () => (
+      <div className="lv-frame">
+        {back()}
+        <div className="lv-frame__body">Usage</div>
+      </div>
+    ),
+  ],
+  [
+    "a colleague's page",
+    () => (
+      <div className="lv-cornered">
+        {back()}
+        <div className="lv-page">Lia</div>
+      </div>
+    ),
+  ],
+  [
+    "a conversation",
+    () => (
+      <div className="lv-chat">
+        <header className="lv-chat__head">
+          {back()}
+          <div className="lv-chat__title">
+            <span>Invoices of the month</span>
+          </div>
+        </header>
+      </div>
+    ),
+  ],
+  [
+    "a group",
+    () => (
+      <div className="lv-chat lvt-group-page">
+        <header className="lv-chat__head lvt-ghead">
+          {back()}
+          <div className="lvt-ghead__title">
+            <h1>Purchases</h1>
+          </div>
+        </header>
+      </div>
+    ),
+  ],
+  [
+    "any other page",
+    () => (
+      <div className="lv-page">
+        {back()}
+        <h1 className="lv-title">Accounts</h1>
+      </div>
+    ),
+  ],
+  [
+    "a page of what the team knows",
+    () => (
+      <div className="lv-page lv-wiki">
+        <div className="lv-wiki__top">
+          {back()}
+          <button className="lv-btn" type="button">
+            Edit
+          </button>
+        </div>
+      </div>
+    ),
+  ],
+];
+
+describe.skipIf(!browser)("the way back in Leve on a phone", () => {
+  it.each(
+    PHONES.flatMap(([width, where]) =>
+      LEVE.map(([page, main]): [number, string, string, () => ReactNode] => [
+        width,
+        where,
+        page,
+        main,
+      ])
+    )
+  )(
+    "at %i, in %s, is clear of the menu's button on %s",
+    async (width, where, _, main) => {
+      const view = await open(width, where, { leve: true, main });
+      const menu = await box(view, ".mobile-nav");
+      const way = await box(view, ".lv-back");
+      expect(apart(way, menu)).toBeTruthy();
+      expect(way.right).toBeLessThanOrEqual(width);
+      // On the button's own line, or below it.
+      const middle = (way.top + way.bottom - menu.top - menu.bottom) / 2;
+      expect(middle === 0 || way.top >= menu.bottom).toBeTruthy();
+      await expect(tapStart(view, way)).resolves.toContain("Settings");
+      await view.close();
+    }
+  );
 });
