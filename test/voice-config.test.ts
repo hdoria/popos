@@ -31,6 +31,19 @@ describe("the settings of calls", () => {
     }
   });
 
+  it("gives agents a voice only with a token of the voice service's own", () => {
+    expect(voiceConfig(GOOD)?.bridge).toBeUndefined();
+    const bridge = "b".repeat(32);
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "voice-")), "token");
+    writeFileSync(file, `${bridge}\n`);
+    for (const env of [
+      { ...GOOD, TUCANO_VOICE_BRIDGE_TOKEN: bridge },
+      { ...GOOD, TUCANO_VOICE_BRIDGE_TOKEN_FILE: file },
+    ]) {
+      expect(voiceConfig(env)?.bridge).toBe(bridge);
+    }
+  });
+
   it.each([
     [{ TUCANO_VOICE_URL: undefined }, "TUCANO_VOICE_URL is missing"],
     [{ TUCANO_LIVEKIT_URL: undefined }, "TUCANO_LIVEKIT_URL is missing"],
@@ -50,6 +63,14 @@ describe("the settings of calls", () => {
     [
       { TUCANO_VOICE_TOKEN: undefined, TUCANO_VOICE_TOKEN_FILE: "/nowhere/x" },
       "names a file this server can't read",
+    ],
+    [
+      { TUCANO_VOICE_BRIDGE_TOKEN: "short" },
+      "TUCANO_VOICE_BRIDGE_TOKEN must have at least",
+    ],
+    [
+      { TUCANO_VOICE_BRIDGE_TOKEN: TOKEN },
+      "TUCANO_VOICE_BRIDGE_TOKEN must not be the same",
     ],
   ])("refuses %o and names the setting, never what it says", (change, why) => {
     const read = () => voiceConfig({ ...GOOD, ...change });
