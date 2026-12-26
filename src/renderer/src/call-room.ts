@@ -169,6 +169,16 @@ function cameraIsOff(): void {
   }
 }
 
+// What they asked to come in with, until this page is in the call: with the
+// camera off once the app turned it off, whatever they chose before.
+function heeding(asked: Wants): { stop: () => void; wants: () => Wants } {
+  let wants = asked;
+  const stop = onCameraOff(() => {
+    wants = { ...wants, camera: false };
+  });
+  return { stop, wants: () => wants };
+}
+
 async function connect({ callId, entry, wants }: Mine): Promise<void> {
   deaf?.();
   deaf = onCameraOff(cameraIsOff);
@@ -226,7 +236,7 @@ async function tellLeft({
 
 async function come(
   where: Where,
-  wants: Wants,
+  wants: () => Wants,
   // Any of them aborted, nobody is waiting to come in any more.
   given: readonly (AbortSignal | undefined)[],
   // The call this page was in when they asked.
@@ -257,7 +267,7 @@ async function come(
     seats: new Map(),
     silent: false,
     trouble: {},
-    wants,
+    wants: wants(),
   };
   mine.set(now);
   keep(now);
@@ -279,13 +289,18 @@ export async function enterCall(
   const before = coming;
   const from = mine.get()?.callId;
   const { signal } = open;
+  const asked = heeding(wants);
   const work = (async () => {
     try {
       await before;
     } catch {
       // Whoever asked for that one was told.
     }
-    await come(where, wants, [given, signal], from);
+    try {
+      await come(where, asked.wants, [given, signal], from);
+    } finally {
+      asked.stop();
+    }
   })();
   coming = work;
   await work;
@@ -380,7 +395,7 @@ export async function openedCalls(
   if (kept === undefined) {
     return;
   }
-  const { callId, wants } = kept;
+  const { callId } = kept;
   const call = calls.find(({ id }) => id === callId);
   if (call === undefined) {
     over.set({ why: "over" });
@@ -388,17 +403,20 @@ export async function openedCalls(
   }
   // They may have left it by another device, or gone there before this page
   // noticed: the conversation's card says so, and coming in is theirs to ask.
-  if (!isIn(call, you) || (await whyLost(kept)) === "elsewhere") {
+  if (!isIn(call, you)) {
     return;
   }
-  if (mine.get() !== undefined) {
-    return;
-  }
+  const asked = heeding(kept.wants);
   try {
-    await enterCall({ callId }, wants, signal);
+    if ((await whyLost(kept)) === "elsewhere" || mine.get() !== undefined) {
+      return;
+    }
+    await enterCall({ callId }, asked.wants(), signal);
   } catch (error) {
     over.set(
       error instanceof Error ? { because: error.message } : { why: "over" }
     );
+  } finally {
+    asked.stop();
   }
 }
