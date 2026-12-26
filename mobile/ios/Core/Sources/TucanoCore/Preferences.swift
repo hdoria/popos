@@ -15,7 +15,7 @@ public struct Picks: Sendable {
     /// A write whose answer never came: the server may have taken it.
     private struct Doubt: Sendable {
         let value: JSON
-        var told = false // the server spoke of it since: what it said shows, whichever it is
+        var told: Bool // the server spoke of it since: what it said shows, whichever it is
     }
     private var picks: [String: Pick] = [:]
     private var doubts: [String: Doubt] = [:]
@@ -112,7 +112,7 @@ public struct Picks: Sendable {
             picks[key] = nil
             end.lost = !accepted && !answered
             end.failed = !accepted && answered
-            if end.lost { doubts[key] = Doubt(value: going.sending) }
+            if end.lost { doubts[key] = Doubt(value: going.sending, told: going.told) }
         } else {
             going = Pick(wanted: going.wanted, sending: going.wanted, wantedOwn: going.wantedOwn, own: going.wantedOwn)
             picks[key] = going
@@ -278,7 +278,24 @@ public struct ProfileChange: Sendable {
     /// All that was sent is what the server has now: saved, though no answer said so.
     public func saved(in me: Person?) -> Bool {
         guard let me else { return false }
-        return (name ?? me.name) == me.name && (about ?? me.about) == me.about && (picture ?? me.picture) == me.picture
+        return (name.map(Self.asServerKeeps) ?? me.name) == me.name && (about ?? me.about) == me.about && (picture ?? me.picture) == me.picture
+    }
+
+    /// A name as the server keeps it (src/shared/names.ts): what it has may not be what was typed.
+    private static func asServerKeeps(_ name: String) -> String {
+        let seen = name.precomposedStringWithCompatibilityMapping.unicodeScalars.filter { !invisible($0) }
+        return seen.split(whereSeparator: \.properties.isWhitespace).map { String($0) }.joined(separator: " ")
+    }
+
+    private static func invisible(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .format, .control: return true
+        default: break
+        }
+        switch scalar.value {
+        case 0x034F, 0x17B4...0x17B5, 0x180B...0x180F, 0xFE00...0xFE0F, 0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0: return true
+        default: return false
+        }
     }
 }
 

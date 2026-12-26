@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
+import { cleanName as asServerKeeps } from "../../../../../src/shared/names";
 import { Settings } from "../Models";
 import {
   Picks,
@@ -154,6 +158,24 @@ it("a profile was saved when all that was sent is what the server has", () => {
   expect(profileHas(me, { picture: null })).toBe(true);
   expect(profileHas(me, { picture: "data:x" })).toBe(false);
   expect(profileHas(null, { name: "Ana" })).toBe(false);
+});
+
+it("a name was saved when the server has it as it keeps names", () => {
+  // The same table runs on the iPhone's Core (PreferencesTests.swift).
+  const names: { kept: string; typed: string }[] = JSON.parse(
+    readFileSync(
+      path.join(import.meta.dirname, "../../../../name-cases.json"),
+      "utf-8"
+    )
+  );
+  const me = { about: "", picture: null };
+  for (const { kept, typed } of names) {
+    expect([typed, asServerKeeps(typed)]).toStrictEqual([typed, kept]);
+    expect([typed, profileHas({ ...me, name: kept }, { name: typed })]).toStrictEqual([typed, true]);
+  }
+  expect(profileHas({ ...me, name: "Ana Prado" }, { name: "AnaPrado" })).toBe(
+    false
+  );
 });
 
 describe("a text with a limit", () => {

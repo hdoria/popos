@@ -177,6 +177,19 @@ struct PreferencesTests {
         #expect(!ProfileChange(name: "Ana").saved(in: nil))
     }
 
+    private struct NameCase: Decodable { let typed: String, kept: String }
+
+    /// The same table runs on the Android app, and there on the server's rule too (Preferences.test.ts).
+    @Test("a name was saved when the server has it as it keeps names")
+    func names() throws {
+        let mobile = (0..<5).reduce(URL(filePath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        for name in try JSONDecoder().decode([NameCase].self, from: Data(contentsOf: mobile.appending(path: "name-cases.json"))) {
+            var me = try JSONDecoder().decode(Person.self, from: Data(#"{"id":"p"}"#.utf8))
+            me.name = name.kept
+            #expect(ProfileChange(name: name.typed).saved(in: me), "\(name.typed.unicodeScalars.map(\.value))")
+        }
+    }
+
     @Test("follow the pause of the installation, and keep it when a person's own settings come")
     func pause() throws {
         guard case .event(.agentsPaused(let paused))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agents_paused","paused":true}}"#) else { Issue.record("agents_paused"); return }

@@ -171,7 +171,7 @@ export class Picks {
       if (accepted || answered) {
         return { ...keep, failed: !accepted };
       }
-      this.doubts.set(key, { told: false, value: going.sending });
+      this.doubts.set(key, { told: going.told, value: going.sending });
       return { ...keep, failed: false, lost: true };
     }
     going.sending = going.wanted;
@@ -213,13 +213,24 @@ export interface ProfileChange {
   readonly picture?: string | null;
 }
 
+const INVISIBLE =
+  /\u034F|[\u17B4\u17B5]|[\u180B-\u180F]|[\uFE00-\uFE0F]|[\p{Cf}\p{Cc}\u115F\u1160\u2800\u3164\uFFA0]/gu;
+
+/** A name as the server keeps it (src/shared/names.ts): what it has may not be what was typed. */
+const asServerKeeps = (name: string): string =>
+  name
+    .normalize("NFKC")
+    .replace(INVISIBLE, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+
 /** All that was sent is what the server has now: saved, though no answer said so. */
 export const profileHas = (
   me: Required<ProfileChange> | null,
   sent: ProfileChange
 ): boolean =>
   me !== null &&
-  (sent.name === undefined || sent.name === me.name) &&
+  (sent.name === undefined || asServerKeeps(sent.name) === me.name) &&
   (sent.about === undefined || sent.about === me.about) &&
   (sent.picture === undefined || sent.picture === me.picture);
 
