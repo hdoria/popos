@@ -16,7 +16,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { skipFirstSetup } from './helpers/first-setup'
-import { hearPage, nothingHeard, wentWrong } from './helpers/lost-openings'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -34,8 +33,7 @@ const MEMBER_ONLY = ['myAiAccounts']
 interface Watch {
   methods: Set<string>
   failed: string[]
-  // But for the one of an opening that the network lost: that page starts over by itself.
-  readonly errors: string[]
+  errors: string[]
   // While this page's line goes away: the person's access changes and the server retires it at the commit, or the
   // server restarts. A call on the old line is answered 410 (postgres-chat.ts): the page starts again and asks for
   // everything anew. At any other moment a 410 is a failure.
@@ -43,9 +41,7 @@ interface Watch {
 }
 
 function watch(page: Page): Watch {
-  const heard = nothingHeard()
-  hearPage(page, heard)
-  const w: Watch = { methods: new Set(), failed: [], get errors() { return wentWrong(heard) }, lineChanging: false }
+  const w: Watch = { methods: new Set(), failed: [], errors: [], lineChanging: false }
   page.on('request', (r) => {
     if (new URL(r.url()).pathname !== '/rpc') return
     const method = (r.postDataJSON() as { method?: string } | null)?.method
@@ -56,6 +52,7 @@ function watch(page: Page): Watch {
     const retired = r.status() === 410 && path === '/rpc' && w.lineChanging
     if (r.status() >= 400 && path !== '/favicon.ico' && !retired) w.failed.push(`${r.status()} ${path}`)
   })
+  page.on('pageerror', (e) => w.errors.push(e.message))
   return w
 }
 
