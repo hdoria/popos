@@ -33,39 +33,17 @@ contextBridge.exposeInMainWorld('tucanoDesktop', {
   os: process.platform,
   // Calls: this app gives the server's page the camera. One from before it doesn't say so (renderer/src/call-devices.ts).
   camera: true,
-  // The app's window closed, and no camera stays on (src/main/camera-off.ts). A page that was opening again just then
-  // wasn't told, and hears it as it starts listening.
+  // The app's window closed, and no camera stays on (src/main/camera-off.ts).
   onWindowClosed: (off: () => void): (() => void) => {
-    let listening = true
     const listener = (): void => {
       off()
     }
     ipcRenderer.on('server:window-closed', listener)
-    // The answer may get here after they touched the page, and turned the camera on: it is old by then.
-    let touched = false
-    const touch = (): void => {
-      touched = true
-    }
-    const ask = async (): Promise<void> => {
-      addEventListener('pointerdown', touch, true)
-      addEventListener('keydown', touch, true)
-      try {
-        const held: unknown = await ipcRenderer.invoke('server:camera-held')
-        if (held === true && listening && !touched) {
-          off()
-        }
-      } finally {
-        removeEventListener('pointerdown', touch, true)
-        removeEventListener('keydown', touch, true)
-      }
-    }
-    ask().catch(() => {
-      // The app refuses the camera all the same.
-    })
     return () => {
-      listening = false
       ipcRenderer.removeListener('server:window-closed', listener)
     }
   },
+  // Whether it closed since this server last got the camera: a page that was opening again just then wasn't told.
+  windowClosed: async (): Promise<unknown> => await ipcRenderer.invoke('server:closed-since-camera'),
   installUpdate: (): void => ipcRenderer.send('server:update-install')
 })

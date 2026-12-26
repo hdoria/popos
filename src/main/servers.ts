@@ -117,6 +117,8 @@ export class Servers {
   private cameraAsked: { access: string; answer: Promise<boolean> } | undefined
   private readonly refusals = new Refusals()
   private readonly cameraOff = new CameraOff()
+  // The servers that got no camera since the app's window closed.
+  private readonly closedSince = new Set<string>()
   // A server's page that didn't load: the address it was at, since when, how many tries so far, the next one.
   private retries = new Map<string, { url: string; since: number; n: number; timer?: ReturnType<typeof setTimeout> }>()
   private hangs = new Map<string, ReturnType<typeof setTimeout>>() // a load still waiting for the server's first answer
@@ -374,6 +376,7 @@ export class Servers {
       guard(ses, s.origin, {
         gotCamera: () => {
           this.cameraOff.gave()
+          this.closedSince.delete(s.id)
         },
         is: (sender) => this.views.get(s.id)?.webContents === sender && isOwnPage(this.loaded.get(sender) ?? '', s.origin),
         mayUseCamera: async () => await this.mayUseCamera(s.id),
@@ -695,6 +698,7 @@ export class Servers {
       const ended = await this.endKey(id)
       await session.fromPartition(`persist:server-${id}`).clearStorageData()
       this.save(this.list().filter((x) => x.id !== id))
+      this.closedSince.delete(id)
       return ended
     } finally {
       this.forgetting.delete(id)
@@ -728,14 +732,16 @@ export class Servers {
   windowClosed(): void {
     for (const { id } of this.list()) {
       this.refusals.hold(id)
+      this.closedSince.add(id)
     }
     this.tell('server:window-closed', null)
     this.cameraOff.start()
   }
 
-  // Whether this page gets no camera until the person does something in it.
-  cameraHeld(sender: WebContents): boolean {
-    return [...this.views].some(([id, view]) => view.webContents === sender && this.refusals.holds(id))
+  // Whether the window closed since this page's server last got the camera, whatever the person did in it meanwhile:
+  // coming back to its call, the page leaves the camera off then.
+  closedSinceCamera(sender: WebContents): boolean {
+    return [...this.views].some(([id, view]) => view.webContents === sender && this.closedSince.has(id))
   }
 
   // Before the app's window opens again: no camera is on in it that the person didn't turn on there.

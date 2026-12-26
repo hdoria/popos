@@ -19,6 +19,7 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FAKE_DEVICES, watchLines } from "./helpers/call-media";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { latch } from "./helpers/latch";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
 import type { Voice } from "./helpers/livekit";
 import { openPage, waitFor } from "./helpers/postgres-page";
@@ -387,6 +388,40 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       inApp("String(document.querySelector('.call-trouble')?.textContent)")
     ).resolves.toBe("undefined");
     await touch();
+    await press("Ligar a câmera");
+    await waitFor("Ana by her own hand", seesAna);
+    // On since the window opened: it comes back on.
+    await inApp("location.reload()");
+    await waitFor("Ana gone for a moment", async () => !(await seesAna()));
+    await waitFor("Ana again", seesAna);
+  }, 120_000);
+
+  it("comes back without the camera when they touch another thing in the new window before it does", async () => {
+    // The page, without its scripts until the touch.
+    const touched = latch();
+    let waiting = 0;
+    await app.context().route("**/*.js", async (route) => {
+      waiting += 1;
+      await touched.opened;
+      await route.continue();
+    });
+    await inApp("location.reload()");
+    await closeWindow();
+    await waitFor(
+      "her page without its scripts",
+      async () => await Promise.resolve(waiting > 0)
+    );
+    await openWindow();
+    await touch();
+    await setTimeout(300);
+    await expect(
+      inApp("document.querySelectorAll('button').length")
+    ).resolves.toBe(0);
+    touched.open();
+    await seen("the camera off", button("Ligar a câmera"));
+    await setTimeout(2000);
+    await goesOnHearing();
+    await expect(seesAna()).resolves.toBeFalsy();
     await press("Ligar a câmera");
     await waitFor("Ana by her own hand", seesAna);
   }, 120_000);

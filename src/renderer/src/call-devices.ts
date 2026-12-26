@@ -52,6 +52,30 @@ export function onCameraOff(off: () => void): () => void {
   };
 }
 
+// Whether the desktop app's window closed since this server last got the
+// camera, which nobody told a page that was opening again just then. Not known,
+// it did: nobody is seen without having asked to be.
+export async function closedSinceCamera(): Promise<boolean> {
+  if (!inTheApp()) {
+    return false;
+  }
+  try {
+    const app: unknown = Reflect.get(window, "tucanoDesktop");
+    if (
+      typeof app === "object" &&
+      app !== null &&
+      "windowClosed" in app &&
+      typeof app.windowClosed === "function"
+    ) {
+      const closed: unknown = await Reflect.apply(app.windowClosed, app, []);
+      return closed !== false;
+    }
+  } catch {
+    // The app didn't say.
+  }
+  return true;
+}
+
 // Outside HTTPS and localhost a browser gives a page neither.
 const capture = (): MediaDevices => {
   const devices: MediaDevices | undefined = window.isSecureContext

@@ -12,8 +12,8 @@ const fake = vi.hoisted(() => ({
   exposed: new Map<string, object>(),
   // What the app answers a page's questions with.
   handled: new Map<string, (event: object) => unknown>(),
-  // Whether the page gets no camera until the person touches it.
-  held: false,
+  // Whether the window closed since the server last got the camera.
+  closedSince: false,
   said: [] as string[],
   switches: [] as string[],
 }));
@@ -60,8 +60,6 @@ const { anything, telling } = vi.hoisted(() => ({
 const app = telling();
 const page = telling();
 const windows: ReturnType<typeof telling>[] = [];
-// Where the person's touches in a server's page reach its preload.
-const touched = new EventTarget();
 vi.mock(import("electron"), () => {
   const rest = anything();
   Object.assign(app, {
@@ -125,7 +123,9 @@ vi.mock(import("electron"), () => {
     ipcRenderer: {
       ...page,
       invoke: async (channel: string) =>
-        await Promise.resolve(channel === "server:camera-held" && fake.held),
+        await Promise.resolve(
+          channel === "server:closed-since-camera" && fake.closedSince
+        ),
     },
     nativeImage: rest,
     powerMonitor: rest,
@@ -144,7 +144,7 @@ vi.mock(import("../src/main/servers"), () => {
     // oxlint-disable-next-line eslint/prefer-arrow-callback -- made with `new`, which an arrow refuses
     Servers: vi.fn<() => object>(function made() {
       return {
-        cameraHeld: () => fake.held,
+        closedSinceCamera: () => fake.closedSince,
         list: () => [],
         menu: () => [],
         place: vi.fn<() => void>(),
@@ -174,11 +174,6 @@ let dir = "";
 beforeAll(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "popos-app-window-"));
   vi.stubEnv("TUCANO_DATA", dir);
-  vi.stubGlobal("addEventListener", touched.addEventListener.bind(touched));
-  vi.stubGlobal(
-    "removeEventListener",
-    touched.removeEventListener.bind(touched)
-  );
   Object.assign(app, { setPath: vi.fn<() => void>() });
   await import("../src/main/index");
   await setTimeout(0);
@@ -186,23 +181,24 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
   rmSync(dir, { force: true, recursive: true });
 });
 
-// A server's page, once it listens. `meanwhile`: before the app's answer to
-// whether the camera is held gets there.
-const listening = async (meanwhile?: () => void) => {
+// What a server's page does with the app.
+const inPage = async (what: string, ...said: unknown[]): Promise<unknown> => {
   await import("../src/preload/server");
   const given = fake.exposed.get("tucanoDesktop");
-  const hear: unknown = given && Reflect.get(given, "onWindowClosed");
-  if (typeof hear !== "function") {
-    throw new TypeError("The page has no way to hear it");
+  const does: unknown = given && Reflect.get(given, what);
+  if (typeof does !== "function") {
+    throw new TypeError(`The page has no ${what}`);
   }
+  return Reflect.apply(does, given, said);
+};
+
+// A server's page, once it listens.
+const listening = async () => {
   const off = vi.fn<() => void>();
-  const stop: unknown = Reflect.apply(hear, given, [off]);
-  meanwhile?.();
-  await setTimeout(0);
+  const stop = await inPage("onWindowClosed", off);
   return {
     off,
     stop: () => {
@@ -244,63 +240,28 @@ describe("the app's window", () => {
     expect(off).toHaveBeenCalledOnce();
   });
 
-  it("says whether the camera is held to a server's own page, and to nothing else", () => {
-    fake.held = true;
+  it("says whether it closed since the camera to a server's own page, and to nothing else", () => {
+    fake.closedSince = true;
     const askedBy = (url: string): unknown => {
       const mainFrame = { url };
-      return fake.handled.get("server:camera-held")?.({
+      return fake.handled.get("server:closed-since-camera")?.({
         sender: { mainFrame },
         senderFrame: mainFrame,
       });
     };
     expect(askedBy("https://ana.example.com/")).toBeTruthy();
     expect(askedBy("https://elsewhere.example.com/")).toBeFalsy();
-    fake.held = false;
+    fake.closedSince = false;
     expect(askedBy("https://ana.example.com/")).toBeFalsy();
   });
 
-  it("tells a page that wasn't listening yet as the window closed", async () => {
-    fake.held = true;
+  it("lets a server's page ask that, and says nothing of it unasked", async () => {
+    fake.closedSince = true;
     const { off, stop } = await listening();
-    expect(off).toHaveBeenCalledOnce();
+    await expect(inPage("windowClosed")).resolves.toBeTruthy();
+    expect(off).not.toHaveBeenCalled();
     stop();
-    fake.held = false;
-  });
-
-  it.each(["pointerdown", "keydown"])(
-    "leaves alone the camera of who touched the page before the answer got there, by %s",
-    async (touch) => {
-      fake.held = true;
-      const { off, stop } = await listening(() => {
-        touched.dispatchEvent(new Event(touch));
-      });
-      expect(off).not.toHaveBeenCalled();
-      page.say("server:window-closed");
-      expect(off).toHaveBeenCalledOnce();
-      stop();
-      fake.held = false;
-    }
-  );
-
-  it("tells a page whose window closed right after that touch, before the answer", async () => {
-    fake.held = true;
-    const { off, stop } = await listening(() => {
-      touched.dispatchEvent(new Event("pointerdown"));
-      page.say("server:window-closed");
-    });
-    expect(off).toHaveBeenCalledOnce();
-    stop();
-    fake.held = false;
-  });
-
-  it("goes by the touches after the question alone", async () => {
-    fake.held = true;
-    const { stop } = await listening();
-    touched.dispatchEvent(new Event("pointerdown"));
-    stop();
-    const again = await listening();
-    expect(again.off).toHaveBeenCalledOnce();
-    again.stop();
-    fake.held = false;
+    fake.closedSince = false;
+    await expect(inPage("windowClosed")).resolves.toBeFalsy();
   });
 });

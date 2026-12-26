@@ -540,21 +540,42 @@ describe("the camera when the app's window closes", () => {
 
   it("isn't on again in the new window before the person does something there", async () => {
     await expect(ask("ana", ["video"])).resolves.toBeTruthy();
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the stand-in above
-    const page = pageOf("ana") as unknown as Electron.WebContents;
-    const held = (): boolean => servers.cameraHeld(page);
-    expect(held()).toBeFalsy();
     servers.windowClosed();
-    expect(held()).toBeTruthy();
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     await expect(ask("ana", ["audio"])).resolves.toBeTruthy();
     input("mouseMove");
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     input("mouseDown");
-    expect(held()).toBeFalsy();
     await expect(ask("ana", ["video"])).resolves.toBeTruthy();
     // The yes from before still holds.
     expect(fake.asked).toHaveLength(1);
+  });
+
+  it("is remembered as closed until that server gets the camera again, whatever else is done there", async () => {
+    const closed = (id: string): boolean =>
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the stand-in above
+      servers.closedSinceCamera(pageOf(id) as unknown as Electron.WebContents);
+    await closedWithCamera();
+    servers.windowOpening();
+    expect([closed("ana"), closed("bia")]).toStrictEqual([true, true]);
+    input("mouseDown");
+    await expect(ask("ana", ["audio"])).resolves.toBeTruthy();
+    expect(closed("ana")).toBeTruthy();
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect([closed("ana"), closed("bia")]).toStrictEqual([false, true]);
+  });
+
+  it("isn't taken for closed when the person says no to it", async () => {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the stand-in above
+    const page = pageOf("ana") as unknown as Electron.WebContents;
+    expect(servers.closedSinceCamera(page)).toBeFalsy();
+    fake.says = 1;
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(servers.closedSinceCamera(page)).toBeFalsy();
+    servers.windowClosed();
+    input("mouseDown");
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(servers.closedSinceCamera(page)).toBeTruthy();
   });
 
   it("is found again after: no list of cameras is kept, and what was off stays off", () => {

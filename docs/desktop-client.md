@@ -134,7 +134,8 @@ the server kept when the sign-in started. An app from before this link says that
   every 50 to 150 ms for three seconds, and then every 5 to 15 seconds, for as long as there is no window, and five
   more times in the first half second of the next one. No page was measured sending a picture later than 0.51 seconds after the window closed (163 closings on
   a Mac and 36 on Linux, with Chromium's test camera). When the window opens again the camera is still off, and a page gets it only after the
-  person clicks or types there. Where no page has had the camera since the app opened, nothing is ended. Because that
+  person clicks or types there. A page opened again comes back to its call with the camera on only if the app says
+  that the window didn't close since that server last got the camera. Where no page has had the camera since the app opened, nothing is ended. Because that
   process may end while a page asks which cameras there are, the app has Chromium keep no list of them.
 - Closing the window with the preview of a call open turns the microphone off too: nobody is in a call yet.
 - The app draws a 40 px bar over a server's page, with the server's address and the way back. On a Mac, a page whose

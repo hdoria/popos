@@ -4,7 +4,12 @@
 // conversation hangs up nothing.
 import type { Call, EnteredCall } from "../../shared/calls";
 import type { CoreEvent } from "../../shared/rpc";
-import { onCameraOff, readWants, troubleOf } from "./call-devices";
+import {
+  closedSinceCamera,
+  onCameraOff,
+  readWants,
+  troubleOf,
+} from "./call-devices";
 import type { DeviceKind, Trouble, Wants } from "./call-devices";
 import type { AgentDoing, Media, MediaNews, Seat } from "./call-media";
 import { callIn, callNow, isIn, noCallIn, openedWithCalls } from "./calls";
@@ -409,12 +414,19 @@ export async function openedCalls(
   if (!isIn(call, you)) {
     return;
   }
+  // Heard from before the question on: the window may close while it is asked.
   const asked = heeding(kept.wants);
   try {
+    const off = kept.wants.camera && (await closedSinceCamera());
     if ((await whyLost(kept)) === "elsewhere" || mine.get() !== undefined) {
       return;
     }
-    await enterCall({ callId }, asked.wants(), signal);
+    const wants = asked.wants();
+    await enterCall(
+      { callId },
+      { ...wants, camera: wants.camera && !off },
+      signal
+    );
   } catch (error) {
     over.set(
       error instanceof Error ? { because: error.message } : { why: "over" }
