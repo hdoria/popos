@@ -352,7 +352,9 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   };
   return (
     <section
-      aria-label={L("ui.calls.yourCall")}
+      aria-label={
+        agent ? L("ui.calls.withName", { name: title }) : L("ui.calls.yourCall")
+      }
       className={`call-stage ${wide ? "is-wide" : ""}`}
       ref={stage}
       tabIndex={-1}

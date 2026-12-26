@@ -34,6 +34,8 @@ declare global {
     devicesMs: number;
     // Gives back the devices a test took away.
     plug: () => void;
+    // Each element that was told to play.
+    sounds: HTMLMediaElement[];
     tracks: MediaStreamTrack[];
   }
 }
@@ -92,6 +94,15 @@ async function person(id: string, width: number): Promise<Someone> {
   ]);
   await watchLines(context);
   await context.addInitScript(() => {
+    window.sounds = [];
+    const { prototype } = HTMLMediaElement;
+    // oxlint-disable-next-line typescript/unbound-method -- called on its own element
+    prototype.play = new Proxy(prototype.play, {
+      apply: async (play, element: HTMLMediaElement) => {
+        window.sounds.push(element);
+        await Reflect.apply(play, element, []);
+      },
+    });
     window.tracks = [];
     window.devicesMs = 0;
     const ask = navigator.mediaDevices.getUserMedia.bind(
@@ -153,6 +164,28 @@ const hears = async (one: Someone): Promise<void> => {
   });
 };
 
+// How far the sounds this page plays out loud have gone, in seconds.
+const played = async ({ tab }: Someone): Promise<number> =>
+  await tab.evaluate(() =>
+    [...new Set(window.sounds)]
+      .filter(
+        (one) =>
+          one instanceof HTMLAudioElement &&
+          !one.paused &&
+          !one.muted &&
+          one.volume > 0
+      )
+      .reduce((sum, one) => sum + one.currentTime, 0)
+  );
+
+const plays = async (one: Someone): Promise<void> => {
+  const before = await played(one);
+  await waitFor("sound out loud", async () => {
+    const now = await played(one);
+    return now > before + 0.5;
+  });
+};
+
 // The devices this page has open: none, once it is out of every call.
 const devicesOn = async ({ tab }: Someone): Promise<string[]> =>
   await tab.evaluate(() =>
@@ -197,7 +230,7 @@ const button = (one: Someone, name: string): Locator =>
   one.tab.getByRole("button", { exact: true, name });
 
 const stage = ({ tab }: Someone): Locator =>
-  tab.getByRole("region", { name: "A reunião em que você está" });
+  tab.getByRole("region", { name: /^(?:A reunião em que|Chamada com )/u });
 
 const seat = (one: Someone, name: string): Locator =>
   stage(one).getByRole("listitem").filter({ hasText: name });
@@ -438,7 +471,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await seen(ana, "Bia");
 
     await button(bia, "Sair da reunião").click();
-    await says(ana, "A reunião acabou.");
+    await says(ana, "A chamada acabou.");
     await stage(ana).waitFor({ state: "detached" });
     await expect(stage(bia).count()).resolves.toBe(0);
     await expect(devicesOn(ana)).resolves.toStrictEqual([]);
@@ -789,7 +822,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await seat(bia, "Você").waitFor();
     const before = bia.tab.viewportSize();
     await bia.tab.setViewportSize({ height: 553, width: 375 });
-    await button(bia, "Ampliar a reunião").click();
+    await button(bia, "Ampliar a chamada").click();
     // As many seats as fifteen people have.
     const shown = await stage(bia)
       .getByRole("list")
@@ -845,7 +878,7 @@ describe.skipIf(!ready)("calls on the page", () => {
       leave: button(phone, "Sair da reunião"),
       menu: button(phone, "Abrir o menu"),
       microphone: button(phone, "Desligar o microfone"),
-      widen: button(phone, "Ampliar a reunião"),
+      widen: button(phone, "Ampliar a chamada"),
     };
     const measure = async (
       width: number,
@@ -1024,7 +1057,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await Promise.all([hears(ana), hears(bia)]);
 
     await ask(ana, "setChannelPeople", { id, people: [ana.id] });
-    await says(bia, "Você não está mais na reunião.");
+    await says(bia, "Você não está mais na chamada.");
     await stage(bia).waitFor({ state: "detached" });
     const last = await heard(bia);
     await wait(2000);
@@ -1077,7 +1110,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await button(second, "Entrar por aqui").click();
     await go(second, "Entrar");
     await seat(second, "Você").waitFor();
-    await says(ana, "Você entrou nesta reunião por outra aba ou aparelho.");
+    await says(ana, "Você entrou nesta chamada por outra aba ou aparelho.");
     await shot(ana, "7-elsewhere");
     await wait(3000);
     await expect(button(second, "Desligar o microfone").count()).resolves.toBe(
@@ -1085,7 +1118,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     );
     await button(ana, "Entrar por aqui").click();
     await seat(ana, "Você").waitFor();
-    await says(second, "Você entrou nesta reunião por outra aba ou aparelho.");
+    await says(second, "Você entrou nesta chamada por outra aba ou aparelho.");
     await button(ana, "Sair da reunião").click();
     await second.tab.close();
   }, 90_000);
@@ -1130,6 +1163,10 @@ describe.skipIf(!ready)("calls on the page", () => {
       await agent.does("speaking");
       await seat(ana, "Lia").getByText("Falando").waitFor();
       await hears(ana);
+      await plays(ana);
+      await agent.does("working");
+      await seat(ana, "Lia").getByText("Trabalhando no pedido").waitFor();
+      await agent.does("speaking");
       const told = await fetch(`${server.url}/voice-bridge/events`, {
         body: JSON.stringify({
           events: [
@@ -1153,8 +1190,8 @@ describe.skipIf(!ready)("calls on the page", () => {
       await says(ana, "Que horas é a reunião?");
       await says(ana, "Às três da tarde.");
       await expect(
-        ana.tab.getByTitle("Dito em uma chamada").count()
-      ).resolves.toBe(2);
+        shownOf(ana.tab.getByTitle("Dito em uma chamada"))
+      ).resolves.toStrictEqual([true, true]);
       await shot(ana, "20-agent-speaking");
       await ana.tab.setViewportSize({ height: 800, width: 390 });
       await reachable(button(ana, "Desligar"), "hanging up on a phone");
@@ -1162,7 +1199,7 @@ describe.skipIf(!ready)("calls on the page", () => {
       await ana.tab.setViewportSize({ height: 800, width: 1280 });
       // Paused, no agent hears anyone.
       await ask(ana, "pauseAgents", { paused: true });
-      await says(ana, "A reunião acabou.");
+      await says(ana, "A chamada acabou.");
       await expect(devicesOn(ana)).resolves.toStrictEqual([]);
       await ask(ana, "pauseAgents", { paused: false });
     } finally {
@@ -1180,7 +1217,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await button(ana, "Entrar de novo").waitFor({ timeout: 60_000 });
     await says(
       ana,
-      "A conexão com a reunião caiu. As mensagens continuam funcionando."
+      "A conexão com a chamada caiu. As mensagens continuam funcionando."
     );
     await expect(devicesOn(ana)).resolves.toStrictEqual([]);
     await shot(ana, "8-media-gone");

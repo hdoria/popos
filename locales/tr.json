@@ -2247,7 +2247,7 @@
   "ui.board.yourAnswerGoesToTheConversation": "Yanıtın konuşmaya gider ve ajan devam eder.",
   "ui.calls.agentListening": "Dinliyor",
   "ui.calls.agentMissing": "Ajan aramada değil",
-  "ui.calls.agentPrivacy": "Sesin Deepgram tarafından yazıya dökülür, yanıtları ElevenLabs seslendirir. İkisi de harici hizmettir. Konuştuklarınız bu sohbette mesaj olarak kalır. Ses burada kaydedilmez.",
+  "ui.calls.agentPrivacy": "Sesin Deepgram tarafından yazıya dökülür, yanıtları ElevenLabs seslendirir. İkisi de harici hizmettir. Konuştuklarınız bu sohbette mesaj olarak kalır ve onları yalnızca sen ve ajan okur. Ses burada kaydedilmez.",
   "ui.calls.agentSpeaking": "Konuşuyor",
   "ui.calls.agentThinking": "Düşünüyor",
   "ui.calls.agentUnheard": "Mikrofonun kapalı",
