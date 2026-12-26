@@ -212,6 +212,8 @@ const FILED: Record<string, Record<string, RegExp>> = {
     'what stays out shows': /if !preview\.left\.isEmpty \{\s+Section \{ ForEach\(preview\.left, id: \\\.self\) \{ Text\(verbatim: leftName/,
     'the file shared is taken out when that ends': /onDismiss: \{ if let out \{ Task \{ await ExportFile\.erase\(out, after: ExportFile\.grace\) \} \} \}\) \{ ShareSheet/,
     'nothing is saved but by a button, and in doubt only where asking again is safe': /^(?:(?!desk\.confirm\(\))[\s\S])*if desk\.repeats \{\s+Button\("Tentar de novo"\) \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*Button \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'a screen reader says the file ready, the limit, the doubt and every error':
+      /^(?![\s\S]*error = words\()[\s\S]*if let file = desk\.file \{ announce\(brings\(file\)\)[\s\S]*== \.many \{ announce\(tooMany\)[\s\S]*error = why\s+announce\(why, failed: true\)[\s\S]*onChange\(of: desk\.unsure && !desk\.sending\) \{ if \$1 \{ announce\(\[inDoubt[\s\S]*error = why\s+announce\(why, failed: true\)/,
     'the news of the team settles a doubt': /onChange\(of: store\.agents\) \{ desk\.look\(\) \}/,
     'a cut text says so, and opens whole': /if start\.more \{ Button\("Continua: abrir o texto inteiro"\) \{ open = true \}[\s\S]*Whole\(text: text/,
     'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|AttributedString|\bLink\())[\s\S]*Text\(verbatim: oneLine\(text\)\)/,
@@ -226,6 +228,8 @@ const FILED: Record<string, Record<string, RegExp>> = {
     'what stays out shows': /preview\.left\.length > 0 \? \([\s\S]*preview\.left\.map\(\(x\) => <Text/,
     'the file shared is taken out when that ends': /await shareExport\(file\.name, file\.text, \(out\) => shareFiles\(\[out\]\)\)/,
     'nothing is saved but by a button, and in doubt only where asking again is safe': /^(?:(?!desk\.confirm\(\))[\s\S])*\{repeats \? \(\s+<SoftButton title=\{t\('Tentar de novo'\)\} enabled=\{!reading\} onClick=\{\(\) => run\(desk\.confirm\(\)\)\}(?:(?!desk\.confirm\(\))[\s\S])*onClick=\{\(\) => run\(desk\.confirm\(\)\)\}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'a screen reader says the file ready, the limit, the doubt and every error':
+      /accessibilityLiveRegion="assertive"><FormError text=\{text\}(?![\s\S]*<FormError)[\s\S]*<Wrong[\s\S]*footerSpoken>[\s\S]*<Text accessibilityLiveRegion="polite"[^>]*>\{t\('O arquivo tem[\s\S]*<Wrong[\s\S]*\{unsure && !sending \? \(\s+<View[^>]*>\s+<View accessibilityLiveRegion="polite"/,
     'the news of the team settles a doubt': /useEffect\(\(\) => desk\.look\(\), \[desk, agents\]\)/,
     'a cut text says so, and opens whole': /start\.more \? <SmallButton title=\{t\('Continua: abrir o texto inteiro'\)\}[\s\S]*<Whole text=\{text\}/,
     'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|TalkText|Linking|dataDetectorType))[\s\S]*\{oneLine\(text\)\}/,

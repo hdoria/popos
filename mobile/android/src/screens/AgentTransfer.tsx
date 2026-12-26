@@ -40,6 +40,11 @@ function words(e: unknown): string {
   return t('Resposta inesperada do servidor.')
 }
 
+/** What went wrong, said by a screen reader as it shows up. */
+function Wrong({ text }: { text: string }) {
+  return <View accessibilityLiveRegion="assertive"><FormError text={text} /></View>
+}
+
 /** Choosing the agents, reading what goes in the file, and sharing it. */
 export function AgentExport({ agent, onDismiss }: { agent: Agent; onDismiss: () => void }) {
   const store = useStore()
@@ -65,8 +70,8 @@ export function AgentExport({ agent, onDismiss }: { agent: Agent; onDismiss: () 
             <Text style={[body(14), { color: T.text2 }]}>{t('Vai no arquivo: nome, identificador, papel, aparência, esforço, instruções e as skills que cada um usa.')}</Text>
             <Text style={[body(14), { color: T.text2 }]}>{t('Nunca vai: conversas, memórias, documentos, acessos, conexões, canais, rotinas e modelos de IA.')}</Text>
           </View>
-          {error !== null ? <FormError text={error} /> : null}
-          <FormSection header={t('Agentes para exportar')} footer={blocked === 'many' ? t('Um arquivo leva até %lld agentes.', AGENT_FILE.agents) : null}>
+          {error !== null ? <Wrong text={error} /> : null}
+          <FormSection header={t('Agentes para exportar')} footer={blocked === 'many' ? t('Um arquivo leva até %lld agentes.', AGENT_FILE.agents) : null} footerSpoken>
             {desk.choices.map((a) => (
               <FormToggle key={a.id} title={oneLine(a.name)} checked={desk.has(a.id)} onChange={() => desk.toggle(a.id)} />
             ))}
@@ -97,7 +102,7 @@ function Written({ store, file, back }: { store: Store; file: AgentFile; back: (
   return (
     <FormColumn>
       <View style={{ paddingHorizontal: 20, gap: 10 }}>
-        <Text style={[body(16, 'semibold'), { color: T.text }]}>{t('O arquivo tem %@ e %@.', tp('%lld agentes', file.agents.length), skills)}</Text>
+        <Text accessibilityLiveRegion="polite" style={[body(16, 'semibold'), { color: T.text }]}>{t('O arquivo tem %@ e %@.', tp('%lld agentes', file.agents.length), skills)}</Text>
         <Text style={[body(14), { color: T.text2 }]}>
           {t('Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos.')}
         </Text>
@@ -187,7 +192,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
         <View style={{ paddingHorizontal: 16 }}>
           <SoftButton title={reading ? t('Lendo o arquivo…') : preview === null ? t('Escolher um arquivo') : t('Escolher outro arquivo')} icon={Icons.InsertDriveFile} enabled={!sending} onClick={pick} />
         </View>
-        {error !== null ? <FormError text={error} /> : null}
+        {error !== null ? <Wrong text={error} /> : null}
         {preview !== null ? (
           <>
             {preview.agents.map((a) => <AgentComing key={a.handle} a={a} />)}
