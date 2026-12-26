@@ -3,7 +3,6 @@
 export type VoiceRefusalCode =
   | "call.agent_not_in"
   | "call.ended"
-  | "call.no_model"
   | "call.not_started"
   | "call.speaker";
 

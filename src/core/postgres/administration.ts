@@ -59,7 +59,7 @@ import { emailOf, emailTaken, forgetEmailOf } from './person-emails'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { clearPrivateContext, purgeRemoved } from './person-purge'
-import { openSince, revokeKeysOf, type Stopped, stopEverythingOf } from './person-suspension'
+import { openSince, revokeKeysOf, type Stopped, stopEverythingOf, stopWorkOf } from './person-suspension'
 import { people as peopleTable, workspacePicture } from './schema'
 import { transaction } from './transaction'
 
@@ -83,10 +83,8 @@ export interface Effects {
   reopen?: string[]
   notices: PersonNotice[]
   invitesRevoked: string[]
-  // What a suspension stopped, for the server to end what is still under way.
+  // What went with the access of whoever was suspended, removed or left, for the server to end what is still under way.
   stopped?: Stopped
-  // Whoever left or was removed had routines on: they are off now, in the channels others read too.
-  routinesOff?: true
   // The subscriptions that went with their person, for the server to sign out of.
   accounts?: PlanAccount[]
 }
@@ -819,8 +817,6 @@ export class PostgresAdministration {
   private async endAccess(c: PoolClient, actorId: string, personId: string, now: number): Promise<Effects> {
     const removed = await c.query("UPDATE people SET removed_at = $2, suspended_at = NULL, picture = NULL WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
     if (!removed.rowCount) refuse('not-found')
-    // Shared routines stay in the channel. An administrator must take over before they run again.
-    const off = await c.query('UPDATE routines SET enabled = false, next_at = NULL WHERE owner = $1 AND enabled', [personId])
     // Keep the membership rows for the historical limits. The remaining readers need a new
     // list even when the departing person did not look after the channel.
     const { rows } = await c.query<{ id: string; keeper: boolean }>(
@@ -839,6 +835,9 @@ export class PostgresAdministration {
         keeperMessages[id] = (await systemLine(c, id, text, now)).id
       }
     }
+    // Shared routines stay in the channel. An administrator must take over before they run again. What else was under way
+    // is read here too: leaving then erases the private conversations, with the replies in them.
+    const stopped = await stopWorkOf(c, personId, now)
     // Only the address they confirmed is known here. An invite for another one of theirs stays (docs/adr/0013).
     const email = await emailOf(c, personId)
     const theirs = email === undefined ? [] : await revokeInvitesFor(c, email, { actor: actorId, now, reason: 'person-removed' })
@@ -850,9 +849,8 @@ export class PostgresAdministration {
     // Their own sign-ins with an AI provider: nobody is left here who may use them.
     const accounts = await removeAccountsOf(drizzleOn(c), personId, { at: now, by: actorId })
     return {
-      notices: [{ type: 'person-removed', id: personId }], invitesRevoked,
+      notices: [{ type: 'person-removed', id: personId }], invitesRevoked, stopped,
       ...(accounts.length ? { accounts } : {}),
-      ...((off.rowCount ?? 0) > 0 ? { routinesOff: true as const } : {}),
       ...(rows.length ? { changedChannels: rows.map((r) => r.id) } : {}),
       ...(Object.keys(keeperMessages).length ? { keeperMessages } : {})
     }

@@ -21,6 +21,13 @@
       "softwareKeyboardLayoutMode": "resize",
       "allowBackup": true,
       "predictiveBackGestureEnabled": false,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": ["DEFAULT", "BROWSABLE"],
+          "data": { "scheme": "popos", "host": "sign-in-return" }
+        }
+      ],
       "permissions": [
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
@@ -91,8 +98,7 @@
           }
         }
       ],
-      "./plugins/withTucanoAndroid",
-      "@react-native-community/datetimepicker"
+      "./plugins/withTucanoAndroid"
     ]
   }
 }

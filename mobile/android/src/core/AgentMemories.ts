@@ -1,4 +1,5 @@
 import { Decodable, type JSON, keyed, listOf } from './Models'
+import { briefOf } from './Proposals'
 import { Reread } from './Reread'
 import { Turns } from './Turns'
 
@@ -23,6 +24,11 @@ export class AgentMemory {
     /** This person may change it or delete it. The server says so of each one. */
     readonly canEdit: boolean,
   ) {}
+
+  /** Its words on one line, to tell it from another by ear. */
+  get brief(): string {
+    return briefOf(this.text)
+  }
 
   /** As the server has it once this person saved these words: in use again, for whoever reads the conversation now. */
   saved(text: string, you: string | null): AgentMemory {

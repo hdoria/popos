@@ -15,7 +15,7 @@ const { call, Refused } = vi.hoisted(() => ({
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
-vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null } }))
+vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null, leave() {} } }))
 vi.mock('../../app/Offline', () => ({
   eraseOffline() {},
   Offline: class {
@@ -33,6 +33,7 @@ vi.mock('../../app/Offline', () => ({
       return null
     }
     cache() {}
+    conversations = () => new Set<string>()
     reset() {}
   },
 }))
@@ -78,6 +79,13 @@ describe('SkillForm', () => {
     expect(form.with({ agents: ['vera'] }).dirty).toBe(true)
     expect(form.with({ name: 'other' }).dirty).toBe(true)
     expect(SkillForm.of(null).dirty).toBe(false)
+  })
+})
+
+describe('a long recipe', () => {
+  it('is noted past what the page recommends, as the page counts it', () => {
+    expect(SkillForm.of(skill({ body: 'a'.repeat(10_000) })).excess).toBe(0)
+    expect(SkillForm.of(skill({ body: `${'a'.repeat(9999)}🪶` })).excess).toBe(1)
   })
 })
 
@@ -162,6 +170,7 @@ describe('the store', () => {
 
   /** A line with these skills, seen by someone with this role. What it asks from here on is in `asked`. */
   async function open(role = 'owner', skills = two) {
+    if (store.phase === 'signedOut') store.phase = 'connecting' // signed in again
     const opening = store.reload()
     ;(await next(asked.length + 1)).bring(
       Snapshot.decode({ you: 'me', people: [person(role)], agents: [{ id: 'vera', name: 'Vera' }], skills: skills.map(raw) }),
@@ -309,33 +318,442 @@ describe('the store', () => {
     expect(names()).toEqual([])
   })
 
-  it('saves over the revision the form opened, and ends once the list has the new one', async () => {
-    let closed = false
-    const done = store.saveSkill(SkillForm.of(skill({ agents: ['vera', 'unknown'] })).with({ name: 'renamed' }))
-    void done.then(() => { closed = true })
-    const sent = await next(1)
-    // An agent this phone doesn't know goes back as it came.
-    expect([sent.method, sent.params]).toEqual([
-      'saveSkill',
-      { skill: { id: 's', name: 'renamed', description: 'When running the tests', body: '# Steps', agents: ['vera', 'unknown'] }, expectedAt: 10 },
-    ])
-    const saved = raw(skill({ name: 'renamed', updatedAt: 12 }))
-    sent.bring(saved)
-    const read = await next(2)
-    expect(read.method).toBe('listSkills')
-    await settled()
-    expect(closed).toBe(false)
-    read.bring([saved])
-    await done
-    expect(store.library.active.map((s) => s.updatedAt)).toEqual([12])
+  describe('the form', () => {
+    const LOST = new Error('the line fell')
+    const REFUSED = 'It changed since it was opened.'
+    const other = skill({ body: '# Theirs', updatedAt: 11 })
+    const news = { name: ' Tésts  do Core ', description: 'When testing ', body: '\n# New' }
+    const made = skill({ id: 'n', name: 'tests-do-core', description: 'When testing', body: '# New', agents: [], updatedAt: 30 })
+    const typed = (body: string) => (f: SkillForm) => f.with({ body })
+    const creating = () => {
+      const desk = store.skillDesk(null)
+      desk.edit((f) => f.with(news))
+      return desk
+    }
+    const sent = () => asked.filter((a) => a.method === 'saveSkill').map((a) => a.params)
+
+    it('saves over the revision it opened, and closes with what the server kept, without waiting for the list', async () => {
+      const desk = store.skillDesk(skill({ agents: ['vera', 'unknown'] }))
+      desk.edit((f) => f.with({ name: 'renamed' }))
+      const done = desk.save()
+      const save = await next(1)
+      // An agent this phone doesn't know goes back as it came.
+      expect([save.method, save.params]).toEqual([
+        'saveSkill',
+        { skill: { id: 's', name: 'renamed', description: 'When running the tests', body: '# Steps', agents: ['vera', 'unknown'] }, expectedAt: 10 },
+      ])
+      expect(desk.busy).toBe(true)
+      save.bring(raw(skill({ name: 'renamed', updatedAt: 12 })))
+      expect(await done).toBe(true)
+      expect([desk.busy, desk.notice]).toEqual([false, null])
+      // The list is still on its way, and the next change already goes over the new revision.
+      expect((await next(2)).method).toBe('listSkills')
+      expect(store.library.find('s')?.updatedAt).toBe(12)
+      expect(names()).toEqual(['other', 'renamed'])
+    })
+
+    it('a list asked for before the save does not bring the old revision back', async () => {
+      apply({ type: 'skills_changed' })
+      const early = await next(1)
+      const done = store.skillDesk(skill()).save()
+      ;(await next(2)).bring(raw(skill({ updatedAt: 12 })))
+      expect(await done).toBe(true)
+      early.bring(two.map(raw))
+      const late = await next(3)
+      expect(store.library.find('s')?.updatedAt).toBe(12)
+      late.bring([raw(skill({ updatedAt: 12 }))])
+      await vi.waitFor(() => expect(names()).toEqual(['core-tests']))
+    })
+
+    it('does not put a saved skill back in what this person lost meanwhile, nor in the next session', async () => {
+      const done = store.skillDesk(skill()).save()
+      const save = await next(1)
+      apply({ type: 'people', people: [person('member')] })
+      save.bring(raw(skill({ updatedAt: 12 })))
+      expect(await done).toBe(true)
+      expect(names()).toEqual([])
+
+      store.phase = 'signedOut'
+      asked = []
+      await open()
+      const again = store.skillDesk(skill()).save()
+      const old = await next(1)
+      store.phase = 'signedOut'
+      const opening = open('owner', [two[1]!])
+      old.bring(raw(skill({ updatedAt: 12 })))
+      await again
+      await opening
+      expect(names()).toEqual(['other'])
+    })
+
+    it('closes only with what was written while it was saving: it goes over the version just kept', async () => {
+      const desk = store.skillDesk(skill())
+      desk.edit(typed('# Mine'))
+      const done = desk.save()
+      const first = await next(1)
+      desk.edit((f) => f.with({ body: '# Mine, and more', agents: ['noor'] }))
+      first.bring(raw(skill({ body: '# Mine', updatedAt: 12 })))
+      await vi.waitFor(() => expect(sent()).toHaveLength(2))
+      expect(desk.busy).toBe(true)
+      expect(sent()[1]).toMatchObject({ skill: { id: 's', body: '# Mine, and more', agents: ['noor'] }, expectedAt: 12 })
+      asked.findLast((a) => a.method === 'saveSkill')!.bring(raw(skill({ body: '# Mine, and more', agents: ['noor'], updatedAt: 13 })))
+      expect(await done).toBe(true)
+      expect(sent()).toHaveLength(2)
+    })
+
+    it('a new skill written on while it was saving is one skill, and stays open when the rest is refused', async () => {
+      const desk = creating()
+      const done = desk.save()
+      const first = await next(1)
+      desk.edit(typed('# New, and more'))
+      first.bring(raw(made))
+      await vi.waitFor(() => expect(sent()).toHaveLength(2))
+      expect(sent()[1]).toMatchObject({ skill: { id: 'n', body: '# New, and more' }, expectedAt: 30 })
+      asked.findLast((a) => a.method === 'saveSkill')!.fail(new Refused(REFUSED))
+      asked.findLast((a) => a.method === 'listSkills')!.bring([...two, made].map(raw))
+      await vi.waitFor(() => expect(asked.filter((a) => a.method === 'listSkills')).toHaveLength(2))
+      asked.at(-1)!.bring([...two, made].map(raw))
+      expect(await done).toBe(false)
+      expect([desk.notice?.kind, desk.form.body]).toEqual(['refused', '# New, and more'])
+    })
+
+    it('what is written while a lost answer is looked for goes too', async () => {
+      const desk = creating()
+      const done = desk.save()
+      ;(await next(1)).fail(LOST)
+      const look = await next(2)
+      desk.edit(typed('# New, and more'))
+      look.bring([...two, made].map(raw))
+      const rest = await next(3)
+      expect(rest.params).toMatchObject({ skill: { id: 'n', body: '# New, and more' }, expectedAt: 30 })
+      rest.bring(raw({ ...made, body: '# New, and more', updatedAt: 31 } as Skill))
+      expect(await done).toBe(true)
+    })
+
+    it('written on, and the answer can’t be read: it says so, and the next save looks at the server first', async () => {
+      const desk = creating()
+      const done = desk.save()
+      const first = await next(1)
+      desk.edit(typed('# New, and more'))
+      first.bring(null)
+      expect(await done).toBe(false)
+      expect([desk.notice, desk.form.body]).toEqual([{ kind: 'unsure' }, '# New, and more'])
+      const again = desk.save()
+      ;(await next(2)).bring([...two, made].map(raw))
+      await vi.waitFor(() => expect(asked.length).toBeGreaterThan(2))
+      if (sent().length < 2) asked.at(-1)!.bring([...two, made].map(raw))
+      await vi.waitFor(() => expect(sent()).toHaveLength(2))
+      expect(sent()[1]).toMatchObject({ skill: { id: 'n' }, expectedAt: 30 })
+      asked.findLast((a) => a.method === 'saveSkill')!.bring(raw({ ...made, body: '# New, and more', updatedAt: 31 } as Skill))
+      expect(await again).toBe(true)
+    })
+
+    it('two taps send one', async () => {
+      const desk = store.skillDesk(skill())
+      const first = desk.save()
+      expect(await desk.save()).toBe(false)
+      expect(sent()).toHaveLength(1)
+      asked[0]!.bring(raw(skill({ updatedAt: 12 })))
+      expect(await first).toBe(true)
+    })
+
+    it('tells of the version someone else saved, keeps the text, and only goes over it when asked', async () => {
+      const desk = store.skillDesk(skill())
+      desk.edit(typed('# Mine'))
+      const done = desk.save()
+      ;(await next(1)).fail(new Refused(REFUSED))
+      ;(await next(2)).bring([raw(other)])
+      expect(await done).toBe(false)
+      expect(desk.notice).toMatchObject({ kind: 'changed', now: { body: '# Theirs', updatedAt: 11 } })
+      expect([desk.form.body, desk.busy]).toEqual(['# Mine', false])
+
+      // Saving again without choosing is refused again: it still goes over the one it opened.
+      const again = desk.save()
+      const second = await next(3)
+      expect(second.params.expectedAt).toBe(10)
+      second.fail(new Refused(REFUSED))
+      ;(await next(4)).bring([raw(other)])
+      expect(await again).toBe(false)
+
+      const over = desk.saveOver()
+      expect(await desk.saveOver()).toBe(false)
+      const third = await next(5)
+      expect(third.params).toEqual({ skill: { id: 's', name: 'core-tests', description: 'When running the tests', body: '# Mine', agents: ['vera'] }, expectedAt: 11 })
+      third.bring(raw(skill({ body: '# Mine', updatedAt: 12 })))
+      expect(await over).toBe(true)
+      expect(sent()).toHaveLength(3)
+    })
+
+    it('asks again when yet another version came between the choice and the save', async () => {
+      const desk = store.skillDesk(skill())
+      desk.edit(typed('# Mine'))
+      const done = desk.save()
+      ;(await next(1)).fail(new Refused(REFUSED))
+      ;(await next(2)).bring([raw(other)])
+      await done
+      const over = desk.saveOver()
+      ;(await next(3)).fail(new Refused(REFUSED))
+      ;(await next(4)).bring([raw(skill({ body: '# Third', updatedAt: 15 }))])
+      expect(await over).toBe(false)
+      expect(desk.notice).toMatchObject({ kind: 'changed', now: { updatedAt: 15 } })
+    })
+
+    it('goes over nothing without a version to go over', async () => {
+      expect(await store.skillDesk(skill()).saveOver()).toBe(false)
+      expect(asked).toEqual([])
+    })
+
+    it('says that the skill was deleted meanwhile, and keeps the text', async () => {
+      const desk = store.skillDesk(skill())
+      desk.edit(typed('# Mine'))
+      const done = desk.save()
+      ;(await next(1)).fail(new Refused(REFUSED))
+      ;(await next(2)).bring([])
+      expect(await done).toBe(false)
+      expect([desk.notice, desk.form.body]).toEqual([{ kind: 'gone' }, '# Mine'])
+    })
+
+    it('gives any other refusal in the server’s words', async () => {
+      const desk = store.skillDesk(skill())
+      const done = desk.save()
+      ;(await next(1)).fail(new Refused('Too long.'))
+      ;(await next(2)).bring(two.map(raw))
+      expect(await done).toBe(false)
+      expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: 'Too long.' } })
+    })
+
+    it('a refusal is said even when the list does not come', async () => {
+      const desk = store.skillDesk(skill())
+      const done = desk.save()
+      ;(await next(1)).fail(new Refused(REFUSED))
+      ;(await next(2)).fail(LOST)
+      expect(await done).toBe(false)
+      expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: REFUSED } })
+    })
+
+    it('an edit whose answer was lost, and is there, was saved: no one else changed it', async () => {
+      const desk = store.skillDesk(skill({ agents: ['vera', 'nico'] }))
+      desk.edit(typed('# Mine\n'))
+      const done = desk.save()
+      ;(await next(1)).fail(LOST)
+      ;(await next(2)).bring([raw(skill({ body: '# Mine', agents: ['nico', 'vera'], updatedAt: 12 }))])
+      expect(await done).toBe(true)
+      expect(sent()).toHaveLength(1)
+    })
+
+    it.each([
+      ['name', { name: 'core' }],
+      ['description', { description: 'Always' }],
+      ['recipe', { body: '# Theirs' }],
+      ['agents', { agents: ['vera'] }],
+      ['agent', { agents: ['vera', 'teo'] }],
+      ['agents, for everyone', { agents: [] }],
+      ['state', { state: 'archived' }],
+    ])('an edit whose answer was lost, where the %s is another, was someone else’s change', async (_, p) => {
+      const desk = store.skillDesk(skill({ agents: ['vera', 'nico'] }))
+      desk.edit(typed('# Mine'))
+      const done = desk.save()
+      ;(await next(1)).fail(LOST)
+      ;(await next(2)).bring([raw(skill({ body: '# Mine', agents: ['vera', 'nico'], updatedAt: 12, ...p }))])
+      expect(await done).toBe(false)
+      expect(desk.notice).toMatchObject({ kind: 'changed', now: p })
+    })
+
+    it('a new skill whose answer was lost, and is there, was made: the name isn’t someone else’s', async () => {
+      const done = creating().save()
+      ;(await next(1)).fail(LOST)
+      ;(await next(2)).bring([...two, made].map(raw))
+      expect(await done).toBe(true)
+      expect(sent()).toHaveLength(1)
+    })
+
+    it('an equal skill that was here before is not the new one', async () => {
+      await open('owner', [...two, made])
+      const desk = creating()
+      const done = desk.save()
+      ;(await next(1)).fail(LOST)
+      ;(await next(2)).bring([...two, made].map(raw))
+      expect(await done).toBe(false)
+      expect(desk.notice).toEqual({ kind: 'lost' })
+    })
+
+    it.each(['that failed', 'on its way again'])('puts the saved skill in a list from before a read %s', async (reading) => {
+      const read = store.readSkills()
+      ;(await next(1)).fail(LOST)
+      await read
+      if (reading === 'on its way again') void store.readSkills()
+      const sentAt = asked.length + 1
+      const done = store.skillDesk(skill()).save()
+      ;(await next(sentAt)).bring(raw(skill({ updatedAt: 12 })))
+      expect(await done).toBe(true)
+      expect(store.library.find('s')?.updatedAt).toBe(12)
+      expect(names()).toEqual(['core-tests', 'other'])
+    })
+
+    it('a saved skill alone does not pass for the list that did not come', async () => {
+      apply({ type: 'people', people: [person('owner')] })
+      ;(await next(1)).fail(LOST)
+      await vi.waitFor(() => expect(store.library.standing).toBe('failed'))
+      const done = store.skillDesk(skill()).save()
+      ;(await next(2)).bring(raw(skill({ updatedAt: 12 })))
+      expect(await done).toBe(true)
+      expect(names()).toEqual([])
+    })
+
+    it('knows which skills were there before it makes one: an equal one is never gone over', async () => {
+      apply({ type: 'people', people: [person('owner')] })
+      ;(await next(1)).fail(LOST)
+      await vi.waitFor(() => expect(store.library.standing).toBe('failed'))
+      const desk = creating()
+      const blind = desk.save()
+      ;(await next(2)).fail(LOST)
+      expect(await blind).toBe(false)
+      expect([desk.notice, sent()]).toEqual([{ kind: 'lost' }, []])
+
+      const done = desk.save()
+      ;(await next(3)).bring([...two, made].map(raw)) // someone else's, just as this one is written
+      ;(await next(4)).fail(LOST)
+      ;(await next(5)).bring([...two, made].map(raw))
+      expect(await done).toBe(false)
+      desk.edit((f) => f.with({ name: 'another-name' }))
+      const again = desk.save()
+      ;(await next(6)).bring([...two, made].map(raw))
+      const create = await next(7)
+      expect(create.params).toEqual({ skill: { name: 'another-name', description: 'When testing ', body: '\n# New', agents: [] } })
+      create.bring(raw(skill({ id: 'm', name: 'another-name', updatedAt: 40 })))
+      expect(await again).toBe(true)
+    })
+
+    it('says it wasn’t saved when the answer was lost and it isn’t there', async () => {
+      const desk = store.skillDesk(skill())
+      desk.edit(typed('# Mine'))
+      const done = desk.save()
+      ;(await next(1)).fail(LOST)
+      ;(await next(2)).bring(two.map(raw))
+      expect(await done).toBe(false)
+      expect([desk.notice, desk.form.body]).toEqual([{ kind: 'lost' }, '# Mine'])
+    })
+
+    it('not knowing, it says so, and looks at the server before sending again', async () => {
+      const desk = creating()
+      const done = desk.save()
+      ;(await next(1)).fail(LOST)
+      ;(await next(2)).fail(LOST)
+      expect(await done).toBe(false)
+      expect(desk.notice).toEqual({ kind: 'unsure' })
+
+      const blind = desk.save()
+      ;(await next(3)).fail(LOST)
+      expect(await blind).toBe(false)
+      expect([desk.notice, sent().length]).toEqual([{ kind: 'unsure' }, 1])
+
+      const again = desk.save()
+      ;(await next(4)).bring([...two, made].map(raw))
+      expect(await again).toBe(true)
+      expect(sent()).toHaveLength(1)
+    })
+
+    it('a new skill that was made and then written further is changed, not made twice', async () => {
+      const desk = creating()
+      const done = desk.save()
+      ;(await next(1)).fail(LOST)
+      ;(await next(2)).fail(LOST)
+      await done
+      desk.edit((f) => f.with({ name: 'another-name', body: '# Newer' }))
+      const again = desk.save()
+      ;(await next(3)).bring([...two, made].map(raw))
+      const change = await next(4)
+      expect(change.params).toEqual({ skill: { id: 'n', name: 'another-name', description: 'When testing ', body: '# Newer', agents: [] }, expectedAt: 30 })
+      change.bring(raw(skill({ id: 'n', name: 'another-name', updatedAt: 31 })))
+      expect(await again).toBe(true)
+    })
+
+    it('an answer lost that lands late is told apart when the next one is refused', async () => {
+      const desk = store.skillDesk(skill())
+      desk.edit(typed('# Mine'))
+      const done = desk.save()
+      ;(await next(1)).fail(LOST)
+      ;(await next(2)).bring(two.map(raw))
+      await done
+      const again = desk.save()
+      ;(await next(3)).bring(two.map(raw))
+      ;(await next(4)).fail(new Refused(REFUSED)) // the first one landed meanwhile
+      ;(await next(5)).bring([raw(skill({ body: '# Mine', updatedAt: 12 }))])
+      expect(await again).toBe(true)
+    })
+
+    it('waits a few seconds for the list, not for as long as it takes', async () => {
+      const desk = store.skillDesk(skill())
+      const done = desk.save()
+      const save = await next(1)
+      vi.useFakeTimers()
+      try {
+        save.fail(LOST)
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(asked).toHaveLength(2)
+        expect(await done).toBe(false)
+        expect([desk.notice, desk.busy]).toEqual([{ kind: 'unsure' }, false])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('draws again at each change of its own', async () => {
+      const drawn = vi.fn()
+      const desk = store.skillDesk(skill(), drawn)
+      desk.edit(typed('# Mine'))
+      expect(drawn).toHaveBeenCalledTimes(1)
+      const done = desk.save()
+      expect(drawn).toHaveBeenCalledTimes(2)
+      ;(await next(1)).bring(raw(skill({ updatedAt: 12 })))
+      await done
+      expect(drawn).toHaveBeenCalledTimes(3)
+    })
   })
 
-  it('gives a refused save to the form at once, in the server’s words, and reads the list', async () => {
-    const done = store.saveSkill(SkillForm.of(skill()))
-    ;(await next(1)).fail(new Refused('It changed since it was opened.'))
-    await expect(done).rejects.toMatchObject({ why: 'It changed since it was opened.' })
-    ;(await next(2)).bring([raw(skill({ updatedAt: 11 }))])
-    await vi.waitFor(() => expect(store.library.active.map((s) => s.updatedAt)).toEqual([11]))
+  it.each([
+    ['archive', (s: Store) => s.archiveSkill(skill(), true), skill({ state: 'archived', updatedAt: 11 })],
+    ['delete', (s: Store) => s.removeSkill(skill()), null],
+    ['restore', (s: Store) => s.restoreSkill(skill(), new SkillVersion({ id: 7, name: 'taken', description: 'Old', body: '# Old' })), skill({ description: 'Old', body: '# Old', updatedAt: 11 })],
+  ])('looks at the server before saying it couldn’t %s, when the answer was lost', async (_, change, now) => {
+    const there = change(store)
+    ;(await next(1)).fail(new Error('the line fell'))
+    ;(await next(2)).bring(now === null ? [] : [raw(now)])
+    expect(await there).toBe(true)
+    expect(store.problem).toBeNull()
+
+    await open()
+    asked = []
+    const not = change(store)
+    ;(await next(1)).fail(new Error('the line fell'))
+    ;(await next(2)).bring(two.map(raw))
+    expect(await not).toBe(false)
+    expect(store.problem).toMatch(/^Não consegui/)
+  })
+
+  it('a list that did not come is not an empty one, until it comes', async () => {
+    expect(store.library.standing).toBe('here')
+    apply({ type: 'people', people: [person('owner')] })
+    expect([names(), store.library.standing]).toEqual([[], 'reading'])
+    ;(await next(1)).fail(new Error('timeout'))
+    await vi.waitFor(() => expect(store.library.standing).toBe('failed'))
+
+    const again = store.readSkills()
+    expect(store.library.standing).toBe('reading')
+    ;(await next(2)).bring([])
+    await again
+    expect([names(), store.library.standing]).toEqual([[], 'here'])
+  })
+
+  it('a list that did not come in one session says nothing of the next', async () => {
+    const read = store.readSkills()
+    ;(await next(1)).fail(new Error('timeout'))
+    await read
+    expect(store.library.standing).toBe('failed')
+    store.phase = 'signedOut'
+    asked = []
+    await open('owner', [])
+    expect(store.library.standing).toBe('here')
   })
 
   it('takes one change at a time to each skill, until the list says how it ended', async () => {

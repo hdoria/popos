@@ -2,16 +2,17 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import type { Server } from '../../app/Servers'
 import { Refusal, Store } from '../../app/Store'
 import { AgentAccess } from '../AgentAccess'
-import { type AgentFields, agentFields, newAgent } from '../AgentForm'
+import { type AgentFields, agentFields, firstAsked, newAgent } from '../AgentForm'
 import { Link } from '../Link'
-import { Agent, type JSON, Snapshot } from '../Models'
+import { Agent, type JSON, Person, Snapshot } from '../Models'
 import { Event } from '../Wire'
 
 const { call } = vi.hoisted(() => ({ call: vi.fn() }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => [x, ...args].join('|') }))
-vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null } }))
+vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null, leave() {} } }))
 vi.mock('../../app/Offline', () => ({
+  eraseOffline: () => {},
   Offline: class {
     pending = []
     chatPins = () => new Set<string>()
@@ -19,6 +20,8 @@ vi.mock('../../app/Offline', () => ({
     muted = () => []
     recent = () => null
     cache() {}
+    reset() {}
+    conversations = () => new Set<string>()
   },
 }))
 vi.mock('../Link', () => ({
@@ -194,4 +197,167 @@ test('news about the AI services makes the models be read again', async () => {
   const before = store.aiRevision
   ;(store as unknown as { apply(e: Event | null): void }).apply(Event.decode({ type: 'ai' }))
   expect(store.aiRevision).toBe(before + 1)
+})
+
+const TESTS = [...ALL, 'releaseAgent']
+const hear = (store: Store, json: JSON) => (store as unknown as { apply(e: Event | null): void }).apply(Event.decode(json))
+
+test('starting in test is offered as on the page: to who manages agents, sees them all and has someone here to keep it from', async () => {
+  const me = (f: object = {}) => new Person({ id: 'me', role: 'member', ...f })
+  const access = new AgentAccess(true)
+  const owner = new Person({ id: 'o', role: 'owner' })
+  expect(access.testsFirst(me(), [owner, me()])).toBe(true)
+  expect(access.testsFirst(owner, [owner])).toBe(false)
+  expect(access.testsFirst(me({ limited: true }), [owner, me()])).toBe(false)
+  expect(new AgentAccess().testsFirst(me(), [owner, me()])).toBe(false)
+  // The first of all is for whoever is here already.
+  expect(access.testsFirst(me(), [owner, me()], true)).toBe(false)
+  // Not before the app knows who this person is.
+  expect(access.testsFirst(null, [owner, me()])).toBe(false)
+  expect((await open(team(manager, TESTS))).store.testsAgents()).toBe(true)
+  expect((await open(team(manager))).store.testsAgents()).toBe(false)
+})
+
+test('an agent in test goes to the team by who manages agents, on a server that takes it', async () => {
+  const agent = (f: object) => Agent.decode({ id: 'a', testing: true, ...f })
+  const access = new AgentAccess(true)
+  expect([{}, { archived: true }, { archived: true, deleted: true }, { testing: false }].map((f) => access.releases(agent(f)))).toEqual([true, false, false, false])
+  expect(new AgentAccess().releases(agent({}))).toBe(false)
+  const { store, sent } = await open(joined({ id: 't', name: 'Teo', testing: true }, team(manager, TESTS)))
+  expect(store.releases(store.agent('t')!)).toBe(true)
+  expect(await store.releaseAgent('t')).toBe(true)
+  expect(sent).toEqual([['releaseAgent', { id: 't' }]])
+  const { store: older } = await open(joined({ id: 't', name: 'Teo', testing: true }))
+  expect(older.releases(older.agent('t')!)).toBe(false)
+})
+
+test('an agent made in test says so, and is asked into no channel', async () => {
+  const made = { id: 'novo', name: 'Ana', testing: true }
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: () => made }, joined(made, team(manager, TESTS)))
+  const f: AgentFields = { ...firstAsked, name: 'Ana', wiki: 'read', channels: new Set(['c2']) }
+  expect(await store.createAgent(f, false)).toBe('novo')
+  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '', wiki: 'read', testing: true }]])
+})
+
+test('where test is not offered, the agent is made for the team', async () => {
+  const { store, sent } = await open(team(manager), { createAgent: () => ({ id: 'novo', name: 'Ana' }) }, joined({ id: 'novo', name: 'Ana' }))
+  await store.createAgent({ ...firstAsked, name: 'Ana' }, false)
+  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '' }]])
+})
+
+test('asked again without the test after an answer that never came, the agent goes to the team', async () => {
+  const made = { id: 'novo', name: 'Ana', instructions: '', testing: true }
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: () => { throw new Error('offline') } }, joined(made, team(manager, TESTS)))
+  const f: AgentFields = { ...firstAsked, name: 'Ana' }
+  await expect(store.createAgent(f, false)).rejects.toMatchObject({ offline: true })
+  expect(await store.createAgent({ ...f, testing: false }, false)).toBe('novo')
+  expect(sent.slice(1)).toEqual([['releaseAgent', { id: 'novo' }]])
+})
+
+test('asked again in test when it was already made for the team, that is said', async () => {
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: () => { throw new Error('offline') } }, joined({ id: 'novo', name: 'Ana', instructions: '' }, team(manager, TESTS)))
+  await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
+  expect(await store.createAgent({ ...firstAsked, name: 'Ana' }, false)).toBe('novo')
+  expect(sent.map(([method]) => method)).toEqual(['createAgent'])
+  expect(store.problem).toBe('%@ já está disponível para a equipe.|Ana')
+})
+
+test('signed out, nothing of making agents stays: not the right, nor an answer still on its way', async () => {
+  let answer = (_: JSON) => {}
+  let calls = 0
+  const { store } = await open(team(manager, TESTS), { createAgent: () => { if (calls++ === 0) throw new Error('offline'); return new Promise((done) => { answer = done }) as unknown as JSON } })
+  await expect(store.createAgent({ ...firstAsked, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
+  const late = store.createAgent({ ...firstAsked, name: 'Bia' }, false)
+  await vi.waitFor(() => expect(calls).toBe(2))
+  store.phase = 'signedOut'
+  expect([store.managesAgents, store.testsAgents()]).toEqual([false, false])
+  answer({ id: 'novo', name: 'Bia' })
+  expect(await late).toBeNull()
+  expect(store.problem).toBeNull()
+  // Someone else's agent with that name isn't the one the last session asked for.
+  store.agents = [Agent.decode({ id: 'x', name: 'Ana', instructions: '' })]
+  expect(store.madeBefore('Ana')).toBeNull()
+})
+
+const askedAll: AgentFields = { ...firstAsked, name: 'Ana', channels: new Set(['c1', 'c2']) }
+const lose = () => { throw new Error('offline') }
+const methods = (sent: [string, JSON][]) => sent.map(([method]) => method)
+
+test('signed out while a lost creation is looked for, it is not made anew', async () => {
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: lose })
+  await expect(store.createAgent(askedAll, false)).rejects.toMatchObject({ offline: true })
+  const answer = call.getMockImplementation()!
+  call.mockImplementation(async (...args: unknown[]) => { if (args[0] === 'snapshot') store.phase = 'signedOut'; return answer(...args) })
+  expect(await store.createAgent(askedAll, false)).toBeNull()
+  expect(methods(sent)).toEqual(['createAgent'])
+})
+
+test('signed out while a lost creation is changed, it is not released', async () => {
+  const made = { id: 'novo', name: 'Ana', instructions: '', testing: true }
+  const leave = { now: () => {} }
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: lose, updateAgent: () => { leave.now(); return null } }, joined(made, team(manager, TESTS)))
+  leave.now = () => { store.phase = 'signedOut' }
+  await expect(store.createAgent(askedAll, false)).rejects.toMatchObject({ offline: true })
+  expect(await store.createAgent({ ...askedAll, testing: false, role: 'Outra' }, false)).toBeNull()
+  expect(methods(sent)).toEqual(['createAgent', 'updateAgent'])
+})
+
+test('signed out while an agent goes into its channels, it goes into no other and nothing is said', async () => {
+  const made = { id: 'novo', name: 'Ana' }
+  const leave = { now: () => {} }
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: () => made, setChannelMembers: () => { leave.now(); return lose() } }, joined(made, team(manager, TESTS)))
+  leave.now = () => { store.phase = 'signedOut' }
+  expect(await store.createAgent({ ...askedAll, testing: false }, false)).toBeNull()
+  expect(methods(sent)).toEqual(['createAgent', 'setChannelMembers'])
+  expect(store.problem).toBeNull()
+})
+
+test('the first agent of all is made for the team, whatever the form says', async () => {
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: () => ({ id: 'novo', name: 'Ana' }) }, joined({ id: 'novo', name: 'Ana' }, team(manager, TESTS)))
+  expect(await store.createAgent({ ...firstAsked, name: 'Ana' }, false, true)).toBe('novo')
+  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '', first: true }]])
+})
+
+test('the first agent of all, made as this phone was signed out, says nothing to whoever comes next', async () => {
+  let made = (_: JSON) => {}
+  const { store } = await open(team(manager, TESTS), { createAgent: () => new Promise((done) => { made = done }) as unknown as JSON })
+  const late = store.createAgent({ ...firstAsked, name: 'Ana' }, false, true)
+  store.phase = 'signedOut'
+  made({ id: 'novo', name: 'Ana' })
+  expect([await late, store.firstSetup]).toEqual([null, null])
+})
+
+test('released late, the agent is read again, and shows no more as in test', async () => {
+  const made = { id: 'novo', name: 'Ana', instructions: '' }
+  const at = { reads: 0 }
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: lose })
+  await expect(store.createAgent({ ...firstAsked, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
+  const answer = call.getMockImplementation()!
+  call.mockImplementation(async (...args: unknown[]) =>
+    args[0] === 'snapshot' ? joined({ ...made, ...(at.reads++ === 0 && { testing: true }) }, team(manager, TESTS)) : answer(...args))
+  expect(await store.createAgent({ ...newAgent, name: 'Ana' }, false)).toBe('novo')
+  expect(methods(sent)).toEqual(['createAgent', 'releaseAgent'])
+  expect(store.agent('novo')?.raw).not.toHaveProperty('testing')
+})
+
+test('a creation that fails after signing out is not remembered for whoever comes next', async () => {
+  let fail = () => {}
+  const { store } = await open(team(manager, TESTS), { createAgent: () => new Promise((_, no) => { fail = () => no(new Error('offline')) }) as unknown as JSON })
+  const late = store.createAgent({ ...firstAsked, name: 'Ana' }, false)
+  store.phase = 'signedOut'
+  fail()
+  await expect(late).rejects.toMatchObject({ offline: true })
+  store.agents = [Agent.decode({ id: 'x', name: 'Ana', instructions: '' })]
+  expect(store.madeBefore('Ana')).toBeNull()
+})
+
+test('a release still on its way at the sign-out keeps nothing busy, and says nothing afterwards', async () => {
+  let answer = () => {}
+  const { store } = await open(joined({ id: 't', name: 'Teo', testing: true }, team(manager, TESTS)), { releaseAgent: () => new Promise((done) => { answer = () => done(null) }) as unknown as JSON })
+  const late = store.releaseAgent('t')
+  expect(store.releasing('t')).toBe(true)
+  store.phase = 'signedOut'
+  expect(store.releasing('t')).toBe(false)
+  answer()
+  expect(await late).toBe(false)
 })

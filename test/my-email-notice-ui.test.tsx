@@ -9,7 +9,7 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
-import { L } from "../src/shared/lang";
+import { inLang, L, locale } from "../src/shared/lang";
 import type { MyEmail } from "../src/shared/sign-in-email";
 
 // Two tabs of one browser: they share what it keeps, and nothing else.
@@ -208,19 +208,22 @@ const click = async (label: string): Promise<void> => {
     await Promise.resolve();
   });
 };
-const submit = async (value: string): Promise<void> => {
-  const field = document.querySelector("#here input") ?? {};
-  const key = Object.keys(field).find((k) => k.startsWith("__reactProps"));
-  // linkedom's fields don't reach React's onChange: its own handler, as typing
-  // calls it.
+// linkedom's fields don't reach React's onChange: its own handler, as typing
+// calls it, and what it has in the field.
+const field = (): { onChange: (event: unknown) => void; value: string } => {
+  const drawn = document.querySelector("#here input") ?? {};
+  const key = Object.keys(drawn).find((k) => k.startsWith("__reactProps"));
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- React's own props
-  const props = Reflect.get(field, key ?? "") as {
-    onChange: (event: unknown) => void;
-  };
+  return Reflect.get(drawn, key ?? "") as ReturnType<typeof field>;
+};
+const type = async (value: string): Promise<void> => {
   await act(async () => {
-    props.onChange({ target: { value } });
+    field().onChange({ target: { value } });
     await Promise.resolve();
   });
+};
+const submit = async (value: string): Promise<void> => {
+  await type(value);
   await act(async () => {
     const event = new window.Event("submit", {
       bubbles: true,
@@ -632,6 +635,9 @@ const alert = (): string =>
   document.querySelector("#here [role=alert]")?.textContent ?? "";
 const row = (): string =>
   document.querySelector("#here .my-email")?.textContent ?? "";
+// What the field for the code says of it.
+const label = (): string =>
+  document.querySelector("#here .field__label")?.textContent ?? "";
 // Only the read that left first, or all of them but that one.
 const answersFirst = async (found: object): Promise<void> => {
   const [first, ...later] = held;
@@ -644,6 +650,21 @@ const answersLater = async (found: object): Promise<void> => {
   held = later;
   await answers("myEmail", found);
   held = [first!];
+};
+const losesRead = async (): Promise<void> => {
+  await answers("myEmail", LOST);
+};
+const finds = async (mine: MyEmail): Promise<void> => {
+  await answers("myEmail", { result: mine });
+};
+const confirms = async (): Promise<void> => {
+  await typeCode();
+  await answers("confirmMyEmail", done);
+};
+// How the page says that this address is mine.
+const have = ({ confirmedAt = 0, email = "" }: MyEmail): string => {
+  const date = new Date(confirmedAt).toLocaleDateString(locale());
+  return L("ui.myEmail.have", { date, email });
 };
 
 // The server says that the message didn't go while the page still reads the
@@ -663,6 +684,58 @@ describe("a code that could not be sent", () => {
     await answers("myEmail", { result: OLD });
     await click(L("ui.myEmail.change"));
   };
+
+  it("is not said to be sent while its notice is up", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe(unsent);
+    expect(label()).toBe(L("shared.signIn.code"));
+    // Nor with something else said in the notice's place.
+    await typeCode();
+    await answers("confirmMyEmail", wrong);
+    expect(alert()).toBe(L("shared.signIn.wrongCode", { left: 4 }));
+    expect(label()).toBe(L("shared.signIn.code"));
+    // It went the next time it was tried.
+    await news();
+    await answers("myEmail", { result: PENDING });
+    expect(label()).toBe(sent);
+  });
+
+  // The mail server may have taken it, and only its answer was lost.
+  it.each([
+    ["en", "We couldn’t confirm that the code was sent to"],
+    ["pt", "Não conseguimos confirmar o envio do código para"],
+    ["tr", "adresine gönderildiğini doğrulayamadık"],
+  ])("is said to be unconfirmed, not refused, in %s", (lang, words) => {
+    const { email } = MINE;
+    const said = inLang(lang, () => L("ui.myEmail.unsent", { email }));
+    expect(said).toContain(words);
+    expect(said).toContain(email);
+  });
+
+  // A screen reader says an alert when it comes to the page, not when it stays.
+  it("is announced again for the next code, and at no other read", async () => {
+    const notices = new Set<Element | null>();
+    const drawnBy = async (found: MyEmail): Promise<number> => {
+      await answers("myEmail", { result: found });
+      expect(alert()).toBe(unsent);
+      notices.add(document.querySelector("#here [role=alert]"));
+      return notices.size;
+    };
+    await opensForm();
+    await asks();
+    await expect(drawnBy(UNSENT)).resolves.toBe(1);
+    await news();
+    await expect(drawnBy(UNSENT)).resolves.toBe(1);
+    await seconds(1);
+    await click(L("shared.signIn.resend"));
+    await answers("askMyEmail", { result: CODE });
+    const next = { ...CODE, resendAt: 2, unsent: true };
+    await expect(drawnBy({ ...OLD, pending: next })).resolves.toBe(2);
+    await news();
+    await expect(drawnBy({ ...OLD, pending: next })).resolves.toBe(2);
+  });
 
   it("is told by the read that began last, when it comes last", async () => {
     await opensForm();
@@ -789,6 +862,630 @@ describe("a code that could not be sent", () => {
     await answers("myEmail", { error: "refused" });
     expect(alert()).toBe("refused");
   });
+
+  const offline = L("ui.rpc.noConfirmation");
+  const confirm = L("ui.myEmail.confirm");
+  const over = { result: { status: "gone" } };
+  // Another code is asked for in the form of the first.
+  const asksAgain = async (): Promise<void> => {
+    await seconds(1);
+    await click(L("shared.signIn.resend"));
+    await answers("askMyEmail", { result: CODE });
+  };
+
+  it("is told by a newer read than the one the network lost", async () => {
+    await opensForm();
+    await asks();
+    await losesRead();
+    expect(alert()).toBe(offline);
+    await news();
+    expect(alert()).toBe(offline);
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe(unsent);
+    expect(row()).not.toContain(offline);
+  });
+
+  it("is still told when an older read is lost after it", async () => {
+    await opensForm();
+    await asks();
+    await news();
+    await answersLater({ result: UNSENT });
+    await losesRead();
+    expect(alert()).toBe(unsent);
+    expect(row()).not.toContain(offline);
+  });
+
+  it("is told once the network that lost both reads lets one through", async () => {
+    await opensForm();
+    await asks();
+    await news();
+    await losesRead();
+    expect(alert()).toBe(offline);
+    answer = () => ({ result: UNSENT });
+    await seconds(1);
+    expect(alert()).toBe(unsent);
+  });
+
+  it("is told by the read of the last one asked for, the first one lost", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: PENDING });
+    await asksAgain();
+    await asksAgain();
+    await answersFirst(LOST);
+    expect(alert()).toBe(offline);
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe(unsent);
+  });
+
+  it("leaves the network's words when the first one is lost last", async () => {
+    await opensForm();
+    await asks();
+    await news();
+    await answersLater({ result: UNSENT });
+    await asksAgain();
+    await answersLater(LOST);
+    expect(alert()).toBe(offline);
+    // What is here is of the code before, not of the one just asked for.
+    await losesRead();
+    expect(alert()).toBe(offline);
+    await news();
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe(unsent);
+  });
+
+  it("leaves the network's words over a read that left before", async () => {
+    await opensForm();
+    await news();
+    const before = held;
+    held = [];
+    await asks();
+    await losesRead();
+    held = before;
+    await answers("myEmail", { result: PENDING });
+    expect(alert()).toBe(offline);
+  });
+
+  it("is told of the same code, left and asked for again, its read lost", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: PENDING });
+    await click(L("shared.signIn.changeEmail"));
+    await asks();
+    await losesRead();
+    // Until a newer one comes, the code left is still the one known here.
+    expect(row()).not.toContain(confirm);
+    await news();
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe(unsent);
+    expect(row()).toContain(confirm);
+    // And it is the code of the form from here on, also when typed wrong.
+    await typeCode();
+    await answers("confirmMyEmail", wrong);
+    expect(alert()).toBe(L("shared.signIn.wrongCode", { left: 4 }));
+    expect(row()).toContain(confirm);
+  });
+
+  it("brings that code back also when it was asked for once more in vain", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: PENDING });
+    await click(L("shared.signIn.changeEmail"));
+    await asks();
+    await losesRead();
+    await submit(MINE.email);
+    await answers("askMyEmail", { error: "refused" });
+    await news();
+    await answers("myEmail", { result: PENDING });
+    expect(row()).toContain(confirm);
+    expect(alert()).toBe("refused");
+  });
+
+  it("is told of that same code when the news came before the loss", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: PENDING });
+    await click(L("shared.signIn.changeEmail"));
+    await asks();
+    await news();
+    await answersLater({ result: UNSENT });
+    await losesRead();
+    expect(alert()).toBe(unsent);
+    expect(row()).toContain(confirm);
+  });
+
+  const says = (): object => ({
+    alert: alert(),
+    form: row().includes(confirm),
+    offline: row().includes(offline),
+  });
+
+  // What the code typed was answered stays until something else is done.
+  describe.each([
+    ["a wrong code", wrong, L("shared.signIn.wrongCode", { left: 4 })],
+    ["a code that is over", over, L("ui.myEmail.askAgain")],
+  ])("leaves %s to be said", (_name, found, words) => {
+    const types = async (): Promise<void> => {
+      await typeCode();
+      await answers("confirmMyEmail", found);
+    };
+    const stays = { alert: words, form: found === wrong, offline: false };
+
+    it("by a newer read", async () => {
+      await opensForm();
+      await asks();
+      await answers("myEmail", { result: PENDING });
+      await types();
+      await news();
+      await answers("myEmail", { result: UNSENT });
+      expect(says()).toStrictEqual(stays);
+    });
+
+    it("by a read lost after it, a newer one here already", async () => {
+      await opensForm();
+      await asks();
+      await news();
+      await answersLater({ result: PENDING });
+      await types();
+      await losesRead();
+      expect(says()).toStrictEqual(stays);
+    });
+
+    it("by a read lost after it, and by the newer one that follows", async () => {
+      await opensForm();
+      await asks();
+      await answers("myEmail", { result: PENDING });
+      await asksAgain();
+      await types();
+      await losesRead();
+      expect(says()).toStrictEqual(stays);
+      await news();
+      await answers("myEmail", { result: UNSENT });
+      expect(says()).toStrictEqual(stays);
+    });
+  });
+
+  it.each([
+    ["not to send it", { error: "refused" }, "refused"],
+    [
+      "to send another so soon",
+      { result: { retryAt: 0 } },
+      L("shared.signIn.limited", { minutes: 1 }),
+    ],
+  ])("leaves the server's word %s over a newer read", async (...refused) => {
+    const [, found, words] = refused;
+    await opensForm();
+    await submit(MINE.email);
+    await answers("askMyEmail", found);
+    await news();
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe(words);
+  });
+
+  it("leaves a refused read to be said over a newer one", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { error: "refused" });
+    await news();
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe("refused");
+  });
+
+  it("says no more of the lost read once something else is done", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: PENDING });
+    await asksAgain();
+    await losesRead();
+    expect(alert()).toBe(offline);
+    await typeCode();
+    expect(alert()).toBe("");
+    await answers("confirmMyEmail", wrong);
+    await asksAgain();
+    await losesRead();
+    expect(alert()).toBe(offline);
+    await click(L("shared.signIn.changeEmail"));
+    expect(alert()).toBe("");
+    // The code left after it stays so.
+    await news();
+    await answers("myEmail", { result: UNSENT });
+    expect(row()).not.toContain(confirm);
+  });
+
+  // What the page says, the address it has as mine, and what may be done there:
+  // change that one, type the code, or send what is typed as another.
+  const page = (): object => {
+    const text = row();
+    return {
+      alert: alert(),
+      change: text.includes(L("ui.myEmail.change")),
+      code: text.includes(confirm),
+      mine: document.querySelector("#here .key-row .small")?.textContent,
+      typed: text.includes(L("shared.signIn.sendCode"))
+        ? field().value
+        : undefined,
+    };
+  };
+  const losesAsk = async (): Promise<void> => {
+    await opensForm();
+    await submit(MINE.email);
+    await answers("askMyEmail", LOST);
+    expect(alert()).toBe(offline);
+  };
+  const losesResend = async (): Promise<void> => {
+    await seconds(1);
+    await click(L("shared.signIn.resend"));
+    await answers("askMyEmail", LOST);
+    expect(alert()).toBe(offline);
+  };
+
+  // Nothing says whether the server did it but a read that begins after that,
+  // which the page makes by itself: no news comes, but where it says so.
+  describe("with an answer lost", () => {
+    const other = L("shared.signIn.changeEmail");
+    const pendingFor = (code: Partial<typeof CODE>): MyEmail => ({
+      ...OLD,
+      pending: { ...CODE, unsent: false, ...code },
+    });
+    const NEXT = pendingFor({ resendAt: 2 });
+    const askAgain = L("ui.myEmail.askAgain");
+    const hasCode = async (): Promise<void> => {
+      await opensForm();
+      await asks();
+      await finds(PENDING);
+    };
+    const losesConfirm = async (): Promise<void> => {
+      await typeCode();
+      await answers("confirmMyEmail", LOST);
+      expect(alert()).toBe(offline);
+    };
+    const nothing = { change: false, code: false, typed: undefined };
+    const isDone = { ...nothing, alert: "", change: true, mine: have(MINE) };
+    const hasField = { ...nothing, alert: "", code: true, mine: have(OLD) };
+    // The address asked for is still in its form, ready to be sent again.
+    const keepsTyped = {
+      ...nothing,
+      alert: offline,
+      mine: have(OLD),
+      typed: MINE.email,
+    };
+
+    it("tells of the code asked for that couldn't be sent", async () => {
+      await losesAsk();
+      await finds(UNSENT);
+      expect(page()).toStrictEqual({ ...hasField, alert: unsent });
+      await confirms();
+      expect(page()).toStrictEqual(isDone);
+    });
+
+    it("shows the address whose code counted", async () => {
+      await hasCode();
+      await losesConfirm();
+      await finds(MINE);
+      expect(page()).toStrictEqual(isDone);
+    });
+
+    it("leaves no form open under the address, the read of its code lost", async () => {
+      await opensForm();
+      await asks();
+      await losesRead();
+      expect(alert()).toBe(offline);
+      await finds(PENDING);
+      expect(page()).toStrictEqual(hasField);
+      await confirms();
+      expect(page()).toStrictEqual(isDone);
+    });
+
+    it("leaves no form open when the server refused that read", async () => {
+      await opensForm();
+      await asks();
+      await answers("myEmail", { error: "refused" });
+      await news();
+      await finds(PENDING);
+      await confirms();
+      expect(page()).toStrictEqual(isDone);
+    });
+
+    it("leaves none open under the address confirmed in another tab", async () => {
+      await losesAsk();
+      await finds(MINE);
+      expect(page()).toStrictEqual(isDone);
+    });
+
+    it("is no change made elsewhere, both answers lost", async () => {
+      await losesAsk();
+      await finds(PENDING);
+      await losesConfirm();
+      await news();
+      await finds(MINE);
+      expect(notice()).toBe("");
+      expect(page()).toStrictEqual(isDone);
+    });
+
+    it("leaves it said, and the address typed, when no code was asked for", async () => {
+      await losesAsk();
+      await finds(OLD);
+      expect(page()).toStrictEqual(keepsTyped);
+      // It was only late.
+      await news();
+      await finds(PENDING);
+      expect(page()).toStrictEqual(hasField);
+    });
+
+    it("leaves both when another tab asked for another address", async () => {
+      await losesAsk();
+      await finds(pendingFor({ email: THEIRS.email }));
+      expect(page()).toStrictEqual(keepsTyped);
+    });
+
+    it("leaves both when the code is over by the time it is read", async () => {
+      await opensForm();
+      await asks();
+      await losesRead();
+      await finds(OLD);
+      expect(page()).toStrictEqual(keepsTyped);
+    });
+
+    it.each([
+      ["still waits", PENDING, { code: true }],
+      ["is over", OLD, { change: true }],
+    ])("leaves it said when the code %s", async (_name, found, has) => {
+      await hasCode();
+      await losesConfirm();
+      await finds(found);
+      const left = { ...nothing, alert: offline, mine: have(OLD), ...has };
+      expect(page()).toStrictEqual(left);
+    });
+
+    // It is mine already, before and after.
+    it("tells the same address again by its code alone", async () => {
+      const again = pendingFor({ email: OLD.email! });
+      await opensForm();
+      await submit(OLD.email!);
+      await answers("askMyEmail", LOST);
+      await finds(OLD);
+      expect(page()).toStrictEqual({ ...keepsTyped, typed: OLD.email });
+      await news();
+      await finds(again);
+      expect(page()).toStrictEqual(hasField);
+      await losesConfirm();
+      await finds(again);
+      expect(page()).toStrictEqual({ ...hasField, alert: offline });
+      await news();
+      await finds(OLD);
+      expect(page()).toStrictEqual({ ...isDone, mine: have(OLD) });
+    });
+
+    it("tells another code sent again from the one before it", async () => {
+      await hasCode();
+      await losesResend();
+      await finds(PENDING);
+      expect(page()).toStrictEqual({ ...hasField, alert: offline });
+      await news();
+      await finds(NEXT);
+      expect(page()).toStrictEqual(hasField);
+    });
+
+    it.each([
+      ["one just sent is the one asked for", 60_000, hasField],
+      ["one that could be sent again is not", 0, keepsTyped],
+    ])("of the same code, left: %s", async (_name, wait, shows) => {
+      const found = pendingFor({ resendAt: Date.now() + wait });
+      await opensForm();
+      await asks();
+      await finds(found);
+      await click(other);
+      await submit(MINE.email);
+      await answers("askMyEmail", LOST);
+      await finds(found);
+      expect(page()).toStrictEqual(shows);
+    });
+
+    // A code asked for is read while the next one is asked for, and lost: the
+    // read that began before it, and the one that began after.
+    const twoReads = async (): Promise<[typeof held, typeof held]> => {
+      await hasCode();
+      await asksAgain();
+      const before = held;
+      held = [];
+      await losesResend();
+      return [before, held];
+    };
+
+    it("says nothing by a read that began before it, when it comes first", async () => {
+      const [before, after] = await twoReads();
+      held = before;
+      await finds(NEXT);
+      expect(page()).toStrictEqual({ ...hasField, alert: offline });
+      held = after;
+      await finds(NEXT);
+      expect(page()).toStrictEqual(hasField);
+    });
+
+    it("says nothing by a read that began before it, when it comes last", async () => {
+      const [before, after] = await twoReads();
+      held = after;
+      await finds(NEXT);
+      expect(page()).toStrictEqual(hasField);
+      held = before;
+      await finds(UNSENT);
+      expect(page()).toStrictEqual(hasField);
+    });
+
+    it("takes no form away from who went on to another address", async () => {
+      await hasCode();
+      await losesResend();
+      await click(other);
+      await type(THEIRS.email);
+      await finds(NEXT);
+      const goesOn = { ...keepsTyped, alert: "", typed: THEIRS.email };
+      expect(page()).toStrictEqual(goesOn);
+    });
+
+    it("shows the code of the address gone on to, the one before it over", async () => {
+      await hasCode();
+      await typeCode();
+      await click(other);
+      await submit(THEIRS.email);
+      await answers("confirmMyEmail", over);
+      const { email } = THEIRS;
+      await answers("askMyEmail", { result: { ...CODE, email, resendAt: 2 } });
+      await finds(pendingFor({ email, resendAt: 2 }));
+      expect(page()).toStrictEqual({ ...hasField, alert: askAgain });
+    });
+
+    it("leaves the form open to ask again, the code over", async () => {
+      await opensForm();
+      await asks();
+      await news();
+      await answersLater({ result: PENDING });
+      await typeCode();
+      await answers("confirmMyEmail", over);
+      await losesRead();
+      const open = { ...keepsTyped, alert: askAgain, typed: "" };
+      expect(page()).toStrictEqual(open);
+    });
+
+    // The code typed is over while another is asked for: whichever comes first,
+    // and whether or not the answer to that one does.
+    it.each([
+      ["first", { result: { ...CODE, resendAt: 2 } }],
+      ["first, the other lost", LOST],
+      ["last", { result: { ...CODE, resendAt: 2 } }],
+    ])(
+      "shows the code sent again, the one typed over %s",
+      async (when, got) => {
+        await hasCode();
+        await seconds(1);
+        await typeCode();
+        await click(L("shared.signIn.resend"));
+        if (when !== "last") {
+          await answers("confirmMyEmail", over);
+        }
+        await answers("askMyEmail", got);
+        await finds(NEXT);
+        if (when === "last") {
+          await answers("confirmMyEmail", over);
+        }
+        const shown = { ...hasField, alert: got === LOST ? "" : askAgain };
+        expect(page()).toStrictEqual(shown);
+        await confirms();
+        expect(page()).toStrictEqual(isDone);
+      }
+    );
+
+    it("says that it was lost over the wrong code typed meanwhile", async () => {
+      await hasCode();
+      await seconds(1);
+      await click(L("shared.signIn.resend"));
+      await typeCode();
+      await answers("confirmMyEmail", wrong);
+      await answers("askMyEmail", LOST);
+      expect(page()).toStrictEqual({ ...hasField, alert: offline });
+      await finds(PENDING);
+      expect(page()).toStrictEqual({ ...hasField, alert: offline });
+    });
+
+    it("says nothing of a read lost after the same address was confirmed", async () => {
+      const email = OLD.email!;
+      await opensForm();
+      await submit(email);
+      await answers("askMyEmail", { result: { ...CODE, email } });
+      await finds(pendingFor({ email }));
+      await seconds(1);
+      await click(L("shared.signIn.resend"));
+      await answers("askMyEmail", { result: { ...CODE, email } });
+      await typeCode();
+      await answers("confirmMyEmail", { result: { ...OLD, status: "done" } });
+      await losesRead();
+      expect(page()).toStrictEqual({ ...isDone, mine: have(OLD) });
+    });
+
+    it("says nothing of a read lost after another address was asked for", async () => {
+      const theirs = { email: THEIRS.email, resendAt: 3 };
+      await hasCode();
+      await asksAgain();
+      const first = held;
+      held = [];
+      // One more goes, and is answered: the form is free again.
+      await asksAgain();
+      await finds(NEXT);
+      await click(other);
+      await submit(THEIRS.email);
+      await answers("askMyEmail", { result: { ...CODE, ...theirs } });
+      await finds(pendingFor(theirs));
+      held = first;
+      await losesRead();
+      expect(page()).toStrictEqual(hasField);
+    });
+
+    it("keeps what is typed as the code of the one before takes its place", async () => {
+      await losesAsk();
+      await type(THEIRS.email);
+      await finds(PENDING);
+      expect(page()).toStrictEqual(hasField);
+      await click(other);
+      const back = { ...keepsTyped, alert: "", typed: THEIRS.email };
+      expect(page()).toStrictEqual(back);
+      // And nothing of what was sent.
+      await submit(MINE.email);
+      await answers("askMyEmail", { result: CODE });
+      await finds(PENDING);
+      await click(other);
+      expect(page()).toStrictEqual({ ...back, typed: "" });
+    });
+
+    it("is no change made elsewhere, the next address lost too", async () => {
+      await hasCode();
+      await losesConfirm();
+      await click(other);
+      await submit(THEIRS.email);
+      await answers("askMyEmail", LOST);
+      await news();
+      await finds(MINE);
+      expect(notice()).toBe("");
+      const shows = { ...keepsTyped, mine: have(MINE), typed: THEIRS.email };
+      expect(page()).toStrictEqual(shows);
+    });
+
+    it("leaves the server's word on what was done next", async () => {
+      await losesAsk();
+      await submit(MINE.email);
+      await answers("askMyEmail", { error: "refused" });
+      await finds(UNSENT);
+      expect(page()).toStrictEqual({ ...hasField, alert: "refused" });
+    });
+
+    it("asks again only while nothing newer is on its way", async () => {
+      await opensForm();
+      await asks();
+      await news();
+      const newer = held.pop()!;
+      await losesRead();
+      expect(held).toHaveLength(0);
+      held = [newer];
+      await finds(PENDING);
+      await asksAgain();
+      await losesRead();
+      expect(held).toHaveLength(1);
+      // Lost too, it is made again as any other.
+      answer = () => ({ result: UNSENT });
+      await losesRead();
+      expect(alert()).toBe(offline);
+      await seconds(1);
+      expect(alert()).toBe(unsent);
+    });
+
+    it("asks again after the server refused a newer one", async () => {
+      await opensForm();
+      await asks();
+      await news();
+      await answersLater({ error: "refused" });
+      await losesRead();
+      await finds(PENDING);
+      expect(page()).toStrictEqual(hasField);
+    });
+  });
 });
 
 // Whoever took this device's key shares its codes with it.
@@ -806,6 +1503,20 @@ describe("a change made with this device's key somewhere else", () => {
     await answers("myEmail", { result: PENDING });
     await typeCode();
     await answers("confirmMyEmail", typed);
+    await news();
+    await answers("myEmail", { result: MINE });
+    expect(notice()).toContain(opensWith(MINE.email));
+  });
+
+  it("is told to who sent the code again from its form, both answers lost", async () => {
+    await here();
+    await answers("myEmail", { result: PENDING });
+    await seconds(1);
+    await click(L("shared.signIn.resend"));
+    await answers("askMyEmail", LOST);
+    await answers("myEmail", { result: PENDING });
+    await typeCode();
+    await answers("confirmMyEmail", LOST);
     await news();
     await answers("myEmail", { result: MINE });
     expect(notice()).toContain(opensWith(MINE.email));
