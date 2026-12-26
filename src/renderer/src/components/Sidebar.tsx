@@ -20,8 +20,6 @@ import {
   markRead,
   navigate,
   openDialog,
-  myProfileServed,
-  openMyProfile,
   openDm,
   pinMiniApp,
   shortcut,
@@ -239,7 +237,7 @@ export function Sidebar(): ReactNode {
   const platform = useStore((s) => s.platform)
   const people = useStore((s) => s.people)
   const you = useStore((s) => s.you)
-  // With a team: who I am, what waits on me, and only what my role may change.
+  // With a team: what waits on me, and only what my role may change.
   const team = teamMode({ people })
   const admin = amAdmin({ people, you })
   const owner = amOwner({ people, you })
@@ -514,15 +512,6 @@ export function Sidebar(): ReactNode {
       </div>
       <Rail />
       <div className="sidebar__list">
-      {team && me && (
-        <button className="me-row" title={L('ui.sidebar.yourNameAndWhoCoversForYou')} disabled={!myProfileServed()} onClick={openMyProfile}>
-          <MeAvatar initials={initials(me.name)} picture={me.picture} size={24} />
-          <span className="me-row__who">
-            <strong>{me.name}</strong>
-            <span>{roleLabel(me.role)}</span>
-          </span>
-        </button>
-      )}
       {settings.paused && (
         <button className="paused-banner" disabled={!admin} onClick={() => pauseAgents(false)}>
           <Icon name="pause" size={13} /> {L('ui.sidebar.agentsPaused')}{admin && <> · <u>{L('ui.sidebar.resume')}</u></>}

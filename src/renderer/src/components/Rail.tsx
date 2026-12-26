@@ -15,13 +15,12 @@ import {
   docsWaitingCount,
   inboxCount,
   initials,
-  myProfileServed,
   noticesToRead,
   navigate,
   openDialog,
-  openMyProfile,
   pendingApprovals,
   peoplePageServed,
+  setTab,
   shortcut,
   teamMode,
   updateSettings,
@@ -260,11 +259,14 @@ const SettingsButton = (): ReactNode => {
   );
 };
 
-// Whose window this is. Alone on a computer there is no one to tell apart.
+// Whose window this is. Alone on a computer there is no one to tell apart. My
+// name and picture are in Settings, or on the people's page where the settings
+// aren't served.
 const MeButton = (): ReactNode => {
   const me = useStore(youPerson);
   const team = useStore(teamMode);
-  if (!me || !team || !myProfileServed()) {
+  const settings = serves("updateSettings");
+  if (!me || !team || !(settings || peoplePageServed())) {
     return null;
   }
   return (
@@ -272,7 +274,14 @@ const MeButton = (): ReactNode => {
       className="rail__me"
       hint={L("ui.rail.yourProfile")}
       label={me.name}
-      onClick={openMyProfile}
+      onClick={() => {
+        if (settings) {
+          setTab("settings", "pessoas");
+          navigate({ kind: "settings" });
+        } else {
+          navigate({ kind: "people" });
+        }
+      }}
     >
       <MeAvatar initials={initials(me.name)} picture={me.picture} size={28} />
     </RailButton>
