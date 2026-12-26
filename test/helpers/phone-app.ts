@@ -58,6 +58,30 @@ export interface PhoneAgent {
   name: string;
 }
 
+export interface PhoneSkill {
+  agents: string[];
+  body: string;
+  description: string;
+  id: string;
+  name: string;
+  updatedAt: number;
+}
+
+interface PhoneSkillForm {
+  body: string;
+  excess: number;
+  with: (written: Partial<PhoneSkill>) => PhoneSkillForm;
+}
+
+/** A form open on a phone, for a skill or for a new one. */
+export interface PhoneSkillDesk {
+  edit: (write: (form: PhoneSkillForm) => PhoneSkillForm) => void;
+  form: PhoneSkillForm;
+  notice: { kind: string; now?: PhoneSkill } | null;
+  save: () => Promise<boolean>;
+  saveOver: () => Promise<boolean>;
+}
+
 /** What the tests look at of the Store: the root's types don't reach the phone's packages. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
@@ -83,12 +107,14 @@ export interface PhoneStore {
   lacksFirstAgent: boolean;
   language: string | null;
   leftStep: (step: string, later?: boolean) => Promise<void>;
+  library: { active: readonly PhoneSkill[]; standing: string };
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
   paused: boolean;
   phase: string;
   problem: string | null;
   putOffFirstSetup: () => Promise<void>;
+  removeSkill: (skill: PhoneSkill) => Promise<boolean>;
   request: (
     method: string,
     params?: Record<string, unknown>
@@ -99,6 +125,8 @@ export interface PhoneStore {
   setMyPicture: (picture: string | null) => Promise<void>;
   setPaused: (paused: boolean) => Promise<void>;
   settings: { raw: Record<string, unknown> };
+  skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;
+  skillVersions: (id: string) => Promise<{ body: string }[]>;
   start: () => void;
   stop: () => void;
   team: { id: string; name: string }[];
