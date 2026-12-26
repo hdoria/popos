@@ -15,7 +15,9 @@ export const UNKNOWN = 0.3
 // What only the first machine does besides its tests (ci.yml: types, the build, the Go program;
 // postgres-proof.yml: the screen tests and the proof's commands), as seconds of tests: how long it
 // takes there, times the test workers that wait meanwhile.
-const FIRST_ALSO: Record<string, number> = { darwin: 95, linux: 60, 'postgres-proof': 60, win32: 140 }
+// On a typical Windows PR, typecheck and build take 13 s and Go is skipped.
+// Reserve 20 s across three workers. Main still runs Go on every push.
+const FIRST_ALSO: Record<string, number> = { darwin: 95, linux: 60, 'postgres-proof': 60, win32: process.env.TUCANO_QUICK_TESTS === '1' ? 60 : 140 }
 
 // Which times to go by: the system's, or those of a workflow that runs its own files its own way.
 const WEIGHTS = process.env.TEST_WEIGHTS ?? process.platform
