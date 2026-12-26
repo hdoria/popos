@@ -204,19 +204,23 @@ struct SkillEditor: View {
     var body: some View {
         let form = desk.form
         let team = form.pickable(store.agents)
+        // What a field says doesn't fade by itself when it is disabled, as a toggle does.
+        let ink = desk.busy ? Color.secondary : Color.primary
         NavigationStack {
             Form {
                 Section {
-                    TextField("nome-curto", text: $desk.form.name).font(.body.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Quando usar, numa linha", text: $desk.form.description, axis: .vertical)
+                    TextField("nome-curto", text: $desk.form.name).font(.body.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled().foregroundStyle(ink)
+                    TextField("Quando usar, numa linha", text: $desk.form.description, axis: .vertical).foregroundStyle(ink)
                 }
+                .disabled(desk.busy)
                 Section("A receita (Markdown)") {
-                    TextEditor(text: $desk.form.body).font(.callout.monospaced()).frame(minHeight: 220)
+                    TextEditor(text: $desk.form.body).font(.callout.monospaced()).foregroundStyle(ink).frame(minHeight: 220)
                     if form.excess > 0 {
                         Text("Receita longa: \(form.length.formatted()) caracteres, \(form.excess.formatted()) acima do recomendado de \(SkillForm.recommended.formatted()). Recomendamos encurtar; a receita inteira será mantida.")
                             .font(.footnote).foregroundStyle(Theme.warn)
                     }
                 }
+                .disabled(desk.busy)
                 Section {
                     Toggle("Todo o time", isOn: Binding(get: { form.everyone }, set: { desk.form.forEveryone($0, store.agents) })).disabled(form.everyone && team.isEmpty)
                     if !form.everyone {
@@ -226,6 +230,7 @@ struct SkillEditor: View {
                         }
                     }
                 } header: { Text("Quem usa") } footer: { if !form.everyone { Text("Pelo menos um agente usa a skill.") } }
+                .disabled(desk.busy)
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
             // Above the form and not in it: it is seen from wherever the form was scrolled to.

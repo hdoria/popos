@@ -1,7 +1,7 @@
 import { createElement as h } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { Nav, Route } from '../../app/Nav'
-import { type JSON as Json, Skill } from '../../core/Models'
+import { Agent, type JSON as Json, Skill } from '../../core/Models'
 import { SkillBook, SkillDesk, SkillLibrary } from '../../core/Skills'
 import { SkillScreen, SkillsScreen } from '../Skills'
 import { clearScreen, onScreen, type Piece } from './onScreen'
@@ -154,6 +154,22 @@ describe('one skill', () => {
     expect(waiting('saveSkill').params).toMatchObject({ skill: { body: '# Mine' }, expectedAt: 11 })
     waiting('saveSkill').bring({ id: 's', name: 'core-tests', body: '# Mine', updatedAt: 12 })
     expect(types(await shown())).not.toContain('Sheet')
+  })
+
+  test('takes nothing while it saves, and gives the fields back with the text when it fails', async () => {
+    phone.store.agents = [new Agent({ id: 'vera', name: 'Vera' }), new Agent({ id: 'noor', name: 'Noor' })]
+    menu(await shown(), 'Editar')
+    bits(only(await shown(), 'YouField', (p) => p.value === '# Steps')).onChange('# Mine')
+    bits(only(await shown(), 'YouToggle', (p) => p.title === 'Todo o time')).onChange(false as unknown as string)
+    const taken = async () => (await shown()).filter((p) => p.type === 'YouField' || p.type === 'YouToggle').map((p) => p.props.enabled ?? true)
+    expect(await taken()).toEqual([true, true, true, true, true, true])
+    only(await shown(), 'Sheet').props.onConfirm!()
+    expect(await taken()).toEqual([false, false, false, false, false, false])
+    waiting('saveSkill').fail(failing({ offline: false, why: 'No.' }))
+    await settled()
+    waiting('listSkills').bring([{ id: 's', name: 'core-tests', description: 'When testing', body: '# Steps', updatedAt: 10 }])
+    expect(await taken()).toEqual([true, true, true, true, true, true])
+    only(await shown(), 'YouField', (p) => p.value === '# Mine')
   })
 
   test('says that saving over an archived one brings it back', async () => {

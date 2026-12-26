@@ -274,12 +274,12 @@ export function SkillEditor({ existing, onDismiss }: { existing: Skill | null; o
         {notice != null ? <SaveNotice notice={notice} ready={form.ready} saveOver={() => close(desk.saveOver())} /> : null}
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
           <YouSection>
-            <YouField placeholder={t('nome-curto')} value={form.name} onChange={(name) => desk.edit((f) => f.with({ name }))} mono capitalization="none" autocorrect={false} />
+            <YouField placeholder={t('nome-curto')} value={form.name} onChange={(name) => desk.edit((f) => f.with({ name }))} mono capitalization="none" autocorrect={false} enabled={!busy} />
             <YouDivider />
-            <YouField placeholder={t('Quando usar, numa linha')} value={form.description} onChange={(description) => desk.edit((f) => f.with({ description }))} singleLine={false} />
+            <YouField placeholder={t('Quando usar, numa linha')} value={form.description} onChange={(description) => desk.edit((f) => f.with({ description }))} singleLine={false} enabled={!busy} />
           </YouSection>
           <YouSection header={t('A receita (Markdown)')}>
-            <YouField placeholder="" value={form.body} onChange={(recipe) => desk.edit((f) => f.with({ body: recipe }))} singleLine={false} minLines={10} mono size={15} style={{ minHeight: 220 }} />
+            <YouField placeholder="" value={form.body} onChange={(recipe) => desk.edit((f) => f.with({ body: recipe }))} singleLine={false} minLines={10} mono size={15} style={{ minHeight: 220 }} enabled={!busy} />
             {form.excess > 0 ? (
               <YouText
                 text={t('Receita longa: %@ caracteres, %@ acima do recomendado de %@. Recomendamos encurtar; a receita inteira será mantida.', count(form.body.length), count(form.excess), count(form.body.length - form.excess))}
@@ -289,14 +289,14 @@ export function SkillEditor({ existing, onDismiss }: { existing: Skill | null; o
             ) : null}
           </YouSection>
           <YouSection header={t('Quem usa')} footer={form.everyone ? null : t('Pelo menos um agente usa a skill.')}>
-            <YouToggle title={t('Todo o time')} checked={form.everyone} enabled={!form.everyone || team.length > 0} onChange={(on: boolean) => desk.edit((f) => f.forEveryone(on, store.agents))} />
+            <YouToggle title={t('Todo o time')} checked={form.everyone} enabled={!busy && (!form.everyone || team.length > 0)} onChange={(on: boolean) => desk.edit((f) => f.forEveryone(on, store.agents))} />
             {form.everyone ? null : team.map((a) => (
               <View key={a.id}>
                 <YouDivider />
                 <YouToggle
                   title={agentName(a)}
                   checked={form.agents.includes(a.id)}
-                  enabled={!form.isLast(a.id, store.agents)}
+                  enabled={!busy && !form.isLast(a.id, store.agents)}
                   onChange={() => desk.edit((f) => f.flip(a.id, store.agents))}
                 />
               </View>

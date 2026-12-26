@@ -513,6 +513,75 @@ struct SkillDeskTests {
         #expect(book.skills.isEmpty)
     }
 
+    @Test("closes only with what was written while it was saving: it goes over the version just kept")
+    func writtenOn() async throws {
+        let desk = editing()
+        let done = Task { await desk.save() }
+        let sent = try await server.next(1)
+        desk.form.body = "# Mine, and more"
+        sent.answer.resume(returning: try first(Self.mine))
+        // The list asked for after the first save goes on by itself, before the rest or after it.
+        let rest = try await secondSave()
+        #expect(desk.busy)
+        #expect(rest.params == desk.form.params)
+        #expect(rest.params["expectedAt"] == .number(12))
+        rest.answer.resume(returning: try first(Self.mine))
+        #expect(await done.value)
+        #expect(saves == 2)
+    }
+
+    @Test("a new skill written on while it was saving is one skill, and keeps the text when the rest is lost")
+    func writtenOnNew() async throws {
+        let desk = creating()
+        let done = Task { await desk.save() }
+        let sent = try await server.next(1)
+        desk.form.body = "# New, and more"
+        sent.answer.resume(returning: try first(Self.made))
+        let rest = try await secondSave()
+        #expect(rest.params["expectedAt"] == .number(30))
+        rest.answer.resume(throwing: FakeServer.No())
+        await server.settle()
+        // The list on its way since the first save, and the one that says what became of the second.
+        try #require(server.asked.last { $0.method == "listSkills" }).answer.resume(throwing: FakeServer.No())
+        try await look(4, nil)
+        #expect(await done.value == false)
+        #expect(told(desk) == "unsure")
+        #expect(desk.form.body == "# New, and more")
+    }
+
+    @Test("what is written while a lost answer is looked for goes too")
+    func writtenOnLost() async throws {
+        let desk = creating()
+        let done = Task { await desk.save() }
+        try await server.next(1).answer.resume(throwing: FakeServer.No())
+        let look = try await server.next(2)
+        desk.form.body = "# New, and more"
+        look.answer.resume(returning: try list(Self.made))
+        let rest = try await server.next(3)
+        #expect(rest.params == desk.form.params)
+        #expect(rest.params["expectedAt"] == .number(30))
+        rest.answer.resume(returning: try first(Self.made))
+        #expect(await done.value)
+    }
+
+    @Test("written on, and the answer can't be read: it says so, and the text stays")
+    func writtenOnUnread() async throws {
+        let desk = creating()
+        let done = Task { await desk.save() }
+        let sent = try await server.next(1)
+        desk.form.body = "# New, and more"
+        sent.answer.resume(returning: .null)
+        #expect(await done.value == false)
+        #expect(told(desk) == "unsure")
+        #expect(desk.form.body == "# New, and more")
+    }
+
+    private func secondSave() async throws -> FakeServer.Asked {
+        for _ in 0..<2000 where saves < 2 { await Task.yield() }
+        try #require(saves == 2)
+        return try #require(server.asked.last { $0.method == "saveSkill" })
+    }
+
     @Test("two taps send one")
     func taps() async throws {
         let desk = editing()

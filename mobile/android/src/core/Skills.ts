@@ -69,6 +69,12 @@ export class SkillForm implements Written {
     return new SkillForm(skill, this)
   }
 
+  /** What is written is the same in both. */
+  same(as: SkillForm): boolean {
+    return this.name === as.name && this.description === as.description && this.body === as.body
+      && this.agents.length === as.agents.length && this.agents.every((id, i) => id === as.agents[i])
+  }
+
   /** This skill, as the server has it, says what is written here. */
   isIn(s: Skill): boolean {
     const followers = new Set(this.agents)
@@ -272,22 +278,23 @@ export class SkillBook {
 
   /**
    * Throws what the server refused, for the form. The skill comes back as it was kept, and is here at once:
-   * the next change goes over its revision, and no one waits for the list.
+   * the next change goes over its revision, and no one waits for the list. Null: the answer can't be read.
    */
-  async save(form: SkillForm): Promise<void> {
+  async save(form: SkillForm): Promise<Skill | null> {
     const { view } = this
     const answer = await this.request('saveSkill', form.params)
-    if (this.view === view && this.known) this.keep(answer)
-    void this.read()
-  }
-
-  private keep(answer: JSON | null): void {
-    let saved: Skill
+    let saved: Skill | null = null
     try {
       saved = Skill.decode(answer)
     } catch {
-      return // the list that follows has it
+      /* The list that follows has it. */
     }
+    if (saved !== null && this.view === view && this.known) this.keep(saved)
+    void this.read()
+    return saved
+  }
+
+  private keep(saved: Skill): void {
     if (this.list.some((s) => s.id === saved.id && s.updatedAt >= saved.updatedAt)) return
     this.reads.told()
     this.list = [...this.list.filter((s) => s.id !== saved.id), saved]
@@ -385,7 +392,10 @@ export class SkillDesk {
     this.changed()
   }
 
-  /** True: it is on the server, and the form may close. Otherwise `notice` says why not. */
+  /**
+   * True: all that is written is on the server, and the form may close. Otherwise `notice` says why not. The screen
+   * takes nothing meanwhile, but what was typed just before still comes (a word the keyboard was completing): it goes too.
+   */
   async save(): Promise<boolean> {
     if (this.busy) return false
     this.busy = true
@@ -415,18 +425,26 @@ export class SkillDesk {
       if (!(await this.look())) return { kind: 'unsure' }
       if (this.landed() === 'this') return null
     }
-    for (let first = true; ; first = false) {
+    let again = false
+    for (;;) {
       const { form } = this
       try {
-        await this.book.save(form)
-        return null
+        const saved = await this.book.save(form)
+        if (this.form.same(form)) return null
+        if (saved === null) {
+          this.unanswered.push(form)
+          return { kind: 'unsure' }
+        }
+        this.unanswered = []
+        this.form = this.form.over(saved)
       } catch (error) {
         const no = refused(error)
         if (!no) this.unanswered.push(form)
         if (!(await this.look())) return no ? { kind: 'refused', error } : { kind: 'unsure' }
         const landed = this.landed()
         if (landed === 'this') return null
-        if (landed === null || !first) return this.why(error)
+        if (landed === null || again) return this.why(error)
+        again = true
       }
     }
   }

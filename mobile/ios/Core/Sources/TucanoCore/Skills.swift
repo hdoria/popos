@@ -64,6 +64,11 @@ public struct SkillForm: SkillWords, Sendable {
         agents = written.agents
     }
 
+    /// What is written is the same in both.
+    func same(as other: SkillForm) -> Bool {
+        name == other.name && description == other.description && body == other.body && agents == other.agents
+    }
+
     /// This skill, as the server has it, says what is written here.
     func isIn(_ s: Skill) -> Bool {
         s.state == "active" && s.name == name.asSkillName && s.description.trimmed == description.trimmed
@@ -237,13 +242,15 @@ public final class SkillBook {
     }
 
     /// Throws what the server refused, for the form. The skill comes back as it was kept, and is here at once:
-    /// the next change goes over its revision, and no one waits for the list.
-    func save(_ form: SkillForm) async throws {
+    /// the next change goes over its revision, and no one waits for the list. Nil: the answer can't be read.
+    func save(_ form: SkillForm) async throws -> Skill? {
         let asked = view
         let answer = try await request("saveSkill", form.params)
         // Without a skill in the answer, the list that follows has it.
-        if view == asked, known, let saved = try? answer?.decode(Skill.self) { keep(saved) }
+        let saved = try? answer?.decode(Skill.self)
+        if view == asked, known, let saved { keep(saved) }
         _ = again()
+        return saved
     }
 
     private func keep(_ saved: Skill) {
@@ -325,7 +332,8 @@ public final class SkillDesk {
         form = SkillForm(existing)
     }
 
-    /// True: it is on the server, and the form may close. Otherwise `notice` says why not.
+    /// True: all that is written is on the server, and the form may close. Otherwise `notice` says why not. The screen
+    /// takes nothing meanwhile, but what was typed just before still comes (a word the keyboard was completing): it goes too.
     public func save() async -> Bool {
         guard !busy else { return false }
         busy = true
@@ -353,20 +361,26 @@ public final class SkillDesk {
             guard await look() else { return .unsure }
             if landed() == .this { return nil }
         }
-        var first = true
+        var again = false
         while true {
             let sent = form
             do {
-                try await book.save(sent)
-                return nil
+                let saved = try await book.save(sent)
+                if form.same(as: sent) { return nil }
+                guard let saved else {
+                    unanswered.append(sent)
+                    return .unsure
+                }
+                unanswered = []
+                form = form.over(saved)
             } catch {
                 let no = refused(error)
                 if !no { unanswered.append(sent) }
                 guard await look() else { return no ? .refused(error) : .unsure }
                 let end = landed()
                 if end == .this { return nil }
-                if end == nil || !first { return why(error) }
-                first = false
+                if end == nil || again { return why(error) }
+                again = true
             }
         }
     }
