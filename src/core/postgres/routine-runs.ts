@@ -33,10 +33,12 @@ export const outdatesRuns = (before: Kept, after: Kept): boolean =>
 
 // The runs of this routine still waiting or under way in the conversation it
 // posts to, and the new attempts at them, end here, once a save outdates them
-// (`outdatesRuns`). What had already ended is told apart by its revision
-// (`stillAsked`). The caller holds the administration lock, that conversation
-// and the routine, in the order an answer being sent or published takes them.
-// Returns the replies it ended.
+// (`outdatesRuns`) or the routine is deleted. What had already ended is told
+// apart by its revision, or by the routine being gone (`stillAsked`). The
+// caller holds the administration lock, that conversation and the routine, in
+// the order an answer being sent or published takes them. Whoever a run was for
+// lost nothing, so it isn't `revoked`: the page reads a refused one that was
+// interrupted as this. Returns the replies it ended.
 export async function endRuns(
   db: Tx,
   { conversationId, id }: { conversationId: string; id: string },
@@ -54,7 +56,7 @@ export async function endRuns(
     );
   return await db
     .update(agentReplies)
-    .set({ finishedAt: now, reason: "revoked", status: "refused" })
+    .set({ finishedAt: now, reason: "interrupted", status: "refused" })
     .where(
       and(
         eq(agentReplies.conversationId, conversationId),

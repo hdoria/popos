@@ -93,7 +93,7 @@ import { answerRunner, isRunnerPath } from './runner-door.ts'
 import { basePath } from '../shared/base-path'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
-import { appFile } from './app-files'
+import { appFile, versionOf } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, roleLine, signinOf, unauthorizedText } from './people'
 import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
@@ -325,6 +325,9 @@ function index(): string {
   return brandIndex(readFileSync(join(page, 'index.html'), 'utf8'), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
     .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${WEB_VERSION}"></script>\n    <title>`)
+    // What opens the page again when the network loses the rest of it, by its content, for the browser to keep: coming
+    // back, it doesn't depend on the network that lost the rest.
+    .replace('"./lost-app.js"', `"./lost-app.js?v=${versionOf(join(page, 'lost-app.js')) ?? ''}"`)
     // Shown while the app's script and the workspace come down (seconds, more on a slow connection):
     // the app draws the same screen over it as soon as it starts (src/shared/boot-screen.ts).
     .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano', { product }), slow: L('server.index.takingLongerThanUsual') })}</div>`)
@@ -647,8 +650,8 @@ function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
   const name = decodedPath(url.pathname)
   const path = name === undefined ? '' : normalize(join(page, name))
   if (!path.startsWith(page + sep)) return void res.writeHead(404, BASE_HEADERS).end()
-  // The app's own files: kept by the browser (for good, the hashed ones) and sent compressed (src/server/app-files.ts).
-  const out = appFile(path, page, TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream', { acceptEncoding: req.headers['accept-encoding'], ifNoneMatch: req.headers['if-none-match'] })
+  // The app's own files: kept by the browser (for good, those whose address says what is in them) and sent compressed (src/server/app-files.ts).
+  const out = appFile(path, page, TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream', { acceptEncoding: req.headers['accept-encoding'], ifNoneMatch: req.headers['if-none-match'], version: url.searchParams.get('v') ?? undefined })
   if (out.status === 404) return void res.writeHead(404, BASE_HEADERS).end('not found')
   res.writeHead(out.status, { ...BASE_HEADERS, ...out.headers }).end(req.method === 'HEAD' ? undefined : out.body)
 }
@@ -768,6 +771,10 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       const m = JSON.parse(e.data)
       if (m && m.notify) return notify(m.notify)
       if (!loaded && m && firstAsk !== null && m.id === firstAsk) {
+        // The server failed to read the first state, and may read it next time (its database was restarting). No state
+        // came, so the page starts over, and the app isn't told, as when its request fails for a moment (below). A
+        // refusal comes without the mark: the app is told, and the page stays, for reloading can't change it.
+        if (m.passing === true) return startOver()
         loaded = true
         try {
           sessionStorage.removeItem(TRIES)
@@ -783,21 +790,20 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       // restarting: 5xx, 408, 429) starts the page over, rather than leaving it blank until someone
       // reloads it by hand. A refusal that reloading can't change (400, 403: a proxy that blocks the
       // request) doesn't: starting over would only loop.
+      // The server may have taken the request that failed for the page (only its answer was lost, or a proxy
+      // answered in its place), and the state still comes on the line. So the app isn't told: it would give up on
+      // it, and the state that comes during the wait to start over would open nothing.
       const first = !loaded && id === firstAsk
       const passing = (status) => status === 0 || status === 408 || status === 429 || status >= 500
-      const fail = (status) => ch.port2.postMessage({ id, transport: status })
+      const fail = (status) => (first && !loaded && passing(status) ? startOver() : ch.port2.postMessage({ id, transport: status }))
       const body = JSON.stringify(m.data)
       if (body.length > 64 * 1024 * 1024 || new Blob([body]).size > 64 * 1024 * 1024) return fail(413)
       fetch('./rpc?c=' + encodeURIComponent(client), { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(first ? 20000 : 120000) }).then((r) => {
         if (!r.ok) fail(r.status)
         if (access.answer(r.status)) return es.close()
         if (r.status === 410) restart()
-        else if (first && !loaded && !r.ok && passing(r.status)) startOver()
         else if (first && r.ok) (firstTaken = true), (beatsSince = 0)
-      }, () => {
-        fail(0)
-        if (first && !loaded) startOver()
-      })
+      }, () => fail(0))
     }
   }
   // A notification of the system, as the desktop app shows, unless the person is reading that

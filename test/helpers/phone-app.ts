@@ -1,6 +1,6 @@
-// The Android app's own Link, memory list, proposals and Store (mobile/android/src), for a test against a real server. It is
-// bundled apart, because the root's checks run without the phone's packages, and what the phone itself gives the Store
-// is left empty: its storage, its words and its notifications.
+// The Android app's own code (mobile/android/src), up to its Store, for a test against a real server. It is bundled
+// apart, because the root's checks run without the phone's packages: what the app takes from them comes from the
+// stand-in its own tests use, which keeps in memory what the app writes on the phone.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,11 +9,21 @@ import { pathToFileURL } from "node:url";
 import { build } from "vite";
 
 const SOURCE = path.join(import.meta.dirname, "../../mobile/android/src");
+const PHONE = path.join(SOURCE, "app/__tests__/phone.ts");
+const PACKAGES = new Set([
+  "@react-native-async-storage/async-storage",
+  "expo-crypto",
+  "expo-file-system",
+  "expo-linking",
+  "expo-localization",
+  "expo-notifications",
+  "react-native",
+]);
 
-type Values = Record<string, unknown>;
-interface Decoder<T> {
-  decode: (json: unknown) => T;
-}
+/** What the app reads an answer as. */
+export type PhoneDecoder<T> =
+  | { decode: (json: never) => T }
+  | ((json: never) => T);
 
 export interface PhoneConnection {
   access: Record<string, string>;
@@ -22,45 +32,71 @@ export interface PhoneConnection {
   reads: number;
   writes: number;
 }
+
 export interface PhoneConnections {
   callback: string;
   find: (id: string) => PhoneConnection | null;
   list: PhoneConnection[];
   signedIn: string[];
 }
+
+/** What came of asking for a service: connected, or a page to sign in at. */
 export type PhoneOutcome =
   | { kind: "connected" }
   | { kind: "needsApp" }
   | { kind: "page"; page: string; signIn: string };
-type SignInEnd =
+
+export type PhoneSignInEnd =
   | { kind: "connected"; name: string }
   | { kind: "inDoubt" }
   | { kind: "refused"; why: string }
   | { kind: "signedOut" };
-type Target =
+
+export type PhoneServiceTarget =
   | { connection: PhoneConnection; entry: null; kind: "again" }
   | { kind: "address" };
 
 /** What the tests look at of the Link: the root's types don't reach the phone's packages. */
 export interface PhoneLink {
-  // The plainest last: it would take a decoder for the parameters.
-  call: (<T>(method: string, type: Decoder<T>) => Promise<T>) &
-    (<T>(
+  // The one without parameters first: the other would take its decoder for them.
+  call: (<T>(method: string, as: PhoneDecoder<T>) => Promise<T>) &
+    (<T = unknown>(
       method: string,
-      params: Values,
-      type: Decoder<T> | ((json: unknown) => T)
-    ) => Promise<T>) &
-    ((method: string, params?: object) => Promise<unknown>);
-  finishSignIn: (back: object, language: string) => Promise<SignInEnd>;
+      params?: object,
+      as?: PhoneDecoder<T>
+    ) => Promise<T>);
+  finishSignIn: (back: object, language: string) => Promise<PhoneSignInEnd>;
   incoming: (
     hear: (incoming: { event?: { kind: string }; kind: string }) => void
   ) => () => void;
   stop: () => void;
 }
 
+export interface PhoneHttp {
+  request: (asked: { body?: unknown }) => Promise<unknown>;
+  stream: (asked: { body?: unknown }) => Promise<unknown>;
+}
+
+export interface PhoneSummary {
+  changed: (text: string) => object;
+  text: string;
+}
+
 export interface PhoneProposal {
   decidable: boolean;
   id: string;
+  status: string;
+}
+
+export interface PhoneReply {
+  conversationId: string;
+  id: string;
+  proposal: PhoneProposal | null;
+}
+
+export interface PhoneMessage {
+  id: string;
+  text: string;
 }
 
 export interface PhoneShelf {
@@ -69,15 +105,113 @@ export interface PhoneShelf {
   load: () => Promise<void>;
 }
 
+/** What a routine on the phone's screen can look up. */
+export interface PhoneSourcesShelf {
+  failed: boolean;
+  shared: boolean;
+  sources: { kinds: string[]; review: boolean } | null;
+}
+
+/** What the form of an agent keeps, of what the tests choose. */
+export interface PhoneAgentFields {
+  readonly instructions: string;
+  readonly name: string;
+  readonly role: string;
+  readonly testing: boolean;
+  readonly wiki: string;
+}
+
+/** Who asks for the desks of agents in a file: the Store, in the app. */
+export interface PhoneTeam {
+  agents: readonly { handle: string; id: string; name: string }[];
+  reload: () => Promise<void>;
+  request: PhoneLink["call"];
+}
+
+export interface PhoneExport {
+  file: { agents: string[]; name: string; text: string } | null;
+  prepare: () => Promise<void>;
+}
+
+export interface PhoneImport {
+  confirm: () => Promise<void>;
+  done: { id: string; name: string }[] | null;
+  pick: (source: {
+    bytes: () => Promise<Uint8Array>;
+    size: number | null;
+  }) => Promise<void>;
+  preview: {
+    agents: { instructions: string; name: string; was: string | null }[];
+    left: string[];
+  } | null;
+}
+
 export interface PhoneAgent {
   id: string;
   name: string;
+  raw: Record<string, unknown>;
 }
 
-/** What the tests look at of the Store: the root's types don't reach the phone's packages. */
+export interface PhoneSkill {
+  agents: string[];
+  body: string;
+  description: string;
+  id: string;
+  name: string;
+  updatedAt: number;
+}
+
+interface PhoneSkillForm {
+  body: string;
+  excess: number;
+  with: (written: Partial<PhoneSkill>) => PhoneSkillForm;
+}
+
+/** A form open on a phone, for a skill or for a new one. */
+export interface PhoneSkillDesk {
+  edit: (write: (form: PhoneSkillForm) => PhoneSkillForm) => void;
+  form: PhoneSkillForm;
+  notice: { kind: string; now?: PhoneSkill } | null;
+  save: () => Promise<boolean>;
+  saveOver: () => Promise<boolean>;
+}
+
+/** A file attached to a message: its bytes in base64. */
+export interface PhoneFile {
+  data: string;
+  mime: string;
+  name: string;
+  size: number;
+}
+
+export interface PhoneMedia {
+  docs: PhoneFile[];
+  images: PhoneFile[];
+}
+
+/** The person let the agents a message calls have its files. */
+export interface PhoneLeave {
+  any: boolean;
+  to: readonly string[];
+}
+
+export interface PhoneSend extends PhoneMedia {
+  id: string;
+  state: "failed" | "queued" | "sending";
+  text: string;
+}
+
+export interface PhoneReleases {
+  release: (id: string) => Promise<boolean>;
+}
+
+/** What the app holds and shows, live. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
+  agents: PhoneAgent[];
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
+  arrival: { agentIds: string[]; byId: string | null } | null;
+  close: () => void;
   computers: {
     allows: (agentId: string) => boolean;
     lost: boolean;
@@ -88,23 +222,94 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
+  conversations: { id: string; isChannel: boolean; name: string }[];
+  createAgent: (
+    fields: Record<string, unknown>,
+    handleTyped: boolean,
+    first: boolean
+  ) => Promise<string | null>;
+  decideProposal: (
+    reply: PhoneReply,
+    approve: boolean
+  ) => Promise<PhoneProposal | "unconfirmed" | null>;
+  draft: (conversationId: string, thread: string | null) => string;
+  endArrival: () => Promise<void>;
+  enqueue: (
+    conversationId: string,
+    thread: string | null,
+    text: string,
+    media: PhoneMedia,
+    leave: PhoneLeave | null
+  ) => boolean;
+  fileOffer: (
+    text: string,
+    conversationId: string,
+    files: readonly PhoneFile[]
+  ) => { leave: PhoneLeave | null } | null;
+  firstSetup: { agentId: string | null; later: boolean } | null;
+  isAdmin: boolean;
+  keepDraft: (
+    text: string,
+    conversationId: string,
+    thread: string | null
+  ) => void;
+  keepInWiki: (message: PhoneMessage) => Promise<boolean>;
+  keepsInWiki: (message: PhoneMessage) => boolean;
+  lacksFirstAgent: boolean;
+  language: string | null;
+  leftStep: (step: string, later?: boolean) => Promise<void>;
+  library: { active: readonly PhoneSkill[]; standing: string };
+  managesAgents: boolean;
   managesComputers: boolean;
+  me: { about: string; name: string; picture: string | null } | null;
+  messageById: (id: string) => PhoneMessage | null;
+  messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  notice: string | null;
+  offline: { pending: PhoneSend[] };
+  paused: boolean;
+  pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
   problem: string | null;
+  proposals: (conversationId?: string) => PhoneReply[];
+  putOffFirstSetup: () => Promise<void>;
+  reload: () => Promise<void>;
+  removeSkill: (skill: PhoneSkill) => Promise<boolean>;
   request: (
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
+  retryPending: (item: PhoneSend) => void;
+  setLanguage: (language: string) => Promise<void>;
+  setLook: (look: string, keepBlack: (black: boolean) => void) => Promise<void>;
+  setMyName: (name: string) => Promise<void>;
+  setMyPicture: (picture: string | null) => Promise<void>;
+  setPaused: (paused: boolean) => Promise<void>;
+  servesSources: boolean;
+  settings: { raw: Record<string, unknown> };
+  skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;
+  skillVersions: (id: string) => Promise<{ body: string }[]>;
+  /** Reads it now, and again with the news. Returns how to end it. */
+  showsSources: (shelf: PhoneSourcesShelf) => () => void;
   start: () => void;
   stop: () => void;
+  team: { id: string; name: string }[];
+  tellAbout: (name: string, about: string) => Promise<void>;
+  theme: string;
 }
 
 export interface PhoneApp {
-  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
-  Connections: Decoder<PhoneConnections>;
-  ConnectionTool: {
-    list: (json: unknown) => { name: string; reads: boolean }[];
-  };
+  Agent: { decode: (json: unknown) => PhoneAgent };
+  AgentReply: { list: (json: unknown) => PhoneReply[] };
+  AgentReleases: new (
+    server: { request: PhoneLink["call"] },
+    changed: () => void
+  ) => PhoneReleases;
+  ChannelSummary: PhoneDecoder<object>;
+  ConnectionTool: { list: PhoneDecoder<{ name: string; reads: boolean }[]> };
+  Connections: PhoneDecoder<PhoneConnections>;
+  ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
+  ImportDesk: new (team: PhoneTeam) => PhoneImport;
+  Inbox: PhoneDecoder<object> & (new () => object);
   Link: {
     Failure: { Refused: new (why: string) => Error };
     new (
@@ -112,7 +317,7 @@ export interface PhoneApp {
       token: string,
       pin: null,
       opening: undefined,
-      http: unknown
+      http: PhoneHttp
     ): PhoneLink;
   };
   MemoryShelf: new (
@@ -124,49 +329,97 @@ export interface PhoneApp {
     redeem: (origin: string, code: string, name: string) => Promise<string>;
   };
   SignInReturn: { parse: (link: string) => object | null };
+  SourcesShelf: new (store: PhoneStore, routine: object) => PhoneSourcesShelf;
+  OpenSummary: { channel: (id: string, summary: object) => PhoneSummary };
+  Routine: {
+    decode: (json: unknown) => object;
+    list: PhoneDecoder<object[]>;
+  };
+  Snapshot: PhoneDecoder<{
+    conversations: { id: string; isChannel: boolean }[];
+    served: { methods: Set<string> | null };
+  }>;
   Store: new (
     server: { id: string; origin: string; pin: null },
-    key: string
+    token: string
   ) => PhoneStore;
+  agentFields: (
+    agent: PhoneAgent,
+    conversations: readonly never[]
+  ) => PhoneAgentFields;
+  changes: (
+    id: string,
+    was: PhoneAgentFields,
+    now: PhoneAgentFields
+  ) => Record<string, unknown> | null;
+  creation: (
+    fields: PhoneAgentFields,
+    handleTyped: boolean
+  ) => Record<string, unknown>;
   connectOutcome: (json: unknown) => PhoneOutcome;
-  connectParams: (target: Target, typed: Record<string, string>) => Values;
-  fetchHttp: unknown;
+  connectParams: (
+    target: PhoneServiceTarget,
+    typed: Record<string, string>
+  ) => Record<string, unknown>;
+  /** Every file the app wrote, by its path. */
+  disk: Map<string, string>;
+  fetchHttp: PhoneHttp;
+  firstAsked: PhoneAgentFields;
+  newAgent: Record<string, unknown>;
+  /** What it keeps outside the files: the texts not sent yet. */
+  storage: Map<string, string>;
+  withWiki: (
+    fields: PhoneAgentFields,
+    was: PhoneAgentFields,
+    on: boolean
+  ) => PhoneAgentFields;
 }
 
-// By the name the Store asks for each.
-const EMPTY: Record<string, string> = {
-  "../ui/L10n":
-    "export const t = (text) => text; export const L10n = { isEnglish: false }",
-  "./Notifications":
-    "export const Notifications = { liveServer: null, token: async () => null, watchToken: () => () => {} }",
-  "./Offline": `export const eraseOffline = () => {}
-    export class Offline {
-      pending = []
-      cache() {}
-      chatPins() { return new Set() }
-      favorites() { return [] }
-      muted() { return [] }
-      recent() { return null }
-      reset() {}
-    }`,
-  "@react-native-async-storage/async-storage":
-    "export default { getItem: async () => null, setItem: async () => {} }",
+const FROM = {
+  "app/Store.ts": ["Store"],
+  "app/__tests__/phone.ts": ["disk", "storage"],
+  "core/AgentForm.ts": [
+    "agentFields",
+    "changes",
+    "creation",
+    "firstAsked",
+    "newAgent",
+    "withWiki",
+  ],
+  "core/AgentRelease.ts": ["AgentReleases"],
+  "core/index.ts": [
+    "Agent",
+    "AgentReply",
+    "ChannelSummary",
+    "ConnectionTool",
+    "Connections",
+    "ExportDesk",
+    "ImportDesk",
+    "Inbox",
+    "Link",
+    "MemoryShelf",
+    "OpenSummary",
+    "Pairing",
+    "Routine",
+    "SignInReturn",
+    "Snapshot",
+    "SourcesShelf",
+    "connectOutcome",
+    "connectParams",
+    "fetchHttp",
+  ],
 };
-const ENTRY = `export { AgentReply, Connections, ConnectionTool, connectOutcome, connectParams, Link, MemoryShelf, Pairing, SignInReturn, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}
-  export { Store } from ${JSON.stringify(path.join(SOURCE, "app/Store.ts"))}`;
+const NAMES = Object.values(FROM).flat();
+
+const ENTRY = Object.entries(FROM)
+  .map(
+    ([file, names]) =>
+      `export { ${names.join(", ")} } from ${JSON.stringify(path.join(SOURCE, file))}`
+  )
+  .join("\n");
 
 const isApp = (made: object): made is PhoneApp =>
-  "AgentReply" in made &&
-  "Connections" in made &&
-  "ConnectionTool" in made &&
-  "connectOutcome" in made &&
-  "connectParams" in made &&
-  "Link" in made &&
-  "MemoryShelf" in made &&
-  "Pairing" in made &&
-  "SignInReturn" in made &&
-  "Store" in made &&
-  "fetchHttp" in made;
+  NAMES.every((name) => name in made);
 
 export const phoneApp = async (): Promise<PhoneApp> => {
   const outDir = mkdtempSync(path.join(tmpdir(), "phone-app-"));
@@ -189,14 +442,13 @@ export const phoneApp = async (): Promise<PhoneApp> => {
     plugins: [
       {
         enforce: "pre",
-        load: (id) =>
-          id === "\0phone-app" ? ENTRY : EMPTY[id.replace("\0empty:", "")],
+        load: (id) => (id === "\0phone-app" ? ENTRY : null),
         name: "phone-app",
         resolveId: (id) => {
           if (id === "phone-app") {
             return "\0phone-app";
           }
-          return id in EMPTY ? `\0empty:${id}` : null;
+          return PACKAGES.has(id) ? PHONE : null;
         },
       },
     ],
@@ -206,7 +458,7 @@ export const phoneApp = async (): Promise<PhoneApp> => {
     pathToFileURL(path.join(outDir, "phone-app.mjs")).href
   );
   if (typeof made !== "object" || made === null || !isApp(made)) {
-    throw new Error("the phone's app came without its Link or Store");
+    throw new Error("the phone's app came without what the tests use");
   }
   return made;
 };

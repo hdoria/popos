@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
-  EngineStatus, HarnessMcp, Snapshot, UsageReport, WikiChange, WikiIndex, WikiReview, WikiSource, WikiVersion, at, obj, plain,
+  EngineStatus, Snapshot, UsageReport, WikiChange, WikiIndex, WikiReview, WikiSource, WikiVersion, at, obj, plain,
 } from '../Models'
 import { env, liveLink } from './live'
 
@@ -38,8 +38,6 @@ describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_MORE'))('LiveMoreT
     }
     const applied = await link.call('wikiChanges', { state: 'applied' }, WikiChange.list)
     console.log(`applied wiki changes: ${applied.length}`)
-    const mcps = await link.call('harnessMcps', HarnessMcp.list)
-    console.log(`server's MCPs: ${mcps.length}`)
     const engines = obj(at(snap.settings.raw, 'engines'))
     if (engines !== undefined) {
       const words: string[] = []

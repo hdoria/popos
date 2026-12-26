@@ -22,10 +22,16 @@ colado, ou aberto pelo sistema. O link de acesso do navegador (`https://…/?tok
 | `Core/` (`TucanoCore`) | O que não depende de tela, testado no Mac com `swift test`: o pareamento, por onde a página do servidor pode navegar, os modelos, o fluxo `/events` e as chamadas `/rpc` (`Link`), o Markdown em blocos |
 | `Tucano/Store.swift` | Um servidor ao vivo: o `snapshot` quando a linha abre, mantido pelos eventos; todas as ações |
 | `Tucano/Today.swift`, `Chat.swift`, `Screens.swift`, `WikiScreens.swift`, `Root.swift` | As quatro abas Hoje, Conversas, Time e Você, além das telas da wiki |
-| `Tucano/AgentEditor.swift`, `RoutineEditor.swift`, `Channels.swift`, `ConnectorScreens.swift`, `ServiceSheet.swift`, `SkillScreens.swift`, `SettingsScreen.swift`, `WikiReview.swift` | Criar e mudar: agentes (do zero ou pelo cartão da Tuca), rotinas, canais, conectores, skills, configurações, as mudanças pendentes da wiki e editar páginas |
+| `Tucano/AgentEditor.swift`, `RoutineEditor.swift`, `Channels.swift`, `ConnectorScreens.swift`, `ServiceSheet.swift`, `SkillScreens.swift`, `WikiReview.swift` | Criar e mudar: agentes (do zero ou pelo cartão da Tuca), rotinas, canais, conectores, skills, as mudanças pendentes da wiki e editar páginas |
 | `Tucano/Avatars.swift`, `Resources/avatar.js`, `Resources/avatars.json` | Os personagens desenhados (open-bot-avatar, MIT): parados viram imagem em cache, vivos são uma página WebKit transparente |
 | `Tucano/WebView.swift` | "Tucano completo": a tela do servidor, sem nenhuma ponte do app, presa no servidor |
 | `Tucano/Servers.swift` | Os servidores pareados; cada token no Keychain, só deste aparelho |
+
+`scripts/typecheck.sh` confere os tipos do app inteiro (a Store e as telas, com o Core), em Swift 6
+com concorrência estrita, para o simulador e o iOS mínimo de `project.yml`. Só precisa do Xcode:
+nem simulador aberto, nem `xcodegen`. Rode antes de abrir um PR que mexe em `Tucano/` ou no Core;
+o CI roda o mesmo script no job "iPhone (Core)", depois do `swift test`. Ele compila como um build
+Debug, então o que só existe num build de Release fica de fora.
 
 Testes contra um servidor de verdade: `TUCANO_TEST_LINK=<link de pareamento> swift test` (lê);
 com `TUCANO_TEST_SEND=<nome de um agente>` também manda uma mensagem e acompanha a resposta;
@@ -62,8 +68,9 @@ Vera e Lia; não envia nem muda nada nele. O teste do microfone precisa do micro
 
 ## Idiomas
 
-O app fala português e inglês e segue o idioma do iPhone; a pessoa troca em Ajustes › Tucano ›
-Idioma (o app leva até lá por Você › Idioma do app). Num iPhone em outra língua, vale o inglês.
+O app fala português e inglês. Segue o idioma que a pessoa escolheu na conta dela, no app (Você ›
+Idioma) ou na página, e o do iPhone enquanto não há conta aberta (`Tucano/Language.swift`). Num
+iPhone em outra língua, vale o inglês.
 O texto no código é o português e é a chave do `Tucano/Localizable.xcstrings`; o inglês é a
 tradução. Os textos das permissões ficam em `Tucano/InfoPlist.xcstrings`.
 

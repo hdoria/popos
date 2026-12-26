@@ -27,9 +27,12 @@ const BUSY = failure(
   "computer_busy",
   "Every environment is in use, and nothing ran. Say so, and that they can ask again in a few minutes."
 );
+// Each person has one at a time, but the agent isn't told that it is theirs that
+// is in use: in a channel, others would read that they have another conversation
+// going. The same words when two agents are called in one message.
 const ONE_EACH = failure(
   "computer_busy",
-  "Another answer to this person is using the computer, and nothing ran. Each person has one at a time. Say so, and that they can ask again once that answer ends."
+  "The computer is in use, and nothing ran. Say so, and that they can ask again in a few minutes."
 );
 const ENDED = failure(
   "computer_ended",

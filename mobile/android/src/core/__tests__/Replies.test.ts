@@ -360,6 +360,24 @@ describe('RepliesTests', () => {
     expect(b.working).toEqual([])
   })
 
+  test('the pause is said over the field to who talks to an agent alone, and in a channel to who has a reply it stopped', () => {
+    const b = new ReplyBook()
+    const over = (thread: string | null = null, alone = false): boolean => b.pausedOver('c', thread, alone)
+    b.open({ available: true, paused: false })
+    b.heard('c', [reply('r1', 'cancelled', { threadId: 't' })])
+    expect([over(), over(null, true)]).toEqual([false, false])
+    b.paused(true)
+    expect([over(), over('t'), over('other'), over(null, true)]).toEqual([true, true, false, true])
+    b.heard('c', [reply('r2', 'done', { requestId: 'm2' }), reply('r1', 'cancelled')])
+    expect([over(), over(null, true)]).toEqual([false, true])
+    // Without an AI service it isn't the pause that stops a reply there.
+    b.heard('c', [reply('r1', 'cancelled')])
+    b.available(false)
+    expect([over(), over(null, true)]).toEqual([false, true])
+    b.paused(false)
+    expect(over(null, true)).toBe(false)
+  })
+
   test('one that may still say nothing is not at work, nor is any while agents are paused or out', () => {
     const b = book(reply('r3', 'running', { picked: 'choosing' }), reply('r2', 'running', { picked: 'lead', reading: true }), reply('r1', 'pending'))
     expect(b.working).toHaveLength(1)
@@ -377,11 +395,12 @@ describe('RepliesTests', () => {
     expect(broken?.kind === 'event' ? broken.event : null).toBeNull()
   })
 
-  test('a whole answer is not the note left in place of one, nor a question', () => {
+  test('a whole answer is not the note left in place of one, nor a question, nor one taken back', () => {
     expect(agentMessage('Pronto.').isAnswer).toBe(true)
     expect(agentMessage('Não consegui.', { failed: true }).isAnswer).toBe(false)
     expect(agentMessage('Qual prazo?', { asked: true }).isAnswer).toBe(false)
     expect(agentMessage('').isAnswer).toBe(false)
+    expect(agentMessage('Pronto.', { deletedAt: 9 }).isAnswer).toBe(false)
     expect(agentMessage('Oi', { author: { kind: 'person', id: 'p' } }).isAnswer).toBe(false)
   })
 })

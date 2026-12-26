@@ -724,6 +724,7 @@ export function SegmentedTrack({
 /** A small bordered capsule button (`.bordered`, `.controlSize(.small)`). */
 export function SmallButton({
   title,
+  label,
   icon = null,
   prominent = false,
   tint,
@@ -733,6 +734,8 @@ export function SmallButton({
   style,
 }: {
   title: string;
+  /** What a screen reader says, when the title alone doesn't tell it from another. */
+  label?: string;
   icon?: IconName | null;
   prominent?: boolean;
   tint?: Color;
@@ -749,6 +752,7 @@ export function SmallButton({
     <Pressable
       onPress={onClick}
       disabled={!enabled}
+      accessibilityLabel={label}
       accessibilityRole="button"
       accessibilityState={{ disabled: !enabled }}
       android_ripple={{ color: alpha(text, 0.16) }}

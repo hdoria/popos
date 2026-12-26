@@ -5,16 +5,22 @@ import UIKit
 // A Tucano shared by several people (src/core/people.ts): who they are, the questions agents ask
 // them, joining by an invite, and covering for each other.
 
-/// Someone of the team: their initials on a color of their own.
+/// Someone of the team: their picture, or their initials on a color of their own.
 struct PersonFace: View {
     let person: Person?
     var size: CGFloat = 36
 
     var body: some View {
-        Text(initials).font(.system(size: size * 0.4, weight: .bold, design: .rounded)).foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
-            .accessibilityLabel(person?.name ?? String(localized: "Alguém"))
+        Group {
+            if let picture = UIImage(dataURL: person?.picture) {
+                Image(uiImage: picture).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+            } else {
+                Text(initials).font(.system(size: size * 0.4, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    .frame(width: size, height: size)
+                    .background(LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+            }
+        }
+        .accessibilityLabel(person?.name ?? String(localized: "Alguém"))
     }
 
     private var initials: String {
@@ -78,18 +84,24 @@ struct AnswerSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 10) {
-                        AgentFace(agent: agent, size: 36)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(agent?.name ?? String(localized: "Um agente")).font(.headline)
-                            Text(context).font(.caption).foregroundStyle(Theme.text3)
+                    if open {
+                        HStack(spacing: 10) {
+                            AgentFace(agent: agent, size: 36)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(agent?.name ?? String(localized: "Um agente")).font(.headline)
+                                Text(context).font(.caption).foregroundStyle(Theme.text3)
+                            }
                         }
                     }
+                    if !open { Text("Carregando…").font(.subheadline).foregroundStyle(Theme.text3) }
                     if !question.decisions.isEmpty {
-                        // With decisions, their card: answered there.
+                        // With decisions, their card: answered there. It stays, out of sight, while the inbox is unknown:
+                        // the answers given and not sent yet are only there.
                         AskCard(messageId: question.id, questions: question.decisions, saved: question.answers,
                                 badge: question.askedTo == store.you ? String(localized: "Esperando você") : String(localized: "Respondendo no lugar de \(store.name(ofPerson: question.askedTo))")) { dismiss() }
-                    } else {
+                            .frame(height: open ? nil : 0, alignment: .top).clipped()
+                            .disabled(!open).accessibilityHidden(!open)
+                    } else if open {
                         MarkdownView(text: question.text).foregroundStyle(Theme.text)
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -100,12 +112,12 @@ struct AnswerSheet: View {
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border))
                         Button { send() } label: { Text("Responder").frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent).controlSize(.large)
-                            .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!open || busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     Button { dismissQuestion() } label: { Text("Dispensar").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered).controlSize(.large).disabled(busy)
+                        .buttonStyle(.bordered).controlSize(.large).disabled(!open || busy)
                     if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.danger) }
-                    if let c = question.conversationId, store.conversation(c) != nil {
+                    if open, let c = question.conversationId, store.conversation(c) != nil {
                         Button("Abrir a conversa", systemImage: "bubble.left.and.bubble.right") { dismiss(); openConversation(c) }.font(.subheadline)
                     }
                 }
@@ -118,9 +130,13 @@ struct AnswerSheet: View {
         .tint(Theme.accent)
         .presentationDetents([.medium, .large])
         .onAppear { focused = question.decisions.isEmpty }
-        // Answered elsewhere (another phone, the page, someone covering): nothing left to do here.
-        .onChange(of: store.asked.contains { $0.id == question.id }) { if !$1 { dismiss() } }
+        // Answered elsewhere (another phone, the page, someone covering): nothing left to do here. After an access
+        // that changed, only what was typed stays until the inbox is read again and says whether the question does.
+        .onChange(of: state == .over) { if $1 { dismiss() } }
     }
+
+    private var state: AskedState { AskedState(of: question.id, asked: store.asked, known: store.inboxKnown) }
+    private var open: Bool { state == .open }
 
     private var context: String {
         let requester = question.requestedBy.isEmpty || question.requestedBy == store.you ? nil : String(localized: "a pedido de \(store.name(ofPerson: question.requestedBy))")

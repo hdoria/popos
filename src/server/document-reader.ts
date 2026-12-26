@@ -20,6 +20,9 @@ const AT_ONCE = 2
 const MOST = { title: 1000, text: 500_000 }
 let reading = 0
 const waiting: (() => void)[] = []
+// Processes a server's readers have, or are about to: a page being downloaded, and what is read in its turn. For a
+// moment a page counts as both, when its turn came.
+let processes = 0
 
 // What a reading waits on besides the other readers: a turn of the server's heavy work, which is the same turn an
 // opening takes, and room in the server's memory (opening-room.ts). A page is downloaded before its turn, in a place
@@ -27,7 +30,8 @@ const waiting: (() => void)[] = []
 // before its person is told that the readers are busy.
 export interface ReaderLeave {
   download: () => Promise<Give>
-  room: () => boolean
+  // `alone`: whether no other reader has a process now.
+  room: (alone: boolean) => boolean
   turn: () => Promise<Give>
   waitMs: number
 }
@@ -49,7 +53,7 @@ const READING = '(reading)'
 
 // What a server's readers wait on: `room`, one of the turns its openings take, and for a page first one of the places
 // of `downloads`.
-export const serverReadings = (openings: Turns, o: { downloads: Turns; room: () => boolean; turnMs: number; waitMs: number }): ReaderLeave => {
+export const serverReadings = (openings: Turns, o: { downloads: Turns; room: ReaderLeave['room']; turnMs: number; waitMs: number }): ReaderLeave => {
   let pages = 0
   return {
     // Each under a name of its own, since the places go one at a time for each name.
@@ -106,9 +110,21 @@ async function turnBy(take: () => Promise<Give>, end: number, signal?: AbortSign
   return undefined
 }
 
+// Counts one more process until its turn is given back.
+const withProcess = (give: Give): Give => {
+  processes += 1
+  let given = false
+  return (unused) => {
+    processes -= given ? 0 : 1
+    given = true
+    give(unused)
+  }
+}
+
 // The server's leave to go on now, with a turn of `take`: what gives it back. Undefined: nobody waits any more.
-// Refused with `busy` when there was no turn or no room until `end`.
-async function admitted(room: () => boolean, take: () => Promise<Give>, busy: () => Refusal, end: number, signal?: AbortSignal): Promise<Give | undefined> {
+// Refused with `busy` when there was no turn or no room until `end`. `own`: how many of the processes are its own.
+async function admitted({ room: roomFor }: ReaderLeave, own: number, take: () => Promise<Give>, busy: () => Refusal, end: number, signal?: AbortSignal): Promise<Give | undefined> {
+  const room = (): boolean => roomFor(processes === own)
   for (;;) {
     if (signal?.aborted === true) {
       return undefined
@@ -125,7 +141,8 @@ async function admitted(room: () => boolean, take: () => Promise<Give>, busy: ()
       }
       // Its turn may have come after the room went.
       if (room()) {
-        return give
+        // Counted in the same step as it was looked at, so no two are let in as the only one.
+        return withProcess(give)
       }
       give()
     }
@@ -282,7 +299,7 @@ async function readWhole(r: Reading): Promise<unknown> {
 }
 
 async function fileOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
-  const turn = await admitted(asked.room, asked.turn, () => new ReadersBusy(r.words), Date.now() + asked.waitMs, r.signal)
+  const turn = await admitted(asked, 0, asked.turn, () => new ReadersBusy(r.words), Date.now() + asked.waitMs, r.signal)
   try {
     return turn === undefined ? undefined : await readWhole(r)
   } finally {
@@ -297,7 +314,7 @@ async function fileOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
 async function pageOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
   const began = Date.now()
   const last = began + asked.waitMs + r.timeout
-  const place = await admitted(asked.room, asked.download, () => new ReadersBusy(r.words), began + asked.waitMs, r.signal)
+  const place = await admitted(asked, 0, asked.download, () => new ReadersBusy(r.words), began + asked.waitMs, r.signal)
   if (place === undefined) {
     return undefined
   }
@@ -316,7 +333,7 @@ async function pageOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
     // Not ReadersBusy: the site was already asked for the page, and an agent may not ask it twice (web-use.ts). A reader
     // that ended meanwhile, as when the memory did, has no page any more and leaves the line and its place.
     const nobody = AbortSignal.any(r.signal === undefined ? [reader.gone] : [reader.gone, r.signal])
-    turn = await admitted(asked.room, asked.turn, () => new Refusal(r.words), Date.now() + asked.waitMs - waited, nobody)
+    turn = await admitted(asked, 1, asked.turn, () => new Refusal(r.words), Date.now() + asked.waitMs - waited, nobody)
     if (turn === undefined) {
       return undefined
     }

@@ -2,12 +2,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Linking from 'expo-linking';
 import { useSyncExternalStore } from 'react';
 import { SignInReturn, type SignInEnd } from '../core/Connections';
+import type { Look } from '../core/Preferences';
 
-export type Appearance = 'system' | 'light' | 'dark' | 'oled';
+export type Appearance = Look;
 
 const listeners = new Set<() => void>();
 let arrived: string | null = null;
 let appearance: Appearance = 'system';
+let black = false;
 
 function changed(): void {
   for (const l of [...listeners]) l();
@@ -31,7 +33,7 @@ export const Links = {
   debugProblem: null as string | null,
   debugNotify: null as string | null,
 
-  /** This phone's look: "system", "light" or "dark" (Você › Aparência). */
+  /** The look on this phone: the account's theme, kept here for the next start (Você › Aparência). */
   get appearance(): Appearance {
     return appearance;
   },
@@ -45,6 +47,15 @@ export const Links = {
   /** What came of a sign-in's link (SignInReturn). Only a yes or a no of the server's own spends it. */
   signInAnswered(state: string, end: SignInEnd): void {
     if (end.kind === 'connected' || end.kind === 'refused') keep(state, 0);
+  },
+
+  /** Dark is black on this phone, for a screen that saves by it. */
+  get black(): boolean {
+    return black;
+  },
+  setBlack(value: boolean): void {
+    black = value;
+    void AsyncStorage.setItem(BLACK, String(value)).catch(() => {});
   },
 
   subscribe(listener: () => void): () => void {
@@ -61,6 +72,9 @@ export const Links = {
   async start(): Promise<() => void> {
     try {
       const saved = await AsyncStorage.getItem(APPEARANCE);
+      const kept = await AsyncStorage.getItem(BLACK);
+      if (kept === null) Links.setBlack(saved === 'oled'); // before the account had a theme, black was one of this phone's looks
+      else black = kept === 'true';
       if (saved === 'light' || saved === 'dark' || saved === 'oled' || saved === 'system') {
         appearance = saved;
         changed();
@@ -81,6 +95,7 @@ export const Links = {
 };
 
 const APPEARANCE = 'appearance';
+const BLACK = 'appearance-black';
 
 /**
  * The ways back from a service, by their state (never the code), and until when each may be tried. Opened from the

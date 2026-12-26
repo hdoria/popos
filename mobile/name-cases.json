@@ -1,0 +1,17 @@
+[
+  {"typed": "Ana  Prado", "kept": "Ana Prado"},
+  {"typed": "  Ana Prado ", "kept": "Ana Prado"},
+  {"typed": "Ana\u00a0Prado", "kept": "Ana Prado"},
+  {"typed": "Ana\tPrado", "kept": "AnaPrado"},
+  {"typed": "Ana\u2028Prado", "kept": "Ana Prado"},
+  {"typed": "Ana \u2764\ufe0f", "kept": "Ana \u2764"},
+  {"typed": "Ana \ud83d\udc69\u200d\ud83d\udcbb", "kept": "Ana \ud83d\udc69\ud83d\udcbb"},
+  {"typed": "Ana \ud83c\udde7\ud83c\uddf7", "kept": "Ana \ud83c\udde7\ud83c\uddf7"},
+  {"typed": "Ana\u200b\u00ad Prado", "kept": "Ana Prado"},
+  {"typed": "\uff21na", "kept": "Ana"},
+  {"typed": "Jose\u0301", "kept": "Jos\u00e9"},
+  {"typed": "\ufb01lipa", "kept": "filipa"},
+  {"typed": "Ana\u3164", "kept": "Ana"},
+  {"typed": "A\udb40\udd00na", "kept": "A\udb40\udd00na"},
+  {"typed": "Ana Prado", "kept": "Ana Prado"}
+]

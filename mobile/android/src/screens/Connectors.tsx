@@ -30,13 +30,12 @@ import { alpha, body, display, Theme, useTheme, type Color, type Palette } from 
 import { L10n, t } from '../ui/L10n';
 import {
   YouAction,
-  YouBarMenu,
+  YouBarIcon,
   YouDivider,
   YouErrorLine,
   YouField,
   YouList,
   YouLoading,
-  YouMenuItem,
   YouPicker,
   YouRow,
   YouRows,
@@ -49,7 +48,6 @@ import {
   youOpenOutside,
   youWords,
 } from './YouForms';
-import { HarnessMcpsSheet } from './Advanced';
 
 /** The services that can be connected, in the app's language. */
 const catalogs = new Map<string, ServiceCatalog>();
@@ -95,7 +93,6 @@ export function ConnectorsScreen() {
   const store = useStore();
   const nav = useNav();
   const [connecting, setConnecting] = useState(false);
-  const [importing, setImporting] = useState(false);
   const read = store.connections;
   const connects = store.serves('connectService') && store.managesConnections;
 
@@ -105,17 +102,7 @@ export function ConnectorsScreen() {
         title={t('Conectores')}
         onBack={() => nav.back()}
         actions={
-          connects ? (
-            <YouBarMenu
-              icon={Icons.Add}
-              label={t('Conectar um serviço')}
-              items={[
-                new YouMenuItem(t('Conectar um serviço'), Icons.Apps, false, () => setConnecting(true)),
-                ...(store.serves('harnessMcps', 'importHarnessMcp') ? [new YouMenuItem(t('Trazer do Claude Code ou Codex'), Icons.Download, false, () => setImporting(true))] : []),
-              ]}
-              onTap={() => setConnecting(true)}
-            />
-          ) : null
+          connects ? <YouBarIcon icon={Icons.Add} label={t('Conectar um serviço')} onClick={() => setConnecting(true)} /> : null
         }
       >
         {!store.managesConnections ? (
@@ -149,7 +136,6 @@ export function ConnectorsScreen() {
         )}
       </Screen>
       {connecting && connects ? <ServiceSheet onDismiss={() => setConnecting(false)} /> : null}
-      {importing ? <HarnessMcpsSheet onDismiss={() => setImporting(false)} /> : null}
     </>
   );
 }

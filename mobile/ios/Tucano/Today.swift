@@ -25,6 +25,7 @@ struct TodayScreen: View {
                 VStack(alignment: .leading, spacing: 22) {
                     hello
                     if store.phase == .live && !store.team.isEmpty { teamLine }
+                    AgentsPaused()
                 }
                 if store.phase == .live { WorkSummary() }
                 else if store.phase != .signedOut && !store.conversations.isEmpty {
@@ -44,7 +45,7 @@ struct TodayScreen: View {
                 }
                 if !needs.isEmpty {
                     needsYou.padding(.top, 8)
-                } else if !anyoneWorking && store.phase == .live {
+                } else if !anyoneWorking && store.phase == .live && store.inboxKnown {
                     allClear
                 }
                 if store.phase == .live { ActivityFeed(); FirstSteps() }

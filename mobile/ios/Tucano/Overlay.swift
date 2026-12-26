@@ -85,6 +85,7 @@ private struct ProblemBanner: View {
             Spacer()
         }
         .animation(.spring(duration: 0.35), value: store.problem)
+        .environment(\.locale, Spoken.shared.locale)
         .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
     }
 }

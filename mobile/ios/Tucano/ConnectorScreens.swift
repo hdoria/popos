@@ -4,11 +4,13 @@ import TucanoCore
 
 extension ServiceCatalog {
     /// The services that can be connected, in the app's language.
-    static let shared: ServiceCatalog = {
-        let language: Language = Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true ? .en : .pt
+    static var shared: ServiceCatalog { Spoken.shared.isEnglish ? english : portuguese }
+    private static let english = read(.en), portuguese = read(.pt)
+
+    private static func read(_ language: Language) -> ServiceCatalog {
         guard let url = Bundle.main.url(forResource: "connector-catalog", withExtension: "json"), let data = try? Data(contentsOf: url) else { return ServiceCatalog() }
         return (try? ServiceCatalog(data, language: language)) ?? ServiceCatalog()
-    }()
+    }
 }
 
 private extension Connection {
@@ -50,7 +52,6 @@ private extension Connection {
 struct ConnectorsScreen: View {
     @Environment(Store.self) private var store
     @State private var connecting = false
-    @State private var importing = false
 
     private var connects: Bool { store.managesConnections && store.serves("connectService") }
 
@@ -66,16 +67,11 @@ struct ConnectorsScreen: View {
         .toolbar {
             if connects {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button("Conectar um serviço", systemImage: "square.grid.2x2") { connecting = true }
-                        if store.serves("harnessMcps", "importHarnessMcp") { Button("Trazer do Claude Code ou Codex", systemImage: "square.and.arrow.down") { importing = true } }
-                    } label: { Image(systemName: "plus") } primaryAction: { connecting = true }
-                    .accessibilityLabel("Conectar um serviço")
+                    Button("Conectar um serviço", systemImage: "plus") { connecting = true }
                 }
             }
         }
         .sheet(isPresented: $connecting) { ServiceSheet() }
-        .sheet(isPresented: $importing) { HarnessMcpsSheet() }
         .onChange(of: connects) { if !$1 { connecting = false } }
     }
 
