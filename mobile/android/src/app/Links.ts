@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Linking from 'expo-linking';
 import { useSyncExternalStore } from 'react';
-import { SignInReturn, type SignInEnd } from '../core/Connections';
+import { SignInReturn, SignInsUnderWay, type SignInEnd } from '../core/Connections';
 import type { Look } from '../core/Preferences';
 
 export type Appearance = Look;
@@ -49,6 +49,15 @@ export const Links = {
     if (end.kind === 'connected' || end.kind === 'refused') keep(state, 0);
   },
 
+  /** This phone has the page of a sign-in on that server: its way back may open it (Home). */
+  signInBegun(server: string): void {
+    underWay = SignInsUnderWay.begun(underWay, server, Date.now());
+    void AsyncStorage.setItem(UNDER_WAY, JSON.stringify(underWay)).catch(() => {});
+  },
+  signInUnderWay(server: string): boolean {
+    return SignInsUnderWay.at(underWay, server, Date.now());
+  },
+
   /** Dark is black on this phone, for a screen that saves by it. */
   get black(): boolean {
     return black;
@@ -81,6 +90,7 @@ export const Links = {
       }
     } catch {}
     backs = await backsKept();
+    underWay = SignInsUnderWay.read(await AsyncStorage.getItem(UNDER_WAY).catch(() => null));
     const sub = Linking.addEventListener('url', ({ url }) => take(url));
     try {
       // Expo's, and not React Native's `getInitialURL`: that one goes by the intent the activity was made with, and a
@@ -106,6 +116,9 @@ const BLACK = 'appearance-black';
 const BACK = 'signIns:back';
 const LASTS_MS = 10 * 60_000;
 let backs: readonly (readonly [state: string, until: number])[] = [];
+/** Where sign-ins were begun on this phone, and until when each may come back: the server's id, and nothing of the sign-in. */
+const UNDER_WAY = 'signIns:underWay';
+let underWay: SignInsUnderWay = {};
 const heard = new Set<string>(); // since the app opened: on their way, or done
 
 function keep(state: string, until: number): void {

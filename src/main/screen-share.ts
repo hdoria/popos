@@ -271,8 +271,8 @@ export class ScreenShare {
       }
     };
     this.end = end;
-    // Right as it is shown. A Mac that is locked never says "show".
-    sign.once("ready-to-show", look);
+    // Not before: Electron counts it as visible some milliseconds before a Mac
+    // shows it. One that is locked never says so, and is looked at above.
     sign.once("show", look);
     relay.once("closed", fail);
     relay.webContents.once("render-process-gone", fail);
