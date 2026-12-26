@@ -43,6 +43,7 @@ final class Store {
                 artifacts = []
                 connectors = []
                 skillBook.left()
+                computers.left()
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
@@ -71,9 +72,6 @@ final class Store {
     var memories: [Memory] = []
     var connectors: [Connector] = []
     var artifacts: [Artifact] = []
-    var computers: [String: ComputerInfo] = [:] // by agent
-    var browsers: [String: BrowserView] = [:] // by agent
-    var isolatedComputers = false // agents can have an isolated Linux computer (Docker is there)
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
     var people: [Person] = []
@@ -282,10 +280,7 @@ final class Store {
             memories = snap.memories
             connectors = snap.connectors
             skillBook.opened(snap.skills)
-            isolatedComputers = snap.isolatedComputers
             artifacts = snap.artifacts
-            computers = Dictionary(snap.computers.map { ($0.agentId, $0) }, uniquingKeysWith: { $1 })
-            browsers = Dictionary(snap.browsers.map { ($0.agentId, $0) }, uniquingKeysWith: { $1 })
             var fresh = Dictionary(snap.messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             // A revived thread can predate the continuous window by years.
             var bounds = snap.since ?? [:]
@@ -313,6 +308,7 @@ final class Store {
             former = snap.former
             you = snap.you
             needsName = snap.needsName
+            computers.doubt()
             inboxReads.told()
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
             serverZone = snap.serverZone
@@ -372,8 +368,7 @@ final class Store {
         case .connector(let c): upsert(&connectors, c)
         case .connectorRemoved(let id): connectors.removeAll { $0.id == id }
         case .artifact(let a): upsert(&artifacts, a)
-        case .computer(let c): computers[c.agentId] = c
-        case .browser(let b): browsers[b.agentId] = b
+        case .agentComputers: computers.news()
         case .settings(let s): settings = s
         case .wiki: wikiRevision += 1
         case .invites: invitesRevision += 1
@@ -382,6 +377,7 @@ final class Store {
             peopleRevision += 1
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
+            computers.doubt()
         case .inbox(let i?):
             inboxReads.told()
             inbox = i
@@ -401,6 +397,7 @@ final class Store {
         case .agentsPaused(let paused):
             replyBook.access.paused = paused
             replyNews += 1
+            computers.doubt()
         case .skillsChanged: break // the SkillBook heard it
         case .other: break
         }
@@ -835,14 +832,6 @@ final class Store {
         do { return try await link.upload(file: file, forMessage: true) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch { throw Refusal(String(localized: "Não consegui enviar o arquivo.")) }
     }
 
-    /// A page an agent serves on the server (http://127.0.0.1:<port>/…), at the address the phone reaches it by.
-    func reachable(_ url: URL) -> URL? {
-        guard url.scheme == "http", url.host == "127.0.0.1" || url.host == "localhost", let port = url.port else { return nil }
-        var path = url.path.isEmpty ? "/" : url.path
-        if let q = url.query { path += "?" + q }
-        return URL(string: "preview/\(port)\(path)", relativeTo: server.origin.appendingPathComponent(""))?.absoluteURL
-    }
-
     /// The page of the server's to open in the app (an artifact, a preview), or nil.
     var page: URL?
 
@@ -974,6 +963,20 @@ final class Store {
     func archiveSkill(_ s: Skill, _ archived: Bool) async -> Bool { said(await skillBook.archive(s, archived), failed: String(localized: "Não consegui arquivar.")) }
     func removeSkill(_ s: Skill) async -> Bool { said(await skillBook.remove(s), failed: String(localized: "Não consegui apagar.")) }
     func restoreSkill(_ s: Skill, _ v: SkillVersion) async -> Bool { said(await skillBook.restore(s, v), failed: String(localized: "Não consegui voltar.")) }
+
+    // the agents' computers (Computers.swift)
+    @ObservationIgnored private(set) lazy var computers = ComputerBook(self)
+    /// May say which agents use one, on a Tucano that has them.
+    var managesComputers: Bool { isAdmin && serves("agentComputers", "setComputerAccess") }
+    func allowComputer(_ agentId: String, _ allowed: Bool) async -> Bool {
+        let failed = String(localized: "Não consegui mudar o acesso.")
+        switch await computers.allow(agentId, allowed) {
+        case .done: return said(.done, failed: failed)
+        case .busy, .stale: return false
+        case .failed(let error): return said(.failed(error), failed: failed)
+        }
+    }
+
     /// Whether it went through; what the server refused goes to the banner.
     private func said(_ end: SkillChange, failed: String) -> Bool {
         switch end {
