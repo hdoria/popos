@@ -470,11 +470,11 @@ final class Store {
         lives = lives.filter { $0.value.conversationId != id }
         clearPhone(id, messages)
         revision += 1
-        if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
     }
 
-    /// …nor on the phone: what was being written there, what waited to go, and its notifications.
+    /// …nor on the phone: what a screen read of its memories, what was being written there, what waited to go, and its notifications.
     private func clearPhone(_ id: String, _ messages: Set<String>) {
+        if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
         let typed = Access.drafts(drafts.keys, of: id)
         for key in Access.drafts(openDrafts.keys, of: id) {
             openDrafts[key]?.clear()

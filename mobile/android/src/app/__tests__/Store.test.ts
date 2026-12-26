@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
-import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
+import { Conversation, type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
 import { standing } from '../../core/Questions'
@@ -1072,6 +1072,33 @@ describe('the memories a screen shows', () => {
     await settled()
     expect(asked('agentMemories')).toEqual([{ agentId: null }])
     expect(shown()).toEqual(['m1', 'm3'])
+  })
+
+  test('of a conversation that went while there was no line go with it, even when they cannot be read again', async () => {
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'agentMemories') throw new Error('no answer')
+      return others(method, params)
+    }
+    store.conversations = [...store.conversations, new Conversation({ id: 'closed', kind: 'channel', name: 'closed' })]
+    await store.reload()
+    await settled()
+    expect([shown(), shelf.editing]).toEqual([['m1'], null])
+  })
+
+  test('of a conversation this person lost do not come back with a read from before', async () => {
+    const others = line.call
+    const bring: ((list: Json) => void)[] = []
+    line.call = (method, params) => (method === 'agentMemories' ? new Promise((done) => bring.push(done)) : others(method, params))
+    void shelf.load()
+    await news({ type: 'conversation_removed', id: 'closed' })
+    await settled()
+    bring[0]!({ memories, more: false })
+    await settled()
+    expect(shown()).toEqual(['m1'])
+    bring[1]!({ memories: [memory('m1', 'c')], more: false })
+    await settled()
+    expect([shown(), bring.length]).toEqual([['m1'], 2])
   })
 
   test('are left alone once their screen is gone', async () => {

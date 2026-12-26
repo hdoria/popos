@@ -727,11 +727,11 @@ export class Store {
     for (const [reply, l] of this.lives) if (l.conversationId === id) this.lives.delete(reply)
     this.clearPhone(id)
     this.bumpRevision()
-    if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(id)
   }
 
-  /** …nor on the phone: what was being written there, what waited to go, and its notifications. */
+  /** …nor on the phone: what a screen read of its memories, what was being written there, what waited to go, and its notifications. */
   private clearPhone(id: string): void {
+    if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(id)
     let had = false
     for (const key of [...this.drafts.keys()]) if (key.startsWith(`${id}|`)) had = this.drafts.delete(key)
     if (had) this.saveDrafts()
