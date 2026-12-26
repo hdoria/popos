@@ -45,11 +45,11 @@ A mensagem é lida como está na hora de abrir. Se a pessoa tirou o endereço ou
 
 ## A rede
 
-Vale tudo o que já protege os links da wiki, também em cada redirecionamento: só HTTP e HTTPS na porta padrão, sem usuário nem senha, rede interna recusada pelo endereço para onde a conexão vai, até 5 MiB de HTML ou 20 MiB de PDF e 20 segundos, num [processo à parte](../postgres-wiki-sources.md#o-processo-que-lê), com memória contada, que não herda os segredos do servidor. Os [destinos permitidos](../postgres-destinations.md) são conferidos antes de sair e em cada redirecionamento. O pedido é um GET sem cookie, chave ou login.
+Vale tudo o que já protege os links da wiki, também em cada redirecionamento: só HTTP e HTTPS na porta padrão, sem usuário nem senha, rede interna recusada pelo endereço para onde a conexão vai, até 5 MiB de HTML ou 20 MiB de PDF e 20 segundos, num [processo à parte](../postgres-wiki-sources.md#o-processo-que-lê), com memória contada, que não herda os segredos do servidor. Os [destinos permitidos](../postgres-destinations.md#when-it-is-checked) são conferidos antes de sair e em cada redirecionamento, pela lista de quando a página começa a ser baixada, e outra vez antes de o texto chegar ao agente, para todos os lugares por onde ela passou. O pedido é um GET sem cookie, chave ou login.
 
 Para onde um redirecionamento levou é a palavra do site. O modelo só ouve que foi barrado. O domínio fica no histórico, para o administrador.
 
-Os agentes abrem duas páginas por vez, com fila, e isso não conta para o limite da wiki. O servidor inteiro [baixa uma página e abre uma página ou um arquivo por vez](../postgres-wiki-sources.md#o-processo-que-lê), e os outros esperam, dentro do prazo da resposta. A página é lida fora de transação, sem segurar conexão com o banco.
+Os agentes abrem duas páginas por vez para cada pessoa, com fila, e isso não conta para o limite da wiki. O servidor inteiro [baixa uma página e abre uma página ou um arquivo por vez](../postgres-wiki-sources.md#o-processo-que-lê), e os outros esperam até 20 segundos, dentro do prazo da resposta. Depois disso o agente ouve que há leituras em andamento e pode pedir de novo. O lugar para baixar passa de uma pessoa para outra, então vários links parados de uma atrasam os das outras em no máximo um. A página é lida fora de transação, sem segurar conexão com o banco.
 
 ## O texto é dado, nunca ordem
 

@@ -11655,7 +11655,7 @@
   },
   "src/core/postgres/wiki-sources.ts": {
     "curly": {
-      "count": 21
+      "count": 19
     },
     "no-control-regex": {
       "count": 2
@@ -11688,16 +11688,13 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 7
-    },
-    "typescript/return-await": {
       "count": 6
     },
-    "typescript/strict-boolean-expressions": {
-      "count": 3
+    "typescript/return-await": {
+      "count": 5
     },
-    "unicorn/consistent-function-scoping": {
-      "count": 1
+    "typescript/strict-boolean-expressions": {
+      "count": 2
     },
     "unicorn/escape-case": {
       "count": 3
@@ -20229,7 +20226,7 @@
       "count": 3
     },
     "typescript/no-non-null-assertion": {
-      "count": 5
+      "count": 4
     },
     "typescript/strict-boolean-expressions": {
       "count": 1
@@ -20555,7 +20552,7 @@
       "count": 71
     },
     "typescript/no-non-null-assertion": {
-      "count": 13
+      "count": 12
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 4
@@ -20564,7 +20561,7 @@
       "count": 6
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 5
+      "count": 4
     },
     "typescript/strict-boolean-expressions": {
       "count": 70
@@ -27521,9 +27518,6 @@
   },
   "src/server/document-reader.ts": {
     "curly": {
-      "count": 2
-    },
-    "no-plusplus": {
       "count": 2
     },
     "promise/avoid-new": {

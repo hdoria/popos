@@ -15,6 +15,8 @@ export type Occ = {
   status?: RunStatus
   replyId?: string
   reply?: Message // the agent's reply, for what it said or why it failed
+  // It found nothing new and said nothing: there is no reply to read.
+  noNews?: true
   upcoming?: boolean
 }
 

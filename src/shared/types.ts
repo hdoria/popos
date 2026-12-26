@@ -778,6 +778,8 @@ export interface Message {
   asked?: true
   // PostgreSQL: it was said out loud, in a call with an agent (docs/adr/0019).
   spoken?: true
+  // PostgreSQL, on a routine's request: its run found nothing new, and ended without a message (routine-news.ts).
+  noNews?: true
   version?: { n: number; of: number } // edited after an agent answered: the version shown (and read by the agents), of how many
   threadArchivedAt?: number // on the message that started a thread: set aside, one line in the conversation until something new is said in it
 }
@@ -1912,6 +1914,8 @@ export interface ExecutionRow {
   tools: number
   routine?: true // a routine's run: what the team did alone (Leve counts it apart)
   noWork?: true // it stopped to ask (an ok, a question) or had nothing new: Leve doesn't count it as work done
+  // A run with nothing new left no message: the request that says so.
+  ask?: string
   askedBy?: string // work another agent handed it: that agent's id
   blocked?: string // it said it couldn't do that work, and why (cant_do)
 }

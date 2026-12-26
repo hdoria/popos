@@ -34,6 +34,8 @@ declare global {
     devicesMs: number;
     // Gives back the devices a test took away.
     plug: () => void;
+    // Each screen it ever gave, among the tracks too.
+    screens: MediaStreamTrack[];
     // Each element that was told to play.
     sounds: HTMLMediaElement[];
     tracks: MediaStreamTrack[];
@@ -94,6 +96,7 @@ async function person(id: string, width: number): Promise<Someone> {
   ]);
   await watchLines(context);
   await context.addInitScript(() => {
+    window.screens = [];
     window.sounds = [];
     const { prototype } = HTMLMediaElement;
     // oxlint-disable-next-line typescript/unbound-method -- called on its own element
@@ -113,6 +116,15 @@ async function person(id: string, width: number): Promise<Someone> {
         setTimeout(resolve, window.devicesMs);
       });
       const stream = await ask(what);
+      window.tracks.push(...stream.getTracks());
+      return stream;
+    };
+    const show = navigator.mediaDevices.getDisplayMedia.bind(
+      navigator.mediaDevices
+    );
+    navigator.mediaDevices.getDisplayMedia = async (what) => {
+      const stream = await show(what);
+      window.screens.push(...stream.getTracks());
       window.tracks.push(...stream.getTracks());
       return stream;
     };
@@ -311,6 +323,24 @@ const seen = async (one: Someone, name: string): Promise<void> => {
     );
   });
 };
+
+const screenOf = async (one: Someone, name: string): Promise<void> => {
+  await waitFor(`${name}'s screen`, async () => {
+    const video = stage(one)
+      .locator("figure")
+      .filter({ hasText: `${name} está compartilhando a tela` })
+      .locator("video");
+    return (
+      (await video.count()) === 1 &&
+      (await video.evaluate((v: HTMLVideoElement) => v.videoWidth)) > 0
+    );
+  });
+};
+
+const screensOn = async ({ tab }: Someone): Promise<number> =>
+  await tab.evaluate(
+    () => window.screens.filter((one) => one.readyState === "live").length
+  );
 
 const line = (speaker: string, startMs: number, text: string): object => ({
   endMs: startMs + 1000,
@@ -981,6 +1011,74 @@ describe.skipIf(!ready)("calls on the page", () => {
     expect(caio.errors).toStrictEqual([]);
     await caio.tab.context().close();
   }, 60_000);
+
+  it("shows a screen to the others until it is stopped, in the call or by the browser", async () => {
+    const id = await channel("tela");
+    await Promise.all([open(ana, id, "tela"), open(bia, id, "tela")]);
+    // As she last came into a call, whether or not she did in the tests before.
+    await ana.tab.evaluate(() => {
+      localStorage.setItem("tucano.call", '{"camera":true,"microphone":true}');
+    });
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await bia.tab
+      .getByRole("region", { name: "Reunião em andamento" })
+      .getByRole("button", { name: "Entrar" })
+      .click();
+    await go(bia, "Entrar");
+    await Promise.all([hears(ana), hears(bia)]);
+
+    // With the camera on too: two pictures of the same person at once.
+    await seen(bia, "Ana Prado");
+    await button(ana, "Desligar a câmera").click();
+    await seat(bia, "Ana Prado")
+      .locator("video")
+      .waitFor({ state: "detached" });
+    await button(ana, "Ligar a câmera").click();
+    await seen(bia, "Ana Prado");
+    await button(ana, "Compartilhar a tela").click();
+    await says(ana, "Você está compartilhando a tela.");
+    await screenOf(bia, "Ana Prado");
+    await seat(bia, "Ana Prado").getByText("Compartilhando a tela:").waitFor();
+    // Not to herself: her own page in it would show itself, over and over.
+    await expect(stage(ana).locator("figure").count()).resolves.toBe(0);
+    await expect(screensOn(ana)).resolves.toBe(1);
+    await shot(ana, "7-sharing");
+    await shot(bia, "8-screen-phone");
+
+    // The last to share is the one seen, and the first is back when that ends.
+    await button(bia, "Compartilhar a tela").click();
+    await screenOf(ana, "Bia");
+    await shot(ana, "9-screen");
+    await button(ana, "Ampliar a chamada").click();
+    await shot(ana, "10-screen-wide");
+    await button(ana, "Reduzir a chamada").click();
+    await button(bia, "Parar").click();
+    await stage(ana).locator("figure").waitFor({ state: "detached" });
+    await screenOf(bia, "Ana Prado");
+    await expect(screensOn(bia)).resolves.toBe(0);
+
+    // As the browser's own button to stop does.
+    await ana.tab.evaluate(() => {
+      const screen = window.screens.at(-1);
+      screen?.stop();
+      screen?.dispatchEvent(new Event("ended"));
+    });
+    await stage(bia).locator("figure").waitFor({ state: "detached" });
+    await stage(ana)
+      .getByText("Você está compartilhando a tela.")
+      .waitFor({ state: "detached" });
+    // It can be shown again, and goes with the access.
+    await button(bia, "Compartilhar a tela").click();
+    await screenOf(ana, "Bia");
+    await ask(ana, "setChannelPeople", { id, people: [ana.id] });
+    await stage(bia).waitFor({ state: "detached" });
+    await stage(ana).locator("figure").waitFor({ state: "detached" });
+    await expect(devicesOn(bia)).resolves.toStrictEqual([]);
+    await button(ana, "Sair da reunião").click();
+    await stage(ana).waitFor({ state: "detached" });
+    expect([...ana.errors, ...bia.errors]).toStrictEqual([]);
+  }, 120_000);
 
   it("leaves no camera on when someone leaves while it opens", async () => {
     const id = await channel("saida");

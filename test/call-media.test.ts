@@ -25,6 +25,7 @@ class Track {
     this.told.set(event, listener);
   }
   readonly mediaStreamTrack = {
+    readyState: "live",
     stop: (): void => {
       this.stopped = true;
     },
@@ -47,6 +48,9 @@ class Track {
 }
 
 const made: Track[] = [];
+// How the screen was asked for and sent.
+const screenAsked: unknown[] = [];
+let choosing: () => Promise<void>;
 type Told = { track: Track } | { attach: () => void; kind: string };
 type Listener = (news?: Told) => void;
 const heard = new Map<string, Listener[]>();
@@ -142,6 +146,13 @@ vi.mock("livekit-client", () => {
             made.push(track);
             return [track];
           },
+          createScreenTracks: async (how: unknown) => {
+            screenAsked.push(how);
+            await choosing();
+            const track = new Track();
+            made.push(track);
+            return [track];
+          },
           identity: "u:me",
           isSpeaking: false,
           getTrackPublications: () => sent.map((track) => ({ track })),
@@ -149,10 +160,13 @@ vi.mock("livekit-client", () => {
             await publishing();
             sent.push(track);
           },
-          unpublishTrack: async (track: Track) => {
+          // As LiveKit does here: it keeps the device, unless told to stop it.
+          unpublishTrack: async (track: Track, stops = false) => {
             await Promise.resolve();
             sent = sent.filter((one) => one !== track);
-            track.stop();
+            if (stops) {
+              track.stop();
+            }
           },
         },
         on: (event: string, listener: Listener) => {
@@ -164,7 +178,15 @@ vi.mock("livekit-client", () => {
     RoomEvent: new Proxy({}, names),
     Track: {
       Kind: { Audio: "audio" },
-      Source: { Camera: "camera", Microphone: "microphone" },
+      Source: {
+        Camera: "camera",
+        Microphone: "microphone",
+        ScreenShare: "screen_share",
+      },
+    },
+    ScreenSharePresets: {
+      h1080fps15: { encoding: {}, resolution: {} },
+      h720fps5: {},
     },
     TrackEvent: new Proxy({}, names),
     setLogLevel: () => {},
@@ -194,6 +216,10 @@ const mine = () => news?.seats.get("me");
 describe("the devices of a call", () => {
   beforeEach(() => {
     made.length = 0;
+    screenAsked.length = 0;
+    choosing = async () => {
+      await Promise.resolve();
+    };
     sent = [];
     dropped = [];
     troubles = [];
@@ -472,6 +498,136 @@ describe("the devices of a call", () => {
     };
     await media.turn("microphone", true);
     expect(mine()?.muted).toBeFalsy();
+  });
+});
+
+// Someone else's screen, shown or not.
+const shows = (id: string, on: boolean): void => {
+  others.set(id, {
+    getTrackPublication: (what: string) =>
+      on && what === "screen_share" ? { videoTrack: { id } } : undefined,
+    identity: `u:${id}`,
+    isMicrophoneEnabled: false,
+    isSpeaking: false,
+  });
+  says("TrackSubscribed", { track: new Track() });
+};
+
+describe("the screens in a call", () => {
+  beforeEach(() => {
+    made.length = 0;
+    sent = [];
+    dropped = [];
+    troubles = [];
+    screenAsked.length = 0;
+    heard.clear();
+    others.clear();
+    saysItLeft = true;
+    publishing = async () => {
+      await Promise.resolve();
+    };
+    choosing = async () => {
+      await Promise.resolve();
+    };
+  });
+
+  it("is chosen each time, without the computer's sound", async () => {
+    const media = await come();
+    await media.turn("screen", true);
+    expect(mine()?.screen).toBe(made[0]);
+    // Their own isn't one to show them.
+    expect(news?.shown).toBeUndefined();
+    // Already shown: nothing more to choose.
+    await media.turn("screen", true);
+    expect(screenAsked).toHaveLength(1);
+    await media.turn("screen", false);
+    expect(mine()?.screen).toBeUndefined();
+    expect(sent).toStrictEqual([]);
+    expect(made[0]?.stopped).toBeTruthy();
+    await media.turn("screen", true);
+    expect(screenAsked).toStrictEqual([
+      expect.objectContaining({ audio: false }),
+      expect.objectContaining({ audio: false }),
+    ]);
+    expect(sent).toStrictEqual([made[1]]);
+  });
+
+  it("stops by the system's own button, and says nothing went wrong", async () => {
+    const media = await come();
+    await media.turn("screen", true);
+    made[0]?.told.get("Ended")?.();
+    await vi.waitFor(() => {
+      expect(sent).toStrictEqual([]);
+    });
+    expect(mine()?.screen).toBeUndefined();
+    expect(dropped).toStrictEqual([]);
+    // The end of that one says nothing of the next.
+    await media.turn("screen", true);
+    made[0]?.told.get("Ended")?.();
+    await Promise.resolve();
+    expect(mine()?.screen).toBe(made[1]);
+  });
+
+  it("isn't shown when what they chose closed on the way", async () => {
+    const media = await come();
+    publishing = async () => {
+      const [track] = made;
+      if (track) {
+        track.mediaStreamTrack.readyState = "ended";
+      }
+      await Promise.resolve();
+    };
+    await media.turn("screen", true);
+    expect(mine()?.screen).toBeUndefined();
+    expect(sent).toStrictEqual([]);
+  });
+
+  it("is let go of when it is chosen only after the call was left", async () => {
+    const chosen = latch();
+    choosing = async () => {
+      await chosen.opened;
+    };
+    const media = await come();
+    const asked = media.turn("screen", true);
+    media.leave();
+    chosen.open();
+    await asked;
+    expect(made[0]?.stopped).toBeTruthy();
+    expect(sent).toStrictEqual([]);
+  });
+
+  it("stops with the call, and when it doesn't come back with it", async () => {
+    const media = await come();
+    await media.turn("screen", true);
+    says("Reconnecting");
+    sent = [];
+    says("Reconnected");
+    await vi.waitFor(() => {
+      expect(dropped).toStrictEqual(["screen"]);
+    });
+    expect(mine()?.screen).toBeUndefined();
+    expect(made[0]?.stopped).toBeTruthy();
+    await media.turn("screen", true);
+    media.leave();
+    expect(made[1]?.stopped).toBeTruthy();
+  });
+
+  it("is the last one to start, of the others, until it stops", async () => {
+    shows("ana", false);
+    shows("bia", false);
+    const media = await come();
+    expect(news?.shown).toBeUndefined();
+    shows("bia", true);
+    expect(news?.shown).toBe("bia");
+    // Whoever is listed first started last.
+    shows("ana", true);
+    expect(news?.shown).toBe("ana");
+    shows("ana", false);
+    expect(news?.shown).toBe("bia");
+    expect(news?.seats.get("bia")?.screen).toStrictEqual({ id: "bia" });
+    shows("bia", false);
+    expect(news?.shown).toBeUndefined();
+    media.leave();
   });
 });
 

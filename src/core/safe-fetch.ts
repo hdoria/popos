@@ -33,9 +33,9 @@ export class DestinationError extends Error {
   }
 }
 
-// A fetch (the parts the wiki uses) that refuses the inside, and whatever `destinations` leaves out. `resolve` and
-// `blocked` are for tests.
-export function safeFetch(opts: { resolve?: Resolve; blocked?: (ip: string) => boolean; standardPortsOnly?: boolean; destinations?: DestinationRules } = {}): (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response> {
+// A fetch (the parts the wiki uses) that refuses the inside, and whatever `destinations` leaves out. `went` is told each
+// address right before it is asked for, redirects included. `resolve` and `blocked` are for tests.
+export function safeFetch(opts: { resolve?: Resolve; blocked?: (ip: string) => boolean; standardPortsOnly?: boolean; destinations?: DestinationRules; went?: (at: URL) => void } = {}): (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response> {
   const resolve: Resolve = opts.resolve ?? ((host) => lookup(host, { all: true, verbatim: true }))
   const blocked = opts.blocked ?? blockedAddress
   return async (url, init = {}) => {
@@ -50,6 +50,7 @@ export function safeFetch(opts: { resolve?: Resolve; blocked?: (ip: string) => b
       const host = at.hostname.replace(/^\[|\]$/g, '')
       const addrs = isIP(host) ? [{ address: host, family: isIP(host) }] : await resolve(host)
       if (!addrs.length || addrs.some((a) => blocked(a.address))) throw insideError()
+      opts.went?.(at)
       const res = await once(at, addrs[0]!, init)
       const location = res.statusCode && res.statusCode >= 300 && res.statusCode < 400 ? res.headers.location : undefined
       if (!location) return toResponse(res, at.href, init.signal)

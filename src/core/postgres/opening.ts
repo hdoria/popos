@@ -37,6 +37,7 @@ import { openCalls } from './call-store'
 import { formerNames } from './former-names'
 import { memoriesOf } from './memories'
 import { withAttachments } from './attachment-store'
+import { quietRun } from './routine-quiet'
 import { withReactions } from './reaction-store'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
@@ -112,11 +113,16 @@ export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$
     ) END)) END AS thread_summary`
 }
 
-// What an agent's message is when it is no answer: the note its failed reply left, or a question it asked. And whether
-// a message was said in a call. The reply, the question and the call's line know it; the message doesn't keep it.
+// Whether the run behind a routine's request found nothing new and said nothing.
+const noNews = (request: string): string => `EXISTS (SELECT 1 FROM agent_replies n WHERE n.request_id = ${request} AND ${quietRun('n')})`
+
+// What an agent's message is when it is no answer: the note its failed reply left, or a question it asked. Whether a
+// message was said in a call. And what a routine's request came to when its run found nothing new and said nothing. The
+// reply, the question and the call's line know it; the message doesn't keep it.
 export const KIND_COLUMNS = `(m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM agent_replies f WHERE f.answer_id = m.id AND f.status = 'failed')) AS failed,
   (m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM agent_questions q WHERE q.message_id = m.id)) AS asked,
-  EXISTS (SELECT 1 FROM spoken_lines s WHERE s.message_id = m.id) AS spoken`
+  EXISTS (SELECT 1 FROM spoken_lines s WHERE s.message_id = m.id) AS spoken,
+  (m.author_kind = 'routine' AND ${noNews('m.id')}) AS no_news`
 
 export interface MessageRow {
   thread_summary?: Message['threadSummary'] | null
@@ -137,6 +143,7 @@ export interface MessageRow {
   failed?: boolean | null
   asked?: boolean | null
   spoken?: boolean | null
+  no_news?: boolean | null
 }
 
 // PostgreSQL compiles a statement it expects to be expensive (JIT), and on a large installation it compiled the
@@ -334,13 +341,14 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
        SELECT a.id, a.conversation_id, a.at, x.agent_id FROM messages a LEFT JOIN routines x ON x.id = a.author_id
         WHERE a.author_kind = 'routine' AND a.conversation_id = ANY($1)
      ),
+     -- A run with nothing new left no answer to look for among all that was said since.
      answers AS (
        SELECT (SELECT r.id FROM messages r
                 WHERE r.conversation_id = asks.conversation_id AND r.author_kind = 'agent' AND r.at > asks.at
                   AND (asks.agent_id IS NULL OR r.author_id = asks.agent_id)
                 ORDER BY r.at, r.seq LIMIT 1) AS id,
               asks.conversation_id
-         FROM asks
+         FROM asks WHERE NOT ${noNews('asks.id')}
      ),
      -- A busy channel can push pending work off the first page. Include the
      -- caller's own open requests and decisions, under the same visibility cut.
@@ -385,7 +393,8 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
             CASE WHEN hidden THEN NULL ELSE web_searches END AS web_searches,
             (failed AND NOT hidden) AS failed,
             (asked AND NOT hidden) AS asked,
-            (spoken AND NOT hidden) AS spoken
+            (spoken AND NOT hidden) AS spoken,
+            (no_news AND NOT hidden) AS no_news
        FROM marked ORDER BY marked.at, marked.seq`,
     [pages.map((p) => p.id), pages.map((p) => p.edge), page, limited, limit, personId, Date.now()]
   )
@@ -465,5 +474,5 @@ export function toConversation(r: ConversationRow): Conversation {
 
 export function toMessage(r: MessageRow): Message {
   const author: Message['author'] = r.author_kind === 'system' ? { kind: 'system' } : { kind: r.author_kind, id: r.author_id ?? '' }
-  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(Array.isArray(r.web_searches) ? { webSearches: r.web_searches } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}), ...(r.spoken === true ? { spoken: true as const } : {}) }
+  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(Array.isArray(r.web_searches) ? { webSearches: r.web_searches } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}), ...(r.spoken === true ? { spoken: true as const } : {}), ...(r.no_news === true ? { noNews: true as const } : {}) }
 }

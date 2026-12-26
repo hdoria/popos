@@ -122,11 +122,11 @@ Whoever holds `manage_agents` changes an agent on its page, at `#/agent/<id>`. T
 The top has the look, the name, the role, the `@handle` and the button to message it. Below are the tabs:
 
 - **Profile**: the instructions, the model and the reasoning effort.
-- **Channels and skills**: its channels, skills and routines. Each row opens the screen where that is set.
+- **Channels and skills**: its channels, skills and routines. Each row opens the screen where that is set, and a switch [puts it in a channel or gives it a skill](#its-channels-and-skills) right there.
 - **Tools and documents**: its connectors, WhatsApp numbers and folders, the switch that lets it read the wiki and, for the owner and administrators, the one that lets it [read web pages](#reading-a-web-page).
 - **People**: who can call it, for the owner and administrators.
 
-Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, when someone else signs in there, or when the page learns that the device was signed out. A tab reloaded before the page learns of it drops it too, as the page to sign in opens. A save the server refuses keeps what was typed and says why.
+Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays, and then each channel and skill that was switched. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, when someone else signs in there, or when the page learns that the device was signed out. A tab reloaded before the page learns of it drops it too, as the page to sign in opens. A save the server refuses keeps what was typed and says why.
 
 The address of an archived agent shows it as it is, with the button to reactivate it.
 
@@ -136,7 +136,18 @@ The page adds no server method. It asks what the other screens ask, so the serve
 - **A member with `manage_agents`** sees the folders, skills, channels and routines they can already see.
 - **Closed channels and other people's routines** are absent for anyone who can't see them, administrators included. The page says so and gives no count.
 
-The code is in `src/renderer/src/components/PostgresAgentPage.tsx` and `AgentProfile.tsx`, and what is not saved in `src/renderer/src/agent-edits.ts`. `test/postgres-agent-page-ui.test.tsx`, `test/postgres-agent-identity-ui.test.tsx` and `test/agent-edits.test.ts` cover them without a database, and `test/postgres-web-agents-ui.test.ts` in Chromium.
+### Its channels and skills
+
+A row has a switch only for whoever may change it on its own screen: a [channel](postgres-channels.md), for whoever may fix its agents, and a [skill](postgres-skills.md), for the owner and administrators. **Other channels** and **Other skills** list what the agent doesn't have and this person may give it. Anyone else sees the list as it is. The server decides each one again, by `setChannelMembers` and `saveSkill`.
+
+- **A skill open to every agent has no switch**, because it can't be taken from one agent. Choose who uses it on the Skills page.
+- **The last agent of a skill stays.** An empty list would open the skill to every agent, so the page explains that instead, and offers the way to the skill, where it can be archived or given to someone else. An agent that was deleted doesn't count as one that is left.
+- **An agent in test** can be given skills that name agents, and goes in no channel before its release. An archived one changes nothing.
+- **What someone else changed stays.** Each list is worked out from what the server said last, right before it is sent. A skill also goes with the revision it came from, so the server refuses it over a newer one, and the page says so. `setChannelMembers` takes no revision: of two people who save the agents of a channel at the same instant, the last one stands, as in the channel's own window.
+- **A switch turned back while its save is on its way stays unsaved**, and so does the page: it doesn't say it was saved, and the next save undoes the first. The same goes when no answer says whether that save got there. If it was refused, or someone else already undid it, nothing is left to save.
+- **One refusal doesn't hold the others.** The page names what was refused and why, and that one stays unsaved. If the network goes, it sends nothing more, and what has no answer stays unsaved too. The same goes for one that wasn't on the page when its turn came, as when the skills are being read again: the page doesn't say it was saved.
+
+The code is in `src/renderer/src/components/PostgresAgentPage.tsx`, `AgentProfile.tsx` and `AgentPicks.tsx`, with what is not saved in `src/renderer/src/agent-edits.ts` and the channels and skills in `agent-picks.ts`. `test/postgres-agent-page-ui.test.tsx`, `test/postgres-agent-picks-ui.test.tsx`, `test/postgres-agent-identity-ui.test.tsx` and `test/agent-edits.test.ts` cover them without a database, and `test/postgres-web-agents-ui.test.ts` in Chromium.
 
 ## Archiving and restoring an agent
 
@@ -462,7 +473,7 @@ Current limits:
 - `create_channel`, `create_task`, `create_routine`, `create_wiki_page`, `edit_wiki_page`, `create_document` and `remember` are the only tools that change the workspace. A channel takes no agents or other people, a to-do goes only to the board of the person who asked, and a routine answers only in their DM. An agent cannot change, turn off or delete a routine, nor rename or delete a page of the wiki, choose its kind or put back an earlier version. It proposes no change to a document that is there: no new version, name or folder. `ask_question` only asks (see [Questions in a DM](#questions-in-a-dm)).
 - Deciding a proposal does not call the agent. The outcome of a request to a connected service stays on the requester's card. Only knowledge reads and a service's listings and readings return tool results to the model.
 - A refusal records no reason. Nothing is approved for good, and no one decides for someone else.
-- The requester sees pending proposals in the inbox and above the conversation's composer. Once decided, the outcome stays in the conversation.
+- The requester sees pending proposals in the inbox and above the conversation's composer. Once decided, the outcome stays in the conversation. One decided above the composer stays there with how it ended and the link to what it made, also while a newer proposal waits. It goes when they close it, or when a proposal made after it ended ends as well. One that expired, or was decided in the inbox or on another device, shows how it ended only while it is the newest. The page remembers what was closed and decided only while it is open.
 
 ## Questions in a DM
 
@@ -565,7 +576,7 @@ With its web on, an agent opens a public page or PDF and answers with its text. 
 - **Only an address the person wrote** in the message that called the agent. `web_read` takes an address, and the server opens it only if it is there, in the message as it is now. One the model made or changed, one from another message, from somebody else, from an agent or from a page is refused with `address_not_written`. So is one in a to-do sent from the board or in an answer given on a question's card.
 - **Each address once in an answer**, whatever came back. Asked for again, or with another of its endings (with or without the period after it), it is refused with `already_opened`.
 - **The first five addresses** of the message, and no other: the rest get `too_many_addresses`. An address written again counts once. Which ones the agent opens, and in what order, reaches the sites, so a pasted text with dozens of links can't be used to spell out the conversation.
-- **The same guard as the [wiki's links](postgres-wiki-sources.md#links-públicos)**, at each redirect, with the [allowed destinations](postgres-destinations.md). Two pages at a time for all the agents, in a reader of their own. The rest wait in order.
+- **The same guard as the [wiki's links](postgres-wiki-sources.md#links-públicos)**, at each redirect, with the [allowed destinations](postgres-destinations.md#when-it-is-checked), looked at again before the agent gets the text. Two pages at a time for each person, whichever agents they asked, and the rest of theirs wait in order. The whole server [downloads one page at a time](postgres-wiki-sources.md#o-processo-que-lê), and the place goes round between people.
 - **A source of its own.** Once a page was read, the answer opens only other pages of that message, runs no code and proposes nothing. The person's notes, the conversation's summary and the paths of the folders [a document may go in](#a-document) are out from the first call that may open a page: the answer to a message with an address doesn't have them. Once it read anything else or ran code, it opens no page.
 - **Up to 12,000 characters** of each page go to the model, marked as untrusted. Each page counts as a lookup.
 - **The addresses it read** go with the message (`messages.web_pages`, `Message.webPages`), put there by the server. One that was refused or did not open isn't among them. They go when the message that had them is deleted, and one an edit takes out of it goes too.

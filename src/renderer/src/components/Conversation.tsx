@@ -3,6 +3,7 @@ import { useVirtualRows } from '../virtual-rows'
 import { readingPosition, rememberReading } from '../session'
 import { captureThoughtLine, restoreThoughtLine, type ThoughtLine } from '../thought-reading'
 import { L, lang, locale } from '../../../shared/lang'
+import { noNewsPhrase } from '../../../shared/routine-news'
 import { overMonthlyLimit } from '../../../shared/limits'
 import { sectorName } from '../../../shared/org'
 import { seesChannel } from '../../../shared/access'
@@ -1783,7 +1784,7 @@ function TryAgain({ messageId }: { messageId: string }): ReactNode {
   )
 }
 
-// What a routine asked, posted at its time; the agent's reply comes next.
+// What a routine asked, posted at its time; the agent's reply comes next, or here, that it found nothing new.
 function RoutineMessage({ message, replies }: { message: Message; replies?: Message[] }): ReactNode {
   const exists = useStore((s) => s.routines.some((r) => message.author.kind === 'routine' && r.id === message.author.id))
   const info = message.routine
@@ -1815,6 +1816,7 @@ function RoutineMessage({ message, replies }: { message: Message; replies?: Mess
         <div className="md">
           <MessageMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(message.text)}</MessageMarkdown>
         </div>
+        {message.noNews === true && <p className="msg__no-news">{noNewsPhrase()}</p>}
         {replies && <ThreadLink message={message} replies={replies} />}
       </div>
     </article>

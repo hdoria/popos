@@ -12,6 +12,7 @@ import {
   keepWants,
   lastWants,
   listen,
+  onCameraOff,
   troubleOf,
 } from "../call-devices";
 import type { DeviceKind, Trouble } from "../call-devices";
@@ -200,6 +201,14 @@ export const CallPreview = ({
     () => () => {
       entering.current?.abort();
     },
+    []
+  );
+  useEffect(
+    () =>
+      // Nobody is in a call yet, and nobody sees that they are heard.
+      onCameraOff(() => {
+        setWants((now) => ({ ...now, camera: false, microphone: false }));
+      }),
     []
   );
   const microphone = useDevice(

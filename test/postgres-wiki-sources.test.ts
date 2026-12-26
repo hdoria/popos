@@ -96,13 +96,15 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     const url = 'https://example.com/relatorio?a=1'
     const committed: Promise<number | null>[] = []
     serveWikiSources({
+      onAccess: () => {},
       register: (m, fn) => void methods.set(m, fn),
       tell(event) {
         events.push(event)
         committed.push(sql.query('SELECT id FROM wiki_sources WHERE url = $1', [url]).then(q => q.rowCount))
       }
-    }, pool, { readLink: async address => {
+    }, pool, { readLink: async (address, _reach, _signal, who) => {
       expect(pool.totalCount - pool.idleCount).toBe(0)
+      expect(who).toBe(member)
       urls.push(address)
       return { title: '  Equipe\n de teste ', text: ' Dados da página. ' }
     } })
@@ -181,9 +183,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
   })
 
   it('reads a page only from where the team allows, and keeps where it was stopped', async () => {
-    const seen: DestinationRules[] = []
-    const store = new PostgresWikiSources(pool, { readLink: async (_, destinations) => {
-      seen.push(destinations)
+    const seen: (DestinationRules | undefined)[] = []
+    const store = new PostgresWikiSources(pool, { readLink: async (_, reach) => {
+      seen.push(await reach())
       return { blocked: 'other.example' }
     } })
     const link = { url: 'https://example.com/private-path?token=private-token' }
@@ -191,15 +193,17 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     await sql.query(`INSERT INTO allowed_destinations (restricted, domains, revision) VALUES (true, '["example.com"]', 4)`)
     try {
       await expect(store.addLink(member, link)).rejects.toThrow(L('core.destinations.blocked', { place: 'other.example' }))
+      // One already left out asks nothing of a reader, and so waits for none.
+      await expect(store.addLink(member, { url: 'https://third.example/' })).rejects.toThrow(L('core.destinations.blocked', { place: 'third.example' }))
     } finally {
       await sql.query('DELETE FROM allowed_destinations')
     }
     await expect(store.addLink(member, link)).rejects.toBeInstanceOf(Refusal)
     expect(seen).toStrictEqual([{ restricted: true, domains: ['example.com'], revision: 4 }, ANY_DESTINATION])
     await expect(wiki.list(owner)).resolves.toStrictEqual(before)
-    const { rows } = await sql.query("SELECT person_id AS who, target, detail::json AS detail FROM activity WHERE kind = 'destination.refused'")
+    const { rows } = await sql.query("SELECT person_id AS who, target, detail::json AS detail FROM activity WHERE kind = 'destination.refused' ORDER BY activity.detail")
     const refused = { who: member, target: 'wiki', detail: { destination: 'other.example' } }
-    expect(rows).toStrictEqual([refused, refused])
+    expect(rows).toStrictEqual([refused, refused, { ...refused, detail: { destination: 'third.example' } }])
   })
 
   it('rechecks roles when saving the instructions and removing a file, keeping pages and their history', async () => {
@@ -259,6 +263,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     const events: unknown[] = []
     const committed: Promise<number>[] = []
     serveWikiSources({
+      onAccess: () => {},
       register: (m, action) => void methods.set(m, action),
       tell(event, to) {
         events.push([event, to])

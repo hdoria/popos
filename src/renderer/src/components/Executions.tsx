@@ -109,7 +109,7 @@ function Steps({ row }: { row: ExecutionRow }): ReactNode {
       )}
       {/* With no answer the row id identifies the attempt and cannot anchor a message. */}
       {(!pg || (row.preview && !failed)) && (
-        <button className="btn btn--ghost btn--sm" onClick={() => navigate({ kind: 'conversation', id: row.conversationId, message: row.id })}>
+        <button className="btn btn--ghost btn--sm" onClick={() => navigate({ kind: 'conversation', id: row.conversationId, message: row.ask ?? row.id })}>
           {L('ui.executions.openInConversation')}
         </button>
       )}

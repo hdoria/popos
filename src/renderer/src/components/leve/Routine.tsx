@@ -3,6 +3,7 @@
 // Pausar and Apagar.
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
+import { noNewsPhrase } from '../../../../shared/routine-news'
 import { amAdmin, loadOlder, messagesIn, navigate, removeRoutine, runRoutine, saveRoutine, toast, useStore } from '../../store'
 import { RoutineOutside } from '../RoutineOutside'
 import { RoutinePrompt } from '../RoutinePrompt'
@@ -44,7 +45,10 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
       // Its reply: the agent's, after it and before the next run (a routine's reply may not point back to it).
       const next = all[i + 1]?.at ?? Infinity
       const reply = messages.find((x) => x.author.kind === 'agent' && (x.run?.replyTo === m.id || (x.author.id === r.agentId && x.at >= m.at && x.at < next && !x.threadId)))
-      return { at: m.at, id: m.id, reply }
+      if (m.noNews === true) {
+        return { at: m.at, id: m.id, reply: undefined, said: noNewsPhrase() }
+      }
+      return { at: m.at, id: m.id, reply, said: reply ? firstLine(reply.text, 140) || L('ui.leve.routine.done') : L('ui.leve.routine.noAnswerYet') }
     })
     .reverse()
     .slice(0, 5)
@@ -134,7 +138,7 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
             {runs.map((x) => (
               <div key={x.id} className="lv-done">
                 <span className="lv-done__at lv-routine__at">{when(x.at, now)}</span>
-                <span className="lv-done__text">{x.reply ? firstLine(x.reply.text, 140) || L('ui.leve.routine.done') : L('ui.leve.routine.noAnswerYet')}</span>
+                <span className="lv-done__text">{x.said}</span>
                 {x.reply?.run?.status === 'failed' && <span className="lv-dot" title={L('ui.leve.routine.didNotFinish')} />}
                 <button className="lv-btn lv-btn--small" onClick={() => navigate({ kind: 'conversation', id: r.conversationId, message: x.reply?.id ?? x.id })}>
                   {L('ui.leve.routine.see')}

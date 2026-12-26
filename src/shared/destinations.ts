@@ -89,3 +89,16 @@ export const mayReach = (
   { domains, restricted }: Pick<DestinationRules, "domains" | "restricted">,
   url: URL
 ): boolean => !restricted || domains.some((d) => covers(d, url));
+
+// Of the places a page came from, the first the list leaves out: `url`, which was asked for, or one it led to on the
+// way (`led`, by their origins). Undefined: none.
+export const leftOut = (
+  rules: DestinationRules,
+  url: URL,
+  led: readonly string[] = []
+): string | undefined => {
+  const out = [url, ...led.map((origin) => new URL(origin))].find(
+    (at) => !mayReach(rules, at)
+  );
+  return out && placeOf(out);
+};
