@@ -369,6 +369,20 @@ describe.each([inPeople, inSheet])("who reads it, picked in $name", (place) => {
     ]);
   });
 
+  it("asks neither to open nor to close it once the whole team is turned back", async () => {
+    await readBy();
+    await place.open();
+    await click(L(place.everyone));
+    await click(L(place.everyone));
+    await readBy("ana");
+    expect(shown()).toStrictEqual([false, false, false, false]);
+    await click(L(place.everyone));
+    await click(L(place.everyone));
+    await readBy();
+    expect(shown()).toStrictEqual([true, true, true, true]);
+    await expect(saved()).resolves.toStrictEqual([]);
+  });
+
   it("only adds who was picked when someone else closed it first", async () => {
     await readBy();
     await place.open();

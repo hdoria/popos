@@ -33,7 +33,7 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 - **Whoever leaves while the window is open stays out.** The server applies `add` and `remove` to the people in the channel once its row is locked, and reads again who may change it and who is still here. Over the same person, the last one stands.
 - **Opening and closing are asked by themselves.** `add` and `remove` never close an open channel. If the channel was opened meanwhile, the call is refused with "This channel is open to everyone now. To choose who reads it, close it first." A call that brings `people`, even `null`, together with `add` or `remove` is refused, and so is one that brings none of them.
 - **Both ways allow the same.** Only whoever looks after a closed channel changes it, and only while in it. They always stay. Someone suspended keeps their place, and someone removed, suspended or unknown isn't let in.
-- A closed channel opens only while no one else was in it and no one else wrote there.
+- A closed channel opens only while no one else is in it and no one else wrote there.
 - Letting in someone who is there, or taking out someone who isn't, sends no event and records no revocation.
 - The channel's window and Leve's sheet of a group (`usePeopleChoice` in `src/renderer/src/channel-choice.ts`) send only what the person turned: `null` when they open it, the whole list when they close it, and otherwise `add` and `remove`. Turning nothing sends nothing. A page opened before this still sends the whole list, which puts back whoever left meanwhile.
 

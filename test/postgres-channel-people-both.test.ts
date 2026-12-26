@@ -335,7 +335,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const after = await stored(change);
         await expect(stored(list)).resolves.toStrictEqual(after);
         expect(after).toMatchObject({ closed: true, created_by: "ana" });
-        expect(after?.people).toContain("carla");
+        // Whatever is asked, whoever looks after it and someone suspended stay.
+        expect(after?.people).toStrictEqual(
+          expect.arrayContaining(["ana", "carla"])
+        );
         expect(role.may ? inside : after?.people).toStrictEqual(inside);
       }
       /* oxlint-enable no-await-in-loop */

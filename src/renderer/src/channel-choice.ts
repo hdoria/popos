@@ -58,7 +58,7 @@ export const usePeopleChoice = (
   you: string
 ): PeopleChoice => {
   const { change, has, turn } = useChoice((people ?? []).map((p) => p.id));
-  // What this person turned it to, once they do.
+  // What this person turned it to, while it isn't what the channel is.
   const [turned, setTurned] = useState<boolean>();
   const open = people === undefined;
   const locked = (people?.length ?? 0) > 1;
@@ -75,7 +75,9 @@ export const usePeopleChoice = (
     everyone,
     has,
     locked,
-    setEveryone: setTurned,
+    setEveryone: (on) => {
+      setTurned(on === open ? undefined : on);
+    },
     turn,
   };
 };
