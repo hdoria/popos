@@ -2065,57 +2065,6 @@ export class WikiReview {
   static list: Decodable<WikiReview[]> = (json) => listOf(WikiReview)(json)
 }
 
-// from the server's own Claude Code and Codex
-
-export type HarnessMcpInit = Init<HarnessMcp, 'key' | 'name', 'id'>
-
-export class HarnessMcp {
-  readonly key: string
-  readonly name: string
-  readonly kind: string | null
-  readonly address: string | null
-  readonly harnesses: string[] | null
-  readonly missing: string[] | null
-  readonly added: boolean | null
-
-  constructor(f: HarnessMcpInit) {
-    this.key = f.key
-    this.name = f.name
-    this.kind = f.kind ?? null
-    this.address = f.address ?? null
-    this.harnesses = f.harnesses ?? null
-    this.missing = f.missing ?? null
-    this.added = f.added ?? null
-  }
-
-  get id(): string {
-    return this.key
-  }
-
-  copy(p: Partial<HarnessMcpInit> = {}): HarnessMcp {
-    return new HarnessMcp({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): HarnessMcp {
-    const c = keyed(json, true)
-    return new HarnessMcp({
-      key: c.need('key', Decodable.string),
-      name: c.need('name', Decodable.string),
-      kind: c.str('kind'),
-      address: c.str('address'),
-      harnesses: c.maybe('harnesses', listOf(Decodable.string)),
-      missing: c.maybe('missing', listOf(Decodable.string)),
-      added: c.bool('added'),
-    })
-  }
-
-  static list: Decodable<HarnessMcp[]> = (json) => listOf(HarnessMcp)(json)
-}
-
 export type AccountInit = Init<Account, 'id' | 'engine' | 'name'>
 
 export class Account {

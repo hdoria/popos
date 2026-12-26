@@ -34,8 +34,6 @@ struct LiveMoreTests {
         }
         let applied = try await link.call("wikiChanges", ["state": .string("applied")], as: [WikiChange].self)
         print("applied wiki changes: \(applied.count)")
-        let mcps = try await link.call("harnessMcps", as: [HarnessMcp].self)
-        print("server's MCPs: \(mcps.count)")
         if case .object(let e)? = snap.settings.raw["engines"] {
             print("engines: " + e.compactMap { k, v in (try? v.decode(EngineStatus.self)).map { "\(k)=\($0.installed == true ? ($0.loggedIn == true ? "ok" : "no login") : "missing")" } }.sorted().joined(separator: " "))
         }
