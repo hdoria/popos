@@ -12,12 +12,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { AgentService } from "../src/core/ai/service";
 import { hashSecret } from "../src/core/people-rules";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { phoneApp } from "./helpers/phone-app";
+import type { PhoneApp, PhoneLink, PhoneProposal } from "./helpers/phone-app";
 import {
   cleanProof,
   connection,
@@ -31,33 +33,6 @@ import {
 } from "./helpers/postgres-proof";
 
 const PROOF = process.env.POSTGRES_PROOF === "1";
-
-// What this uses of the phone's core. It is loaded as it runs, because the app is checked by rules of its own.
-interface Line {
-  call: (method: string, params?: object) => Promise<unknown>;
-  incoming: (hear: () => void) => () => void;
-  stop: () => void;
-}
-interface Proposal {
-  decidable: boolean;
-  id: string;
-}
-interface Phone {
-  AgentReply: { list: (json: unknown) => { proposal: Proposal | null }[] };
-  Link: {
-    Failure: { Refused: new (why: string) => Error };
-    OPENING: number;
-    new (
-      origin: string,
-      token: string,
-      pin: null,
-      opening: number,
-      http: unknown
-    ): Line;
-  };
-  fetchHttp: unknown;
-}
-const phone = await vi.importActual<Phone>("../mobile/android/src/core/index");
 
 const nothing = (): void => {
   // Nobody is told.
@@ -101,10 +76,12 @@ describe.skipIf(!PROOF)("approvals over the phone's own line", () => {
   let pool: Pool;
   let pages: PostgresChatPages;
   let http: Server;
-  let link: Line;
+  let phone: PhoneApp;
+  let link: PhoneLink;
   let quiet = nothing;
 
   beforeAll(async () => {
+    phone = await phoneApp();
     root = path.join(mkdtempSync(path.join(tmpdir(), "pg-phone-")), "proof");
     mkdirSync(root);
     await prepareProof(root);
@@ -150,7 +127,7 @@ describe.skipIf(!PROOF)("approvals over the phone's own line", () => {
       `http://127.0.0.1:${address.port}`,
       key,
       null,
-      phone.Link.OPENING,
+      undefined,
       phone.fetchHttp
     );
     quiet = link.incoming(nothing);
@@ -172,7 +149,7 @@ describe.skipIf(!PROOF)("approvals over the phone's own line", () => {
     }
   }, 120_000);
 
-  const proposalIn = async (conversationId: string): Promise<Proposal> => {
+  const proposalIn = async (conversationId: string): Promise<PhoneProposal> => {
     const replies = phone.AgentReply.list(
       await link.call("agentReplies", { conversationId })
     );

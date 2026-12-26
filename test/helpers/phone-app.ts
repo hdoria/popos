@@ -1,4 +1,4 @@
-// The Android app's own Link and memory list (mobile/android/src), for a test against a real server. It is bundled
+// The Android app's own Link, memory list and proposals (mobile/android/src), for a test against a real server. It is bundled
 // apart, because the root's checks run without the phone's packages.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +13,12 @@ const SOURCE = path.join(import.meta.dirname, "../../mobile/android/src");
 export interface PhoneLink {
   call: (method: string, params?: object) => Promise<unknown>;
   incoming: (hear: () => void) => () => void;
+  stop: () => void;
+}
+
+export interface PhoneProposal {
+  decidable: boolean;
+  id: string;
 }
 
 export interface PhoneShelf {
@@ -22,13 +28,17 @@ export interface PhoneShelf {
 }
 
 export interface PhoneApp {
-  Link: new (
-    origin: string,
-    token: string,
-    pin: null,
-    opening: undefined,
-    http: unknown
-  ) => PhoneLink;
+  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  Link: {
+    Failure: { Refused: new (why: string) => Error };
+    new (
+      origin: string,
+      token: string,
+      pin: null,
+      opening: undefined,
+      http: unknown
+    ): PhoneLink;
+  };
   MemoryShelf: new (
     server: { request: PhoneLink["call"]; you: string },
     agentId: string | null
@@ -36,10 +46,13 @@ export interface PhoneApp {
   fetchHttp: unknown;
 }
 
-const ENTRY = `export { Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}`;
+const ENTRY = `export { AgentReply, Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}`;
 
 const isApp = (made: object): made is PhoneApp =>
-  "Link" in made && "MemoryShelf" in made && "fetchHttp" in made;
+  "AgentReply" in made &&
+  "Link" in made &&
+  "MemoryShelf" in made &&
+  "fetchHttp" in made;
 
 export const phoneApp = async (): Promise<PhoneApp> => {
   const outDir = mkdtempSync(path.join(tmpdir(), "phone-app-"));
