@@ -13,6 +13,8 @@ import { AGENT_EFFORTS } from "../../shared/effort";
 import type { AgentEffort } from "../../shared/effort";
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Agent } from "../../shared/types";
+import { isPick, picksNow, picksOf } from "./agent-picks";
+import type { PickRow, Picks } from "./agent-picks";
 import { lookOf } from "./components/AgentIdentityFields";
 import { sessionScope } from "./session";
 import { agentById, getState } from "./store";
@@ -29,7 +31,8 @@ export interface AgentFields {
   web: boolean;
   wiki: "none" | "read";
 }
-export type AgentEdits = Partial<AgentFields>;
+// With the channels and skills it gets or loses, one key each (agent-picks.ts).
+export type AgentEdits = Partial<AgentFields> & Picks;
 
 const KEY = TAB_TEXTS.agentEdits;
 const NONE: AgentEdits = {};
@@ -46,15 +49,40 @@ export const fieldsOf = (agent: Agent): AgentFields => ({
   wiki: agent.wiki === "read" ? "read" : "none",
 });
 
+// What the server has, field by field and pick by pick.
+const serverHas = (agent: Agent): AgentEdits => ({
+  ...fieldsOf(agent),
+  ...picksNow(agent),
+});
+
 const same = (a: unknown, b: unknown): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
+export const editsWhere = (
+  edits: AgentEdits,
+  keeps: (field: string, value: unknown) => boolean
+): AgentEdits => {
+  const left = { ...edits };
+  for (const [field, value] of Object.entries(edits)) {
+    if (!keeps(field, value)) {
+      Reflect.deleteProperty(left, field);
+    }
+  }
+  return left;
+};
+
 // The edits that still change something.
 const differing = (edits: AgentEdits, from: AgentEdits): AgentEdits =>
-  Object.fromEntries(
-    Object.entries(edits).filter(
-      ([field, value]) => !same(value, Reflect.get(from, field))
-    )
+  editsWhere(edits, (field, value) => !same(value, Reflect.get(from, field)));
+
+// Without the picks that change nothing any more, by the `rows` on the page: a
+// channel or a skill that went away, or that someone else settled.
+export const editsStanding = (edits: AgentEdits, rows: PickRow[]): AgentEdits =>
+  editsWhere(
+    edits,
+    (field, on) =>
+      !isPick(field) ||
+      rows.some((row) => row.key === field && row.may && row.on !== on)
   );
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -84,6 +112,7 @@ function readEdits(v: unknown): AgentEdits {
     ...(isLook(v.look) ? { look: lookOf(v.look) } : {}),
     ...(typeof v.web === "boolean" ? { web: v.web } : {}),
     ...(v.wiki === "read" || v.wiki === "none" ? { wiki: v.wiki } : {}),
+    ...Object.fromEntries(picksOf(v)),
   };
 }
 
@@ -186,11 +215,25 @@ export const editAgent = (agent: Agent, change: AgentEdits): void => {
   const next = { ...editsOf(agent.id), ...change };
   const sent = Object.keys(sending.get(agent.id) ?? NONE);
   put(agent.id, {
-    ...differing(next, fieldsOf(agent)),
+    ...differing(next, serverHas(agent)),
     ...Object.fromEntries(
       Object.entries(next).filter(([field]) => sent.includes(field))
     ),
   });
+};
+
+// A pick someone else settled is done with: it doesn't come back if they undo
+// it later. One whose row is only missing stays, as its list may be on its way
+// again.
+export const dropSettled = (id: string, rows: PickRow[]): void => {
+  const all = editsOf(id);
+  const left = editsWhere(
+    all,
+    (field, on) => !rows.some((row) => row.key === field && row.on === on)
+  );
+  if (Object.keys(left).length < Object.keys(all).length) {
+    put(id, left);
+  }
 };
 
 export const savingEdits = (id: string, sent: AgentEdits): void => {
@@ -209,26 +252,36 @@ export const discardEdits = (id: string): void => {
   put(id, NONE);
 };
 
-// What was sent is saved, as the server wrote it. What was typed while it was on
-// its way stays.
-export const editsSaved = (saved: Agent, sent: AgentEdits): void => {
+// What was sent is saved, as the server wrote it, or only `done` of it. What was
+// typed while it was on its way stays.
+export const editsSaved = (
+  saved: Agent,
+  sent: AgentEdits,
+  done: AgentEdits = sent
+): void => {
   if (answered(saved.id, sent)) {
-    const typed = differing(editsOf(saved.id), sent);
-    put(saved.id, differing(typed, fieldsOf(saved)));
+    const typed = differing(editsOf(saved.id), done);
+    const now = { ...serverHas(saved), ...Object.fromEntries(picksOf(done)) };
+    put(saved.id, differing(typed, now));
   }
 };
 
 export const editsRefused = (agent: Agent, sent: AgentEdits): void => {
   if (answered(agent.id, sent)) {
     const now = agentById(getState(), agent.id) ?? agent;
-    put(agent.id, differing(editsOf(agent.id), fieldsOf(now)));
+    put(agent.id, differing(editsOf(agent.id), serverHas(now)));
   }
 };
 
-// It may have been saved or not, so every edit stays.
-export const editsUnanswered = (id: string, sent: AgentEdits): void => {
+// It may have been saved or not, so every edit stays but the `done` ones, which
+// were answered before the network went.
+export const editsUnanswered = (
+  id: string,
+  sent: AgentEdits,
+  done: AgentEdits = NONE
+): void => {
   if (answered(id, sent)) {
-    tell();
+    put(id, differing(editsOf(id), done));
   }
 };
 

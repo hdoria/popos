@@ -396,7 +396,7 @@ describe("an agent's page", () => {
     await open("canais");
     expect(rowsOf("Skills")).toStrictEqual([
       `Skill everyone${L("ui.docs.docAccess.allAgents")}`,
-      "Skill mine",
+      `Skill mine${L("ui.agentPage.onlyIt", { name: "Desk" })}`,
     ]);
     expect(rowsOf(L("ui.agentCard.channels"))).toStrictEqual(["#buying"]);
     expect(rowsOf(L("ui.hubs.routines"))).toStrictEqual([
@@ -508,7 +508,9 @@ describe("an agent's page", () => {
     await open("ferramentas");
     expect(rowsOf(L("ui.hubs.documents"))).toStrictEqual(["Folder contracts"]);
     await open("canais");
-    expect(rowsOf("Skills")).toStrictEqual(["Skill mine"]);
+    expect(rowsOf("Skills")).toStrictEqual([
+      `Skill mine${L("ui.agentPage.onlyIt", { name: "Desk" })}`,
+    ]);
   });
 
   it("offers the release over its conversation, only to who manages agents", async () => {

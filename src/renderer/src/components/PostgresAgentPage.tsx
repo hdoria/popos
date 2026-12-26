@@ -4,6 +4,7 @@
 // here what it leaves out there: a closed channel, a folder or a routine the
 // reader doesn't see. People, connected services and WhatsApp are the owner's
 // and the admins'.
+import { useEffect } from "react";
 import type { ReactNode } from "react";
 
 import { seesAgent, withTeams } from "../../../shared/access";
@@ -17,8 +18,13 @@ import type { PeopleAndRoles } from "../../../shared/people-view";
 import type { Agent, Person } from "../../../shared/types";
 import { ALL_CHATS } from "../../../shared/whatsapp";
 import type { WhatsAppState } from "../../../shared/whatsapp";
-import { agentChannels } from "../agent-card";
-import { editAgent, fieldsOf, useAgentEdits } from "../agent-edits";
+import {
+  dropSettled,
+  editAgent,
+  editsStanding,
+  fieldsOf,
+  useAgentEdits,
+} from "../agent-edits";
 import type { AgentEdits } from "../agent-edits";
 import { useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
@@ -26,6 +32,8 @@ import { serves } from "../served";
 import { agentById, initials, navigate, useStore, youPerson } from "../store";
 import { useAnswer, Waiting } from "./agent-answer";
 import { AgentMemories } from "./AgentMemories";
+import { OpenRow, PickList, usePickRows } from "./AgentPicks";
+import type { AgentPickRows } from "./AgentPicks";
 import {
   AgentHead,
   AgentProfile,
@@ -36,7 +44,6 @@ import { useDocs } from "./docs/useDocs";
 import { Card, Page, Tabs, Toggle, useTab } from "./Pages";
 import { PersonAvatar } from "./PersonPicture";
 import { routineWords } from "./routines-view";
-import { Icon } from "./ui";
 
 import "../postgres-agents.css";
 
@@ -60,20 +67,14 @@ const Rows = ({ empty, rows }: { empty: string; rows: Row[] }): ReactNode =>
   ) : (
     <div className="table">
       {rows.map((row) => (
-        <button
-          className="table__row table__row--btn"
+        <OpenRow
           key={row.id}
-          onClick={() => {
+          name={row.name}
+          note={row.note}
+          onOpen={() => {
             row.onOpen();
           }}
-          type="button"
-        >
-          <span className="grow">{row.name}</span>
-          {row.note !== undefined && (
-            <span className="muted small">{row.note}</span>
-          )}
-          <Icon name="chevron" size={12} />
-        </button>
+        />
       ))}
     </div>
   );
@@ -374,60 +375,53 @@ const DocumentsOfAgent = ({
   );
 };
 
-const SkillsOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
-  const skills = useStore((s) => s.skills);
-  const rows = skills
-    .filter(
-      (k) =>
-        k.state === "active" &&
-        (k.agents.length === 0
-          ? agent.testing !== true
-          : k.agents.includes(agent.id))
-    )
-    .map((k) => ({
-      id: k.id,
-      name: k.name,
-      ...(k.agents.length === 0
-        ? { note: L("ui.docs.docAccess.allAgents") }
-        : {}),
-      onOpen: () => {
-        navigate({ id: k.id, kind: "skills" });
-      },
-    }));
-  return (
-    <Card
-      action={
-        <Settle
-          onClick={() => {
-            navigate({ kind: "skills" });
-          }}
-          to="Skills"
-        />
-      }
-      title="Skills"
-    >
-      <Rows empty={L("ui.agentPage.noSkills")} rows={rows} />
-    </Card>
-  );
-};
+interface Picked {
+  agent: Agent;
+  edits: AgentEdits;
+  rows: AgentPickRows;
+}
 
-const ChannelsOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
-  const conversations = useStore((s) => s.conversations);
-  const rows = agentChannels(agent.id, conversations)
-    .filter((c) => c.archived !== true)
-    .map((c) => ({
-      id: c.id,
-      name: `#${c.name}`,
-      onOpen: () => {
-        navigate({ id: c.id, kind: "conversation" });
-      },
-    }));
-  return (
-    <Card title={L("ui.agentCard.channels")}>
-      <Rows empty={L("ui.agentPage.noChannels")} rows={rows} />
-    </Card>
-  );
-};
+const SkillsOfAgent = ({ agent, edits, rows }: Picked): ReactNode => (
+  <Card
+    action={
+      <Settle
+        onClick={() => {
+          navigate({ kind: "skills" });
+        }}
+        to="Skills"
+      />
+    }
+    title="Skills"
+  >
+    <PickList
+      agent={agent}
+      edits={edits}
+      empty={L("ui.agentPage.noSkills")}
+      hint={L("ui.skills.teamSharing")}
+      more={L("ui.agentPage.otherSkills")}
+      onOpen={(id) => {
+        navigate({ id, kind: "skills" });
+      }}
+      rows={rows.skills}
+    />
+  </Card>
+);
+
+const ChannelsOfAgent = ({ agent, edits, rows }: Picked): ReactNode => (
+  <Card title={L("ui.agentCard.channels")}>
+    <PickList
+      agent={agent}
+      edits={edits}
+      empty={L("ui.agentPage.noChannels")}
+      hint={L("ui.dialogs.whoeverIsInTheChannelReads")}
+      more={L("ui.agentPage.otherChannels")}
+      onOpen={(id) => {
+        navigate({ id, kind: "conversation" });
+      }}
+      rows={rows.channels}
+    />
+  </Card>
+);
 
 const RoutinesOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
   const routines = useStore((s) => s.routines);
@@ -481,11 +475,10 @@ const OnlySeen = ({ runs }: { runs: boolean }): ReactNode => (
 const Pane = ({
   agent,
   edits,
+  rows,
   runs,
   tab,
-}: {
-  agent: Agent;
-  edits: AgentEdits;
+}: Picked & {
   runs: boolean;
   tab: string;
 }): ReactNode => {
@@ -497,8 +490,10 @@ const Pane = ({
     return (
       <>
         <OnlySeen runs={runs} />
-        <ChannelsOfAgent agent={agent} />
-        {serves("listSkills", "saveSkill") && <SkillsOfAgent agent={agent} />}
+        <ChannelsOfAgent agent={agent} edits={edits} rows={rows} />
+        {serves("listSkills", "saveSkill") && (
+          <SkillsOfAgent agent={agent} edits={edits} rows={rows} />
+        )}
         {serves("listRoutines") && <RoutinesOfAgent agent={agent} />}
         <MemoriesOfAgent agent={agent} />
       </>
@@ -521,20 +516,26 @@ const Pane = ({
 const Opened = ({ agent }: { agent: Agent }): ReactNode => {
   const role = useStore((s) => youPerson(s)?.role);
   const unsaved = useAgentEdits(agent.id);
+  const rows = usePickRows(agent);
+  const all = [...rows.channels, ...rows.skills];
   // An archived agent is shown as it is, and what was not saved waits for it.
-  const edits = agent.archived ? {} : unsaved;
+  const edits = agent.archived ? {} : editsStanding(unsaved, all);
   const runs = role === "owner" || role === "admin";
   const tabs = tabsOf(runs);
   const tab = useTab("agent", tabs);
+  // Changes nothing, and so renders nothing again, unless a pick was settled.
+  useEffect(() => {
+    dropSettled(agent.id, all);
+  });
   return (
     <Page head={<AgentHead agent={agent} edits={edits} />}>
       <Tabs page="agent" tabs={tabs} />
       {agent.archived && <ArchivedNote agent={agent} />}
       <div className="agent-page">
-        <Pane agent={agent} edits={edits} runs={runs} tab={tab} />
+        <Pane agent={agent} edits={edits} rows={rows} runs={runs} tab={tab} />
       </div>
       {/* Outside the tab's box, or it stays under an open look panel. */}
-      {!agent.archived && <SaveEdits agent={agent} edits={edits} />}
+      {!agent.archived && <SaveEdits agent={agent} edits={edits} rows={all} />}
     </Page>
   );
 };
