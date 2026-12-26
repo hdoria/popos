@@ -23,7 +23,7 @@ vi.mock('react-native-svg', () => ({ default: 'Svg', Rect: 'Rect' }))
 vi.mock('expo-haptics', () => ({ performAndroidHapticsAsync: async () => {}, AndroidHaptics: {} }))
 vi.mock('expo-image', () => named('Image'))
 vi.mock('../../app/Store', () => ({ NameTaken: phone.NameTaken, Refusal: phone.Refusal, useStore: () => phone.store }))
-vi.mock('../../ui/Avatars', () => ({ AvatarArt: {}, LiveAvatar: 'LiveAvatar' }))
+vi.mock('../../ui/Avatars', () => ({ AvatarArt: { image: () => 'art' }, LiveAvatar: 'LiveAvatar' }))
 vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'Field', 'Icon', 'QuietButton'), Icons: { AutoMirrored: { Rounded: {} } } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Notice', 'Sheet'))
@@ -68,7 +68,7 @@ beforeEach(() => {
     offers: () => (manages ? 'edit' : null), releases: (a: Agent) => manages && a.raw.testing === true, releasing: () => false,
     testsAgents: (first = false) => manages && !first,
     launch: (work: () => Promise<unknown>) => void working.push(work()),
-    draftAgent: ask('draft'), createAgent: ask('create'), updateAgent: ask('update'), releaseAgent: ask('release'),
+    draftAgent: ask('draft'), createAgent: ask('create'), updateAgent: ask('update'), releaseAgent: ask('release'), archiveAgent: ask('archive'),
   }
 })
 
@@ -228,6 +228,123 @@ describe('the form of an agent', () => {
     type(place(), 'Pesquisa', 'Meu')
     expect(find(await save(place()), 'Confirm', 'Este agente mudou')).toBeDefined()
     expect(sent).toHaveLength(2)
+  })
+
+  describe('while it is saved', () => {
+    interface Control { act: () => void; locked: boolean; chosen: boolean }
+    /** Everything the person can change or open in the form, whatever it is: all but saving it and leaving it. */
+    const controls = (all: Piece[]): Control[] =>
+      all.flatMap(({ type: kind, props }): Control[] => {
+        const p = props as Shown & { value: string; selected: string; accessibilityState?: { selected?: boolean }; disabled?: boolean; onPress: () => void }
+        const control = (act: () => void): Control[] => [{ act, locked: p.enabled === false || p.disabled === true, chosen: p.accessibilityState?.selected === true }]
+        switch (kind) {
+          case 'FormField': return control(() => p.onValueChange!(`${p.value}x`))
+          case 'FormToggle': return control(() => p.onChange!(!p.checked))
+          case 'FormPicker': return control(() => p.onSelect!(p.options!.find(([id]) => id !== p.selected)![0]))
+          case 'FormButton': return control(() => p.onClick!())
+          case 'Pressable': return control(() => p.onPress())
+          default: return []
+        }
+      })
+    /** What the form holds and has open. */
+    const holds = (all: Piece[]): unknown[] =>
+      all.filter((p) => /^(Form(Field|Toggle|Picker|Button)|Pressable|Confirm|Sheet)$/.test(p.type)).map(({ type: kind, props }) => {
+        const p = props as Shown & { value?: string; selected?: string; accessibilityState?: { selected?: boolean } }
+        return [kind, p.title, p.value, p.checked, p.selected, p.accessibilityState?.selected]
+      })
+    const settled = (): Promise<void> => new Promise((done) => setTimeout(done))
+    const picker = 'Toque pra escolher o personagem'
+    const press = (place: ReactElement, label: string): void => onScreen(place).find((p) => (p.props as { accessibilityLabel?: string }).accessibilityLabel === label)!.props.onPress!()
+    let refuse: (e: Error) => void
+    beforeEach(() => {
+      phone.store.isAdmin = true
+      phone.store.conversations = [new Conversation({ id: 'c', name: 'vendas' })]
+      phone.store.editsChannel = () => true
+      phone.store.serves = () => true
+      const choices = [{ key: 'one', value: { provider: 'openai', model: 'one' } }, { key: 'two', value: { provider: 'openai', model: 'two' } }]
+      phone.store.aiOptions = async () => ({ offers: () => true, note: () => null, entries: () => choices.map((c) => ({ ...c, name: c.key, from: 'OpenAI', gone: false })), efforts: () => ['low', 'medium', 'high'] })
+      answer = () => new Promise((_, no) => { refuse = no })
+    })
+
+    test.each([
+      ['one being made', true],
+      ['one being changed', false],
+    ])('nothing in the form moves, from the tap on, and all of it does again when refused: %s', async (_, made) => {
+      phone.store.draftsAgents = made
+      const place = (): ReactElement => (made ? making() : changing(agent()))
+      onScreen(place())
+      await settled()
+      if (made) {
+        name(making())
+        find(onScreen(making()), 'FormToggle', TEST)!.onChange!(false)
+        onScreen(making()).find((p) => (p.props as { placeholder?: string }).placeholder?.startsWith('Ex.: responder'))!.props.onValueChange!('responder dúvidas de clientes')
+      } else type(place(), 'Lia', 'Lia Nova')
+      // Open already in one, and closed in the other: it doesn't open.
+      if (made) press(place(), picker)
+      const before = onScreen(place())
+      const held = holds(before)
+      expect(find(before, 'Sheet') !== undefined).toBe(made)
+
+      find(before, 'FormSheet')!.onConfirm!()
+      // Before the next drawing, and after it.
+      for (const c of controls(before)) c.act()
+      const during = onScreen(place())
+      expect(holds(during)).toEqual(held)
+      expect(controls(during).filter((c) => !c.locked)).toEqual([])
+      for (const c of controls(during)) c.act()
+      expect(holds(onScreen(place()))).toEqual(held)
+      expect(sent).toHaveLength(1)
+
+      refuse(new phone.Refusal('no'))
+      await settled()
+      const after = onScreen(place())
+      expect(holds(after)).toEqual(held)
+      expect(controls(after).filter((c) => c.locked)).toEqual([])
+      find(after, 'Sheet')?.onConfirm!()
+      const count = controls(onScreen(place())).length
+      expect(count).toBeGreaterThan(made ? 18 : 17)
+      for (let i = 0; i < count; i++) {
+        const now = onScreen(place())
+        const control = controls(now)[i]!
+        if (control.chosen || control.locked) continue // taken already, or the channels, held once it is in test again
+        control.act()
+        expect(holds(onScreen(place()))).not.toEqual(holds(now))
+      }
+    })
+
+    test('the archive asked for right before is not sent with it', () => {
+      const place = (): ReactElement => changing(agent())
+      const { onConfirm } = find(onScreen(place()), 'FormSheet')!
+      find(onScreen(place()), 'FormButton', 'Arquivar %@')!.onClick!()
+      onConfirm!()
+      find(onScreen(place()), 'Confirm', 'Arquivar %@')?.onConfirm!()
+      expect(sent.map(([method]) => method)).toEqual(['update'])
+    })
+
+    test('a draft asked for right before holds it', () => {
+      phone.store.draftsAgents = true
+      name(making())
+      onScreen(making()).find((p) => (p.props as { placeholder?: string }).placeholder?.startsWith('Ex.: responder'))!.props.onValueChange!('responder dúvidas de clientes')
+      const all = onScreen(making())
+      find(all, 'FormButton', 'Escrever um rascunho')!.onClick!()
+      find(all, 'FormSheet')!.onConfirm!()
+      expect(sent.map(([method]) => method)).toEqual(['draft'])
+    })
+
+    test('a name in use takes the cursor once the field can hold it', async () => {
+      name(making())
+      const took: unknown[] = []
+      const field = (): Shown & { inputRef: { current: unknown } } => onScreen(making()).find((p) => p.type === 'FormField' && p.props.value === 'Ana')!.props as never
+      let enabled: boolean | undefined
+      field().inputRef.current = { focus: () => took.push(enabled) }
+      find(onScreen(making()), 'FormSheet')!.onConfirm!()
+      enabled = field().enabled
+      refuse(new phone.NameTaken('in use'))
+      await settled()
+      expect([took, enabled]).toEqual([[], false])
+      expect(field().enabled).toBe(true)
+      expect(took).toHaveLength(1)
+    })
   })
 
   describe('while a draft is written', () => {

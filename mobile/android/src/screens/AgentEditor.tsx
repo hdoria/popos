@@ -107,7 +107,6 @@ export function AgentEditor({
   const [form, setForm] = useState(() => openForm(was));
   const { fields: f, draft } = form;
   const drafting = form.asked !== null;
-  const set = (p: Partial<AgentFields>) => setForm((s) => ({ ...s, fields: { ...s.fields, ...p } }));
   const [handleTyped, setHandleTyped] = useState(existing !== null);
   const [options, setOptions] = useState<AiOptions | null>(null);
   const [unread, setUnread] = useState(false); // what is connected here couldn't be read
@@ -122,10 +121,13 @@ export function AgentEditor({
   const nameField = useRef<ComponentRef<typeof TextInput>>(null);
   const alive = useRef(true);
   const sending = useRef(false); // at once, before the next drawing: two quick taps save it once
+  /** What the person does in the form. While it is saved nothing moves: what isn't sent would be lost when it closes. */
+  const unlessSending = <A extends unknown[]>(change: (...args: A) => void) => (...args: A): void => { if (!sending.current) change(...args); };
+  const set = unlessSending((p: Partial<AgentFields>) => setForm((s) => ({ ...s, fields: { ...s.fields, ...p } })));
 
   const turns = useRef(0);
   const waiting = useRef<number | null>(null); // the draft waited for, at once like `sending`
-  const writeDraft = () => {
+  const writeDraft = unlessSending(() => {
     if (waiting.current !== null || !JobDraft.takes(job)) return;
     const turn = ++turns.current;
     waiting.current = turn;
@@ -142,7 +144,7 @@ export function AgentEditor({
         if (waiting.current === turn) waiting.current = null;
       }
     });
-  };
+  });
   /** The server may still be writing it: what it brings changes nothing here. */
   const leaveDraft = () => {
     waiting.current = null;
@@ -194,7 +196,7 @@ export function AgentEditor({
   const testing = existing === null ? tests && f.testing : inTest(existing);
 
   const save = () => {
-    if (sending.current) return;
+    if (sending.current || waiting.current !== null) return;
     if (existing !== null) {
       const now = store.agent(existing.id) ?? existing;
       const fields = overwritten(was, f, now, ...known.current);
@@ -218,16 +220,19 @@ export function AgentEditor({
         if (existing === null) created(made);
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
-        if (e instanceof NameTaken) {
-          setTaken({ why: e.why, name: f.name, handle: f.handle });
-          nameField.current?.focus(); // brings what is said of it into view
-        } else setError(e.why);
+        if (e instanceof NameTaken) setTaken({ why: e.why, name: f.name, handle: f.handle });
+        else setError(e.why);
       } finally {
         sending.current = false;
         setBusy(false);
       }
     });
   };
+
+  // Brings what is said of the name into view, once its field takes the cursor again.
+  useEffect(() => {
+    if (taken !== null) nameField.current?.focus();
+  }, [taken]);
 
   const note = options?.note(f.ai) ?? null;
   const entries = options?.entries(aiCatalog, was.ai) ?? [];
@@ -256,7 +261,7 @@ export function AgentEditor({
         <FormColumn>
           {/* How it looks: the character (tap to pick) and its color. */}
           <View style={{ alignSelf: 'stretch', alignItems: 'center', gap: 10 }}>
-            <AgentPreview avatar={avatar} tint={tint} onClick={() => setPicking(true)} />
+            <AgentPreview avatar={avatar} tint={tint} enabled={!busy} onClick={unlessSending(() => setPicking(true))} />
             <Text style={[body(12), { color: T.text3 }]}>{t('Toque pra escolher o personagem')}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ alignSelf: 'stretch', flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 10, flexGrow: 1, justifyContent: 'center' }}>
               {colors.map(([c, name]) => {
@@ -265,8 +270,9 @@ export function AgentEditor({
                   <Pressable
                     key={c}
                     onPress={() => { set({ look: withColor(f.look, c) }); haptics.selection(); }}
+                    disabled={busy}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: on, checked: on }}
+                    accessibilityState={{ selected: on, checked: on, disabled: busy }}
                     accessibilityLabel={name}
                     style={{ width: 38, height: 38, borderRadius: 19, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: on ? 2.5 : 0, borderColor: T.text }}
                   >
@@ -287,20 +293,22 @@ export function AgentEditor({
               placeholder={t('Nome')}
               style={body(17, 'semibold')}
               capitalization="words"
+              enabled={!busy}
             />
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <Text style={[body(16), { color: T.text3 }]}>@</Text>
               <View style={{ flex: 1 }}>
                 <FormField
                   value={f.handle}
-                  onValueChange={(v: string) => { set({ handle: v.toLowerCase() }); setHandleTyped(true); }}
+                  onValueChange={unlessSending((v: string) => { set({ handle: v.toLowerCase() }); setHandleTyped(true); })}
                   placeholder={t('apelido')}
                   capitalization="none"
                   autoCorrect={false}
+                  enabled={!busy}
                 />
               </View>
             </View>
-            <FormField value={f.role} onValueChange={(v: string) => set({ role: clip(v, AgentLimits.role) })} placeholder={t('Papel (ex.: Revisora e QA)')} />
+            <FormField value={f.role} onValueChange={(v: string) => set({ role: clip(v, AgentLimits.role) })} placeholder={t('Papel (ex.: Revisora e QA)')} enabled={!busy} />
           </FormSection>
           {drafts ? (
             <FormSection
@@ -316,17 +324,17 @@ export function AgentEditor({
             >
               <FormField
                 value={job}
-                onValueChange={(v: string) => setJob(clip(v, AgentLimits.jobMax))}
+                onValueChange={unlessSending((v: string) => setJob(clip(v, AgentLimits.jobMax)))}
                 placeholder={t('Ex.: responder dúvidas de clientes sobre prazos e trocas')}
                 singleLine={false}
                 minLines={3}
-                enabled={!drafting}
+                enabled={!drafting && !busy}
               />
               <FormButton
                 title={drafting ? t('Escrevendo o rascunho…') : draft === null ? t('Escrever um rascunho') : t('Escrever outro rascunho')}
                 icon={Icons.AutoAwesome}
                 busy={drafting}
-                enabled={JobDraft.takes(job)}
+                enabled={JobDraft.takes(job) && !busy}
                 onClick={writeDraft}
               />
               {drafting ? <FormButton title={t('Parar de esperar')} onClick={leaveDraft} /> : null}
@@ -339,6 +347,7 @@ export function AgentEditor({
               placeholder={t('O que ele faz, como, o que evita…')}
               singleLine={false}
               minLines={6}
+              enabled={!busy}
             />
           </FormSection>
           {options !== null && options.offers(was.ai) ? (
@@ -352,8 +361,9 @@ export function AgentEditor({
                 selected={choiceKey(f.ai)}
                 options={entries.map((e) => [e.key, modelLabel(e)])}
                 onSelect={(key) => { const e = entries.find((x) => x.key === key); if (e) set({ ai: e.value }); }}
+                enabled={!busy}
               />
-              {takes.length > 1 ? <FormPicker title={t('Esforço')} selected={f.effort} options={efforts} onSelect={(effort) => set({ effort })} /> : null}
+              {takes.length > 1 ? <FormPicker title={t('Esforço')} selected={f.effort} options={efforts} enabled={!busy} onSelect={(effort) => set({ effort })} /> : null}
             </FormSection>
           ) : unread && options === null ? (
             <FormSection header={t('Modelo')}>
@@ -371,14 +381,15 @@ export function AgentEditor({
                   selected={f.wiki}
                   options={wikis.map((x) => [x, x === 'none' ? t('Não consulta') : x === 'read' ? t('Consulta') : t('Fica como está')])}
                   onSelect={(wiki) => set({ wiki })}
+                  enabled={!busy}
                 />
               ) : (
-                <FormToggle title={t('Permitir que este agente consulte a wiki da equipe pelo serviço de IA')} checked={readsWiki(f)} onChange={(on) => setForm((s) => ({ ...s, fields: withWiki(s.fields, on) }))} />
+                <FormToggle title={t('Permitir que este agente consulte a wiki da equipe pelo serviço de IA')} checked={readsWiki(f)} enabled={!busy} onChange={unlessSending((on: boolean) => setForm((s) => ({ ...s, fields: withWiki(s.fields, on) })))} />
               )}
-              {existing !== null && store.isAdmin ? <FormToggle title={t('Abrir páginas da web')} checked={f.web} onChange={(web) => set({ web })} /> : null}
+              {existing !== null && store.isAdmin ? <FormToggle title={t('Abrir páginas da web')} checked={f.web} enabled={!busy} onChange={(web) => set({ web })} /> : null}
             </FormSection>
           ) : null}
-          {tests ? <TestFirst testing={f.testing} onChange={(on) => set({ testing: on })} /> : null}
+          {tests ? <TestFirst testing={f.testing} enabled={!busy} onChange={(on) => set({ testing: on })} /> : null}
           {channels.length > 0 ? (
             <FormSection header={t('Canais')} footer={testing ? t('Este agente está em teste. Ele só entra em canais depois de liberado para a equipe.') : null}>
               {channels.map((c) => (
@@ -386,7 +397,7 @@ export function AgentEditor({
                   key={c.id}
                   title={`# ${c.name}`}
                   checked={!testing && f.channels.has(c.id)}
-                  enabled={!testing}
+                  enabled={!testing && !busy}
                   onChange={(on: boolean) => { const channels = new Set(f.channels); if (on) channels.add(c.id); else channels.delete(c.id); set({ channels }); }}
                 />
               ))}
@@ -394,7 +405,7 @@ export function AgentEditor({
           ) : null}
           {existing !== null && store.serves('archiveAgent') ? (
             <FormSection footer={t('Sai do time: as respostas em andamento param e as rotinas desligam. Dá pra trazer de volta.')}>
-              <FormButton title={t('Arquivar %@', existing.name)} destructive onClick={() => setArchiving(true)} />
+              <FormButton title={t('Arquivar %@', existing.name)} destructive enabled={!busy} onClick={unlessSending(() => setArchiving(true))} />
             </FormSection>
           ) : null}
         </FormColumn>
@@ -411,14 +422,14 @@ export function AgentEditor({
           onConfirm={() => { known.current.push(agreed(replacing.theirs, replacing.fields)); save(); }}
         />
       ) : null}
-      {picking ? <CharacterPicker color={tint} selected={avatar} onSelect={(a) => set({ look: withAvatar(f.look, a) })} onDismiss={() => setPicking(false)} /> : null}
+      {picking ? <CharacterPicker color={tint} selected={avatar} enabled={!busy} onSelect={(a) => set({ look: withAvatar(f.look, a) })} onDismiss={() => setPicking(false)} /> : null}
       {archiving && existing !== null ? (
         <Confirm
           title={t('Arquivar %@', existing.name)}
           action={t('Arquivar')}
           destructive
           onDismiss={() => setArchiving(false)}
-          onConfirm={() => {
+          onConfirm={unlessSending(() => {
             store.launch(async () => {
               try {
                 await store.archiveAgent(existing.id, true);
@@ -428,7 +439,7 @@ export function AgentEditor({
                 setError(e.why);
               }
             });
-          }}
+          })}
         />
       ) : null}
     </>
@@ -436,7 +447,7 @@ export function AgentEditor({
 }
 
 /** The character as it'll look, alive, on a wash of its color; a brush to pick another. */
-function AgentPreview({ avatar, tint, onClick }: { avatar: JSON | null; tint: Color; onClick: () => void }) {
+function AgentPreview({ avatar, tint, enabled, onClick }: { avatar: JSON | null; tint: Color; enabled: boolean; onClick: () => void }) {
   const T = useTheme();
   const label = t('Toque pra escolher o personagem');
   return (
@@ -456,7 +467,9 @@ function AgentPreview({ avatar, tint, onClick }: { avatar: JSON | null; tint: Co
       {/* Over the character: the whole circle picks (the character itself doesn't take the touch). */}
       <Pressable
         onPress={onClick}
+        disabled={!enabled}
         accessibilityRole="button"
+        accessibilityState={{ disabled: !enabled }}
         accessibilityLabel={label}
         style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, borderRadius: 65, overflow: 'hidden' }}
       />
@@ -485,7 +498,7 @@ function SimpleFace({ tint, side, corner }: { tint: Color; side: number; corner:
 }
 
 /** The characters, in the agent's color: tap one to take it. (CharacterPicker) */
-export function CharacterPicker({ color, selected, onSelect, onDismiss }: { color: string; selected: JSON | null; onSelect: (def: JSON | null) => void; onDismiss: () => void }) {
+export function CharacterPicker({ color, selected, enabled, onSelect, onDismiss }: { color: string; selected: JSON | null; enabled: boolean; onSelect: (def: JSON | null) => void; onDismiss: () => void }) {
   const haptics = rememberHaptics();
   const { width } = useWindowDimensions();
   const [all] = useState(() => Characters.all());
@@ -498,11 +511,11 @@ export function CharacterPicker({ color, selected, onSelect, onDismiss }: { colo
     <Sheet onDismiss={onDismiss} title={t('Personagem')} cancel={null} confirm={t('Pronto')} onConfirm={onDismiss}>
       <ScrollView contentContainerStyle={{ padding: 16, flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
         <View style={{ width: cell }}>
-          <CharacterTile def={null} color={color} selected={selected} onClick={() => { haptics.selection(); onSelect(null); }} />
+          <CharacterTile def={null} color={color} selected={selected} enabled={enabled} onClick={() => { haptics.selection(); onSelect(null); }} />
         </View>
         {all.map((def, i) => (
           <View key={Characters.id(def) ?? String(i)} style={{ width: cell }}>
-            <CharacterTile def={def} color={color} selected={selected} onClick={() => { haptics.selection(); onSelect(def); }} />
+            <CharacterTile def={def} color={color} selected={selected} enabled={enabled} onClick={() => { haptics.selection(); onSelect(def); }} />
           </View>
         ))}
       </ScrollView>
@@ -524,7 +537,7 @@ function useArt(def: JSON | null, color: string): string | null {
   return img;
 }
 
-function CharacterTile({ def, color, selected, onClick }: { def: JSON | null; color: string; selected: JSON | null; onClick: () => void }) {
+function CharacterTile({ def, color, selected, enabled, onClick }: { def: JSON | null; color: string; selected: JSON | null; enabled: boolean; onClick: () => void }) {
   const T = useTheme();
   const on = Characters.id(def) === Characters.id(selected);
   const name = def != null ? Characters.name(def) : t('Rosto simples');
@@ -532,8 +545,9 @@ function CharacterTile({ def, color, selected, onClick }: { def: JSON | null; co
   return (
     <Pressable
       onPress={onClick}
+      disabled={!enabled}
       accessibilityRole="radio"
-      accessibilityState={{ selected: on, checked: on }}
+      accessibilityState={{ selected: on, checked: on, disabled: !enabled }}
       style={{
         alignSelf: 'stretch', borderRadius: 18, overflow: 'hidden', backgroundColor: on ? T.accentSoft : T.panel,
         borderWidth: on ? 2 : 1, borderColor: on ? T.accent : T.border, paddingVertical: 10 - (on ? 2 : 1) /* the border takes room in RN, not in Compose */, alignItems: 'center', gap: 4,
