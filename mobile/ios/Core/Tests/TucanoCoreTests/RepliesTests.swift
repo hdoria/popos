@@ -223,14 +223,12 @@ struct RepliesTests {
         #expect(same && asks && closed && other)
     }
 
-    @Test("what goes up names the reply by its id, the direction trimmed, and the question by its message")
+    @Test("what goes up names the reply by its id, and the direction trimmed")
     func parameters() throws {
         let r = try reply("r1", "failed")
         #expect(r.named == ["id": .string("r1")])
         #expect(r.again("  shorter ") == ["id": .string("r1"), "note": .string("shorter")])
         #expect(r.again(" \n") == ["id": .string("r1")])
-        let q = try JSONDecoder().decode(Question.self, from: Data(#"{"id":"m9"}"#.utf8))
-        #expect(q.dismissal == ["messageId": .string("m9")])
     }
 
     @Test("a direction is measured as the server does, in UTF-16, and never cut inside a character")
@@ -351,6 +349,7 @@ struct RepliesTests {
         #expect(b.going("c", thread: nil).isEmpty && b.words("c", "r1").isEmpty)
         let since = b.reading()
         b.read("c", since: since, [try reply("r1", "running", #""draft":"Bom dia, Ana. Tudo""#)])
+        #expect(b.words("c", "r1") == "Bom dia, Ana. Tudo")
         _ = b.wrote("c", "r1", "Bom dia, Ana. Tudo certo?")
         #expect(b.words("c", "r1") == "Bom dia, Ana. Tudo certo?")
     }

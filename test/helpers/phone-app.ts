@@ -37,6 +37,7 @@ export interface PhoneConnections {
   callback: string;
   find: (id: string) => PhoneConnection | null;
   list: PhoneConnection[];
+  refused: string[];
   signedIn: string[];
 }
 
@@ -156,6 +157,9 @@ export interface PhoneImport {
     agents: { instructions: string; name: string; was: string | null }[];
     left: string[];
   } | null;
+  /** Asked again, the same import makes nothing twice. */
+  repeats: boolean;
+  unsure: boolean;
 }
 
 export interface PhoneAgent {
@@ -215,6 +219,28 @@ export interface PhoneSend extends PhoneMedia {
 
 export interface PhoneReleases {
   release: (id: string) => Promise<boolean>;
+}
+
+/** A wiki page as the app read it. */
+export interface PhoneWikiPage {
+  readonly body: string;
+  readonly hash: string;
+}
+
+/** What became of a change of a page: `now` is how the page is, when someone got there first. */
+export type PhoneWikiEnd = "done" | { now: PhoneWikiPage | null } | null;
+
+export interface PhoneWikiDesk {
+  history: (title: string) => Promise<{
+    page: PhoneWikiPage | null;
+    versions: readonly { after: string | null; id: number }[];
+  }>;
+  remove: (seen: PhoneWikiPage) => Promise<PhoneWikiEnd>;
+  restore: (
+    title: string,
+    version: { after: string | null; id: number },
+    seen: PhoneWikiPage | null
+  ) => Promise<PhoneWikiEnd>;
 }
 
 /** What the app holds and shows, live. */
@@ -343,6 +369,35 @@ export interface PhoneSignInDesk {
   step: { kind: string; url?: string; why?: string };
 }
 
+/** An invite no one used yet, as the phone lists it. */
+export interface PhoneInvite {
+  id: string;
+  name: string | null;
+  teams: readonly string[];
+}
+
+/** The link of an invite, ready to send. */
+export interface PhoneMadeInvite {
+  link: string;
+  name: string;
+  summary: { teams: readonly string[] };
+}
+
+/** Where a phone makes and takes back invites. */
+export interface PhoneInviteDesk {
+  link: PhoneMadeInvite | null;
+  list: readonly PhoneInvite[] | null;
+  lost: boolean;
+  make: (
+    draft: object,
+    opened: object,
+    now: object,
+    here: { agents: never[]; channels: never[]; teams: readonly object[] }
+  ) => Promise<PhoneMadeInvite | null>;
+  read: () => Promise<void>;
+  revoke: (invite: PhoneInvite) => Promise<string | null>;
+}
+
 export interface PhoneApp {
   Agent: { decode: (json: unknown) => PhoneAgent };
   AgentReply: { list: (json: unknown) => PhoneReply[] };
@@ -362,6 +417,13 @@ export interface PhoneApp {
   Inbox: {
     decode: (json: unknown) => { serverNow: number | null };
   } & (new () => object);
+  InviteDesk: new (
+    line: Pick<PhoneStore, "request">,
+    origin: string
+  ) => PhoneInviteDesk;
+  InviteDraft: new (fields: { name?: string; teams?: string[] }) => object;
+  InviteRights: { decode: (json: unknown) => object };
+  InviteTeam: { list: (json: unknown) => readonly object[] };
   Link: {
     Failure: { Refused: new (why: string) => Error };
     new (
@@ -392,7 +454,11 @@ export interface PhoneApp {
   };
   Snapshot: PhoneDecoder<{
     conversations: { id: string; isChannel: boolean }[];
-    served: { methods: Set<string> | null };
+    served: {
+      all: (...need: string[]) => boolean;
+      has: (area: "memory" | "routines" | "skills" | "wiki") => boolean;
+      methods: Set<string> | null;
+    };
   }>;
   Store: new (
     server: { id: string; origin: string; pin: null },
@@ -411,6 +477,9 @@ export interface PhoneApp {
     fields: PhoneAgentFields,
     handleTyped: boolean
   ) => Record<string, unknown>;
+  WikiDesk: new (server: {
+    request: (method: string, params: object) => Promise<unknown>;
+  }) => PhoneWikiDesk;
   connectOutcome: (json: unknown) => PhoneOutcome;
   connectParams: (
     target: PhoneServiceTarget,
@@ -430,6 +499,15 @@ export interface PhoneApp {
   ) => string[];
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
+  signInWait: (
+    waited: { page: string; signIn: string; since: number },
+    now: {
+      now: number;
+      refused: null;
+      signedIn: string[];
+      turnedDown: string[];
+    }
+  ) => { kind: string };
   withWiki: (fields: PhoneAgentFields, on: boolean) => PhoneAgentFields;
 }
 
@@ -447,6 +525,8 @@ const FROM = {
   ],
   "core/AgentRelease.ts": ["AgentReleases"],
   "core/AiAccounts.ts": ["AiHere"],
+  "core/InviteDesk.ts": ["InviteDesk"],
+  "core/Invites.ts": ["InviteDraft", "InviteRights", "InviteTeam"],
   "core/SignInDesk.ts": ["SignInDesk"],
   "core/index.ts": [
     "Agent",
@@ -465,9 +545,11 @@ const FROM = {
     "SignInReturn",
     "Snapshot",
     "SourcesShelf",
+    "WikiDesk",
     "connectOutcome",
     "connectParams",
     "fetchHttp",
+    "signInWait",
   ],
 };
 const NAMES = Object.values(FROM).flat();

@@ -34,10 +34,7 @@ private struct SourcesReader: ViewModifier {
             .onAppear { if shelf == nil, let routine { shelf = store.sourcesShelf(routine) } }
             .onChange(of: news) {
                 guard let news else { return }
-                var words = AttributedString(news.text)
-                // A failure isn't left out because something else is being said.
-                words.accessibilitySpeechAnnouncementPriority = news.failed ? .high : .default
-                AccessibilityNotification.Announcement(words).post()
+                announce(news.text, failed: news.failed)
             }
     }
 }
@@ -102,4 +99,12 @@ private struct RoutineSourcesSheet: View {
         .tint(Theme.accent)
         .presentationDetents([.medium, .large])
     }
+}
+
+/// Says to a screen reader what just showed up on the screen.
+func announce(_ said: String, failed: Bool = false) {
+    var words = AttributedString(said)
+    // A failure isn't left out because something else is being said.
+    words.accessibilitySpeechAnnouncementPriority = failed ? .high : .default
+    AccessibilityNotification.Announcement(words).post()
 }

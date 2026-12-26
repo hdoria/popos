@@ -7,9 +7,23 @@ struct ServedTests {
         try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8)).served
     }
 
-    @Test func aServerWithNoListAnswersEverything() throws {
-        #expect(try served("{}").all(["saveAgent"]))
+    @Test func aServerWithNoListAnswersWhatAnyTucanoDoesAndNothingOnlyPostgreSQLHas() throws {
+        let none = try served("{}")
+        #expect(none.all(["saveAgent"]))
         #expect(Served().all(["saveAgent", "addConnector"]))
+        for only in ["agentComputers", "agentMemories", "invitePerson", "myEmail", "createAgent"] { #expect(!none.all([only]), "\(only)") }
+        #expect(!none.all(["saveAgent", "agentMemories"]))
+        #expect(try served(#"{"postgres":{"methods":["agentMemories"]}}"#).all(["agentMemories"]))
+    }
+
+    @Test func anAreaIsThereWhenTheServerListsWhatThePageAsksAboutOrSendsNoList() throws {
+        func areas(_ s: Served) -> [Served.Area] { [.memory, .routines, .skills, .wiki].filter(s.has) }
+        #expect(try areas(served("{}")) == [.memory, .routines, .skills, .wiki])
+        #expect(try areas(served(#"{"postgres":{"methods":["addMemory","listRoutines","saveSkill","wiki"]}}"#)) == [.memory, .routines, .skills, .wiki])
+        #expect(try areas(served(#"{"postgres":{"methods":["addMemory","wiki"]}}"#)) == [.memory, .wiki])
+        // Changing one isn't seeing them.
+        #expect(try areas(served(#"{"postgres":{"methods":["saveRoutine","listSkills","wikiSearch","agentMemories"]}}"#)).isEmpty)
+        #expect(try areas(served(#"{"postgres":{}}"#)).isEmpty)
     }
 
     @Test func theListSaysWhatIsAnswered() throws {

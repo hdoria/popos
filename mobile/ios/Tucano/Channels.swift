@@ -189,7 +189,7 @@ struct NewConversationSheet: View {
         error = nil
         if let c = store.conversations.first(where: { !$0.isChannel && $0.name == a.id }) { dismiss(); opened(c.id); return }
         do {
-            guard let c = try await store.request("openDm", ["agentId": .string(a.id)])?.plain else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
+            guard let c = try await store.request(.openDm(a.id))?.plain else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
             dismiss()
             opened(c)
         } catch { self.error = String(localized: "Não consegui abrir a conversa com \(a.name). \(error.localizedDescription)") }

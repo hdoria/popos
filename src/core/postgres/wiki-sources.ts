@@ -174,6 +174,13 @@ function linkSource(url: URL, page: LinkRead | undefined): Contribution | undefi
   return { kind: 'link', title, body: textOf(page.text, WIKI_LIMITS.body).trim(), url: url.href, data: null }
 }
 
+// Said to whoever still waited for a page when the server stopped.
+function refuseIfStopped(stopped?: AbortSignal): void {
+  if (stopped?.aborted === true) {
+    refuse(L('core.postgresWiki.linkCutShort'))
+  }
+}
+
 async function stopIfGone({ reach, stop }: LinkReading): Promise<void> {
   try {
     await reach()
@@ -229,7 +236,9 @@ export class PostgresWikiSources extends PostgresWiki {
     return this.write(actorId, (db, person) => insertSource(db, person, file, now), askedAt)
   }
 
-  async addLink(actorId: string, input: Params<'wikiAddLink'>, now = Date.now()): Promise<WikiSource> {
+  // `stopped`: aborted when the server stops. A link still being read ends there, wherever it is; one already read is
+  // saved.
+  async addLink(actorId: string, input: Params<'wikiAddLink'>, now = Date.now(), stopped?: AbortSignal): Promise<WikiSource> {
     const askedAt = Date.now()
     const url = publicLink(input?.url)
     const reach: Reach = async () => {
@@ -239,13 +248,16 @@ export class PostgresWikiSources extends PostgresWiki {
     // Whoever is not here, or asks for a place left out, is told so now and not once their turn comes. The connection is
     // released before the reader starts, and write() checks them and the list again.
     const list = await reach()
+    refuseIfStopped(stopped)
     if (this.readingLinks.has(actorId)) return refuse(L('core.postgresWiki.linksBusy'))
     const reading: LinkReading = { reach, stop: new AbortController() }
     this.readingLinks.set(actorId, reading)
+    const cut = stopped === undefined ? reading.stop.signal : AbortSignal.any([reading.stop.signal, stopped])
     let page: LinkRead | undefined
     try {
-      page = list && (await readWithin(reach, async (asked) => await this.pageAt(url, asked, reading.stop.signal, actorId)))
+      page = list && (await readWithin(reach, async (asked) => await this.pageAt(url, asked, cut, actorId)))
       reading.stop.signal.throwIfAborted()
+      refuseIfStopped(stopped)
     } finally {
       this.readingLinks.delete(actorId)
     }

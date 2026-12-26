@@ -39,12 +39,25 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
  */
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
-    'Link.swift: call(method)', 'Store.swift: act(method)',
-    'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: request(method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
+    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(call.method)',
+    'Store.swift: act(method)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)',
+    'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
+    'Store.swift: request(method)', 'WikiDesk.swift: request(call)',
   ],
   Android: [
     'Store.ts: act(method)', 'Store.ts: call(method)', 'Store.ts: call(method)', 'Store.ts: request(method)', 'Store.ts: request(method)',
   ],
+}
+
+/** Only a server on PostgreSQL answers these, and no `serves` names them: why a Tucano without a list is never asked. */
+const REACHED: Record<string, string[]> = {
+  'in the AI accounts, which open with aiSettings, or with myAiAccounts to who once connected one': [
+    'aiAccountSignIn', 'cancelAiAccount', 'checkAiProvider', 'connectAiAccount', 'connectAiProvider', 'finishAiAccount', 'removeAiAccount',
+    'removeAiProvider', 'renameAiAccount', 'setAiAccountAudience', 'setAiDefault', 'signInAiAccount',
+  ],
+  'in the memories of an agent, which open with agentMemories': ['editAgentMemory', 'removeAgentMemory'],
+  'in the first setup and the arrival, which the server itself opens': ['endArrival', 'putOffFirstSetup'],
+  'read with no button, and nothing is said when it is refused': ['listSkills', 'myAccess'],
 }
 
 /** Asked about and never called: answered only while the server can do something else, by what it says. */
@@ -65,13 +78,16 @@ function sources(folder: string, extension: RegExp): string[] {
 
 const GATE = /\bserves\(([^()]*)\)/g
 const NAME = /(["'`])([A-Za-z][A-Za-z0-9]*)\1/g
-const CALL = /\b(request|call|perform|act)(?:<[^()]*?>)?\(/g
+const CALL = /\b(request|call|perform|act|ServerCall)(?:<[^()]*?>)?\(/g
 /** The first argument, when it is the whole name. */
 const WRITTEN = /^\s*(["'`])([A-Za-z][A-Za-z0-9]*)\1\s*[,)]/
 /** `func call(`, and in TypeScript `call(method: string` or `request(req) {`. */
 const DEFINED = { before: /\bfunc $/, after: /^(?:\w+\??:|\w+\) \{)/ }
-/** Same words, not the server's methods: others' functions, and calls with nothing to name one. */
-const ELSEWHERE = { before: /\b(?:hasOwnProperty|http|Http\.default)\.$/, after: /^\s*\)/ }
+/**
+ * Same words, not the server's methods: others' functions, and calls with nothing to name one. One that starts with a
+ * dot (`request(.leave)`) is one of the iPhone's ServerCall, which names it where it is written.
+ */
+const ELSEWHERE = { before: /\b(?:hasOwnProperty|http|Http\.default)\.$/, after: /^\s*(?:\)|\.\w)/ }
 
 const names = (code: string): string[] => [...code.matchAll(NAME)].map((found) => found[2])
 
@@ -98,6 +114,13 @@ function read(files: string[]) {
   }
   return { called, gates, passedOn: passedOn.sort() }
 }
+
+/** What each app says only a server on PostgreSQL answers. */
+const LISTED_ONLY = Object.entries({ iPhone: 'ios/Core/Sources/TucanoCore/Served.swift', Android: 'android/src/core/Served.ts' }).map(([app, path]) => {
+  const list = /\b(?:listedOnly|LISTED_ONLY)\b[^=\n]*= (?:new Set\()?\[([^\]]*)\]/.exec(readFileSync(join(mobile, path), 'utf8'))
+  return [app, names(list?.[1] ?? '')] as const
+})
+const onlyPostgres = new Set([...inventory.forkOnly, ...Object.values(inventory.forkOptional).flat()])
 
 const apps = {
   iPhone: read([...sources(join(mobile, 'ios/Tucano'), /\.swift$/), ...sources(join(mobile, 'ios/Core/Sources'), /\.swift$/)]),
@@ -129,9 +152,26 @@ describe.each(Object.entries(apps))('the methods the %s app calls', (app, { call
     expect(Object.fromEntries(many.map((name) => [name, [...gates.get(name)!].sort()]))).toEqual(WAYS_IN[app])
   })
 
+  it('are asked about when only a server on PostgreSQL has them', () => {
+    expect([...called].filter((name) => onlyPostgres.has(name) && !gates.has(name)).sort()).toEqual(Object.values(REACHED).flat().sort())
+  })
+
   it('are the ones its screens ask about', () => {
     expect([...gates.keys()].filter((name) => !called.has(name))).toEqual(Object.keys(SIGNS))
     expect(Object.keys(SIGNS).filter((name) => !answered.has(name))).toEqual([])
+  })
+})
+
+// Not the other way round: a new method of the server, which no app calls yet, doesn't have to touch the apps.
+describe.each(LISTED_ONLY)('what the %s app keeps from a Tucano without a list', (app, kept) => {
+  it('is what the inventory gives to PostgreSQL alone', () => {
+    expect(kept.length).toBeGreaterThan(60)
+    expect(kept.filter((name) => !onlyPostgres.has(name))).toEqual([])
+  })
+
+  it('has every such method the app calls or asks about', () => {
+    const { called, gates } = apps[app as keyof typeof apps]
+    expect([...called, ...gates.keys()].filter((name) => onlyPostgres.has(name) && !kept.includes(name))).toEqual([])
   })
 })
 
@@ -140,35 +180,25 @@ const INVITING = ['invitePerson', 'myEmail', 'openInvites', 'renewInvite', 'revo
 /** Rights the server never said, written by a screen: its own, or a form opened on the role alone. */
 const GUESSED = /\bInviteRights\((?!\))|setOpened\((?!form\))|opened = (?!(?:rights|opened)\b)\S/
 
-/** What each screen asks of the core, which has the tests: that it asks, and not that it draws it well. */
-const WIRED: Record<string, Record<string, RegExp>> = {
-  iPhone: {
-    'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+if try await desk\.revoke\(i\) == \.gone \{\s+store\.problem = /,
-    'what the person sees is asked': /let scoped = draft\.asksAccess\(opened\)[\s\S]*if scoped \{ access\(/,
-    'the form waits for the live snapshot and the rights': /access\.form\(store\.me, loaded: store\.loaded\)[\s\S]*onChange\(of: form, initial: true\) \{ if opened == nil, case \.open\(let rights\) = form/,
-    'the rights are read again at the news': /\.task\(id: Moment\(people: store\.peopleRevision, invites: store\.invitesRevision\)\) \{ await access\.read\(store\) \}/,
-    'signed out, the rights go': /\.closedOut\(store\) \{ access\.close\(\) \}/,
-    'signed out, the form and its link go': /\.closedOut\(store\) \{ dismiss\(\) \}[\s\S]*\.closedOut\(store\) \{ desk\.close\(\) \}/,
-    'signed out, the list and its links go': /\.closedOut\(store\) \{ desk\.close\(\); canceling = nil \}/,
-    'a link closed brings the next': /onDismiss: \{ desk\.sent\(\); ready = desk\.ready\.first \}/,
-    'a screen reader hears whose invite it is': /spoken\(String\(localized: "Gerar outro link"\), i\)[\s\S]*spoken\(String\(localized: "Cancelar convite"\), i\)/,
-    'the link says what it gives': /said\(ready\.summary\)/,
-  },
-  Android: {
-    'cancelling takes the invite back': /const cancel = [^\n]*\s+void desk\.revoke\(i\)\.then\([\s\S]*end === 'gone'\) store\.problem = [\s\S]*onConfirm=\{\(\) => cancel\(canceling\)\}/,
-    'what the person sees is asked': /const scoped = draft\.asksAccess\(opened\)[\s\S]*\{scoped \? \(/,
-    'the form waits for the live snapshot and the rights': /const form = access\.form\(store\.me, store\.loaded\)[\s\S]*form instanceof InviteRights\) setOpened\(form\)/,
-    'the rights are read again at the news': /void access\.read\(store\)\s+\}, \[store, access, people, invitesRevision\]\)/,
-    'signed out, the rights go': /useClosedOut\(\(\) => access\.close\(\)\)/,
-    'signed out, the form and its link go': /useClosedOut\(\(\) => desk\.close\(\)\)[\s\S]*useClosedOut\(onDismiss\)/,
-    'signed out, nothing waits to be confirmed': /useClosedOut\(\(\) => setCanceling\(null\)\)/,
-    'a link closed brings the next': /<InviteReady key=\{ready\.id\} ready=\{ready\} onDismiss=\{\(\) => desk\.sent\(\)\} \/>/,
-    'a screen reader hears whose invite it is': /label=\{spoken\(t\('Gerar outro link'\), i\)\}[\s\S]*label=\{spoken\(t\('Cancelar convite'\), i\)\}/,
-    'the link says what it gives': /said\(ready\.summary\)/,
-  },
+/** What the iPhone's screens ask of the core, which has the tests: that they ask, and not that they draw it well. Android's are run (Invites.test.ts). */
+const WIRED: Record<string, RegExp> = {
+  'cancelling takes the invite back': /role: \.destructive\) \{ cancel\(i\) \}[\s\S]*func cancel\([^{]*\{\s+Task \{\s+do \{\s+switch try await desk\.revoke\(i\) \{\s+case \.gone: store\.problem = [^\n]*Nada foi cancelado[^\n]*\s+case \.closed: store\.problem = /,
+  'what the person sees is asked': /let scoped = draft\.asksAccess\(opened\)[\s\S]*if scoped \{ access\(/,
+  'the form waits for the live snapshot and the rights': /access\.form\(store\.me, loaded: store\.loaded\)[\s\S]*onChange\(of: form, initial: true\) \{ if opened == nil, case \.open\(let rights\) = form/,
+  'the rights are read again at the news': /\.task\(id: Moment\(people: store\.peopleRevision, invites: store\.invitesRevision\)\) \{ await access\.read\(store\) \}/,
+  'signed out, the rights go': /\.closedOut\(store\) \{ access\.close\(\) \}/,
+  'signed out, the form and its link go': /\.closedOut\(store\) \{ dismiss\(\) \}[\s\S]*\.closedOut\(store\) \{ desk\.close\(\) \}/,
+  'signed out, the list and its links go': /\.closedOut\(store\) \{ desk\.close\(\); canceling = nil \}/,
+  'a link closed brings the next': /onDismiss: \{ if let shown \{ desk\.sent\(shown\) \}; show\(desk\.sheet\(showing: nil\)\) \}/,
+  'a link gone closes its sheet': /onChange\(of: desk\.link\?\.id\) \{ show\(desk\.sheet\(showing: ready\)\) \}/,
+  'out of the right to make it, a link goes': /switch desk\.face \{\s+case \.form: form\s+case \.link\(let made\): InviteReady\(ready: made\)[\s\S]*onChange\(of: now, initial: true\) \{ _, rights in desk\.follow\(rights\) \}[\s\S]*onChange\(of: rights, initial: true\) \{ _, now in desk\.follow\(now\) \}/,
+  'a link copied leaves the clipboard on its own': /setItems\([^\n]*ready\.link[^\n]*\s+options: \[\.expirationDate: Date\(timeIntervalSinceNow: InviteLimits\.copied\)\]\)/,
+  'and the sheet says for how long, until it closes': /\{ expires = true \}\s+AccessibilityNotification\.Announcement\(lasts\)\.post\(\)[\s\S]*if expires \{\s+Text\(lasting\)[\s\S]*var lasting: String \{ String\(localized: "O link copiado fica \\\(InviteLimits\.copiedMinutes\) minutos na área de transferência\."\) \}/,
+  'a screen reader hears whose invite it is': /spoken\(String\(localized: "Gerar outro link"\), i\)[\s\S]*spoken\(String\(localized: "Cancelar convite"\), i\)/,
+  'the link says what it gives': /said\(ready\.summary\)/,
 }
 
-// The screens have no tests, and the iPhone's Store none either: what they must not lose, by their source.
+// The iPhone's screens and its Store have no tests: what they must not lose, by their source.
 describe.each([
   ['iPhone', 'ios/Tucano/Invites.swift', 'ios/Core/Sources/TucanoCore', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
   ['Android', 'android/src/screens/Invites.tsx', 'android/src/core', /\bconsole\s*\./],
@@ -184,10 +214,15 @@ describe.each([
     expect(files.filter((text) => log.test(text))).toEqual([])
   })
 
-  it('does what the core decides, and guesses nothing', () => {
-    expect(Object.keys(WIRED[app]).filter((what) => !WIRED[app][what].test(files[0]))).toEqual([])
+  it('guesses no rights', () => {
     expect(GUESSED.exec(files[0])?.[0]).toBeUndefined()
   })
+})
+
+it("inviting, the iPhone's screens do what the core decides", () => {
+  const screen = readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')
+  expect(Object.keys(WIRED).filter((what) => !WIRED[what]!.test(screen))).toEqual([])
+  expect(screen).not.toMatch(/UIPasteboard\.general\.(?:url|string) = /)
 })
 
 // What a person types there gives access to their account at the provider.
@@ -210,8 +245,10 @@ const FILED: Record<string, Record<string, RegExp>> = {
     'what the server found shows': /if !file\.findings\.isEmpty \{\s+Section \{\s+ForEach\(Array\(file\.findings\.enumerated\(\)\)[\s\S]*Quoted\(text: f\.text/,
     'the skills show, whole': /ForEach\(Array\(preview\.skills\.enumerated\(\)\)[\s\S]*coming\(s\)[\s\S]*if !a\.skills\.isEmpty \{ Said[\s\S]*Quoted\(text: s\.about[\s\S]*Quoted\(text: s\.body/,
     'what stays out shows': /if !preview\.left\.isEmpty \{\s+Section \{ ForEach\(preview\.left, id: \\\.self\) \{ Text\(verbatim: leftName/,
-    'the file shared is taken out when that ends': /onDismiss: \{ ExportFile\.erase\(\) \}\) \{ ShareSheet/,
-    'nothing is saved but by the button': /^(?:(?!desk\.confirm\(\))[\s\S])*Button \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'the file shared is taken out when that ends': /onDismiss: \{ if let out \{ Task \{ await ExportFile\.erase\(out, after: ExportFile\.grace\) \} \} \}\) \{ ShareSheet/,
+    'nothing is saved but by a button, and in doubt only where asking again is safe': /^(?:(?!desk\.confirm\(\))[\s\S])*if desk\.repeats \{\s+Button\("Tentar de novo"\) \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*Button \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'a screen reader says the file ready, the limit, the doubt and every error':
+      /^(?![\s\S]*error = words\()[\s\S]*if let file = desk\.file \{ announce\(brings\(file\)\)[\s\S]*== \.many \{ announce\(tooMany\)[\s\S]*error = why\s+announce\(why, failed: true\)[\s\S]*onChange\(of: desk\.unsure && !desk\.sending\) \{ if \$1 \{ announce\(\[inDoubt[\s\S]*error = why\s+announce\(why, failed: true\)/,
     'the news of the team settles a doubt': /onChange\(of: store\.agents\) \{ desk\.look\(\) \}/,
     'a cut text says so, and opens whole': /if start\.more \{ Button\("Continua: abrir o texto inteiro"\) \{ open = true \}[\s\S]*Whole\(text: text/,
     'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|AttributedString|\bLink\())[\s\S]*Text\(verbatim: oneLine\(text\)\)/,
@@ -225,7 +262,9 @@ const FILED: Record<string, Record<string, RegExp>> = {
     'the skills show, whole': /preview\.skills\.map\(\(s\) => <SkillComing[\s\S]*a\.skills\.length > 0 \? <Said[\s\S]*<Quoted text=\{s\.description\}[\s\S]*<Quoted text=\{s\.body\}/,
     'what stays out shows': /preview\.left\.length > 0 \? \([\s\S]*preview\.left\.map\(\(x\) => <Text/,
     'the file shared is taken out when that ends': /await shareExport\(file\.name, file\.text, \(out\) => shareFiles\(\[out\]\)\)/,
-    'nothing is saved but by the button': /^(?:(?!desk\.confirm\(\))[\s\S])*onClick=\{\(\) => run\(desk\.confirm\(\)\)\}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'nothing is saved but by a button, and in doubt only where asking again is safe': /^(?:(?!desk\.confirm\(\))[\s\S])*\{repeats \? \(\s+<SoftButton title=\{t\('Tentar de novo'\)\} enabled=\{!reading\} onClick=\{\(\) => run\(desk\.confirm\(\)\)\}(?:(?!desk\.confirm\(\))[\s\S])*onClick=\{\(\) => run\(desk\.confirm\(\)\)\}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'a screen reader says the file ready, the limit, the doubt and every error':
+      /accessibilityLiveRegion="assertive"><FormError text=\{text\}(?![\s\S]*<FormError)[\s\S]*<Wrong[\s\S]*footerSpoken>[\s\S]*<Text accessibilityLiveRegion="polite"[^>]*>\{t\('O arquivo tem[\s\S]*<Wrong[\s\S]*\{unsure && !sending \? \(\s+<View[^>]*>\s+<View accessibilityLiveRegion="polite"/,
     'the news of the team settles a doubt': /useEffect\(\(\) => desk\.look\(\), \[desk, agents\]\)/,
     'a cut text says so, and opens whole': /start\.more \? <SmallButton title=\{t\('Continua: abrir o texto inteiro'\)\}[\s\S]*<Whole text=\{text\}/,
     'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|TalkText|Linking|dataDetectorType))[\s\S]*\{oneLine\(text\)\}/,
@@ -242,10 +281,11 @@ it('only who may sees the ways to export and to import agents', () => {
   for (const opens of [/importing = true/g, /exporting = true/g]) expect(screens.match(opens)).toHaveLength(1)
 })
 
-it('the iPhone takes out a file of agents when the app opens and when a server is forgotten', () => {
-  const [app, offline] = ['TucanoApp.swift', 'Offline.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
+it('the iPhone takes out a file of agents when the app opens, when it closes and when a server is forgotten', () => {
+  const [app, offline, push] = ['TucanoApp.swift', 'Offline.swift', 'Push.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
   expect(app).toMatch(/servers: Servers = \{\s+(?:\/\/.*\s+)*ExportFile\.erase\(\)/)
   expect(offline).toMatch(/static func erase\(_ id: UUID\) \{[^}]*ExportFile\.erase\(\)/)
+  expect(push).toMatch(/func applicationWillTerminate\(_ application: UIApplication\) \{ ExportFile\.erase\(\) \}/)
 })
 
 describe.each([
@@ -299,7 +339,23 @@ it('only an admin sees the button that pauses everything, and each step of the o
   expect(readFileSync(join(screens, 'Onboarding.tsx'), 'utf8')).toMatch(/store\.leftStep\(step, later\)/)
   const iphone = (file: string): string => readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')
   expect(iphone('Root.swift')).toMatch(/\n( *)if store\.isAdmin \{(?:(?!\n\1\}\n)[\s\S])*Pausar tudo/)
+  // The Android's is drawn in Paused.test.ts.
+  expect(iphone('Paused.swift')).toMatch(/if store\.isAdmin, store\.serves\("pauseAgents"\) \{\s+Button \{ Task \{ await store\.setPaused\(false\)/)
   expect(iphone('Onboarding.swift')).toMatch(/store\.leftStep\(step, later: later\)/)
+})
+
+// The same: Store.test.ts and Nav.test.ts say when each area is there, and here is that every way in asks.
+it('the ways into the wiki, the memory, the skills and the routines go with them', () => {
+  const [more, team, root, screens] = ['android/src/screens/More.tsx', 'android/src/screens/Team.tsx', 'ios/Tucano/Root.swift', 'ios/Tucano/Screens.swift']
+    .map((path) => readFileSync(join(mobile, path), 'utf8'))
+  for (const [area, route] of [['routines', 'Routines'], ['memory', 'Memory'], ['skills', 'Skills'], ['wiki', 'WikiChanges']]) {
+    expect(more).toMatch(new RegExp(`\\{store\\.has\\('${area}'\\) \\? \\(\\s+<Link(?:(?! : null)[\\s\\S])*nav\\.open\\(Route\\.${route}\\)`))
+    expect(root).toMatch(new RegExp(`if store\\.has\\(\\.${area}\\) \\{ link\\(\\.${route[0].toLowerCase()}${route.slice(1)},`))
+  }
+  expect(team).toMatch(/\.\.\.\(store\.has\('wiki'\) \? \[t\('Wiki'\)\] : \[\]\)/)
+  expect(screens).toMatch(/\(store\.has\(\.wiki\) \? \[String\(localized: "Wiki"\)\] : \[\]\)/)
+  expect(readFileSync(join(mobile, 'android/src/app/Root.tsx'), 'utf8')).toMatch(/if \(area !== null && !store\.has\(area\)\) return <NotServed /)
+  expect(root).toMatch(/if let area = route\.area, !store\.has\(area\) \{ NotServed\(\) \}/)
 })
 
 // What the Core decides has its tests there (PreferencesTests.swift). That the app asks it, and when, is read here.

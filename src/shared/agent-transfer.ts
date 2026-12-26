@@ -70,6 +70,9 @@ export interface AgentFilePreviewSkill {
 export interface AgentFilePreview {
   agents: AgentFilePreviewAgent[];
   left: AgentFileLeft[];
+  // An import asked again with the same clientId makes nothing twice. A server
+  // from before that doesn't say it, and there an app looks before it asks again.
+  once: true;
   skills: AgentFilePreviewSkill[];
 }
 

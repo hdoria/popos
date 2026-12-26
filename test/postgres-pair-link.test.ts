@@ -140,7 +140,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('pairing links and device
     const plain = await fetch(`${base}/?code=${code}`, { redirect: 'manual' })
     expect(plain.status).toBe(200)
     expect(plain.headers.get('set-cookie')).toBeNull()
-    expect(plain.headers.get('cache-control')).toBe('no-store')
+    expect(plain.headers.get('cache-control')).toBe('no-store, no-transform')
     const html = await plain.text()
     expect(html).toContain(`Entrar no ${PRODUCT.displayName} de Ana`)
     expect(html).toContain('Entrar neste navegador · Sign in on this browser')

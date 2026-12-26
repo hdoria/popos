@@ -15,7 +15,7 @@ struct AgentsPaused: View {
                 Image(systemName: "pause.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.warn).accessibilityHidden(true)
                 Text("Agentes pausados").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if store.isAdmin {
+                if store.isAdmin, store.serves("pauseAgents") {
                     Button { Task { await store.setPaused(false) } } label: {
                         Text("Retomar").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.actionText)
                             .frame(minHeight: 44).contentShape(Rectangle())

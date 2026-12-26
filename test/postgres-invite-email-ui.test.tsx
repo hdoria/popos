@@ -1,6 +1,6 @@
-// The email of an invite, on the page (docs/adr/0013): what the window with the
-// link says of it, and what the list of invites says became of it. The real
-// store and components over a server of the test's own.
+// An invite, on the page: what the window with its link says of whom it is for
+// and of its email (docs/adr/0013), and what the list of invites says became of
+// that email. The real store and components over a server of the test's own.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -10,6 +10,7 @@ import { postgresSnapshot } from "../src/server/postgres-chat";
 import type { AccessView, PendingInvite } from "../src/shared/administration";
 import { inLang, L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
+import type { TeamView } from "../src/shared/teams";
 
 const noop = (): void => {};
 const writeText = vi.fn<(text: string) => Promise<void>>(async () => {});
@@ -46,7 +47,7 @@ Object.defineProperty(globalThis.navigator, "clipboard", {
 });
 
 type Answers = {
-  [M in Method]?: () => Result<M>;
+  [M in Method]?: () => Result<M> | Promise<Result<M>>;
 };
 let answers: Answers = {};
 const calls: [Method, unknown][] = [];
@@ -74,6 +75,7 @@ vi.mock(import("../src/renderer/src/rpc"), () => ({
 const { createRoot } = await import("react-dom/client");
 const { PeopleRolesPage } =
   await import("../src/renderer/src/components/PeopleRoles");
+const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { InviteDialogs } =
   await import("../src/renderer/src/components/InviteFlow");
 const { setServed } = await import("../src/renderer/src/served");
@@ -174,6 +176,7 @@ async function show(...list: PendingInvite[]): Promise<void> {
     root.render(
       <>
         <PeopleRolesPage />
+        <Dialogs />
         <InviteDialogs />
       </>
     );
@@ -192,9 +195,23 @@ const click = async (label: string): Promise<void> => {
     await Promise.resolve();
   });
 };
-const typeEmail = async (value: string): Promise<void> => {
-  const field = document.querySelector('[role="dialog"] input[type="email"]');
+const cancel = async (): Promise<void> => {
+  await click(L("ui.invite.cancelInvite"));
+  await act(async () => {
+    document
+      .querySelector('[role="dialog"] .btn--danger')
+      ?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await Promise.resolve();
+  });
+};
+const type = async (where: string, value: string): Promise<void> => {
+  const field = document.querySelector(where);
   expect(field).toBeInstanceOf(window.HTMLInputElement);
+  // A browser says "text" of one with no type. This DOM doesn't, and React
+  // hears typing only in the types it knows.
+  if (field?.hasAttribute("type") === false) {
+    field.setAttribute("type", "text");
+  }
   await act(async () => {
     Object.getOwnPropertyDescriptor(
       window.HTMLInputElement.prototype,
@@ -203,6 +220,9 @@ const typeEmail = async (value: string): Promise<void> => {
     field?.dispatchEvent(new window.Event("input", { bubbles: true }));
     await Promise.resolve();
   });
+};
+const typeEmail = async (value: string): Promise<void> => {
+  await type('[role="dialog"] input[type="email"]', value);
 };
 const news = async (...list: PendingInvite[]): Promise<void> => {
   invites = list;
@@ -254,6 +274,121 @@ test("it says nothing of an email on a server that sent none", async () => {
   await click(L("ui.invite.createInvite"));
   expect(document.querySelector(".invite-ready")).not.toBeNull();
   expect(note()).toBeNull();
+});
+
+const SALES: TeamView = {
+  agents: [],
+  channels: [],
+  createdAt: 0,
+  id: "sales",
+  name: "Sales",
+  people: [],
+  right: "edit",
+  updatedAt: 0,
+};
+const inviteLia = async (): Promise<void> => {
+  answers.teams = () => [SALES];
+  setServed({
+    postgres: { methods: [...METHODS, "setPersonAccess", "teams"] },
+  });
+  await show();
+  await click(L("ui.people.invite"));
+  await type('[role="dialog"] .grid2 input', "  Lia   Costa ");
+  await act(async () => {
+    [...document.querySelectorAll<HTMLElement>('[role="dialog"] label.check')]
+      .find((label) => label.textContent === SALES.name)
+      ?.querySelector("input")
+      ?.click();
+    await Promise.resolve();
+  });
+  await click(L("ui.invite.createInvite"));
+  expect(calls).toContainEqual([
+    "invitePerson",
+    expect.objectContaining({ teams: [SALES.id] }),
+  ]);
+};
+const ready = (): string =>
+  document.querySelector(".invite-ready__head")?.textContent.trim() ?? "";
+const title = (): string =>
+  document.querySelector(".invite-ready .modal__head")?.textContent ?? "";
+const summed = (team: string): string =>
+  [
+    store.roleLabel("member"),
+    L("ui.invite.seesWhatYouPicked"),
+    L("ui.invite.inTeams", { teams: team }),
+  ].join(" · ");
+const liaReady = (): string =>
+  L("ui.invite.inviteReady", { hasName: true, name: "Lia Costa" });
+
+test.each(["before", "after"])(
+  "the window with the link says the team's name of now, when the list comes %s it",
+  async (when) => {
+    // Another person renamed the team while the form was open.
+    const kept = pending({ name: "Lia Costa", teams: ["Revenue"] });
+    if (when === "before") {
+      answers.invitePerson = async () => {
+        await news(kept);
+        return made();
+      };
+    }
+    await inviteLia();
+    if (when === "after") {
+      await news(kept);
+    }
+    expect(ready()).toBe(summed("Revenue"));
+    expect(title()).toBe(liaReady());
+  }
+);
+
+test("the window with the link has the person's name as the server keeps it", async () => {
+  await inviteLia();
+  expect(title()).toBe(liaReady());
+  await click(L("ui.invite.copy"));
+  expect(writeText).toHaveBeenLastCalledWith(
+    expect.stringContaining("Lia Costa")
+  );
+});
+
+test("the link stays, and nothing is said to have failed, when the list can't be read", async () => {
+  answers.invitePerson = async () => {
+    answers.openInvites = () => {
+      throw new Error("No list");
+    };
+    await news();
+    return made();
+  };
+  await inviteLia();
+  expect(calls.filter(([method]) => method === "openInvites")).toHaveLength(2);
+  expect(ready()).toBe(summed(SALES.name));
+  expect(title()).toBe(liaReady());
+  expect(
+    document.querySelector(
+      '.invite-ready [role="alert"], .invite-ready .note--error'
+    )
+  ).toBeNull();
+  expect(store.getState().toasts).toStrictEqual([]);
+  await click(L("ui.invite.copy"));
+  expect(writeText).toHaveBeenLastCalledWith(
+    expect.stringContaining("secret-code")
+  );
+});
+
+test("a list with another invite, or one that comes after the window closed, changes nothing", async () => {
+  await inviteLia();
+  await news(pending({ id: "two", name: "Rui", teams: ["Stock"] }));
+  expect(ready()).toBe(summed(SALES.name));
+  await click(L("ui.invite.done"));
+  await news(pending({ name: "Lia Costa", teams: ["Revenue"] }));
+  expect(document.querySelector(".invite-ready")).toBeNull();
+});
+
+test("another link for an invite says what the server kept of it too", async () => {
+  await show(pending({ name: "Lia", teams: ["Sales"] }));
+  answers.renewInvite = () => ({ ...made(), id: "two" });
+  await click(L("ui.invite.makeAnotherLink"));
+  expect(ready()).toContain(L("ui.invite.inTeams", { teams: "Sales" }));
+  await news(pending({ id: "two", name: "Lia", teams: ["Revenue"] }));
+  expect(ready()).toContain(L("ui.invite.inTeams", { teams: "Revenue" }));
 });
 
 test("the list says what became of each email, and the news of one is read again", async () => {
@@ -332,4 +467,21 @@ test("an expired one says only that, and one never emailed reads as before", asy
   await news(pending());
   expect(row()).toMatch(/Sent today/u);
   expect(tags()).toStrictEqual([]);
+});
+
+test("cancelling one that is no longer open says so, and the one that took its place can be cancelled", async () => {
+  await show(pending());
+  // Another person made a new link for it: the server refuses the old id.
+  const gone = L("server.postgresPeople.thatNoLongerExists");
+  answers.revokeInvite = () => {
+    throw new Error(gone);
+  };
+  await cancel();
+  expect(calls).toContainEqual(["revokeInvite", { id: "one" }]);
+  expect(store.getState().toasts.map((toast) => toast.text)).toContain(gone);
+  expect(document.querySelector(".people-roles__invite :disabled")).toBeNull();
+  await news(pending({ id: "two" }));
+  answers.revokeInvite = noop;
+  await cancel();
+  expect(calls).toContainEqual(["revokeInvite", { id: "two" }]);
 });

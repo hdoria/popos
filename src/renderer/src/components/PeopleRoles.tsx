@@ -9,6 +9,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { accessSummary, restricted, withTeams } from '../../../shared/access'
 import { L } from '../../../shared/lang'
 import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type Permission, type RoleView, SENSITIVE } from '../../../shared/administration'
+import { cleanName } from '../../../shared/names'
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import type { Person } from '../../../shared/types'
 import { readAgain } from '../read-again'
@@ -27,6 +28,7 @@ import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
 import { inviteDates } from './InviteFlow'
 import { InviteTeamsField, useInviteTeams } from './InviteTeams'
+import { inTeams, readyInvite, useKeptInvite } from './ready-invite'
 import { MemberAccessButton, MemberAccessFields, useMemberAccess } from './MemberAccess'
 import { Modal } from './Modal'
 import { MyEmailRow } from './MyEmail'
@@ -115,6 +117,7 @@ export function PeopleRolesPage(): ReactNode {
       setInvites((last) => ({ list: reason instanceof NoAnswer ? last.list : null, unread: last.unread || lost > 0 || !again }))
     })
   }, [mayInvite, invitesRev, people, invitesTries])
+  useKeptInvite(invites.list)
 
   return (
     <Page title={L('ui.peopleRoles.title')}>
@@ -480,7 +483,7 @@ function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: 
   const renew = (): void => {
     setBusy(true)
     void call('renewInvite', { id: invite.id }).then(
-      (r) => openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(invite.name ? { name: invite.name } : {}), summary: summary(invite.role, invite.about, undefined, invite.teams), ...emailed(invite.email ?? '', r.mail) }),
+      (r) => openDialog(readyInvite({ link: inviteLink(r.code), invite: { id: r.id }, ...emailed(invite.email ?? '', r.mail) }, invite)),
       retry
     )
   }
@@ -508,10 +511,6 @@ function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: 
   )
 }
 
-const inTeams = (teams: readonly string[] = []): string => (teams.length > 0 ? L('ui.invite.inTeams', { teams: teams.join(', ') }) : '')
-
-const summary = (role: 'admin' | 'member', about: string, scope?: string, teams?: readonly string[]): string => [roleLabel(role), about.trim(), scope, inTeams(teams)].filter(Boolean).join(' · ')
-
 // A new invite: whom for, what they do, and their role (an admin's only for the owner). Made, it shows its link
 // once, ready to copy or send.
 function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope: boolean; onClose: () => void }): ReactNode {
@@ -534,7 +533,7 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
     const grants = scoped ? scope.access : undefined
     const label = grants && (grants.mode === 'picked' ? L('ui.invite.seesWhatYouPicked') : L('ui.peopleRoles.allOpen'))
     void call('invitePerson', { role, ...(grants ? { access: grants } : {}), ...(name.trim() ? { name: name.trim() } : {}), ...(about.trim() ? { about: about.trim() } : {}), ...(email.trim() === '' ? {} : { email: email.trim() }), ...(joins.length > 0 ? { teams: joins.map((t) => t.id) } : {}) }).then(
-      (r) => (onClose(), openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(name.trim() ? { name: name.trim() } : {}), summary: summary(role, about, label, joins.map((t) => t.name)), ...emailed(email.trim(), r.mail) })),
+      (r) => (onClose(), openDialog(readyInvite({ link: inviteLink(r.code), invite: { id: r.id, ...(label ? { scope: label } : {}) }, ...emailed(email.trim(), r.mail) }, { role, name: cleanName(name), about, teams: joins.map((t) => t.name) }))),
       (e: unknown) => (setError(message(e)), setBusy(false))
     )
   }

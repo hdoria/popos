@@ -659,9 +659,6 @@ public struct Question: Decodable, Identifiable, Hashable, Sendable {
         decisions = c.value(.decisions, [])
         answers = c.value(.answers, [])
     }
-
-    /// What closing it without an answer sends up.
-    public var dismissal: [String: JSON] { ["messageId": .string(id)] }
 }
 
 /// What waits on this person: approvals they can decide, questions to them, and (admins) what a member asked to apply.
@@ -717,7 +714,7 @@ public struct WikiPageInfo: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-public struct WikiPage: Decodable, Hashable, Sendable {
+public struct WikiPage: Decodable, Identifiable, Hashable, Sendable {
     public var title: String
     public var kind: String
     public var body: String
@@ -726,6 +723,7 @@ public struct WikiPage: Decodable, Hashable, Sendable {
     public var backlinks: [String]
     public var updatedAt: Double
     public var hash: String // of the page as read: a save on an older copy is refused
+    public var id: String { title }
     enum K: String, CodingKey { case title, kind, body, links, missing, backlinks, updatedAt, hash }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)

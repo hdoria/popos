@@ -28,9 +28,10 @@ import { linkReader } from "../src/server/document-reader";
 import type { Room } from "../src/server/opening-room";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import type { PostgresMethod } from "../src/server/postgres-chat";
 import { ANY_DESTINATION } from "../src/shared/destinations";
 import { L } from "../src/shared/lang";
-import type { Snapshot } from "../src/shared/rpc";
+import type { Method, Snapshot } from "../src/shared/rpc";
 import type { Person } from "../src/shared/types";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
@@ -241,8 +242,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await waitFor("the line's hello", () => heard.includes("\n\n"));
           const id = /^data: (?<id>.*)$/mu.exec(heard)?.groups?.id ?? "";
           return {
-            ask: async (call?: number): Promise<void> => {
-              await ask(id, who, call);
+            ask: async (call?: number, method?: string): Promise<void> => {
+              await ask(id, who, call, method);
             },
             ended: () => ended,
             heard: () => heard,
@@ -251,6 +252,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           };
         },
         logged: () => logged,
+        // One more method its pages may call.
+        register: (method: Method, answer: PostgresMethod): void => {
+          pages.register(method, answer);
+        },
         // A file given to the server's own reader, as an upload gives it.
         read: async (): Promise<string> =>
           await pages.extractDocument("a.txt", Buffer.from("a")),
@@ -1016,6 +1021,74 @@ process.once("disconnect", () => process.exit());`
       await stopped;
       await expect(mostRead()).resolves.toBe(0);
       expect(s.logged()).toStrictEqual([]);
+    }, 60_000);
+
+    it("sends the answer of a call that still runs when the server stops, and ends its line in a while without one", async () => {
+      const s = await server();
+      const goOn = new EventTarget();
+      let begun = 0;
+      const answering =
+        (when: string): PostgresMethod =>
+        async () => {
+          begun += 1;
+          await once(goOn, when);
+          return "Its words";
+        };
+      s.register("wikiSchema", answering("soon"));
+      s.register("wikiSources", answering("late"));
+      const idle = await s.page(owner);
+      const told = await s.page(member);
+      const kept = await s.sleeper(caio);
+      const answer = told.call("wikiSchema");
+      await kept.call("wikiSources");
+      await waitFor("both calls", () => begun === 2);
+      let left = false;
+      const leaves = async (): Promise<void> => {
+        await kept.wake();
+        left = true;
+      };
+      const gone = leaves();
+
+      const stopped = s.stop();
+      await waitFor("the end of the line with no call", () => idle.ended());
+      expect(told.ended()).toBeFalsy();
+      goOn.dispatchEvent(new Event("soon"));
+      await expect(answer).resolves.toBe("Its words");
+      // With it, and not when the time of the other is up.
+      await waitFor("the end of its line", () => told.ended(), 1000);
+      expect(left).toBeFalsy();
+      await gone;
+      goOn.dispatchEvent(new Event("late"));
+      await stopped;
+      expect(s.logged()).toStrictEqual([]);
+    }, 60_000);
+
+    it("sends no opening on a line kept for an answer when the server stops", async () => {
+      const s = await server();
+      const goOn = new EventTarget();
+      let begun = false;
+      s.register("wikiSchema", async () => {
+        begun = true;
+        await once(goOn, "answer");
+        return "Its words";
+      });
+      const open = await hold();
+      const line = await s.line(member);
+      await line.ask(1);
+      await reads(1);
+      await line.ask(2, "wikiSchema");
+      await waitFor("the call", () => begun);
+
+      const stopped = s.stop();
+      await open();
+      await reads(0);
+      // Long enough for the opening to be written, were it sent.
+      await wait(200);
+      goOn.dispatchEvent(new Event("answer"));
+      await waitFor("the line's end", () => line.ended());
+      await stopped;
+      expect(line.heard()).toContain('data: {"id":2,"result":"Its words"}');
+      expect(line.heard()).not.toContain('"id":1');
     }, 60_000);
 
     it("gives the turn to the next page when an opening fails", async () => {

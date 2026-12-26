@@ -114,6 +114,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
+    /// The minute a shared file still had ends with the app. One closed while suspended isn't told: the next opening takes it out.
+    func applicationWillTerminate(_ application: UIApplication) { ExportFile.erase() }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         MainActor.assumeIsolated { PushCenter.shared.gotToken(deviceToken) }
     }

@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import {
-  type Connection, Connections, ConnectionTool, ServiceCatalog, ServiceForm, type ServiceTarget, SignInReturn, checks, connectionPlace, connectionStatus,
-  connectOutcome, connectParams, ownAppFields, reconnects, serviceFields, signInPage, signInWait,
+  type AskedOfConnections, type Connection, Connections, ConnectionTool, ConnectionWork, ServiceCatalog, ServiceForm, type ServiceTarget, SignInReturn, SignInsUnderWay,
+  askedToConnect, checks, connectionPlace, connectionStatus, connectOutcome, connectParams, howItWent, ownAppFields, reconnects, refusedSignIn, serviceFields, signInPage, signInWait, whereToFinish,
 } from '../Connections'
 import { Link } from '../Link'
 import { DecodingError, type JSON as Json } from '../Models'
@@ -23,6 +23,9 @@ describe('the list', () => {
     const c = Connections.decode(answer([row()]))
     expect(c.callback).toBe('https://ana.example.com/connectors/callback')
     expect(c.signedIn).toEqual(['s1'])
+    // A server from before it says nothing of those refused.
+    expect(c.refused).toEqual([])
+    expect(Connections.decode(answer([row()], { refused: ['s2', 's3'] })).refused).toEqual(['s2', 's3'])
     expect(c.find('c1')).toEqual({
       id: 'c1', name: 'Linear', origin: 'https://mcp.linear.app', catalog: 'linear', auth: 'oauth', state: 'ready', checkedAt: 5, reads: 3, writes: 2, leftOut: 1,
       access: { a: 'read' }, blocked: null,
@@ -47,6 +50,88 @@ describe('the list', () => {
       { name: 'drop', description: '', reads: false },
     ])
     expect(() => ConnectionTool.list(null)).toThrow(DecodingError)
+  })
+})
+
+/** The same cases in ConnectionsTests.swift. */
+describe('what is under way', () => {
+  test('in an older session holds nothing back and frees nothing', () => {
+    const work = new ConnectionWork()
+    const old = work.session
+    expect([work.change('c1'), work.change('c1'), work.change('c1 a')]).toEqual([true, false, true])
+    expect([work.read(), work.read()]).toEqual([true, false])
+    work.forget()
+    expect([work.isChanging('c1'), work.isChanging('c1 a')]).toEqual([false, false])
+    expect([work.change('c1'), work.read()]).toEqual([true, true])
+    // The old ones end now: neither counts, and what is under way here still is.
+    expect([work.changed('c1', old), work.isChanging('c1'), work.change('c1')]).toEqual([false, true, false])
+    expect([work.ended(old), work.read()]).toEqual([null, false])
+    expect([work.changed('c1', work.session), work.isChanging('c1')]).toEqual([true, false])
+    expect(work.ended(work.session)).toBe(true)
+  })
+
+  test('shows no read over one asked for after it', () => {
+    const work = new ConnectionWork()
+    const [first, second, third] = [work.turn(), work.turn(), work.turn()]
+    expect([work.stands(second), work.stands(first), work.stands(third)]).toEqual([true, false, true])
+  })
+
+  test('is finished once for each way back, and again after it ended', () => {
+    const work = new ConnectionWork()
+    expect([work.finish('s1'), work.finish('s1'), work.finish('s2')]).toEqual([true, false, true])
+    work.finished('s1')
+    expect([work.finish('s1'), work.finish('s2')]).toEqual([true, false])
+  })
+
+  test('is no longer theirs to hear for who lost the right, or left', () => {
+    const work = new ConnectionWork()
+    // Someone who never managed them: each news of the people says so again.
+    const never = work.hearer
+    work.forget()
+    expect(work.hearer).toBe(never)
+    // Asked for before the app knew who this is, and the right came and went meanwhile.
+    work.read()
+    expect(work.hearer).toBe(never)
+    work.forget()
+    expect(work.hearer).not.toBe(never)
+    const member = work.hearer
+    work.forget()
+    expect(work.hearer).toBe(member)
+    work.forget({ left: true })
+    expect(work.hearer).not.toBe(member)
+  })
+})
+
+describe('an answer that never came', () => {
+  const now = (...rows: Record<string, Json>[]): Connections => Connections.decode(answer(rows.map((more) => row(more))))
+  const cases: { was: string; asked: AskedOfConnections; has: Connections | null; went: ReturnType<typeof howItWent> }[] = [
+    { was: 'a name it has', asked: { kind: 'rename', id: 'c1', name: ' My\u200B  service ' }, has: now({ name: 'My service' }), went: 'done' },
+    // What was there before says nothing: the read may come before the server writes the change.
+    { was: 'a name it does not have yet', asked: { kind: 'rename', id: 'c1', name: 'Mine' }, has: now({}), went: 'unknown' },
+    { was: 'a name for one removed', asked: { kind: 'rename', id: 'c1', name: 'Mine' }, has: now(), went: 'undone' },
+    { was: 'one removed', asked: { kind: 'remove', id: 'c1' }, has: now({ id: 'c2' }), went: 'done' },
+    { was: 'one still there', asked: { kind: 'remove', id: 'c1' }, has: now({}), went: 'unknown' },
+    { was: 'an access it has', asked: { kind: 'access', id: 'c1', agentId: 'a', level: 'read' }, has: now({}), went: 'done' },
+    { was: 'an access taken away', asked: { kind: 'access', id: 'c1', agentId: 'b', level: 'none' }, has: now({}), went: 'done' },
+    { was: 'an access it does not have yet', asked: { kind: 'access', id: 'c1', agentId: 'a', level: 'write' }, has: now({}), went: 'unknown' },
+    { was: 'an access to one removed', asked: { kind: 'access', id: 'c1', agentId: 'a', level: 'none' }, has: now(), went: 'undone' },
+    { was: 'one checked since', asked: { kind: 'check', id: 'c1', since: 4 }, has: now({}), went: 'done' },
+    // The server asks the service meanwhile, and may still be at it.
+    { was: 'one not checked yet', asked: { kind: 'check', id: 'c1', since: 5 }, has: now({}), went: 'unknown' },
+    { was: 'a check of one removed', asked: { kind: 'check', id: 'c1', since: 5 }, has: now(), went: 'undone' },
+    { was: 'one to connect again, removed', asked: { kind: 'again', id: 'c1', since: 5 }, has: now(), went: 'undone' },
+    { was: 'one connected again since', asked: { kind: 'again', id: 'c1', since: 4 }, has: now({}), went: 'done' },
+    { was: 'one not connected again yet', asked: { kind: 'again', id: 'c1', since: 5 }, has: now({}), went: 'unknown' },
+    { was: 'a new one of the catalog', asked: { kind: 'connect', catalog: 'linear', origin: null, had: ['c0'] }, has: now({}), went: 'done' },
+    { was: 'one of the catalog that was there', asked: { kind: 'connect', catalog: 'linear', origin: null, had: ['c1'] }, has: now({}), went: 'unknown' },
+    { was: 'a new one of another service', asked: { kind: 'connect', catalog: 'notion', origin: null, had: [] }, has: now({}), went: 'unknown' },
+    { was: 'a new one at that address', asked: { kind: 'connect', catalog: null, origin: 'https://mcp.linear.app', had: [] }, has: now({ catalog: null }), went: 'done' },
+    { was: 'a new one at another address', asked: { kind: 'connect', catalog: null, origin: 'https://x.example', had: [] }, has: now({ catalog: null }), went: 'unknown' },
+    { was: 'a new one, and the list was never read before', asked: { kind: 'connect', catalog: 'linear', origin: null, had: null }, has: now({}), went: 'unknown' },
+    { was: 'anything, with nothing read since', asked: { kind: 'remove', id: 'c1' }, has: null, went: 'unknown' },
+  ]
+  test.each(cases)('about $was: $went', ({ asked, has, went }) => {
+    expect(howItWent(asked, has)).toBe(went)
   })
 })
 
@@ -133,6 +218,16 @@ describe('what is sent', () => {
   })
 })
 
+describe('what connecting asks, for when its answer never comes', () => {
+  test('names the service, and what was there before', () => {
+    const list = Connections.decode(answer([row()]))
+    const entry = catalog.entry('slack')!
+    expect(askedToConnect({ kind: 'service', entry }, {}, list)).toEqual({ kind: 'connect', catalog: 'slack', origin: null, had: ['c1'] })
+    expect(askedToConnect({ kind: 'address' }, { url: ' https://MCP.example.com:443/mcp?k=1 ' }, null)).toEqual({ kind: 'connect', catalog: null, origin: 'https://mcp.example.com', had: null })
+    expect(askedToConnect({ kind: 'again', connection: one(), entry: null }, {}, list)).toEqual({ kind: 'again', id: 'c1', since: 5 })
+  })
+})
+
 describe('the form', () => {
   const at = 1_000
   const address = { kind: 'address' } as const
@@ -156,7 +251,7 @@ describe('the form', () => {
 
   test('waits only for its own sign-in, and for as long as the server keeps it', () => {
     const { waited } = ServiceForm.answered(filled(), page, at)
-    const none = { signedIn: [], refused: null }
+    const none = { signedIn: [], turnedDown: [], refused: null }
     const later = at + 10 * 60_000
     expect(signInWait(waited!, { now: later - 1, ...none })).toEqual({ kind: 'waiting' })
     expect(signInWait(waited!, { now: at, ...none, signedIn: ['s1', 'other'] })).toEqual({ kind: 'waiting' })
@@ -164,10 +259,15 @@ describe('the form', () => {
     expect(signInWait(waited!, { now: at, ...none, refused: { state: 'st-2', why: 'No.' } })).toEqual({ kind: 'waiting' })
     expect(signInWait(waited!, { now: at, ...none, refused: { state: 'st-1', why: 'No.' } })).toEqual({ kind: 'over', why: 'No.' })
     expect(signInWait(waited!, { now: later, ...none })).toEqual({ kind: 'over', why: null })
+    // Refused at the service's page: the server says which, and only this one ends. What it said here says more.
+    expect(signInWait(waited!, { now: at, ...none, turnedDown: ['s1', 'other'] })).toEqual({ kind: 'waiting' })
+    expect(signInWait(waited!, { now: at, ...none, turnedDown: ['s1', 's9'] })).toEqual({ kind: 'refused' })
+    expect(signInWait(waited!, { now: later, ...none, turnedDown: ['s9'] })).toEqual({ kind: 'refused' })
+    expect(signInWait(waited!, { now: at, ...none, turnedDown: ['s9'], refused: { state: 'st-1', why: 'No.' } })).toEqual({ kind: 'over', why: 'No.' })
     // The server's word that it connected is worth more than either.
-    expect(signInWait(waited!, { now: later, signedIn: ['s9'], refused: { state: 'st-1', why: 'No.' } })).toEqual({ kind: 'connected' })
+    expect(signInWait(waited!, { now: later, signedIn: ['s9'], turnedDown: ['s9'], refused: { state: 'st-1', why: 'No.' } })).toEqual({ kind: 'connected' })
     // A page that names no state is nobody's refusal.
-    expect(signInWait({ ...waited!, page: 'https://linear.app/oauth' }, { now: at, signedIn: [], refused: { state: '', why: 'No.' } })).toEqual({ kind: 'waiting' })
+    expect(signInWait({ ...waited!, page: 'https://linear.app/oauth' }, { now: at, ...none, refused: { state: '', why: 'No.' } })).toEqual({ kind: 'waiting' })
   })
 })
 
@@ -243,6 +343,47 @@ describe('the way back from the browser', () => {
     expect(SignInReturn.finished(400, '{"error":"Not yours."}')).toEqual({ kind: 'refused', why: 'Not yours.' })
     for (const body of ['', '<h2>', '{"name":"Linear"}']) expect(SignInReturn.finished(401, body)).toEqual({ kind: 'signedOut' })
     for (const [status, body] of [[200, '{}'], [200, 'null'], [200, '<h2>'], [502, '{}']] as [number, string][]) expect(SignInReturn.finished(status, body)).toEqual({ kind: 'inDoubt' })
+  })
+
+  test('refused twice is said once: the first no is the one that says why', () => {
+    const first = refusedSignIn(null, 's1', 'It said no.')
+    expect(first).toEqual({ state: 's1', why: 'It said no.' })
+    expect(refusedSignIn(first, 's1', 'Unknown or used.')).toEqual(first)
+    expect(refusedSignIn(first, 's2', 'Too late.')).toEqual({ state: 's2', why: 'Too late.' })
+  })
+
+  test('opens another server only when a sign-in is under way there', () => {
+    const back = SignInReturn.parse(link(good))!
+    const ana = { id: 'ana', origin: 'https://ana.example.com', key: true }
+    const twin = { ...ana, id: 'twin' }
+    const bia = { id: 'bia', origin: 'https://bia.example.com', key: true }
+    const go = (servers: (typeof ana)[], open: string | null, ...underWay: string[]): unknown => whereToFinish(back, servers, open, (id) => underWay.includes(id))
+    expect(go([bia, ana], 'bia', 'ana')).toEqual({ kind: 'server', id: 'ana' })
+    expect(go([bia, ana], 'bia')).toEqual({ kind: 'notStarted' })
+    expect(go([bia, ana], 'bia', 'bia')).toEqual({ kind: 'notStarted' })
+    expect(go([bia, ana], null)).toEqual({ kind: 'notStarted' })
+    // Nothing changes on the screen for the one already open, and the server says how it ends.
+    expect(go([bia, ana], 'ana')).toEqual({ kind: 'server', id: 'ana' })
+    // Two accounts of one server: the one that started it.
+    expect(go([ana, twin], 'ana', 'twin')).toEqual({ kind: 'server', id: 'twin' })
+    expect(go([ana, twin], 'twin')).toEqual({ kind: 'server', id: 'twin' })
+    expect(go([bia], 'bia', 'bia')).toEqual({ kind: 'notHere' })
+    expect(go([{ ...ana, key: false }], 'ana', 'ana')).toEqual({ kind: 'notHere' })
+  })
+
+  test('is waited for as long as the server keeps a sign-in, also after the app was closed', () => {
+    const at = 1_000
+    const kept = SignInsUnderWay.begun(SignInsUnderWay.begun({}, 'ana', at), 'bia', at + 60_000)
+    for (const read of [kept, SignInsUnderWay.read(JSON.stringify(kept))]) {
+      expect(SignInsUnderWay.at(read, 'ana', at + 10 * 60_000 - 1)).toBe(true)
+      expect(SignInsUnderWay.at(read, 'ana', at + 10 * 60_000)).toBe(false)
+      expect(SignInsUnderWay.at(read, 'bia', at + 10 * 60_000)).toBe(true)
+      expect(SignInsUnderWay.at(read, 'other', at)).toBe(false)
+    }
+    // The ones that passed are let go, and a clock set back holds none for longer.
+    expect(Object.keys(SignInsUnderWay.begun(kept, 'other', at + 10 * 60_000))).toEqual(['bia', 'other'])
+    expect(SignInsUnderWay.at(kept, 'ana', at - 60_000)).toBe(false)
+    for (const bad of [null, '', '{', 'null', '[1]', '{"ana":"1"}', '1']) expect(SignInsUnderWay.at(SignInsUnderWay.read(bad), 'ana', at)).toBe(false)
   })
 
   test('has its link opened by this app, as the system is told at build time', () => {

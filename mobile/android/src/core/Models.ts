@@ -1318,7 +1318,7 @@ export class Snapshot {
       inbox: c.maybe('inbox', Inbox),
       replies: { available: agentAccess.answers, paused: at(settings.raw, 'paused') === true },
       atWork: atWorkAtOpening(postgres, conversations),
-      served: c.maybe('postgres', Served) ?? new Served(),
+      served: Served.of(json),
       agentAccess,
       firstSetup: firstSetupOf(postgres),
       arrival: arrivalOf(postgres),

@@ -472,6 +472,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(written()).resolves.toStrictEqual([]);
     });
 
+    it("never says the person's name as a label, however it comes", async () => {
+      const { rows } = await sql.query<{ name: string }>(
+        "SELECT name FROM people WHERE id = $1",
+        [owner.id]
+      );
+      const name = rows[0]?.name ?? "";
+      const call = await start();
+      model = async ({ wrote }) => {
+        wrote?.(name.slice(0, 2));
+        wrote?.(`${name}: Dá`);
+        return await Promise.resolve({
+          cut: false,
+          ok: true,
+          text: `${name}: Dá 42.`,
+        });
+      };
+      const answer = await reply(call.id);
+      await expect(answer.text()).resolves.toBe(
+        '{"delta":"Dá"}\n{"delta":" 42."}\n{"done":true}\n'
+      );
+      model = async () =>
+        await Promise.resolve({ cut: false, ok: true, text: name });
+      const only = await reply(call.id);
+      await expect(only.text()).resolves.toBe(
+        `${JSON.stringify({ delta: name })}\n{"done":true}\n`
+      );
+    });
+
     it("shows the agent what they said without their name before it", async () => {
       const { rows } = await sql.query<{ name: string }>(
         "SELECT name FROM people WHERE id = $1",
@@ -514,6 +542,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       expect(asked).toHaveLength(2);
     });
+
+    it.each([
+      ["in the middle of", (name: string) => name.slice(0, 3)],
+      ["right after", (name: string) => `${name}:`],
+    ])(
+      "asks once more a model that stops %s the person's name",
+      async (_where, stopped) => {
+        const { rows } = await sql.query<{ name: string }>(
+          "SELECT name FROM people WHERE id = $1",
+          [owner.id]
+        );
+        const call = await start();
+        model = async (request, signal) => {
+          if (asked.length > 1) {
+            return { cut: false, ok: true, text: "Bom dia." };
+          }
+          request.wrote?.(stopped(rows[0]?.name ?? ""));
+          return await stalls(request, signal);
+        };
+        const answer = await reply(call.id);
+        await expect(answer.text()).resolves.toBe(
+          '{"delta":"Bom dia."}\n{"done":true}\n'
+        );
+        expect(asked).toHaveLength(2);
+      }
+    );
 
     it("says once why no answer came", async () => {
       const call = await start();

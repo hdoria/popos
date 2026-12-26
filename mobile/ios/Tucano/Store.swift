@@ -58,7 +58,7 @@ final class Store: PreferenceKeeper {
                 routines = []
                 artifacts = []
                 connectors = []
-                forgetConnections()
+                forgetConnections(left: true)
                 forgetAi()
                 skillBook.left()
                 computers.left()
@@ -230,7 +230,7 @@ final class Store: PreferenceKeeper {
     func markRead(_ conversationId: String) {
         guard conversation(conversationId)?.unread ?? 0 > 0 else { return }
         if let i = conversations.firstIndex(where: { $0.id == conversationId }) { conversations[i].unread = 0 }
-        Task { try? await link.call("markRead", ["conversationId": .string(conversationId)]) }
+        Task { try? await link.call(.markRead(conversationId)) }
     }
 
     /// The app came back: after more than a moment away the line is likely dead (iOS froze it, and
@@ -601,6 +601,8 @@ final class Store: PreferenceKeeper {
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
     func serves(_ need: String...) -> Bool { served.all(need) }
     func silenced(_ conversationId: String) -> Bool { served.silences(conversationId, muted: muted) }
+    /// The wiki, the memory, the skills or the routines are on this Tucano: without them, nothing leads there.
+    func has(_ area: Served.Area) -> Bool { served.has(area) }
     /// May create agents and change them: the server says who, whatever their role.
     var managesAgents: Bool { agentAccess.manage && serves("createAgent", "updateAgent") }
     /// An AI service can write what a new agent does, from a few words.
@@ -719,7 +721,10 @@ final class Store: PreferenceKeeper {
         working.reduce(into: []) { ids, w in if w.conversationId == conversationId, !ids.contains(w.agentId) { ids.append(w.agentId) } }
     }
 
-    var upcomingRoutines: [Routine] { routines.filter { $0.enabled && $0.nextAt != nil }.sorted { ($0.nextAt ?? 0) < ($1.nextAt ?? 0) } }
+    var upcomingRoutines: [Routine] {
+        guard has(.routines) else { return [] }
+        return routines.filter { $0.enabled && $0.nextAt != nil }.sorted { ($0.nextAt ?? 0) < ($1.nextAt ?? 0) }
+    }
 
     func isWorking(_ agentId: String) -> Bool { working.contains { $0.agentId == agentId } }
 
@@ -729,20 +734,18 @@ final class Store: PreferenceKeeper {
     /// it shows up in the conversation in a few seconds, and that counts as sent (no double).
     @discardableResult
     func send(_ text: String, to conversationId: String, thread: String? = nil) async -> Bool {
-        var p: [String: JSON] = ["conversationId": .string(conversationId), "text": .string(text)]
-        if let thread { p["threadId"] = .string(thread) }
-        return await send(p, Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)) ?? false
+        await send(.sendMessage(text, to: conversationId, thread: thread), Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)) ?? false
     }
 
     /// The same for one that was waiting, with its files. nil: the line went before it did, and nothing was written. Who
     /// it calls has to be checked again.
     func send(_ item: PendingSend) async -> Bool? {
-        await send(item.params, Outgoing(conversation: item.conversation, thread: item.thread, text: item.text, existing: stored.values))
+        await send(.sendMessage(item), Outgoing(conversation: item.conversation, thread: item.thread, text: item.text, existing: stored.values))
     }
 
-    private func send(_ p: [String: JSON], _ outgoing: Outgoing) async -> Bool? {
+    private func send(_ message: ServerCall, _ outgoing: Outgoing) async -> Bool? {
         do {
-            try await link.call("sendMessage", p)
+            try await link.call(message)
             return true
         } catch Link.Failure.refused(let why, _) {
             problem = String(localized: "Não consegui enviar a mensagem.") + " " + why
@@ -775,9 +778,7 @@ final class Store: PreferenceKeeper {
     func loadOlder(_ conversationId: String, through: String? = nil) async -> Bool {
         guard let asked = history.older(conversationId) else { return false }
         do {
-            var params: [String: JSON] = ["conversationId": .string(conversationId), "before": .number(asked.before)]
-            if let through { params["through"] = .string(through) }
-            let answer = try await link.call("olderMessages", params)
+            let answer = try await link.call(.olderMessages(conversationId, before: asked.before, through: through))
             guard history.counts(asked) else { return false }
             guard case .object(let o)? = answer, let page = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
             let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
@@ -933,7 +934,7 @@ final class Store: PreferenceKeeper {
         newsMeanwhile = true
         guard phase == .live, onPostgres, serves("listRoutines"), routineReads.ask() else { return }
         // Without an answer, what's here stays: the next news, or the next snapshot, brings them.
-        let read = try? await link.call("listRoutines", as: [Routine].self)
+        let read = try? await link.call(.listRoutines, as: [Routine].self)
         let (keep, again) = routineReads.ended()
         guard !stopped, phase == .live else { return }
         if let read, keep {
@@ -1070,45 +1071,37 @@ final class Store: PreferenceKeeper {
     }
 
     func setEnabled(_ r: Routine, _ on: Bool) async {
-        var routine: [String: JSON] = [
-            "id": .string(r.id), "name": .string(r.name), "agentId": .string(r.agentId),
-            "conversationId": .string(r.conversationId), "prompt": .string(r.prompt), "enabled": .bool(on),
-        ]
-        if let s = r.schedule { routine["schedule"] = s }
-        if let t = r.trigger { routine["trigger"] = t }
-        await act("saveRoutine", ["routine": .object(routine)], failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."))
+        await perform(.saveRoutine(r.turned(on)), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."))
     }
 
-    func run(_ r: Routine) async { await act("runRoutine", ["id": .string(r.id)], failed: String(localized: "Não consegui rodar a rotina.")) }
+    func run(_ r: Routine) async { await perform(.runRoutine(r.id), failed: String(localized: "Não consegui rodar a rotina.")) }
 
     // people
-    func answer(_ q: Question, _ text: String) async throws { try await request("answerQuestion", ["id": .string(q.id), "text": .string(text)]) }
+    func answer(_ q: Question, _ text: String) async throws { try await request(.answerQuestion(q, text)) }
     /// Closes the question without an answer: the agent isn't woken.
     func dismiss(_ q: Question) async throws {
-        try await request("cancelQuestion", q.dismissal)
+        try await request(.cancelQuestion(q))
         inboxBook.dismissed(q.id)
         showInbox()
     }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
     func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {
-        try await request("answerDecision", ["messageId": .string(messageId), "index": .number(Double(index)), "answer": answer?.json ?? .null])
+        try await request(.answerDecision(messageId, index, answer))
     }
     /// Sends the decisions answered on the card, as this person's message.
-    func submitDecisions(_ messageId: String) async throws { try await request("submitDecisions", ["messageId": .string(messageId)]) }
+    func submitDecisions(_ messageId: String) async throws { try await request(.submitDecisions(messageId)) }
     /// The open question of the inbox a reply asked, when it's this person's to answer (or waits for their yes).
     func asked(by messageId: String) -> Question? { asked.first { $0.id == messageId } }
     /// Without `about`, what they said they do stays as it is.
     func setMyName(_ name: String, about: String? = nil) async throws {
-        var p: [String: JSON] = ["name": .string(name)]
-        if let about { p["about"] = .string(about) }
-        try await save(ProfileChange(name: name, about: about)) { try await self.link.call("setMyName", p) }
+        try await save(ProfileChange(name: name, about: about)) { try await self.link.call(.setMyName(name, about: about)) }
         needsName = false
     }
     /// What someone said they do when they joined, saved behind the screens: a banner when it fails.
     func tellAbout(_ name: String, _ about: String) async {
         let access = preferences.access
         do {
-            try await save(ProfileChange(name: name, about: about)) { try await self.link.call("setMyName", ["name": .string(name), "about": .string(about)]) }
+            try await save(ProfileChange(name: name, about: about)) { try await self.link.call(.setMyName(name, about: about)) }
         } catch {
             guard access == preferences.access, let no = error as? Refusal else { return }
             problem = no.offline ? no.why : String(localized: "Não consegui salvar o que você faz.") + " " + no.why
@@ -1127,15 +1120,15 @@ final class Store: PreferenceKeeper {
         }
     }
     /// Leaving this Tucano for good: access ends, and what was mine alone (DMs, memories, my routines) goes now.
-    func leave() async throws { try await request("leave") }
-    func watch(_ r: Routine, _ on: Bool) async { await act("watchRoutine", ["id": .string(r.id), "on": .bool(on)], failed: String(localized: "Não consegui mudar o aviso.")) }
+    func leave() async throws { try await request(.leave) }
+    func watch(_ r: Routine, _ on: Bool) async { await perform(.watchRoutine(r.id, on), failed: String(localized: "Não consegui mudar o aviso.")) }
     /// May change this routine: admins any; a member their own.
     func canEdit(_ r: Routine) -> Bool { isAdmin || (!r.isTeams && (r.owner == nil || r.owner == you)) }
     func forget(_ m: Memory) async { await act("forgetMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui esquecer.")) }
 
     func dm(with agent: Agent) async -> String? {
         if let c = conversations.first(where: { !$0.isChannel && $0.name == agent.id }) { return c.id }
-        if let id = try? await link.call("openDm", ["agentId": .string(agent.id)])?.plain { return id }
+        if let id = try? await link.call(.openDm(agent.id))?.plain { return id }
         problem = String(localized: "Não consegui abrir a conversa com \(agent.name).")
         return nil
     }
@@ -1153,9 +1146,12 @@ final class Store: PreferenceKeeper {
             return true
         } ?? false
     }
-    func wiki() async throws -> WikiIndex { try await link.call("wiki", as: WikiIndex.self) }
-    func wikiPage(_ title: String) async throws -> WikiPage { try await link.call("wikiPage", ["title": .string(title)], as: WikiPage.self) }
-    func wikiSearch(_ q: String) async throws -> [WikiHit] { try await link.call("wikiSearch", ["q": .string(q)], as: [WikiHit].self) }
+    func wiki() async throws -> WikiIndex { try await link.call(.wiki, as: WikiIndex.self) }
+    func wikiPage(_ title: String) async throws -> WikiPage { try await link.call(.wikiPage(title), as: WikiPage.self) }
+    func wikiSearch(_ q: String) async throws -> [WikiHit] {
+        guard has(.wiki) else { return [] }
+        return try await link.call(.wikiSearch(q), as: [WikiHit].self)
+    }
 
     var focusMessage: String?
     func openResult(_ m: Message) {
@@ -1211,15 +1207,21 @@ final class Store: PreferenceKeeper {
     /// Fire and forget, with a banner when it fails.
     func perform(_ method: String, _ params: [String: JSON] = [:], failed: String) async { await act(method, params, failed: failed) }
 
+    // The same for the calls the core writes.
+    @discardableResult
+    func request(_ call: ServerCall) async throws -> JSON? { try await request(call.method, call.params) }
+    func request<T: Decodable>(_ call: ServerCall, as type: T.Type) async throws -> T { try await request(call.method, call.params, as: type) }
+    func perform(_ call: ServerCall, failed: String) async { await act(call.method, call.params, failed: failed) }
+
+    /// Deletes pages and brings versions back, over what the person saw.
+    @ObservationIgnored private(set) lazy var wikiDesk = WikiDesk(self)
+
     // the wiki's pending changes
-    func wikiChanges(state: String = "pending") async throws -> [WikiChange] { try await request("wikiChanges", ["state": .string(state)], as: [WikiChange].self) }
-    func applyWikiChange(_ id: String) async throws -> WikiChange { try await request("wikiApplyChange", ["id": .string(id)], as: WikiChange.self) }
-    func refuseWikiChange(_ id: String) async throws { try await request("wikiRefuseChange", ["id": .string(id)]) }
+    func wikiChanges(state: String = "pending") async throws -> [WikiChange] { try await request(.wikiChanges(state), as: [WikiChange].self) }
+    func applyWikiChange(_ id: String) async throws -> WikiChange { try await request(.wikiApplyChange(id), as: WikiChange.self) }
+    func refuseWikiChange(_ id: String) async throws { try await request(.wikiRefuseChange(id)) }
     func saveWikiPage(title: String, body: String, kind: String?, expectedHash: String?) async throws -> WikiPage {
-        var p: [String: JSON] = ["title": .string(title), "body": .string(body)]
-        if let kind, !kind.isEmpty { p["kind"] = .string(kind) }
-        if let expectedHash, !expectedHash.isEmpty { p["expectedHash"] = .string(expectedHash) }
-        return try await request("wikiSave", p, as: WikiPage.self)
+        try await request(.wikiSave(title, body: body, kind: kind, expectedHash: expectedHash), as: WikiPage.self)
     }
 
     // agents
@@ -1329,11 +1331,11 @@ final class Store: PreferenceKeeper {
     func archiveAgent(_ id: String, _ archived: Bool) async throws { try await request("archiveAgent", ["id": .string(id), "archived": .bool(archived)]) }
 
     // channels
-    func createChannel(_ name: String) async throws -> String? { try await request("createChannel", ["name": .string(name)])?.plain }
-    func renameChannel(_ id: String, _ name: String) async throws { try await request("renameChannel", ["id": .string(id), "name": .string(name)]) }
-    func setTopic(_ id: String, _ topic: String) async throws { try await request("setTopic", ["id": .string(id), "topic": .string(topic)]) }
-    func setMembers(_ id: String, _ agents: [String]) async throws { try await request("setChannelMembers", ["id": .string(id), "agentIds": .array(agents.map(JSON.string))]) }
-    func deleteConversation(_ id: String) async throws { try await request("deleteConversation", ["id": .string(id)]) }
+    func createChannel(_ name: String) async throws -> String? { try await request(.createChannel(name))?.plain }
+    func renameChannel(_ id: String, _ name: String) async throws { try await request(.renameChannel(id, name)) }
+    func setTopic(_ id: String, _ topic: String) async throws { try await request(.setTopic(id, topic)) }
+    func setMembers(_ id: String, _ agents: [String]) async throws { try await request(.setChannelMembers(id, agents)) }
+    func deleteConversation(_ id: String) async throws { try await request(.deleteConversation(id)) }
 
     // summaries
     /// A thread's summary isn't this person's to read: what it covers is from before people came in.
@@ -1346,7 +1348,7 @@ final class Store: PreferenceKeeper {
         }
         let c = conversation(conversationId)
         if c?.isChannel == true, onPostgres, serves("channelSummary") {
-            return .channel(conversationId, try await request("channelSummary", ["conversationId": .string(conversationId)], as: ChannelSummary.self))
+            return .channel(conversationId, try await request(.channelSummary(conversationId), as: ChannelSummary.self))
         }
         return .direct(conversationId, text: c?.summary ?? "")
     }
@@ -1358,17 +1360,16 @@ final class Store: PreferenceKeeper {
     }
 
     // routines
-    func saveRoutine(_ routine: [String: JSON]) async throws { try await request("saveRoutine", ["routine": .object(routine)]) }
-    func removeRoutine(_ id: String) async throws { try await request("removeRoutine", ["id": .string(id)]) }
-    func checkTrigger(_ trigger: JSON) async throws -> String { try await request("checkTrigger", ["trigger": trigger])?.plain ?? "" }
+    func removeRoutine(_ id: String) async throws { try await request(.removeRoutine(id)) }
+    func checkTrigger(_ trigger: JSON) async throws -> String { try await request(.checkTrigger(trigger))?.plain ?? "" }
 
     // the connected services
     /// Sees and changes them: an admin, once the app knows who this is.
     var managesConnections: Bool { you != nil && isAdmin && serves("connections") }
 
     /// Nothing read before this counts any more: an answer to it is let go.
-    private func forgetConnections() {
-        connectionWork.forget()
+    private func forgetConnections(left: Bool = false) {
+        connectionWork.forget(left: left)
         connections = nil
         connectionsUnread = false
         refusedSignIn = nil
@@ -1378,82 +1379,106 @@ final class Store: PreferenceKeeper {
     func readConnections() async {
         guard phase == .live, managesConnections, connectionWork.read() else { return }
         let session = connectionWork.session
-        var read: Connections?, refused = false
-        do { read = try await link.call("connections", as: Connections.self) }
-        // A no is about who asks: nothing stays. Without an answer, what's here does, and the screen says that it may be old.
-        catch Link.Failure.refused { refused = true } catch {}
+        _ = await askConnections()
         // Said to have ended also when the store stopped meanwhile: it may start again.
         guard let again = connectionWork.ended(in: session), !stopped else { return }
-        connectionsUnread = read == nil
-        if read != nil || refused { connections = read }
         if again { await readConnections() }
+    }
+
+    /// What the server has now, shown unless something asked for after it already is. Neither a list nor a no: there was no answer.
+    private func askConnections() async -> (list: Connections?, refused: Bool) {
+        let session = connectionWork.session, place = connectionWork.turn()
+        var now: Connections?, refused = false
+        do { now = try await link.call("connections", as: Connections.self) }
+        // A no is about who asks: nothing stays. Without an answer, what's here does, and the screen says that it may be old.
+        catch Link.Failure.refused { refused = true } catch {}
+        guard !stopped, session == connectionWork.session, connectionWork.stands(place) else { return (now, refused) }
+        connectionsUnread = now == nil
+        if now != nil || refused { connections = now }
+        return (now, refused)
     }
 
     /// Being changed now: the service itself, or what one agent may do with it.
     func changingConnection(_ id: String, agent: String? = nil) -> Bool { connectionWork.isChanging(agent.map { "\(id) \($0)" } ?? id) }
 
-    /// Once at a time for each thing changed. Nil: it is on its way already, or whoever asked has since lost the right or left.
-    private func changeConnection<T>(_ key: String, _ change: () async throws -> T) async throws -> T? {
+    /// Once at a time for each thing changed. Nil: it is on its way already, or whoever asked has since lost the right or
+    /// left. When the answer is lost, what the server has now says whether it went through (`went`), and `doubt` is said
+    /// when that can't be told either.
+    private func changeConnection<T>(_ key: String, _ what: AskedOfConnections, went: T, doubt: String, _ change: () async throws -> T) async throws -> T? {
         guard connectionWork.change(key) else { return nil }
         let session = connectionWork.session
         do {
             let done = try await change()
             return connectionWork.changed(key, in: session) ? done : nil
+        } catch let lost as Refusal where lost.offline && session == connectionWork.session {
+            let has = await askConnections()
+            guard connectionWork.changed(key, in: session), !has.refused else { return nil }
+            switch what.went(by: has.list) {
+            case .done: return went
+            case .undone: throw Refusal(lost.why)
+            case .unknown: throw Refusal(doubt, offline: true)
+            }
         } catch {
             guard connectionWork.changed(key, in: session) else { return nil }
             throw error
         }
     }
 
-    /// The same, with a banner when it fails: whether it went through.
-    private func tryChange(_ key: String, failed: String, _ change: () async throws -> Void) async -> Bool {
+    /// The same, with a banner when it fails or nobody can tell: whether it went through.
+    private func tryChange(_ key: String, _ what: AskedOfConnections, failed: String, _ change: () async throws -> Void) async -> Bool {
+        let doubt = String(localized: "A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.")
         do {
-            return try await changeConnection(key, change) != nil
+            return try await changeConnection(key, what, went: (), doubt: doubt, change) != nil
         } catch {
-            if phase != .signedOut { problem = (error as? Refusal).map { "\(failed) \($0.why)" } ?? failed }
+            if phase != .signedOut { problem = (error as? Refusal).map { $0.offline ? $0.why : "\(failed) \($0.why)" } ?? failed }
             return false
         }
     }
 
     /// Connects a service, or signs in again to one; what was typed goes up and is kept nowhere. Nil: one is on its way already.
     func connect(_ target: ServiceTarget, _ typed: [String: String]) async throws -> ConnectOutcome? {
-        let late = String(localized: "O serviço está demorando demais. Confira a lista antes de tentar de novo.")
-        let p = target.params(typed)
+        let doubt = String(localized: "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.")
+        let p = target.params(typed), what = target.asked(typed, has: connections)
         if case .again(let c, _) = target {
-            return try await changeConnection(c.id) { try await request("reconnectService", p, as: ConnectOutcome.self, late: late) }
+            return try await changeConnection(c.id, what, went: .connected, doubt: doubt) { try await request("reconnectService", p, as: ConnectOutcome.self) }
         }
-        return try await changeConnection("") { try await request("connectService", p, as: ConnectOutcome.self, late: late) }
+        return try await changeConnection("", what, went: .connected, doubt: doubt) { try await request("connectService", p, as: ConnectOutcome.self) }
     }
     func connectionTools(_ id: String) async throws -> [ConnectionTool] { try await request("connectionTools", ["id": .string(id)], as: [ConnectionTool].self) }
     func checkConnection(_ c: Connection) async {
-        if await tryChange(c.id, failed: String(localized: "Não consegui conferir."), { try await request("checkConnection", ["id": .string(c.id)]) }) {
+        let since = connections?.find(c.id)?.checkedAt ?? c.checkedAt
+        if await tryChange(c.id, .check(c.id, since: since), failed: String(localized: "Não consegui conferir."), { try await request("checkConnection", ["id": .string(c.id)]) }) {
             notice = String(localized: "\(c.name) respondeu e as ferramentas estão atualizadas.")
         }
     }
     func renameConnection(_ c: Connection, _ name: String) async {
-        _ = await tryChange(c.id, failed: String(localized: "Não consegui mudar o nome.")) {
+        _ = await tryChange(c.id, .rename(c.id, name), failed: String(localized: "Não consegui mudar o nome.")) {
             try await request("renameConnection", ["id": .string(c.id), "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines))])
         }
     }
     func removeConnection(_ c: Connection) async -> Bool {
-        await tryChange(c.id, failed: String(localized: "Não consegui remover.")) { try await request("removeConnection", ["id": .string(c.id)]) }
+        await tryChange(c.id, .remove(c.id), failed: String(localized: "Não consegui remover.")) { try await request("removeConnection", ["id": .string(c.id)]) }
     }
     func setConnectionAccess(_ c: Connection, agent: String, _ level: ConnectionLevel) async {
-        _ = await tryChange("\(c.id) \(agent)", failed: String(localized: "Não consegui mudar o acesso.")) {
+        _ = await tryChange("\(c.id) \(agent)", .access(c.id, agent: agent, level), failed: String(localized: "Não consegui mudar o acesso.")) {
             try await request("setConnectionAccess", ["id": .string(c.id), "agentId": .string(agent), "level": .string(level.rawValue)])
         }
     }
     func finishes(_ back: SignInReturn) -> Bool { back.isOf(server.origin) }
-    /// Ends a sign-in whose page sent the person back to the app (SignInReturn).
+    /// Ends a sign-in whose page sent the person back to the app (SignInReturn). The same link come twice at once is
+    /// finished once, and the first says how it ended.
     func finishSignIn(_ back: SignInReturn) async {
-        let session = managesConnections ? connectionWork.session : nil
+        guard connectionWork.finish(back.state) else { return }
+        let hearer = connectionWork.hearer, session = managesConnections ? connectionWork.session : nil
         let end = await link.finishSignIn(back, language: Spoken.shared.isEnglish ? "en" : "pt-BR")
-        guard !stopped, phase != .signedOut, session == nil || session == connectionWork.session else { return }
+        connectionWork.finished(back.state)
+        guard !stopped, phase != .signedOut, hearer == connectionWork.hearer, session == nil || session == connectionWork.session else { return }
         switch end {
         case .connected(let name): notice = String(localized: "\(name) foi conectado.")
         case .refused(let why):
-            problem = why
-            refusedSignIn = RefusedSignIn(state: back.state, why: why)
+            let no = RefusedSignIn(state: back.state, why: why, after: refusedSignIn)
+            problem = no.why
+            refusedSignIn = no
         case .signedOut:
             phase = .signedOut
             return

@@ -12,6 +12,9 @@ const fake = vi.hoisted(() => ({
   captured: false,
   // Whether the sign can be seen.
   inSight: true,
+  // Whether the system says so as the sign comes: a Mac does some milliseconds
+  // after Electron counts it as visible, and never while it is locked.
+  saysShown: true,
   // What the hidden window says once it shows what was picked.
   shows: async (): Promise<unknown> => await Promise.resolve([1600, 1200]),
   // Whether the sign's page comes.
@@ -66,7 +69,7 @@ const { windowOf } = vi.hoisted(() => ({
       setContentSize: vi.fn<(width: number, height: number) => void>(),
       setVisibleOnAllWorkspaces: vi.fn<() => void>(),
       showInactive: vi.fn<() => void>(() => {
-        if (fake.inSight) {
+        if (fake.inSight && fake.saysShown) {
           say("show");
         }
       }),
@@ -141,6 +144,7 @@ beforeEach(() => {
   setLang("en");
   fake.captured = false;
   fake.inSight = true;
+  fake.saysShown = true;
   fake.signLoads = true;
   fake.shows = async () => await Promise.resolve([1600, 1200]);
   near = new BrowserWindow();
@@ -307,6 +311,19 @@ describe("a screen shared in a call", () => {
     // From here on, the page has as long as ever to take it.
     vi.advanceTimersByTime(9000);
     expect(open()).toStrictEqual([true, true]);
+  });
+
+  it("waits for the system to say that the sign shows, and half a second at most", async () => {
+    fake.saysShown = false;
+    const given = vi.fn<(frame: unknown) => void>();
+    const asked = (async () => {
+      given(await start());
+    })();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(given).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    await asked;
+    expect(given).toHaveBeenCalledWith({ of: "the hidden window" });
   });
 
   it.each([

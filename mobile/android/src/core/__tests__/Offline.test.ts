@@ -78,6 +78,16 @@ test('only the latest 300 messages are cached, without settings, run data or unr
   expect([...disk.values()].join('')).not.toContain('secret')
 })
 
+test('a message that failed is still one offline, and so is a question an agent asked', () => {
+  const box = new Offline('one')
+  box.cache(Snapshot.decode({ messages: [{ id: 'failed', text: 'note', at: 3, failed: true }, { id: 'asked', text: 'note', at: 2, asked: true }, { id: 'plain', text: 'note', at: 1 }] }))
+  expect(box.recent()?.messages.map((m) => [m.id, m.failed, m.asked])).toEqual([
+    ['failed', true, false],
+    ['asked', false, true],
+    ['plain', false, false],
+  ])
+})
+
 test('a message that was taken back is still one offline', () => {
   const box = new Offline('one')
   box.cache(Snapshot.decode({ messages: [{ id: 'kept', text: 'note', at: 1 }, { id: 'taken', text: '', at: 2, deletedAt: 3 }] }))
@@ -138,14 +148,13 @@ test('leaving a server takes the language of who was there, and not the one of a
   expect([await opensWith('one'), await opensWith('two')]).toEqual([null, 'en'])
 })
 
-test('a file of agents stays only while it is shared: gone when that ends, at the next one, and signed out', () => {
+test('a file of agents stays only while it is shared: gone when that ends and signed out, and the next one takes no other', () => {
   const first = writeExport('agent-ana.json', 'um')
   expect(exported()).toEqual([expect.stringMatching(/^cache\/agent-export\/.+\/agent-ana\.json$/)])
   const second = writeExport('agents.json', 'dois')
-  expect(exported()).toEqual([expect.stringMatching(/\/agents\.json$/)])
-  // The first one's sharing ends late: it takes only its own.
+  expect(exported()).toHaveLength(2)
   first.erase()
-  expect(exported()).toHaveLength(1)
+  expect(exported()).toEqual([expect.stringMatching(/\/agents\.json$/)])
   second.erase()
   expect(exported()).toEqual([])
   writeExport('agents.json', 'três')
