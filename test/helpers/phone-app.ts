@@ -97,6 +97,11 @@ export interface PhoneReply {
   refusal: "access" | "routine" | "unknown" | null;
 }
 
+export interface PhoneQuestion {
+  id: string;
+  text: string;
+}
+
 export interface PhoneMessage {
   at: number;
   author: { kind: string };
@@ -244,6 +249,8 @@ export interface PhoneStore {
   agents: PhoneAgent[];
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
   arrival: { agentIds: string[]; byId: string | null } | null;
+  /** The questions in Today that wait for this person. */
+  asked: PhoneQuestion[];
   close: () => void;
   computers: {
     allows: (agentId: string) => boolean;
@@ -265,6 +272,7 @@ export interface PhoneStore {
     reply: PhoneReply,
     approve: boolean
   ) => Promise<PhoneProposal | "unconfirmed" | null>;
+  dismissQuestion: (question: PhoneQuestion) => Promise<void>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
   enqueue: (
@@ -406,7 +414,9 @@ export interface PhoneApp {
   Connections: PhoneDecoder<PhoneConnections>;
   ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
   ImportDesk: new (team: PhoneTeam) => PhoneImport;
-  Inbox: PhoneDecoder<object> & (new () => object);
+  Inbox: {
+    decode: (json: unknown) => { serverNow: number | null };
+  } & (new () => object);
   InviteDesk: new (
     line: Pick<PhoneStore, "request">,
     origin: string

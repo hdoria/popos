@@ -47,7 +47,8 @@ final class Store: PreferenceKeeper {
                 arrival = nil
                 needsName = false
                 former = []
-                inbox = nil
+                inboxBook.left()
+                showInbox()
                 agentAccess = AgentAccess()
                 lostCreation = nil
                 agentReleases.forget()
@@ -115,10 +116,12 @@ final class Store: PreferenceKeeper {
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
-    @ObservationIgnored private var inboxReads = Reread()
+    @ObservationIgnored private var inboxBook = InboxBook()
+    @ObservationIgnored private var inboxTimer: Task<Void, Never>?
+    @ObservationIgnored private let started = ContinuousClock.now
     @ObservationIgnored private var aiFor: AiReach?
     @ObservationIgnored private var routineReads = Reread()
-    private enum Listed { case inbox, routines }
+    private enum Listed { case routines }
     /// What an access that changed may have taken from this person, until it is read again.
     private var unsure: Set<Listed> = []
     /// What an access took since the last snapshot was asked for.
@@ -127,7 +130,9 @@ final class Store: PreferenceKeeper {
     @ObservationIgnored private var newsMeanwhile = false
     /// What an access took while a snapshot was on its way, which may be from before it.
     @ObservationIgnored private var accessMeanwhile: AgentAccess?
-    var inbox: Inbox? // nil: an older server
+    private(set) var inbox: Inbox? // nil: an older server
+    /// What's in the inbox is what this person may see now. False: an access changed, and it is empty until it is read again.
+    private(set) var inboxKnown = true
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
     // The messages, read only through `revision`: their changes come together at most ten times
     // a second (bump). The screens stay still while agents write.
@@ -269,6 +274,8 @@ final class Store: PreferenceKeeper {
         pushTask?.cancel()
         pushTask = nil
         if PushCenter.shared.liveServer == server.id.uuidString { PushCenter.shared.liveServer = nil }
+        inboxTimer?.cancel()
+        inboxTimer = nil
         task?.cancel()
         task = nil
         Task { await link.stop() }
@@ -322,6 +329,7 @@ final class Store: PreferenceKeeper {
         newsMeanwhile = false
         accessMeanwhile = nil
         withdrawn = []
+        inboxBook.asking()
         let asked = history.asking()
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
@@ -345,14 +353,11 @@ final class Store: PreferenceKeeper {
             you = snap.you
             needsName = snap.needsName
             computers.doubt()
-            inboxReads.told()
+            inboxBook.opened(snap.you == nil ? nil : (snap.inbox ?? Inbox()), now: sinceStart)
+            showInbox()
             serverZone = snap.serverZone
             routineReads.told()
             // What an access took while this was on its way stays out: this may be from before it.
-            if !withdrawn.contains(.inbox) {
-                inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
-                unsure.remove(.inbox)
-            }
             if !withdrawn.contains(.routines) {
                 routines = snap.routines
                 unsure.remove(.routines)
@@ -488,8 +493,8 @@ final class Store: PreferenceKeeper {
         case .personPicture(let id, let picture):
             if let i = people.firstIndex(where: { $0.id == id }) { people[i].picture = picture }
         case .inbox(let i?):
-            inboxReads.told()
-            inbox = i
+            inboxBook.told(i, now: sinceStart)
+            showInbox()
         case .inbox(nil): readInboxAgain()
         case .ai:
             aiRevision += 1
@@ -595,6 +600,7 @@ final class Store: PreferenceKeeper {
 
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
     func serves(_ need: String...) -> Bool { served.all(need) }
+    func silenced(_ conversationId: String) -> Bool { served.silences(conversationId, muted: muted) }
     /// The wiki, the memory, the skills or the routines are on this Tucano: without them, nothing leads there.
     func has(_ area: Served.Area) -> Bool { served.has(area) }
     /// May create agents and change them: the server says who, whatever their role.
@@ -879,28 +885,46 @@ final class Store: PreferenceKeeper {
     private func readInboxAgain() { Task { await readInbox() } }
     private func readInbox() async {
         newsMeanwhile = true
-        guard phase == .live, inbox != nil, serves("inbox"), inboxReads.ask() else { return }
-        // Without an answer, what's here stays: the next news, or the next snapshot, brings it.
-        let read = try? await link.call("inbox", as: Inbox.self)
-        let (keep, again) = inboxReads.ended()
-        guard !stopped, phase == .live else { return }
-        if let read, keep {
-            inbox = read
-            unsure.remove(.inbox)
+        guard phase == .live, serves("inbox"), let asked = inboxBook.ask() else { return }
+        // Without an answer, what's here stays, and the book says when to try again.
+        let came = try? await link.call("inbox", as: Inbox.self)
+        let next = inboxBook.ended(asked, came, now: sinceStart, live: !stopped && phase == .live)
+        showInbox()
+        switch next {
+        case .over: break
+        case .again: await readInbox()
+        case .whole: await reload()
         }
-        if again { await readInbox() } else if unsure.contains(.inbox) { await reload() }
     }
 
-    /// What's in the inbox is what this person may see now. False: an access changed, and it is empty until it is read again.
-    var inboxKnown: Bool { !unsure.contains(.inbox) }
+    /// Milliseconds on a clock that goes on while the phone sleeps, and that nobody sets.
+    private var sinceStart: Double { started.duration(to: .now) / .milliseconds(1) }
+
+    /// What the book says goes on screen, and its timer runs for what comes next.
+    private func showInbox() {
+        if inbox != inboxBook.shown { inbox = inboxBook.shown }
+        if inboxKnown != inboxBook.known { inboxKnown = inboxBook.known }
+        inboxTimer?.cancel()
+        inboxTimer = nil
+        guard !stopped, let wait = inboxBook.wait(sinceStart) else { return }
+        inboxTimer = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(wait), clock: .continuous)
+            if !Task.isCancelled { self?.lookAtInbox() }
+        }
+    }
+
+    /// A question's time may be over, or a read that failed may be due again.
+    private func lookAtInbox() {
+        let due = inboxBook.tick(sinceStart)
+        showInbox()
+        if due { readInboxAgain() }
+    }
 
     /// An access changed: the inbox empties now, as on the page, and is read again.
     private func withdrawInbox() {
-        guard onPostgres, inbox != nil, serves("inbox") else { return }
-        unsure.insert(.inbox)
-        withdrawn.insert(.inbox)
-        inbox = Inbox()
-        inboxReads.told()
+        guard onPostgres, serves("inbox") else { return }
+        inboxBook.withdraw()
+        showInbox()
         readInboxAgain()
     }
 
@@ -1055,7 +1079,11 @@ final class Store: PreferenceKeeper {
     // people
     func answer(_ q: Question, _ text: String) async throws { try await request(.answerQuestion(q, text)) }
     /// Closes the question without an answer: the agent isn't woken.
-    func dismiss(_ q: Question) async throws { try await request(.cancelQuestion(q)) }
+    func dismiss(_ q: Question) async throws {
+        try await request(.cancelQuestion(q))
+        inboxBook.dismissed(q.id)
+        showInbox()
+    }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
     func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {
         try await request(.answerDecision(messageId, index, answer))
@@ -1714,7 +1742,7 @@ final class Store: PreferenceKeeper {
     }
 
     private func notify(title: String, body: String, conversationId: String?) {
-        if let conversationId, muted.contains(conversationId) || history.gone(conversationId) { return }
+        if let conversationId, silenced(conversationId) || history.gone(conversationId) { return }
         if UIApplication.shared.applicationState == .active, conversationId != nil, conversationId == openConversation { return }
         if UIApplication.shared.applicationState == .background && pushReady { return }
         let content = UNMutableNotificationContent()

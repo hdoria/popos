@@ -58,4 +58,12 @@ export class Served {
   has(area: Area): boolean {
     return this.methods === null || this.methods.has(AREAS[area])
   }
+
+  /**
+   * The person silenced this conversation, and that does something here. Where the server takes no push, it sends no
+   * notice to silence, and the way to undo it isn't there: nothing shows it. The choice is kept for one that does.
+   */
+  silences(conversationId: string, muted: readonly string[]): boolean {
+    return this.all('setPush') && muted.includes(conversationId)
+  }
 }
