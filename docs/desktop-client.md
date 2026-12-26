@@ -100,7 +100,8 @@ passwords are. That browser may not be signed in to the server, and this app is.
 1. `parseSignInReturn` reads the link strictly. Any web page can have the system open one.
 2. The app looks for a server it already has at exactly that address. Without one, it sends nothing and says so.
 3. `finishSignIn` (`src/main/finish-sign-in.ts`) asks that server for `/connectors/callback` with this computer's key.
-   The server takes the state once, and only from the person who started.
+   The server takes the state once, and only from the person who started. Asked again in the next 10 minutes, it tells
+   that person that the service is connected.
 4. Once the server confirms, its page comes on screen with the new connector. When it refuses, or its answer settles
    nothing, the app shows a dialog and leaves the screen as it was.
 

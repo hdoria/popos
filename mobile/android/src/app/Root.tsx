@@ -28,6 +28,8 @@ import {
   WikiSchemaScreen,
   WikiSourcesScreen,
 } from '../screens/Wiki'
+import type { SignInReturn } from '../core/Connections'
+import { Pairing } from '../core/Pairing'
 import { LocalOpenUrl } from '../ui/Components'
 import { Icon, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
@@ -46,12 +48,32 @@ import { TabBar } from './TabBar'
  * anything, once per Tucano, the first minutes with what goes to the AI providers and a yes.
  * (Root.swift)
  */
-export function RootView({ server, token, switchServer }: { server: Server; token: string; switchServer: () => void }) {
+export function RootView({
+  server,
+  token,
+  switchServer,
+  returned = null,
+  onReturned = () => {},
+}: {
+  server: Server
+  token: string
+  switchServer: () => void
+  /** Back from a service's sign-in in the browser (SignInReturn), to be finished once. */
+  returned?: SignInReturn | null
+  onReturned?: () => void
+}) {
   const store = useMemo(() => new Store(server, token), [server.id, token]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     store.start()
     return () => store.close()
   }, [store])
+  useEffect(() => {
+    if (returned === null || returned.origin !== Pairing.origin(server.origin)) return
+    onReturned()
+    store.launch(async () => {
+      Links.signInAnswered(returned.state, await store.finishSignIn(returned))
+    })
+  }, [returned, store]) // eslint-disable-line react-hooks/exhaustive-deps
   const consentKey = `app:ai-consent-${server.id}`
   const [aiConsent, setAiConsent] = useState<boolean | null>(null)
   useEffect(() => {

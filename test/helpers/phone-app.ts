@@ -25,14 +25,50 @@ export type PhoneDecoder<T> =
   | { decode: (json: never) => T }
   | ((json: never) => T);
 
+export interface PhoneConnection {
+  access: Record<string, string>;
+  id: string;
+  name: string;
+  reads: number;
+  writes: number;
+}
+
+export interface PhoneConnections {
+  callback: string;
+  find: (id: string) => PhoneConnection | null;
+  list: PhoneConnection[];
+  signedIn: string[];
+}
+
+/** What came of asking for a service: connected, or a page to sign in at. */
+export type PhoneOutcome =
+  | { kind: "connected" }
+  | { kind: "needsApp" }
+  | { kind: "page"; page: string; signIn: string };
+
+export type PhoneSignInEnd =
+  | { kind: "connected"; name: string }
+  | { kind: "inDoubt" }
+  | { kind: "refused"; why: string }
+  | { kind: "signedOut" };
+
+export type PhoneServiceTarget =
+  | { connection: PhoneConnection; entry: null; kind: "again" }
+  | { kind: "address" };
+
 /** What the tests look at of the Link: the root's types don't reach the phone's packages. */
 export interface PhoneLink {
-  call: <T = unknown>(
-    method: string,
-    params?: object,
-    as?: PhoneDecoder<T>
-  ) => Promise<T>;
-  incoming: (hear: () => void) => () => void;
+  // The one without parameters first: the other would take its decoder for them.
+  call: (<T>(method: string, as: PhoneDecoder<T>) => Promise<T>) &
+    (<T = unknown>(
+      method: string,
+      params?: object,
+      as?: PhoneDecoder<T>
+    ) => Promise<T>);
+  finishSignIn: (back: object, language: string) => Promise<PhoneSignInEnd>;
+  incoming: (
+    hear: (incoming: { event?: { kind: string }; kind: string }) => void
+  ) => () => void;
   stop: () => void;
 }
 
@@ -283,6 +319,8 @@ export interface PhoneApp {
     changed: () => void
   ) => PhoneReleases;
   ChannelSummary: PhoneDecoder<object>;
+  ConnectionTool: { list: PhoneDecoder<{ name: string; reads: boolean }[]> };
+  Connections: PhoneDecoder<PhoneConnections>;
   ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
   ImportDesk: new (team: PhoneTeam) => PhoneImport;
   Inbox: PhoneDecoder<object> & (new () => object);
@@ -300,6 +338,11 @@ export interface PhoneApp {
     server: { request: PhoneLink["call"]; you: string },
     agentId: string | null
   ) => PhoneShelf;
+  Pairing: {
+    join: (origin: string, invite: string, name: string) => Promise<string>;
+    redeem: (origin: string, code: string, name: string) => Promise<string>;
+  };
+  SignInReturn: { parse: (link: string) => object | null };
   SourcesShelf: new (store: PhoneStore, routine: object) => PhoneSourcesShelf;
   OpenSummary: { channel: (id: string, summary: object) => PhoneSummary };
   Routine: {
@@ -326,6 +369,11 @@ export interface PhoneApp {
   creation: (
     fields: PhoneAgentFields,
     handleTyped: boolean
+  ) => Record<string, unknown>;
+  connectOutcome: (json: unknown) => PhoneOutcome;
+  connectParams: (
+    target: PhoneServiceTarget,
+    typed: Record<string, string>
   ) => Record<string, unknown>;
   /** Every file the app wrote, by its path. */
   disk: Map<string, string>;
@@ -357,15 +405,21 @@ const FROM = {
     "Agent",
     "AgentReply",
     "ChannelSummary",
+    "ConnectionTool",
+    "Connections",
     "ExportDesk",
     "ImportDesk",
     "Inbox",
     "Link",
     "MemoryShelf",
     "OpenSummary",
+    "Pairing",
     "Routine",
+    "SignInReturn",
     "Snapshot",
     "SourcesShelf",
+    "connectOutcome",
+    "connectParams",
     "fetchHttp",
   ],
 };

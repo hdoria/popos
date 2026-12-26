@@ -56,9 +56,14 @@ import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, newAgent } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
+import {
+  type Connection, type ConnectionLevel, Connections, ConnectionTool, type ConnectOutcome, type RefusedSignIn, type ServiceTarget,
+  type SignInEnd, type SignInReturn, type Typed,
+  connectOutcome, connectParams,
+} from '../core/Connections'
 import type { Event, Incoming } from '../core/Wire'
 import { wikiTakes } from '../core/WikiMessages'
-import { t } from '../ui/L10n'
+import { L10n, t } from '../ui/L10n'
 import { endingWords, endsWell } from '../ui/ProposalEnding'
 import { Route } from './Nav'
 import { Notifications } from './Notifications'
@@ -162,6 +167,10 @@ export class Store {
     routines: [] as Routine[],
     memories: [] as Memory[],
     connectors: [] as Connector[],
+    connections: null as Connections | null, // the services connected here, for who manages them; null until read
+    connectionsUnread: false, // the last read of them failed
+    refusedSignIn: null as RefusedSignIn | null, // the last one the server refused to finish, for the form that waits for it
+    changingConnections: new Set<string>() as ReadonlySet<string>, // what is being done to them now
     artifacts: [] as Artifact[],
     // People: who has access, who this phone is, and what waits on them. An older server sends none of this.
     people: [] as Person[],
@@ -215,6 +224,7 @@ export class Store {
       this.computers.left()
       this.s.people = []
       this.s.connectors = []
+      this.forgetConnections()
       this.s.artifacts = []
       this.s.revision++
       this.replyBook.left()
@@ -254,6 +264,9 @@ export class Store {
   set memories(v: Memory[]) { this.set('memories', v) }
   get connectors(): Connector[] { return this.s.connectors }
   set connectors(v: Connector[]) { this.set('connectors', v) }
+  get connections(): Connections | null { return this.s.connections }
+  get connectionsUnread(): boolean { return this.s.connectionsUnread }
+  get refusedSignIn(): RefusedSignIn | null { return this.s.refusedSignIn }
   get people(): Person[] { return this.s.people }
   set people(v: Person[]) { this.set('people', v) }
   get former(): Person[] { return this.s.former }
@@ -632,6 +645,8 @@ export class Store {
       this.changed()
       this.computers.doubt()
       this.loadOpenReplies(snap.proposedIn)
+      if (this.managesConnections) void this.readConnections()
+      else this.forgetConnections()
       for (const shelf of this.sources) void shelf.load()
       if (this.newsMeanwhile) {
         void this.readInbox()
@@ -744,6 +759,9 @@ export class Store {
         if ((this.me?.name ?? '').length > 0) this.needsName = false
         this.withdrawRoutines(() => true)
         this.withdrawInbox()
+        // A role that changed says so only here.
+        if (!this.managesConnections) this.forgetConnections()
+        else if (this.connections === null) void this.readConnections()
         this.computers.doubt()
         break
       case 'personPicture': this.people = this.people.map((p) => (p.id === e.id ? p.copy({ picture: e.picture }) : p)); break
@@ -755,6 +773,7 @@ export class Store {
         }
         break
       case 'ai': this.set('aiRevision', this.aiRevision + 1); break
+      case 'connections': void this.readConnections(); break // the open routine's sources heard it too
       case 'agentReplies':
         // A question asked, answered or closed says so only here: the server sends no inbox with it.
         if (this.replyBook.heard(e.conversationId, e.replies)) void this.readInbox()
@@ -783,7 +802,6 @@ export class Store {
         this.computers.doubt()
         break
       case 'skillsChanged': break // the SkillBook heard it
-      case 'connections': break // the open routine's sources heard it
       case 'other': break
     }
   }
@@ -1653,12 +1671,108 @@ export class Store {
   async removeRoutine(id: string): Promise<void> { await this.request('removeRoutine', { id }) }
   async checkTrigger(trigger: JSON): Promise<string> { return plain(await this.request('checkTrigger', { trigger })) ?? '' }
 
-  // connectors
-  async addConnector(input: Record<string, JSON>): Promise<string | null> { return plain(await this.request('addConnector', { input })) ?? null }
-  async authorizeConnector(id: string): Promise<string | null> { return plain(obj(await this.request('authorizeConnector', { id }))?.url) ?? null }
-  async setConnectorToken(id: string, token: string): Promise<void> { await this.request('setConnectorToken', { id, token }) }
-  updateTool(connector: string, tool: string, patch: Record<string, JSON>): Promise<void> {
-    return this.act('updateTool', { connectorId: connector, name: tool, patch }, t('Não consegui mudar a ferramenta.'))
+  // the connected services
+  /** Sees and changes them: an admin, once the app knows who this is. */
+  get managesConnections(): boolean { return this.you !== null && this.isAdmin && this.serves('connections') }
+
+  /** A new one with each session and each time the right is lost: an answer to an older one is let go, and what it held back is free. */
+  private connectionReads = new Reread()
+  private forgetConnections(): void {
+    this.connectionReads = new Reread()
+    this.set('connections', null)
+    this.set('connectionsUnread', false)
+    this.set('refusedSignIn', null)
+    this.set('changingConnections', new Set())
+  }
+
+  /** The services as they are now. The news of them says nothing else. */
+  async readConnections(): Promise<void> {
+    const reads = this.connectionReads
+    if (this.phase !== 'live' || !this.managesConnections || !reads.ask()) return
+    let read: Connections | null = null
+    let refused = false
+    try {
+      read = await this.link.call('connections', Connections)
+    } catch (e) {
+      // Without an answer, what's here stays, and the screen says that it may be old. A no is about who asks: nothing stays.
+      refused = e instanceof Link.Failure.Refused
+    }
+    const { again } = reads.ended()
+    if (this.closed || reads !== this.connectionReads) return
+    if (refused) this.set('connections', null)
+    this.set('connectionsUnread', read === null)
+    if (read !== null) this.set('connections', read)
+    if (again) void this.readConnections()
+  }
+
+  /** Being changed now: the service itself, or what one agent may do with it. */
+  changingConnection(id: string, agentId?: string): boolean { return this.s.changingConnections.has(agentId === undefined ? id : `${id} ${agentId}`) }
+
+  /** Once at a time for each thing changed, from the first tap and not from the next drawing. Null: it is on its way already, or whoever asked has since lost the right or left. */
+  private async changeConnection<T>(key: string, change: () => Promise<T>): Promise<T | null> {
+    if (this.s.changingConnections.has(key)) return null
+    this.set('changingConnections', new Set([...this.s.changingConnections, key]))
+    const session = this.connectionReads
+    try {
+      const done = await change()
+      return session === this.connectionReads ? done : null
+    } catch (e) {
+      if (session === this.connectionReads) throw e
+      return null
+    } finally {
+      // One of an older session holds nothing back any more, and the same thing may be under way in this one.
+      if (session === this.connectionReads) this.set('changingConnections', new Set([...this.s.changingConnections].filter((k) => k !== key)))
+    }
+  }
+
+  /** The same, with a banner when it fails: whether it went through. */
+  private async tryChange(key: string, failed: string, change: () => Promise<unknown>): Promise<boolean> {
+    try {
+      return (await this.changeConnection(key, async () => { await change(); return true })) === true
+    } catch (e) {
+      if (this.phase !== 'signedOut') this.problem = e instanceof Refusal ? `${failed} ${e.why}` : failed
+      return false
+    }
+  }
+
+  /** Connects a service, or signs in again to one; what was typed goes up and is kept nowhere. Null: one is on its way already. */
+  connect(target: ServiceTarget, typed: Typed): Promise<ConnectOutcome | null> {
+    const late = t('O serviço está demorando demais. Confira a lista antes de tentar de novo.')
+    const p = connectParams(target, typed)
+    if (target.kind !== 'again') return this.changeConnection('', () => this.request('connectService', p, connectOutcome, late))
+    return this.changeConnection(target.connection.id, () => this.request('reconnectService', p, connectOutcome, late))
+  }
+  connectionTools(id: string): Promise<ConnectionTool[]> { return this.request('connectionTools', { id }, ConnectionTool.list) }
+  async checkConnection(c: Connection): Promise<boolean> {
+    const done = await this.tryChange(c.id, t('Não consegui conferir.'), () => this.request('checkConnection', { id: c.id }))
+    if (done) this.notice = t('%@ respondeu e as ferramentas estão atualizadas.', c.name)
+    return done
+  }
+  renameConnection(c: Connection, name: string): Promise<boolean> {
+    return this.tryChange(c.id, t('Não consegui mudar o nome.'), () => this.request('renameConnection', { id: c.id, name: name.trim() }))
+  }
+  removeConnection(c: Connection): Promise<boolean> {
+    return this.tryChange(c.id, t('Não consegui remover.'), () => this.request('removeConnection', { id: c.id }))
+  }
+  setConnectionAccess(c: Connection, agentId: string, level: ConnectionLevel): Promise<boolean> {
+    return this.tryChange(`${c.id} ${agentId}`, t('Não consegui mudar o acesso.'), () => this.request('setConnectionAccess', { id: c.id, agentId, level }))
+  }
+  /** Ends a sign-in whose page sent the person back to the app (SignInReturn). Gives what the server said, even to who has left. */
+  async finishSignIn(back: SignInReturn): Promise<SignInEnd> {
+    const session = this.managesConnections ? this.connectionReads : null
+    const end = await this.link.finishSignIn(back, L10n.isEnglish ? 'en' : 'pt-BR')
+    if (this.closed || this.phase === 'signedOut' || (session !== null && session !== this.connectionReads)) return end
+    if (end.kind === 'signedOut') {
+      this.phase = 'signedOut'
+      return end
+    }
+    if (end.kind === 'connected') this.notice = t('%@ foi conectado.', end.name)
+    else if (end.kind === 'refused') {
+      this.problem = end.why
+      this.set('refusedSignIn', { state: back.state, why: end.why })
+    } else this.problem = t('Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.')
+    void this.readConnections()
+    return end
   }
 
   // skills

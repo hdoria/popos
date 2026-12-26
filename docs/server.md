@@ -369,7 +369,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's, or the person's it names. |
 | `GET /` without a key | `401`. A browser also gets the page to sign in with. |
 | `GET /sign-in` and `POST /sign-in` | [Signing in by email](#signing-in-by-email): the page's forms, from this origin only, and the same in JSON for the desktop app. |
-| `GET /connectors/callback` without a key | `401`, with a page that hands the sign-in to the [desktop app](desktop-client.md#connecting-a-service). Without a code and a state, or on a server in a folder, it says to sign in to this server in the same browser. |
+| `GET /connectors/callback` without a key | `401`, with a page that hands the sign-in to the [desktop app](desktop-client.md#connecting-a-service) or the phone app. With an `error` from the service and no code, it says the service refused and ends that sign-in. Without a code and a state, or on a server in a folder, it says to sign in to this server in the same browser. |
 | `POST /runner/next`, `/runner/file` and `/runner/answer` | The [agents' computer](agent-computers.md) asking what to do, with its own key: `401` without one that was made here. |
 | Everything else | `503`: it needs the original local core (`/mcp`, a routine's or WhatsApp's address). |
 
@@ -379,7 +379,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | `POST /pair/new` | A pairing code for one more device of the person signed in. Same origin only. |
 | `POST /sign-out` | Ends the key the request came with, and no other ([devices](postgres-devices.md#signing-out-the-device-you-are-on)). Same origin only. |
 | `GET /`, `/tucano-web.js` and the app's files | The app's page. It opens on the general channel. |
-| `GET /connectors/callback` | The way back from [a service's sign-in](postgres-connectors.md#connect-a-service), once, for whoever started it. With `Accept: application/json` it answers `{name}`, or `400` with `{error}`, for the desktop app. |
+| `GET /connectors/callback` | The way back from [a service's sign-in](postgres-connectors.md#connect-a-service), once, for whoever started it. Asked again by that person within 10 minutes of a success, it gives the same answer. With `Accept: application/json` it answers `{name}`, or `400` with `{error}`, for the desktop app. |
 | `GET /events`, `POST /rpc`, `POST /viewing` | The chat (below). Same origin only. |
 | `GET /artifact/<id>/<name>` | A message attachment for a current reader of its message. Add `?download=1` to save it. |
 | `GET /doc/<id>/<name>` | The signed-in person’s own file. Add `?download=1` to save it. |

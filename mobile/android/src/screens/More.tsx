@@ -16,7 +16,6 @@ import { t } from '../ui/L10n'
 import { BarAction, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { advancedSections } from './Advanced'
-import { offersConnectors } from './Connectors'
 import { NameSheet } from './Join'
 import { ServerWebView, shareFiles } from './WebView'
 import { YouDropdownItem, YouMenuAnchor, YouToggle, youOpenOutside } from './YouForms'
@@ -71,11 +70,11 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
           <View style={{ gap: 8 }}>
             <GroupLabel text={t('O Tucano')} style={{ paddingHorizontal: 6 }} />
             <Group>
-              {offersConnectors(store) ? (
+              {store.managesConnections ? (
                 <Link
                   title={t('Conectores')}
                   icon={Icons.Extension}
-                  detail={`${store.connectors.filter((c) => c.status === 'connected').length}/${store.connectors.length}`}
+                  detail={store.connections === null ? '' : `${store.connections.list.length}`}
                   onClick={() => nav.open(Route.Connectors)}
                 />
               ) : null}
