@@ -271,7 +271,7 @@ public actor Link {
     }
 
     public func call<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type) async throws -> T {
-        guard let json = try await call(method, params) else { throw Failure.refused(String(localized: "vazio", bundle: .main, comment: "the server answered nothing")) }
+        guard let json = try await call(method, params) else { throw Failure.refused(String(localized: "vazio", bundle: Words.bundle, comment: "the server answered nothing")) }
         return try json.decode(T.self)
     }
 
@@ -312,8 +312,8 @@ public actor Link {
         case .file(let url): (body, response) = try await session.upload(for: req, fromFile: url)
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 413 { throw Failure.refused(String(localized: "O arquivo passa de 1 GB.", bundle: .main)) }
-        guard status == 200, case .object(let o)? = try? JSONDecoder().decode(JSON.self, from: body), let path = o["path"]?.plain else { throw Failure.refused(String(localized: "Não consegui enviar o arquivo.", bundle: .main)) }
+        if status == 413 { throw Failure.refused(String(localized: "O arquivo passa de 1 GB.", bundle: Words.bundle)) }
+        guard status == 200, case .object(let o)? = try? JSONDecoder().decode(JSON.self, from: body), let path = o["path"]?.plain else { throw Failure.refused(String(localized: "Não consegui enviar o arquivo.", bundle: Words.bundle)) }
         return path
     }
 

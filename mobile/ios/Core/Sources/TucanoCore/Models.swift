@@ -34,7 +34,7 @@ public enum JSON: Codable, Hashable, Sendable {
         switch self {
         case .string(let s): return s
         case .number(let n): return n.rounded() == n ? String(Int(n)) : String(n)
-        case .bool(let b): return b ? String(localized: "sim", bundle: .main, comment: "a yes/no value, as an approval shows it") : String(localized: "não", bundle: .main, comment: "a yes/no value, as an approval shows it")
+        case .bool(let b): return b ? String(localized: "sim", bundle: Words.bundle, comment: "a yes/no value, as an approval shows it") : String(localized: "não", bundle: Words.bundle, comment: "a yes/no value, as an approval shows it")
         case .array(let a): let parts = a.compactMap(\.plain); return parts.count == a.count ? parts.joined(separator: ", ") : nil
         default: return nil
         }
@@ -186,7 +186,7 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var deleted: Bool // whoever wrote it took it back: only its place in the conversation is left
     public var conversationId: String
     public var author: Author
-    public var text: String
+    private var written: String // the words it came with; `text` is what shows
     public var at: Double
     public var threadId: String?
     public var failed: Bool // a note left in place of an answer: the reply failed
@@ -203,12 +203,17 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         deleted = c.maybe(.deletedAt) as Double? != nil
         conversationId = c.value(.conversationId, "")
         author = c.value(.author, .system)
-        // It comes without words: every place that shows a message says so.
-        text = deleted ? String(localized: "Mensagem apagada", bundle: .main) : c.value(.text, "")
+        written = c.value(.text, "")
         at = c.value(.at, 0)
         threadId = c.maybe(.threadId)
         failed = c.value(.failed, false)
         asked = c.value(.asked, false)
+    }
+
+    /// One taken back comes without words: every place that shows a message says so, in the app's language now.
+    public var text: String {
+        get { deleted ? String(localized: "Mensagem apagada", bundle: Words.bundle) : written }
+        set { written = newValue }
     }
 
     /// What an agent wrote in answer: not a note that it failed, nor a question of its own, nor one taken back.
