@@ -406,6 +406,10 @@ describe("what was said in a call", () => {
         (mark) => mark.closest<HTMLElement>("[data-id]")?.dataset.id
       );
       expect(marked).toStrictEqual(said.map(({ id }) => id));
+      // The head of a message of mine is never shown.
+      expect(
+        document.querySelector(".msg--me .msg__head .msg__spoken")
+      ).toBeNull();
     }
   );
 });

@@ -1286,7 +1286,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             )}
             {ask && <RoutineTag ask={ask} open={showAsk} onToggle={() => setShowAsk(!showAsk)} />}
             <span className="msg__time">{time(saidAt(message))}</span>
-            <SpokenMark message={message} />
+            {!isMe && <SpokenMark message={message} />}
             <PickedReason message={message} />
           </div>
         )}
@@ -1338,6 +1338,8 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {message.webPages !== undefined && <WebPages pages={message.webPages} />}
         {message.run?.reach && <ReachNote message={message} />}
         {!resending && <Edited message={message} />}
+        {/* A message of mine shows no head, nor does one that follows another of its author. */}
+        {(isMe || grouped) && <SpokenMark message={message} />}
         {message.run?.result && <ResultCard message={message} />}
         {message.run?.appId && <MiniAppCard appId={message.run.appId} />}
         {attached.length > 0 && (
