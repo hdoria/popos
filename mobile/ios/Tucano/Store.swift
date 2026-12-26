@@ -380,7 +380,7 @@ final class Store: PreferenceKeeper {
         // Late news: neither an agent deleted for good nor what is in a conversation this person lost comes back.
         if history.gone(e.content) { return }
         if case .agent(let a) = e, onPostgres, Access.revives(agent(a.id), a) { return }
-        if case .agent(let a) = e { skillBook.heard(e, was: agent(a.id)) } else { skillBook.heard(e) }
+        skillBook.heard(e, before: agents)
         for shelf in sources.allObjects { if case .conversation(let c) = e { shelf.heard(e, before: conversation(c.id)) } else { shelf.heard(e, before: nil) } }
         switch e {
         case .message(let m):
@@ -1269,10 +1269,10 @@ final class Store: PreferenceKeeper {
     // skills
     @ObservationIgnored private lazy var skillBook = SkillBook { [weak self] method, params in try await self?.request(method, params) }
     /// The skills as this person may see and change them.
-    var library: SkillLibrary { SkillLibrary(skillBook.skills, admin: isAdmin) }
+    var library: SkillLibrary { SkillLibrary(skillBook.skills, admin: isAdmin, standing: skillBook.standing) }
     func readSkills() async { await skillBook.read() }
-    /// Throws the server's words, for the form.
-    func saveSkill(_ form: SkillForm) async throws { try await skillBook.save(form) }
+    /// A form for a skill, or for a new one.
+    func skillDesk(_ existing: Skill?) -> SkillDesk { SkillDesk(skillBook, existing) }
     func skillVersions(_ id: String) async throws -> [SkillVersion] { try await skillBook.versions(id, admin: isAdmin) }
     func archiveSkill(_ s: Skill, _ archived: Bool) async -> Bool { said(await skillBook.archive(s, archived), failed: String(localized: "Não consegui arquivar.")) }
     func removeSkill(_ s: Skill) async -> Bool { said(await skillBook.remove(s), failed: String(localized: "Não consegui apagar.")) }

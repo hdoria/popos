@@ -116,6 +116,30 @@ export interface PhoneAgent {
   raw: Record<string, unknown>;
 }
 
+export interface PhoneSkill {
+  agents: string[];
+  body: string;
+  description: string;
+  id: string;
+  name: string;
+  updatedAt: number;
+}
+
+interface PhoneSkillForm {
+  body: string;
+  excess: number;
+  with: (written: Partial<PhoneSkill>) => PhoneSkillForm;
+}
+
+/** A form open on a phone, for a skill or for a new one. */
+export interface PhoneSkillDesk {
+  edit: (write: (form: PhoneSkillForm) => PhoneSkillForm) => void;
+  form: PhoneSkillForm;
+  notice: { kind: string; now?: PhoneSkill } | null;
+  save: () => Promise<boolean>;
+  saveOver: () => Promise<boolean>;
+}
+
 /** A file attached to a message: its bytes in base64. */
 export interface PhoneFile {
   data: string;
@@ -197,6 +221,7 @@ export interface PhoneStore {
   lacksFirstAgent: boolean;
   language: string | null;
   leftStep: (step: string, later?: boolean) => Promise<void>;
+  library: { active: readonly PhoneSkill[]; standing: string };
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
@@ -209,6 +234,7 @@ export interface PhoneStore {
   problem: string | null;
   proposals: (conversationId?: string) => PhoneReply[];
   putOffFirstSetup: () => Promise<void>;
+  removeSkill: (skill: PhoneSkill) => Promise<boolean>;
   request: (
     method: string,
     params?: Record<string, unknown>
@@ -221,6 +247,8 @@ export interface PhoneStore {
   setPaused: (paused: boolean) => Promise<void>;
   servesSources: boolean;
   settings: { raw: Record<string, unknown> };
+  skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;
+  skillVersions: (id: string) => Promise<{ body: string }[]>;
   /** Reads it now, and again with the news. Returns how to end it. */
   showsSources: (shelf: PhoneSourcesShelf) => () => void;
   start: () => void;

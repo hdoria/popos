@@ -47,8 +47,8 @@ import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
 import type { SourcesShelf } from '../core/RoutineSources'
 import { Served } from '../core/Served'
+import { SkillBook, type SkillChange, SkillDesk, SkillLibrary } from '../core/Skills'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
-import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
 import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
 import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
@@ -1630,10 +1630,10 @@ export class Store {
   // skills
   private readonly skillBook = new SkillBook((method, params) => this.request(method, params), () => this.changed())
   /** The skills as this person may see and change them. */
-  get library(): SkillLibrary { return new SkillLibrary(this.skillBook.skills, this.isAdmin) }
-  readSkills(): Promise<void> { return this.skillBook.read() }
-  /** Throws the server's words, for the form. */
-  saveSkill(form: SkillForm): Promise<void> { return this.skillBook.save(form) }
+  get library(): SkillLibrary { return new SkillLibrary(this.skillBook.skills, this.isAdmin, this.skillBook.standing) }
+  async readSkills(): Promise<void> { await this.skillBook.read() }
+  /** A form for a skill, or for a new one. */
+  skillDesk(existing: Skill | null, changed?: () => void): SkillDesk { return new SkillDesk(this.skillBook, existing, changed) }
   skillVersions(id: string): Promise<SkillVersion[]> { return this.skillBook.versions(id, this.isAdmin) }
   archiveSkill(s: Skill, archived: boolean): Promise<boolean> { return this.said(this.skillBook.archive(s, archived), t('Não consegui arquivar.')) }
   removeSkill(s: Skill): Promise<boolean> { return this.said(this.skillBook.remove(s), t('Não consegui apagar.')) }
