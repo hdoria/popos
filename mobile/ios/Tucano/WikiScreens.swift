@@ -263,18 +263,18 @@ struct WikiPageScreen: View {
     }
 
     private func remove(_ page: WikiPage) async {
+        guard !busy else { return }
         busy = true
+        defer { busy = false }
         do {
             let end = try await store.wikiDesk.remove(page)
-            if end == .busy { return } // already on its way, which ends the wait
-            busy = false
+            if end == .busy { return store.problem = WikiVersionSheet.onItsWay }
             store.wikiRevision += 1
             guard case .changed(let now) = end else { return dismiss() }
-            guard shown else { return store.problem = "\(String(localized: "Não consegui apagar.")) \(String(localized: "A página mudou"))." }
+            guard shown else { return store.problem = String(localized: "Não consegui apagar \(title). A página mudou depois que você a abriu.") }
             seen = now
             asking = true
         } catch {
-            busy = false
             let failed = String(localized: "Não consegui apagar.")
             store.problem = if let no = error as? Refusal, !no.offline { "\(failed) \(no.why)" } else { failed }
         }

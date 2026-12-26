@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createElement as h } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { Route } from '../../app/Nav'
@@ -9,13 +10,13 @@ import { type Piece, clearScreen, onScreen } from './onScreen'
 
 const { names, phone } = vi.hoisted(() => ({
   names: (...all: string[]) => Object.fromEntries(all.map((name) => [name, name])),
-  phone: { store: {} as Record<string, unknown>, nav: {} as Record<string, unknown> },
+  phone: { store: {} as Record<string, unknown>, nav: {} as Record<string, unknown>, shown: true },
 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => names('ActivityIndicator', 'Modal', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View'))
 vi.mock('expo-document-picker', () => ({}))
 vi.mock('expo-file-system', () => ({}))
-vi.mock('../../app/Nav', async (original) => ({ ...(await original<object>()), useNav: () => phone.nav }))
+vi.mock('../../app/Nav', async (original) => ({ ...(await original<object>()), useNav: () => phone.nav, useTabShown: () => phone.shown }))
 vi.mock('../../app/Store', () => ({
   Refusal: class extends Error {
     constructor(readonly why: string, readonly offline = false) { super(why) }
@@ -41,11 +42,13 @@ let page: { body: string; hash: string } | null
 let sent: [string, Json][]
 let answers: (() => void)[]
 let held: boolean
+let refused: boolean
 const request = async (method: string, params: Record<string, Json>): Promise<Json | null> => {
   if (method === 'wikiPage') return page && { title: 'Hours', ...page }
   if (method === 'wikiHistory') return [{ id: 1, at: 1, action: 'create', after: 'Open at 8' }, { id: 2, at: 2, action: 'edit', after: page?.body ?? 'x' }]
   sent.push([method, params])
   if (held) await new Promise<void>((go) => answers.push(go))
+  if (refused) throw new Refusal('Not yours')
   if (params.expectedHash !== (page?.hash ?? '')) throw new Refusal('This page changed')
   page = method === 'wikiRemove' ? null : { body: 'Open at 8', hash: 'restored' }
   return null
@@ -57,6 +60,8 @@ beforeEach(() => {
   sent = []
   answers = []
   held = false
+  refused = false
+  phone.shown = true
   phone.nav = { back: vi.fn(), close: vi.fn(), open: vi.fn() }
   phone.store = {
     phase: 'live', wikiRevision: 0, problem: null, wikiDesk: new WikiDesk({ request }), agent: () => null,
@@ -121,6 +126,30 @@ describe('a page on screen', () => {
     expect(phone.nav.close).toHaveBeenCalledTimes(1)
   })
 
+  test('that changed asks nothing over another page opened from it, and says which one it was', async () => {
+    draw()
+    await settled()
+    held = true
+    pick('Apagar página')
+    const ask = find(draw(), 'Confirm')
+    call(ask, 'onConfirm')
+    call(ask, 'onDismiss')
+    // A link of the page is tapped: this screen stays alive under the other.
+    phone.shown = false
+    draw()
+    page = { body: 'Open at 10', hash: 'h2' }
+    answers[0]!()
+    await settled()
+    expect(asks()).toBeUndefined()
+    expect(phone.store.problem).toBe('Não consegui apagar Hours. A página mudou depois que você a abriu.')
+    // Nor does it wait there to come up on the way back, where the page is read as it is now.
+    phone.shown = true
+    draw()
+    await settled()
+    expect(asks()).toBeUndefined()
+    expect(find(draw(), 'MarkdownView')).toMatchObject({ text: 'Open at 10' })
+  })
+
   test('is saved over the copy that was opened to edit, not over one that came meanwhile', async () => {
     draw()
     await settled()
@@ -169,4 +198,87 @@ describe('a version of a page', () => {
     await settled()
     expect(sent[1]).toEqual(['wikiRestore', { id: 1, expectedHash: '' }])
   })
+})
+
+describe('two screens of the same page', () => {
+  const second = 'Já há outra mudança desta página a caminho. Espere ela terminar e tente de novo.'
+  const both = () => onScreen([h(WikiPageScreen, { key: 'one', title: 'Hours' }), h(WikiPageScreen, { key: 'two', title: 'Hours' })])
+  type Bar = { actions: { type: string; props: { items: { title: string; onClick: () => void }[] } } }
+  const bar = (i: number): Bar['actions'] => (both().filter((p) => p.type === 'Screen')[i]!.props as unknown as Bar).actions
+  const remove = (i: number): void => {
+    bar(i).props.items.find((item) => item.title === 'Apagar página')!.onClick()
+    const ask = find(both(), 'Confirm')
+    call(ask, 'onConfirm')
+    call(ask, 'onDismiss')
+  }
+
+  test('the second says that a change is on its way and answers again, whatever comes of the first', async () => {
+    both()
+    await settled()
+    held = true
+    remove(0)
+    remove(1)
+    await settled()
+    expect(sent).toHaveLength(1)
+    expect([bar(0).type, bar(1).type]).toEqual(['YouSpinner', 'YouBarMenu'])
+    expect(phone.store.problem).toBe(second)
+
+    refused = true
+    answers[0]!()
+    await settled()
+    expect(phone.store.problem).toBe('Não consegui apagar. Not yours')
+    expect([bar(0).type, bar(1).type]).toEqual(['YouBarMenu', 'YouBarMenu'])
+    refused = false
+    held = false
+    remove(1)
+    await settled()
+    expect(sent).toHaveLength(2)
+    expect(page).toBeNull()
+  })
+
+  test('a version asked for while the page is being deleted says so in its sheet, which closes', async () => {
+    const draw = () => onScreen([h(WikiPageScreen, { key: 'page', title: 'Hours' }), h(WikiHistoryScreen, { key: 'history', title: 'Hours' })])
+    draw()
+    await settled()
+    held = true
+    ;(draw().find((p) => p.type === 'Screen')!.props as unknown as Bar).actions.props.items.find((item) => item.title === 'Apagar página')!.onClick()
+    const ask = find(draw(), 'Confirm')
+    call(ask, 'onConfirm')
+    call(ask, 'onDismiss')
+    draw().filter((p) => p.type === 'YouRow')[1]!.props.onClick!()
+    call(find(draw(), 'Sheet'), 'onConfirm')
+    await settled()
+    expect(sent.map(([method]) => method)).toEqual(['wikiRemove'])
+    expect(find(draw(), 'Sheet')).toMatchObject({ busy: false, dismissable: true })
+    expect(draw().some((p) => p.type === 'Text' && p.props.children === second)).toBe(true)
+  })
+
+  test('two quick taps on a version send it once, and the sheet waits for the answer', async () => {
+    const draw = () => onScreen(h(WikiHistoryScreen, { title: 'Hours' }))
+    draw()
+    await settled()
+    held = true
+    draw().filter((p) => p.type === 'YouRow')[1]!.props.onClick!()
+    const sheet = find(draw(), 'Sheet')
+    call(sheet, 'onConfirm')
+    call(sheet, 'onConfirm')
+    await settled()
+    expect(sent).toHaveLength(1)
+    expect(find(draw(), 'Sheet')).toMatchObject({ busy: true, dismissable: false })
+    expect(draw().some((p) => p.type === 'Text' && p.props.children === second)).toBe(false)
+    answers[0]!()
+    await settled()
+    expect(phone.nav.close).toHaveBeenCalledExactlyOnceWith(Route.WikiHistory('Hours'))
+  })
+})
+
+/** The iPhone's screens have no tests of their own: the same, read in their code. */
+test.each([
+  ['WikiScreens.swift', 'remove(page)', 'store.problem = WikiVersionSheet.onItsWay'],
+  ['WikiMore.swift', 'restore(title, version, over: page)', 'error = Self.onItsWay'],
+])('on the iPhone (%s), the screen waits only for its own change', (file, change, says) => {
+  const code = readFileSync(new URL(`../../../../ios/Tucano/${file}`, import.meta.url), 'utf8')
+  const asked = code.slice(0, code.indexOf(`if end == .busy { return ${says} }`))
+  expect(asked.trimEnd().endsWith(`let end = try await store.wikiDesk.${change}`)).toBe(true)
+  expect(asked.slice(asked.lastIndexOf('private func'))).toMatch(/guard !busy else \{ return \}\s+busy = true\s+defer \{ busy = false \}/)
 })

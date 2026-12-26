@@ -103,6 +103,15 @@ struct WikiDeskTests {
         #expect(wiki.calls.count == 1)
     }
 
+    @Test func aChangeFromAnotherScreenIsToldOfTheFirstAndGoesOnceThatOneFailed() async throws {
+        wiki.next = .refused
+        let first = Task { try await desk.remove(seen) }
+        while wiki.calls.isEmpty { await Task.yield() }
+        #expect(try await desk.restore("Hours", version, over: seen) == .busy)
+        await #expect(throws: Wiki.Failure(why: "not yours")) { try await first.value }
+        #expect(try await desk.restore("Hours", version, over: seen) == .done)
+    }
+
     @Test func aVersionComesBackOverTheCopyThatWasSeenOrOverNoneWhenItWasGone() async throws {
         #expect(try await desk.restore("Hours", version, over: seen) == .done)
         wiki.page = nil

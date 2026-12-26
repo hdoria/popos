@@ -286,19 +286,22 @@ struct WikiVersionSheet: View {
         }
     }
 
+    /// Another screen of the same page asked for a change that has no answer yet.
+    static var onItsWay: String { String(localized: "Já há outra mudança desta página a caminho. Espere ela terminar e tente de novo.") }
+
     private func restore(over page: WikiPage?) async {
+        guard !busy else { return }
         busy = true
+        defer { busy = false }
         error = nil
         do {
             let end = try await store.wikiDesk.restore(title, version, over: page)
-            if end == .busy { return } // already on its way, which ends the wait
-            busy = false
+            if end == .busy { return error = Self.onItsWay }
             guard case .changed(let left) = end else { return restored() }
             now = left
             asking = true
             changed()
         } catch {
-            busy = false
             self.error = String(localized: "Não consegui voltar a esta versão. \(error.localizedDescription)")
         }
     }

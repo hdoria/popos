@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import { useNav, Route } from '../app/Nav';
+import { useNav, Route, useTabShown } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
 import {
   obj,
@@ -429,8 +429,8 @@ export function WikiPageScreen({ title }: { title: string }) {
   const [editing, setEditing] = useState<WikiPage | null>(null);
   const [removing, setRemoving] = useState<WikiPage | null>(null);
   const [changed, setChanged] = useState<PageChanged | null>(null); // someone changed it before it was deleted
-  const [busy, setBusy] = useState(false);
-  const left = useLeft();
+  const [busy, hold] = useHold();
+  const away = useAway();
   const [attempt, setAttempt] = useState(0);
   const pageNow = useRef(page);
   pageNow.current = page;
@@ -461,21 +461,21 @@ export function WikiPageScreen({ title }: { title: string }) {
   }, [store.wikiRevision, live, attempt]);
 
   const remove = (seen: WikiPage) => {
-    setBusy(true);
-    store.launch(async () => {
+    store.launch(() => hold(async () => {
       try {
         const end = await store.wikiDesk.remove(seen);
-        if (end === null) return; // already on its way, which ends the wait
-        setBusy(false);
+        if (end === null) {
+          store.problem = onItsWay();
+          return;
+        }
         store.wikiRevision++;
         if (end === 'done') nav.close(Route.Wiki(title));
-        else if (left.current) store.problem = `${t('Não consegui apagar.')} ${t('A página mudou')}.`;
+        else if (away.current) store.problem = t('Não consegui apagar %@. A página mudou depois que você a abriu.', title);
         else setChanged(end);
       } catch (e) {
-        setBusy(false);
         store.problem = e instanceof Refusal && !e.offline ? `${t('Não consegui apagar.')} ${e.why}` : t('Não consegui apagar.');
       }
-    });
+    }));
   };
 
   const p = page;
@@ -571,15 +571,37 @@ function PageChangedAsk({ gone = false, ...ask }: { gone?: boolean; message: str
   return <Confirm title={gone ? t('A página foi apagada') : t('A página mudou')} destructive={!gone} {...ask} />;
 }
 
-/** Whether this screen is gone, for an answer that comes after. */
-function useLeft(): { readonly current: boolean } {
-  const left = useRef(false);
+/** Whether this screen is gone, or under another one: what an answer that comes after asks would show over that one. */
+function useAway(): { readonly current: boolean } {
+  const shown = useTabShown();
+  const away = useRef(!shown);
   useEffect(() => {
-    left.current = false;
-    return () => { left.current = true; };
-  }, []);
-  return left;
+    away.current = !shown;
+    return () => { away.current = true; };
+  }, [shown]);
+  return away;
 }
+
+/** One thing at a time in this screen: a second tap does nothing, and the wait ends with the answer to the first. */
+function useHold(): [busy: boolean, hold: (work: () => Promise<void>) => Promise<void>] {
+  const [busy, setBusy] = useState(false);
+  const held = useRef(false);
+  const hold = async (work: () => Promise<void>) => {
+    if (held.current) return;
+    held.current = true;
+    setBusy(true);
+    try {
+      await work();
+    } finally {
+      held.current = false;
+      setBusy(false);
+    }
+  };
+  return [busy, hold];
+}
+
+/** Another screen of the same page asked for a change that has no answer yet. */
+const onItsWay = (): string => t('Já há outra mudança desta página a caminho. Espere ela terminar e tente de novo.');
 
 /** Pages that cite this one, each a link to it. */
 export function FlowLinks({ titles }: { titles: readonly string[] }) {
@@ -1024,25 +1046,22 @@ export function WikiHistoryScreen({ title }: { title: string }) {
 export function WikiVersionSheet({ title, version, seen, onDismiss, changed, restored }: { title: string; version: WikiVersion; seen: WikiPage | null; onDismiss: () => void; changed: () => void; restored: () => void }) {
   const store = useStore();
   const T = useTheme();
-  const [busy, setBusy] = useState(false);
+  const [busy, hold] = useHold();
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<PageChanged | null>(null);
   const restore = (over: WikiPage | null) => {
-    setBusy(true);
-    setError(null);
-    store.launch(async () => {
+    store.launch(() => hold(async () => {
+      setError(null);
       try {
         const end = await store.wikiDesk.restore(title, version, over);
-        if (end === null) return; // already on its way, which ends the wait
-        setBusy(false);
+        if (end === null) return setError(onItsWay());
         if (end === 'done') return restored();
         setAsking(end);
         changed();
       } catch (e) {
-        setBusy(false);
         setError(t('Não consegui voltar a esta versão. %@', youWords(e)));
       }
-    });
+    }));
   };
   return (
     <>

@@ -85,6 +85,14 @@ describe('deleting a page', () => {
     expect(await Promise.all([desk.remove(seen), desk.remove(seen)])).toEqual(['done', null])
     expect(wiki.calls).toHaveLength(1)
   })
+
+  test('tells another screen that asks for a change meanwhile, which goes once this one failed', async () => {
+    wiki.next = 'refused'
+    const [first, second] = [desk.remove(seen), desk.restore('Hours', version, seen)]
+    await expect(first).rejects.toThrow('not yours')
+    expect(await second).toBeNull()
+    expect(await desk.restore('Hours', version, seen)).toBe('done')
+  })
 })
 
 describe('going back to a version', () => {

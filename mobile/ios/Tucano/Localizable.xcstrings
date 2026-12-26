@@ -10511,6 +10511,38 @@
         }
       }
     },
+    "Já há outra mudança desta página a caminho. Espere ela terminar e tente de novo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another change to this page is already on its way. Wait for it to finish and try again."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já há outra mudança desta página a caminho. Espere ela terminar e tente de novo."
+          }
+        }
+      }
+    },
+    "Não consegui apagar %@. A página mudou depois que você a abriu.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I couldn't delete %@. The page changed after you opened it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não consegui apagar %@. A página mudou depois que você a abriu."
+          }
+        }
+      }
+    },
     "Não consegui voltar a esta versão. %@": {
       "localizations": {
         "en": {
