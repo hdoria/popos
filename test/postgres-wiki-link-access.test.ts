@@ -161,11 +161,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it.each<{
       change: (who: string) => Promise<unknown>;
+      // Nobody takes a name twice.
+      name: string;
       says: () => string;
       whose: string;
     }>([
       {
         change: async (who) => await admin.removePerson(owner, who),
+        name: "Ana",
         says: () => L("core.postgresTasks.notAllowed"),
         whose: "whose person was removed",
       },
@@ -174,6 +177,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await admin.suspendPerson(owner, who);
           await admin.reactivatePerson(owner, who);
         },
+        name: "Bia",
         says: () => L("core.postgresTasks.notAllowed"),
         whose: "whose person was suspended, though back since",
       },
@@ -182,13 +186,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await sql.query(
             `INSERT INTO allowed_destinations (restricted, domains, revision) VALUES (true, '["other.example"]', 5)`
           ),
+        name: "Caio",
         says: () => L("core.destinations.blocked", { place: "example.com" }),
         whose: "whose place the team left out",
       },
     ])(
       "is not opened when it is one $whose",
-      async ({ change, says }) => {
-        const who = await joins("Ana");
+      async ({ change, name, says }) => {
+        const who = await joins(name);
         const before = await wiki.list(owner);
         const site = slowSite();
         const store = new PostgresWikiSources(pool, { readLink: site.read });
@@ -209,7 +214,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it(
       "stops for whoever loses access, at once, and goes on for everyone else",
       async () => {
-        const gone = await joins("Bia");
+        const gone = await joins("Davi");
         const site = slowSite();
         const methods = new Map<string, PostgresMethod>();
         const heard: (() => void)[] = [];

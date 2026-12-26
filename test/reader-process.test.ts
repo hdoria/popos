@@ -122,8 +122,10 @@ test(
   "ends a reader that holds too much outside V8, which bounds only its own part",
   async () => {
     const read = linkReader(path.join(dir, "pages.mjs"), MINUTE);
+    // Once it is opened: what it may hold before is less.
+    const most = READER_LIMITS.memoryMb * 1.25;
     await expect(
-      read("https://example.com/hoard", ANY_DESTINATION)
+      read(`https://example.com/?opened=${most}`, ANY_DESTINATION)
     ).resolves.toBeUndefined();
   },
   2 * MINUTE

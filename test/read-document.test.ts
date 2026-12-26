@@ -4,12 +4,13 @@ import { expect, test, vi } from "vitest";
 
 import { safeFetch } from "../src/core/safe-fetch";
 import { read } from "../src/server/read-document";
+import { readOne } from "../src/server/reader-process";
 import { ANY_DESTINATION } from "../src/shared/destinations";
 
-vi.mock(import("../src/server/reader-process"), async (original) => ({
-  ...(await original()),
-  readOne: vi.fn<() => Promise<void>>(),
-}));
+vi.mock(import("../src/server/reader-process"), async (original) => {
+  const real = await original();
+  return { ...real, readOne: vi.fn<typeof real.readOne>() };
+});
 
 vi.mock(import("../src/core/safe-fetch"), async (original) => {
   const real = await original();
@@ -19,24 +20,31 @@ vi.mock(import("../src/core/safe-fetch"), async (original) => {
   };
 });
 
+// What the file reads with once it is a process, taken before a test counts calls.
+const [asProcess] = vi.mocked(readOne).mock.calls[0] ?? [];
+
 test("downloads a page, and opens it only once its turn comes", async () => {
   const steps: string[] = [];
   vi.mocked(safeFetch).mockReturnValueOnce(async () => {
     steps.push("downloaded");
     return new Response("Notes", { headers: { "content-type": "text/plain" } });
   });
-  const asked = read(
+  const reached = async (step: string): Promise<void> => {
+    await vi.waitUntil(() => steps.includes(step), { timeout: 20_000 });
+  };
+  // As its own process asks it.
+  const asked = asProcess?.(
     { destinations: ANY_DESTINATION, url: "https://example.com/notes.txt" },
     async () => {
       steps.push("waits");
-      await vi.waitUntil(() => steps.includes("its turn"));
+      await reached("its turn");
     }
   );
-  const said = asked.then((page) => {
+  const said = asked?.then((page) => {
     steps.push("opened");
     return page;
   });
-  await vi.waitUntil(() => steps.includes("waits"));
+  await reached("waits");
   // Nothing else keeps it: it would be opened by now.
   await new Promise((resolve) => {
     setTimeout(resolve, 100);
