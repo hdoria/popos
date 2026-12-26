@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Conversation, Settings } from '../src/shared/types'
 import type { State, View } from '../src/renderer/src/store'
 
-const { window, document } = parseHTML('<!doctype html><html><body><div class="sidebar"><button id="nav">x</button></div><div class="notices"><button id="aviso">x</button></div><main><p id="texto">x</p><button id="botao" data-use="agent_talk">x</button><button id="outro" data-use="segredo">x</button><input id="campo"></main></body></html>')
+const { window, document } = parseHTML('<!doctype html><html><body><div class="sidebar"><button id="nav">x</button></div><div class="notices"><button id="aviso">x</button></div><main><p id="texto">x</p><button id="botao" data-use="agent_talk">x</button><button id="outro" data-use="segredo">x</button><input id="campo"><div class="answer-place" role="group" tabindex="-1"><p id="lista">x</p><button id="linha">x</button></div></main></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Element: window.Element, Node: window.Node })
 const call = vi.hoisted(() => vi.fn(async () => undefined))
 vi.mock('../src/renderer/src/rpc', async (original) => ({ ...(await original<typeof import('../src/renderer/src/rpc')>()), call }))
@@ -128,6 +128,18 @@ describe('someone lost', () => {
     expect(of('lost_signal')).toEqual([{ sign: 'dead_clicks', screen: 'board' }])
     for (let i = 0; i < 6; i++) press('botao')
     expect(of('lost_signal')).toHaveLength(1)
+  })
+
+  it('presses the text of a list, whose place only takes the focus, and not a row in it', () => {
+    go({ kind: 'board' })
+    for (const id of ['linha', 'linha', 'linha', 'linha']) {
+      press(id)
+    }
+    expect(of('lost_signal')).toStrictEqual([])
+    for (const id of ['lista', 'lista', 'lista', 'lista']) {
+      press(id)
+    }
+    expect(of('lost_signal')).toStrictEqual([{ sign: 'dead_clicks', screen: 'board' }])
   })
 
   it('searches for what is not there, or gives up; never what it was', () => {

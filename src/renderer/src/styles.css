@@ -304,6 +304,12 @@ h3 {
   overflow: hidden;
   clip: rect(0 0 0 0);
 }
+/* Keeps the keyboard's place once "Try again" is gone (components/agent-answer.tsx), and is not something to press: no
+   ring, not even the one the Leve gives to whatever has a tabindex. */
+.answer-place,
+.lv .answer-place[tabindex]:focus-visible {
+  outline: none;
+}
 .muted {
   color: var(--text-2);
 }

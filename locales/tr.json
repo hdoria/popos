@@ -6941,6 +6941,7 @@
   "ui.agentPage.channelsOnly": "yalnızca kanallarda",
   "ui.agentPage.conversations": "{count, plural, one {# konuşma} other {# konuşma}}",
   "ui.agentPage.couldntLoad": "Bu bölümü yükleyemedim.",
+  "ui.agentPage.loaded": "Yüklendi: {names}.",
   "ui.agentPage.documentsLead": "Okuyabildiği klasörler, onları gören kişiler için. Kendi erişimi olanlar dışında alt klasörler de dahildir.",
   "ui.agentPage.edit": "Ajanı düzenle",
   "ui.agentPage.gone": "Ajan kullanılamıyor",
