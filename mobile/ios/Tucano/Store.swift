@@ -55,6 +55,7 @@ final class Store {
                 index = MessageIndex()
                 // The same book: a new one starts its clock over, and a read from before would pass for a later one.
                 replyBook.open(ReplyAccess(available: false, paused: false))
+                for shelf in shelves.allObjects { shelf.forget() }
                 lives.removeAll()
                 replyNews += 1
                 conversations = []
@@ -91,6 +92,8 @@ final class Store {
     // through `replyNews`: the words of one being written change its own LiveText (live(_:)), and nothing else redraws.
     @ObservationIgnored private var replyBook = ReplyBook()
     private var replyNews = 0 // goes up with every change to the replies but their words
+    private let deciding = Turns() // proposals with a decision on its way
+    @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxReads = Reread()
     var inbox: Inbox? // nil: an older server
@@ -330,7 +333,7 @@ final class Store {
             invitesRevision += 1
             loaded = true
             phase = .live
-            loadOpenReplies()
+            loadOpenReplies(snap.proposedIn)
             try? offline.cache(snap)
             flushQueue()
             registerPush()
@@ -367,6 +370,7 @@ final class Store {
             conversations.removeAll { $0.id == id }
             replyBook.forget(id)
             repliesChanged(id)
+            if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
         case .messagesRemoved(let ids):
             index.remove(ids)
             bump()
@@ -528,7 +532,7 @@ final class Store {
 
     /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count }
+    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count + proposedMemories().count }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
     var working: [AtWork] {
@@ -651,8 +655,8 @@ final class Store {
         repliesChanged(conversationId)
     }
 
-    private func loadOpenReplies() {
-        for id in Set(onScreen) { Task { await loadReplies(id) } }
+    private func loadOpenReplies(_ others: [String] = []) {
+        for id in Set(onScreen + others) { Task { await loadReplies(id) } }
     }
 
     /// The inbox again, when the server only says it changed.
@@ -678,6 +682,37 @@ final class Store {
             try await request("continueAgentReply", reply.named)
         } else {
             try await request("retryAgentReply", reply.again(direction))
+        }
+    }
+
+    /// The memories agents propose to keep, waiting for this person: of a conversation, of a thread, or everywhere.
+    func proposedMemories(_ conversationId: String? = nil, thread: String? = nil) -> [AgentReply] {
+        _ = replyNews
+        return phase == .live ? replyBook.proposed(conversationId, thread: thread) : []
+    }
+
+    /// The memories a screen shows, of every agent or of one: what it read goes when this person may no longer read it.
+    func memoryShelf(agentId: String?) -> MemoryShelf {
+        let shelf = MemoryShelf(self, agentId: agentId)
+        shelves.add(shelf)
+        return shelf
+    }
+
+    func isDeciding(_ reply: AgentReply) -> Bool { deciding.has(reply.proposal?.id ?? "") }
+
+    /// Approves or refuses what an agent proposed. Returns the status it ended with, "unconfirmed" when the server
+    /// took it but this phone couldn't read how it ended, or nil when it was already deciding it. Throws what the server
+    /// refused.
+    func decide(_ reply: AgentReply, approve: Bool) async throws -> String? {
+        guard let id = reply.proposal?.id else { return nil }
+        return try await deciding.run(id) {
+            var refused: Error?
+            do { try await request("decideApproval", ["id": .string(id), "decision": .string(approve ? "approved" : "refused")]) } catch { refused = error }
+            replyBook.decided(reply.conversationId, reply: refused == nil ? reply.id : nil)
+            repliesChanged(reply.conversationId)
+            await loadReplies(reply.conversationId)
+            if let refused { throw refused }
+            return replyBook.proposal(reply.conversationId, id)?.status ?? "unconfirmed"
         }
     }
 

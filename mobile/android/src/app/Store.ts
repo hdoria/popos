@@ -45,7 +45,9 @@ import { type Arrival, type FirstSetup, Picks } from '../core/Preferences'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
 import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
+import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
+import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
@@ -208,6 +210,7 @@ export class Store {
       this.s.artifacts = []
       this.s.revision++
       this.replyBook.open({ available: false, paused: false })
+      for (const shelf of this.shelves) shelf.forget()
       this.loaded = false
       this.index=new MessageIndex()
       this.drafts.clear()
@@ -576,7 +579,7 @@ export class Store {
       this.loaded = true
       this.s.phase = 'live'
       this.changed()
-      this.loadOpenReplies()
+      this.loadOpenReplies(snap.proposedIn)
       try { this.offline.cache(snap) } catch { /* The connection remains usable without disk space. */ }
       void this.flushQueue()
       this.registerPush()
@@ -619,6 +622,7 @@ export class Store {
       case 'conversationRemoved':
         this.conversations = this.conversations.filter((c) => c.id !== e.id)
         this.replyBook.forget(e.id)
+        if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(e.id)
         break
       case 'messagesRemoved':
         this.index.remove(e.ids)
@@ -782,7 +786,7 @@ export class Store {
   }
 
   /** Everything that waits on this person. */
-  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length }
+  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length + this.proposedMemories().length }
 
   /** Who is at work on what this person asked. Without the line, nobody knows. */
   get working(): AtWork[] {
@@ -908,8 +912,8 @@ export class Store {
     } catch { /* The news of each reply still comes down the stream. */ }
   }
 
-  private loadOpenReplies(): void {
-    for (const id of new Set(this._onScreen)) void this.loadReplies(id)
+  private loadOpenReplies(others: readonly string[] = []): void {
+    for (const id of new Set([...this._onScreen, ...others])) void this.loadReplies(id)
   }
 
   private readonly inboxReads = new Reread()
@@ -940,6 +944,47 @@ export class Store {
       else await this.request('retryAgentReply', { id: reply.id, ...(note.length > 0 ? { note } : {}) })
     } finally {
       void this.loadReplies(reply.conversationId)
+    }
+  }
+
+  private readonly shelves = new Set<MemoryShelf>()
+  /** A screen with agents' memories: what it read goes when this person may no longer read it. Returns how to end it. */
+  shows(shelf: MemoryShelf): () => void {
+    this.shelves.add(shelf)
+    return () => { this.shelves.delete(shelf) }
+  }
+
+  /** The memories agents propose to keep, waiting for this person: of a conversation, of a thread, or everywhere. */
+  proposedMemories(conversationId: string | null = null, threadId: string | null = null): AgentReply[] {
+    return this.phase === 'live' ? this.replyBook.proposed(conversationId, threadId) : []
+  }
+
+  private readonly deciding = new Turns()
+  isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
+
+  /**
+   * Approves or refuses what an agent proposed. Returns the status it ended with, 'unconfirmed' when the server
+   * took it but this phone couldn't read how it ended, or null when it was already deciding it. Throws what the server
+   * refused.
+   */
+  async decideProposal(reply: AgentReply, approve: boolean): Promise<string | null> {
+    const id = reply.proposal?.id
+    if (id === undefined) return null
+    try {
+      return await this.deciding.run(id, async () => {
+        this.changed()
+        let decided = false
+        try {
+          await this.request('decideApproval', { id, decision: approve ? 'approved' : 'refused' })
+          decided = true
+        } finally {
+          this.replyBook.decided(reply.conversationId, decided ? reply.id : null)
+          await this.loadReplies(reply.conversationId)
+        }
+        return this.replyBook.proposal(reply.conversationId, id)?.status ?? 'unconfirmed'
+      })
+    } finally {
+      this.changed()
     }
   }
 

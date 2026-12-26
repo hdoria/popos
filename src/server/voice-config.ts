@@ -7,6 +7,9 @@ import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 export interface VoiceConfig {
+  // What the voice service shows when it asks this server something, once agents
+  // have a voice. Unset: they don't, and calls are between people.
+  bridge?: string;
   // LiveKit's signalling, as this server reaches it.
   livekit: URL;
   // The voice service.
@@ -15,12 +18,15 @@ export interface VoiceConfig {
 }
 
 const NAMES = [
+  "VOICE_BRIDGE_TOKEN",
+  "VOICE_BRIDGE_TOKEN_FILE",
   "VOICE_URL",
   "VOICE_TOKEN",
   "VOICE_TOKEN_FILE",
   "LIVEKIT_URL",
 ] as const;
 type Name = (typeof NAMES)[number];
+type SecretName = "VOICE_BRIDGE_TOKEN" | "VOICE_TOKEN";
 
 const LONGEST_SECRET = 1024;
 // The voice service refuses a shorter one itself.
@@ -30,18 +36,41 @@ const wrong = (name: Name, why: string): never => {
   throw new Error(`TUCANO_${name} ${why}`);
 };
 
-function secretFile(file: string): string {
+function secretFile(name: `${SecretName}_FILE`, file: string): string {
   if (!path.isAbsolute(file)) {
-    wrong("VOICE_TOKEN_FILE", "must be an absolute path");
+    wrong(name, "must be an absolute path");
   }
   try {
     if (statSync(file).size <= LONGEST_SECRET) {
       return readFileSync(file, "utf-8").trim();
     }
   } catch {
-    return wrong("VOICE_TOKEN_FILE", "names a file this server can't read");
+    return wrong(name, "names a file this server can't read");
   }
-  return wrong("VOICE_TOKEN_FILE", "names a file that is too large");
+  return wrong(name, "names a file that is too large");
+}
+
+// A secret given in its setting or in a file, if it is given.
+function secretOf(
+  set: Partial<Record<Name, string>>,
+  name: SecretName
+): string | undefined {
+  const inFile = `${name}_FILE` as const;
+  const file = set[inFile];
+  if (set[name] !== undefined && file !== undefined) {
+    wrong(inFile, `and TUCANO_${name} can't both be set`);
+  }
+  const secret = file === undefined ? set[name] : secretFile(inFile, file);
+  if (
+    secret !== undefined &&
+    (secret.length < SHORTEST_SECRET || !/^[!-~]+$/u.test(secret))
+  ) {
+    wrong(
+      file === undefined ? name : inFile,
+      `must have at least ${SHORTEST_SECRET} characters, without spaces`
+    );
+  }
+  return secret;
 }
 
 function originOf(name: Name, value: string | undefined): URL {
@@ -75,23 +104,21 @@ export function voiceConfig(
   if (Object.keys(set).length === 0) {
     return undefined;
   }
-  if (set.VOICE_TOKEN !== undefined && set.VOICE_TOKEN_FILE !== undefined) {
-    wrong("VOICE_TOKEN_FILE", "and TUCANO_VOICE_TOKEN can't both be set");
-  }
   const service = originOf("VOICE_URL", set.VOICE_URL);
   const livekit = originOf("LIVEKIT_URL", set.LIVEKIT_URL);
-  const token =
-    set.VOICE_TOKEN_FILE === undefined
-      ? set.VOICE_TOKEN
-      : secretFile(set.VOICE_TOKEN_FILE);
+  const token = secretOf(set, "VOICE_TOKEN");
   if (token === undefined) {
     return wrong("VOICE_TOKEN", "is missing: other settings of calls are set");
   }
-  if (token.length < SHORTEST_SECRET || !/^[!-~]+$/u.test(token)) {
-    wrong(
-      set.VOICE_TOKEN_FILE === undefined ? "VOICE_TOKEN" : "VOICE_TOKEN_FILE",
-      `must have at least ${SHORTEST_SECRET} characters, without spaces`
-    );
+  const bridge = secretOf(set, "VOICE_BRIDGE_TOKEN");
+  // Each side shows its own: the service's token opens every room.
+  if (bridge === token) {
+    wrong("VOICE_BRIDGE_TOKEN", "must not be the same as TUCANO_VOICE_TOKEN");
   }
-  return { livekit, service, token };
+  return {
+    livekit,
+    service,
+    token,
+    ...(bridge === undefined ? {} : { bridge }),
+  };
 }

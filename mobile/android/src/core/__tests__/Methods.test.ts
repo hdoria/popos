@@ -15,7 +15,6 @@ import { describe, expect, it } from 'vitest'
  * absent method fails here, and so does one that no longer belongs: each issue takes its own out.
  */
 const EXCEPTIONS: Record<string, string[]> = {
-  '#488 memories': ['decideMemory'],
   '#490 connectors': [
     'addCatalogConnector', 'addConnector', 'authorizeConnector', 'connectorCatalog', 'finishConnectorAuth', 'ownApp',
     'ownAppGuide', 'reconnectConnector', 'removeConnector', 'setConnectorToken', 'setOwnApp', 'updateTool',
@@ -42,11 +41,9 @@ const UNGATED: Record<string, string[]> = {
 /** The exceptions with a way in from more than one file: each of these files has to ask. */
 const WAYS_IN: Record<string, Record<string, string[]>> = {
   iPhone: {
-    decideMemory: ['MemoryUsage.swift', 'Root.swift'],
     setPush: ['Chat.swift', 'FirstSteps.swift', 'Root.swift', 'Store.swift'],
   },
   Android: {
-    decideMemory: ['MemoryUsage.tsx', 'More.tsx'],
     setPush: ['Chat.tsx', 'More.tsx', 'StartFirstSteps.tsx', 'Store.ts', 'Today.tsx'],
   },
 }

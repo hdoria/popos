@@ -95,6 +95,12 @@ describe("a server's file, opened from its page", () => {
     expect(windows().map((w) => w.loaded)).toEqual([pdf])
   })
 
+  it('does the same for an agent’s page', () => {
+    const preview = `${origin}/preview/5173/`
+    expect(click(preview)).toBeTruthy()
+    expect(windows().map((w) => w.loaded)).toStrictEqual([preview])
+  })
+
   it('downloads one that is saved, not shown, with no empty window left', () => {
     click(pdf)
     const [w] = windows()

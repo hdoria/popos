@@ -1,6 +1,6 @@
-// The Android app's own Store and Link (mobile/android/src), for a test against a real server. It is bundled apart,
-// because the root's checks run without the phone's packages, and what the phone itself gives it is left empty: its
-// storage, its words and its notifications.
+// The Android app's own Store, Link and memory list (mobile/android/src), for a test against a real server. It is
+// bundled apart, because the root's checks run without the phone's packages, and what the phone itself gives the Store
+// is left empty: its storage, its words and its notifications.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,7 +10,18 @@ import { build } from "vite";
 
 const SOURCE = path.join(import.meta.dirname, "../../mobile/android/src");
 
-/** What the tests look at of the Store: the root's types don't reach the phone's packages. */
+/** What the tests look at of the Link: the root's types don't reach the phone's packages. */
+export interface PhoneLink {
+  call: (method: string, params?: object) => Promise<unknown>;
+  incoming: (hear: () => void) => () => void;
+}
+
+export interface PhoneShelf {
+  failed: boolean;
+  list: { memories: { text: string }[] } | null;
+  load: () => Promise<void>;
+}
+
 export interface PhoneStore {
   arrival: { agentIds: string[]; byId: string | null } | null;
   createAgent: (
@@ -40,10 +51,22 @@ export interface PhoneStore {
 }
 
 export interface PhoneApp {
+  Link: new (
+    origin: string,
+    token: string,
+    pin: null,
+    opening: undefined,
+    http: unknown
+  ) => PhoneLink;
+  MemoryShelf: new (
+    server: { request: PhoneLink["call"]; you: string },
+    agentId: string | null
+  ) => PhoneShelf;
   Store: new (
     server: { id: string; origin: string; pin: null },
     key: string
   ) => PhoneStore;
+  fetchHttp: unknown;
   newAgent: Record<string, unknown>;
 }
 
@@ -65,11 +88,14 @@ const EMPTY: Record<string, string> = {
   "@react-native-async-storage/async-storage":
     "export default { getItem: async () => null, setItem: async () => {} }",
 };
-const ENTRY = `export { Store } from ${JSON.stringify(path.join(SOURCE, "app/Store.ts"))}
-  export { newAgent } from ${JSON.stringify(path.join(SOURCE, "core/AgentForm.ts"))}`;
+const ENTRY = `export { Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}
+  export { newAgent } from ${JSON.stringify(path.join(SOURCE, "core/AgentForm.ts"))}
+  export { Store } from ${JSON.stringify(path.join(SOURCE, "app/Store.ts"))}`;
 
 const isApp = (made: object): made is PhoneApp =>
-  "Store" in made && "newAgent" in made;
+  ["Link", "MemoryShelf", "Store", "fetchHttp", "newAgent"].every(
+    (name) => name in made
+  );
 
 export const phoneApp = async (): Promise<PhoneApp> => {
   const outDir = mkdtempSync(path.join(tmpdir(), "phone-app-"));
@@ -109,7 +135,7 @@ export const phoneApp = async (): Promise<PhoneApp> => {
     pathToFileURL(path.join(outDir, "phone-app.mjs")).href
   );
   if (typeof made !== "object" || made === null || !isApp(made)) {
-    throw new Error("the phone's app came without its Store");
+    throw new Error("the phone's app came without a part of it");
   }
   return made;
 };

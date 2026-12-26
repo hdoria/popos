@@ -33,6 +33,7 @@ import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
 import type { ActivityEntry, Agent, Person } from "../src/shared/types";
+import { phoneApp } from "./helpers/phone-app";
 import { openPage } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -186,10 +187,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       serveMessageEdits(pages, pool);
       serveTeamHistory(pages, pool);
       await pages.start();
-      // The server's sign-in, in short: whom the header names.
+      // The server's sign-in, in short: whom the header names, or a phone's cookie.
       const http = createServer((req, res) => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
-        const who = PEOPLE.get(String(req.headers["x-person"]));
+        const who = PEOPLE.get(
+          String(
+            req.headers["x-person"] ??
+              req.headers.cookie?.replace(/^tucano=/u, "")
+          )
+        );
         if (who === undefined || !pages.handles(url.pathname)) {
           res.writeHead(401).end();
           return;
@@ -220,6 +226,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         chat: pages.chat,
         // The last request to the service, as text.
         last: (): string => JSON.stringify(asked.at(-1)),
+        origin: `http://127.0.0.1:${port}`,
         page: async (who: Person): Promise<Page> => {
           const page = await openPage(`http://127.0.0.1:${port}`, {
             "x-person": who.id,
@@ -419,6 +426,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       const { rows } = await sql.query("SELECT * FROM activity");
       expect(JSON.stringify([told, rows])).not.toContain("invoices");
+    }, 90_000);
+
+    it("is listed on the person's phone, of every agent and of one, through the app's own line", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const agent = await agentOf(boss);
+      const dm = await page.call<string>("openDm", { agentId: agent.id });
+      await s.teach(page, dm);
+      const { Link, MemoryShelf, fetchHttp } = await phoneApp();
+      const link = new Link(s.origin, member.id, null, undefined, fetchHttp);
+      const hangUp = link.incoming(() => {});
+      try {
+        const phone = {
+          request: link.call.bind(link),
+          you: member.id,
+        };
+        for (const agentId of [null, agent.id]) {
+          const shelf = new MemoryShelf(phone, agentId);
+          await shelf.load();
+          expect(shelf.failed).toBeFalsy();
+          expect(shelf.list?.memories.map((m) => m.text)).toStrictEqual([NOTE]);
+        }
+        // An app from before sends nothing at all when no agent is chosen.
+        await expect(link.call("agentMemories", {})).resolves.toMatchObject({
+          memories: [{ text: NOTE }],
+        });
+      } finally {
+        hangUp();
+      }
     }, 90_000);
 
     it("lets its person change it and delete it for good, card included", async () => {

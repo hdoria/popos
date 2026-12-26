@@ -5,6 +5,9 @@
 // goes wrong says the status and nothing the service said.
 import { setTimeout as wait } from "node:timers/promises";
 
+import { voiceHint } from "../core/spoken";
+import type { AgentRecord } from "../shared/agents";
+import { lang } from "../shared/lang";
 import { MediaError } from "./media-error";
 import type { VoiceConfig } from "./voice-config";
 
@@ -65,6 +68,33 @@ export class VoiceService {
     if (made === undefined) {
       throw unexpected(what);
     }
+  }
+
+  // Has this agent come in, hear and speak. It takes a moment to: this only
+  // asks. The service gives an agent the same voice every time.
+  async bring(callId: string, agent: AgentRecord): Promise<void> {
+    const what = "bring an agent into a room";
+    const coming = await this.ask(what, "POST", `/${callId}/agents`, {
+      agentId: agent.id,
+      locale: lang(),
+      look: "natural",
+      name: agent.name.slice(0, 200),
+      role: (agent.role ?? "").slice(0, 500),
+      takenVoiceIds: [],
+      voiceHint: voiceHint(agent.name),
+      voiceId: null,
+      voiceSource: "auto",
+    });
+    if (coming === undefined) {
+      throw unexpected(what);
+    }
+  }
+
+  // Has an agent say this once nobody speaks. The service takes it as done also
+  // when the agent is not there.
+  async say(callId: string, agentId: string, text: string): Promise<void> {
+    const path = `/${callId}/agents/${encodeURIComponent(agentId)}/say`;
+    await this.ask("have an agent speak", "POST", path, { text });
   }
 
   // Resolves only once there is no such room.

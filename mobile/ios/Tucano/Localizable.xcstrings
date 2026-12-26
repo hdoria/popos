@@ -763,7 +763,6 @@
         }
       }
     },
-    "Use a memória pessoal para preferências como “responda em português”. Escolha um agente para instruções do trabalho dele. Guarde referências do time na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use personal memory for preferences like “reply in English”. Choose an agent for instructions about its work. Keep team references in the wiki."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Use a memória pessoal para preferências como “responda em português”. Escolha um agente para instruções do trabalho dele. Guarde referências do time na wiki."}}}},
     "Vencido": {
       "localizations": {
         "en": {
@@ -7135,22 +7134,6 @@
       },
       "shouldTranslate": false
     },
-    "Guardar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Guardar"
-          }
-        }
-      }
-    },
     "Guardar na wiki": {
       "localizations": {
         "en": {
@@ -8527,6 +8510,44 @@
         }
       }
     },
+    "O que os agentes guardam": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What agents keep"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que os agentes guardam"}}}},
+    "Cada memória foi aprovada por uma pessoa e só vale na conversa em que nasceu.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each memory was approved by a person and is used only in the conversation it came from."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Cada memória foi aprovada por uma pessoa e só vale na conversa em que nasceu."}}}},
+    "Nenhuma memória ainda. Quando alguém conta uma decisão ou corrige o agente, ele pode propor guardar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No memories yet. When someone tells the agent a decision or corrects it, it may propose to keep it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhuma memória ainda. Quando alguém conta uma decisão ou corrige o agente, ele pode propor guardar."}}}},
+    "Não consegui ler as memórias dos agentes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't read the agents' memories."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui ler as memórias dos agentes."}}}},
+    "Há memórias mais antigas que não aparecem aqui.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There are older memories that aren't shown here."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Há memórias mais antigas que não aparecem aqui."}}}},
+    "Idioma": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Idioma"
+          }
+        }
+      }
+    },
+    "Fora de uso: nem todo mundo que lê a conversa hoje estava lá quando isto foi dito.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Not in use: not everyone who reads the conversation now was there when this was said."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Fora de uso: nem todo mundo que lê a conversa hoje estava lá quando isto foi dito."}}}},
+    "Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "To use it again, edit and save it: whoever reads the conversation now will be able to read this memory."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Para usar de novo, edite e salve: quem lê a conversa agora poderá ler esta memória."}}}},
+    "na conversa privada com %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "in the private conversation with %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "na conversa privada com %@"}}}},
+    "aprovada por %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "approved by %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "aprovada por %@"}}}},
+    "mudada por %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "changed by %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "mudada por %@"}}}},
+    "Apagar esta memória?": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Delete this memory?"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Apagar esta memória?"}}}},
+    "Texto da memória": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The memory's text"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Texto da memória"}}}},
+    "Guardar na memória de %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Keep in %@'s memory"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Guardar na memória de %@"}}}},
+    "Vale só para as próximas respostas nesta conversa, e quem lê a conversa pode ler esta memória. Nada é guardado antes da sua aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It is only for later answers in this conversation, and whoever reads the conversation can read this memory. Nothing is kept until you approve."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Vale só para as próximas respostas nesta conversa, e quem lê a conversa pode ler esta memória. Nada é guardado antes da sua aprovação."}}}},
+    "Guardado. Você pode mudar ou apagar na página Memória.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Kept. You can change or delete it on the Memory page."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Guardado. Você pode mudar ou apagar na página Memória."}}}},
+    "Você recusou. Nada foi guardado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You refused it. Nothing was kept."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você recusou. Nada foi guardado."}}}},
+    "Expirou sem decisão. Nada foi guardado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It expired with no decision. Nothing was kept."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Expirou sem decisão. Nada foi guardado."}}}},
+    "Nada foi guardado: seu acesso mudou antes da aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was kept: your access changed before you approved it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi guardado: seu acesso mudou antes da aprovação."}}}},
+    "Nada foi guardado: este agente já guarda o máximo de memórias desta conversa. Apague uma na página Memória e peça de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was kept: this agent already keeps as many memories of this conversation as it can. Delete one on the Memory page and ask again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi guardado: este agente já guarda o máximo de memórias desta conversa. Apague uma na página Memória e peça de novo."}}}},
+    "Use a memória pessoal para preferências como “responda em português”. Guarde referências do time na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use personal memory for preferences like “reply in English”. Keep team references in the wiki."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Use a memória pessoal para preferências como “responda em português”. Guarde referências do time na wiki."}}}},
+    "Não dá pra desfazer.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This can't be undone."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não dá pra desfazer."}}}},
+    "Sua decisão foi enviada, mas não consegui ver como terminou. Confira na página Memória.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Your decision was sent, but I couldn't see how it ended. Check the Memory page."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Sua decisão foi enviada, mas não consegui ver como terminou. Confira na página Memória."}}}},
     "Nada guardado ainda": {
       "localizations": {
         "en": {
@@ -9647,22 +9668,6 @@
         }
       }
     },
-    "Não consegui guardar.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't keep it."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui guardar."
-          }
-        }
-      }
-    },
     "Não consegui ler %@.": {
       "localizations": {
         "en": {
@@ -10059,22 +10064,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não deu pra conectar"
-          }
-        }
-      }
-    },
-    "Não guardar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Don't keep"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não guardar"
           }
         }
       }
@@ -10715,22 +10704,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "O servidor não tem tela: rode este comando no terminal dele (ssh) e volte aqui.\n\n%@"
-          }
-        }
-      }
-    },
-    "O time todo (sobre você)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The whole team (about you)"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O time todo (sobre você)"
           }
         }
       }
@@ -11904,22 +11877,6 @@
         }
       }
     },
-    "Pra quem": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For whom"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pra quem"
-          }
-        }
-      }
-    },
     "Precisa de você": {
       "localizations": {
         "en": {
@@ -12540,22 +12497,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Quem usa"
-          }
-        }
-      }
-    },
-    "Querem guardar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Want to keep"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Querem guardar"
           }
         }
       }
@@ -15856,22 +15797,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "há %lld min"
-          }
-        }
-      }
-    },
-    "Idioma": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Language"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Idioma"
           }
         }
       }
