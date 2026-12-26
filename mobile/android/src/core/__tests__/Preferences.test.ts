@@ -72,6 +72,24 @@ describe("preferences picked here", () => {
     expect(picks.ended("theme", true)).toStrictEqual({ failed: false });
   });
 
+  it("are read again when a state read meanwhile had another value", () => {
+    const picks = new Picks();
+    picks.pick("theme", "dark");
+    picks.reread("theme", "light");
+    expect(picks.landed("theme")).toBe(true);
+    // Read after the server took it: what it brings is later.
+    picks.reread("theme", "light");
+    expect(picks.ended("theme", true)).toStrictEqual({ failed: false });
+
+    picks.pick("theme", "dark");
+    expect(picks.landed("theme")).toBe(false);
+    picks.reread("theme", "dark");
+    expect(picks.landed("theme")).toBe(false);
+    picks.reread("theme", "light");
+    picks.heard("theme");
+    expect(picks.landed("theme")).toBe(false);
+  });
+
   it("give way to a later one the server says instead of them", () => {
     const picks = new Picks();
     picks.pick("theme", "dark");

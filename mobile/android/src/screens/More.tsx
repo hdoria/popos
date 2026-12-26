@@ -5,12 +5,12 @@ import { Image } from 'expo-image'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Notifications } from '../app/Notifications'
 import { Help } from '../app/Help'
-import { Links, useAppearance, type Appearance } from '../app/Links'
+import { pickLook } from '../app/Account'
+import { useAppearance, type Appearance } from '../app/Links'
 import { Route, useNav } from '../app/Nav'
 import { Secrets } from '../app/Secrets'
 import type { Server } from '../app/Servers'
 import { type Store, useStore } from '../app/Store'
-import { lookOf } from '../core/Preferences'
 import { PersonFace } from '../ui/Components'
 import { GroupLabel, Icon, IconTile, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
@@ -252,12 +252,7 @@ function AppearanceRow({ store }: { store: Store }) {
           trailingColor={T.actionText}
           onClick={() => {
             setOpen(false)
-            if (value === 'dark' || value === 'oled') Links.setBlack(value === 'oled')
-            Links.setAppearance(value)
-            store.launch(async () => {
-              await store.setTheme(value === 'oled' ? 'dark' : value)
-              Links.setAppearance(lookOf(store.theme, Links.black)) // a refusal brings the one before back
-            })
+            store.launch(() => pickLook(store, value))
           }}
         />
       ))}

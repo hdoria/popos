@@ -6,6 +6,10 @@ interface Pick {
   sending: JSON;
   // The server spoke of it since: its last word is this one, or a later one.
   told: boolean;
+  // A whole state read meanwhile had another value: from before this one, or from after it.
+  doubted: boolean;
+  // The server took it: a state read from now on has it, or a later one.
+  landed: boolean;
 }
 
 /** What the end of a write leaves to do. */
@@ -33,7 +37,13 @@ export class Picks {
       going.wanted = value;
       return false;
     }
-    this.picks.set(key, { sending: value, told: false, wanted: value });
+    this.picks.set(key, {
+      doubted: false,
+      landed: false,
+      sending: value,
+      told: false,
+      wanted: value,
+    });
     return true;
   }
 
@@ -50,15 +60,27 @@ export class Picks {
     const going = this.picks.get(key);
     if (going !== undefined) {
       going.told = true;
+      going.doubted = false;
     }
   }
 
-  /** The whole state was read: it may be from before what is on its way. */
+  /** The whole state was read: it may be from before what is on its way, until that landed. */
   reread(key: string, said: JSON): void {
     const going = this.picks.get(key);
     if (going !== undefined) {
-      going.told = deepEqual(said, going.sending);
+      going.told = going.landed || deepEqual(said, going.sending);
+      going.doubted = !going.told;
     }
+  }
+
+  /** The server took what is on its way. True: only the whole state, read again, says what it has now. */
+  landed(key: string): boolean {
+    const going = this.picks.get(key);
+    if (going === undefined) {
+      return false;
+    }
+    going.landed = true;
+    return going.doubted;
   }
 
   /** The write on its way ended. */
@@ -74,6 +96,8 @@ export class Picks {
     }
     going.sending = going.wanted;
     going.told = false;
+    going.doubted = false;
+    going.landed = false;
     return { ...keep, failed: false, next: going.sending };
   }
 }

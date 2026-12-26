@@ -7,6 +7,8 @@ public struct Picks: Sendable {
         var wanted: JSON // what the person wants now…
         var sending: JSON // …and what is on its way to the server
         var told = false // the server spoke of it since: its last word is this one, or a later one
+        var doubted = false // a whole state read meanwhile had another value: from before this one, or from after it
+        var landed = false // the server took it: a state read from now on has it, or a later one
     }
     private var picks: [String: Pick] = [:]
     public init() {}
@@ -33,11 +35,23 @@ public struct Picks: Sendable {
 
     /// The server said the value of one of them. Whichever it is: a change overtaken by a later one
     /// from another device may come only as the later one, and what is said last is what the server has.
-    public mutating func heard(_ key: String) { picks[key]?.told = true }
+    public mutating func heard(_ key: String) {
+        picks[key]?.told = true
+        picks[key]?.doubted = false
+    }
 
-    /// The whole state was read: it may be from before what is on its way.
+    /// The whole state was read: it may be from before what is on its way, until that landed.
     public mutating func reread(_ key: String, _ said: JSON) {
-        if let going = picks[key] { picks[key]?.told = going.sending == said }
+        guard let going = picks[key] else { return }
+        let told = going.landed || going.sending == said
+        picks[key]?.told = told
+        picks[key]?.doubted = !told
+    }
+
+    /// The server took what is on its way. True: only the whole state, read again, says what it has now.
+    public mutating func landed(_ key: String) -> Bool {
+        picks[key]?.landed = true
+        return picks[key]?.doubted == true
     }
 
     /// The write on its way ended.
@@ -48,8 +62,7 @@ public struct Picks: Sendable {
             picks[key] = nil
             end.failed = !accepted
         } else {
-            going.sending = going.wanted
-            going.told = false
+            going = Pick(wanted: going.wanted, sending: going.wanted)
             picks[key] = going
             end.next = going.sending
         }
@@ -91,6 +104,9 @@ public struct Preferences: Sendable {
 
     /// Picked here. True: send it now. False: one is on its way, and this one follows it.
     public mutating func pick(_ key: String, _ value: JSON) -> Bool { picks.pick(key, value) }
+
+    /// The server took what is on its way. True: only the whole state, read again, says what it has now.
+    public mutating func landed(_ key: String, under access: Int) -> Bool { access == self.access && picks.landed(key) }
 
     /// The write on its way ended. Nil: the access it was asked under ended before it, and nothing changes.
     public mutating func ended(_ key: String, accepted: Bool, under access: Int) -> Picks.Ended? {

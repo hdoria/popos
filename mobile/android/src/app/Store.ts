@@ -1259,12 +1259,13 @@ export class Store {
   }
 
   // settings
-  async setTheme(theme: string): Promise<void> { if (theme !== this.theme) await this.choose('theme', theme, (value) => this.link.call('setMyTheme', { theme: value })) }
-  setLanguage(language: string): Promise<void> { return this.choose('language', language, (value) => this.link.call('setMyLanguage', { language: value })) }
-  setPaused(paused: boolean): Promise<void> { return this.choose('paused', paused, (value) => this.link.call('pauseAgents', { paused: value })) }
+  /** False: refused, and the one before is back. */
+  async setTheme(theme: string): Promise<boolean> { return theme === this.theme || await this.choose('theme', theme, (value) => this.link.call('setMyTheme', { theme: value })) }
+  setLanguage(language: string): Promise<boolean> { return this.choose('language', language, (value) => this.link.call('setMyLanguage', { language: value })) }
+  setPaused(paused: boolean): Promise<boolean> { return this.choose('paused', paused, (value) => this.link.call('pauseAgents', { paused: value })) }
 
   /** A preference picked here: it shows at once, the last pick stays, and one refused gives way to what was there. */
-  private async choose(key: string, value: JSON, write: (value: JSON) => Promise<unknown>): Promise<void> {
+  private async choose(key: string, value: JSON, write: (value: JSON) => Promise<unknown>): Promise<boolean> {
     const picks = this.picks
     const now = picks.pick(key, value)
     this.changed()
@@ -1278,13 +1279,16 @@ export class Store {
       }
       // A state asked for before this answer may be from before the change.
       await this.reloading
-      if (picks !== this.picks || this.closed) return
+      if (picks === this.picks && !this.closed && refused === null && picks.landed(key)) await this.reload()
+      if (picks !== this.picks || this.closed) return true
       const end = picks.ended(key, refused === null)
       if (end.keep !== undefined) this.settle(key, end.keep)
       if (end.failed) this.problem = `${t('Não consegui salvar a configuração.')} ${refused ?? ''}`.trim()
       this.changed()
+      if (end.failed) return false
       next = end.next
     }
+    return true
   }
 
   /** The server's word on one of the settings. */

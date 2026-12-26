@@ -612,8 +612,11 @@ describe('the preferences', () => {
     await settled()
     const picking = store.setTheme('dark')
     await told({ theme: 'dark' })
+    server.settings.theme = 'dark'
     bring()
     await reading
+    await settled()
+    bring()
     await picking
     expect(store.theme).toBe('dark')
   })
@@ -631,6 +634,16 @@ describe('the preferences', () => {
     void store.setTheme('dark')
     await told({ theme: 'system' })
     await answers[0]!(true)
+    expect(store.theme).toBe('system')
+  })
+
+  test('overtaken by a change that only a new state brings end in that one', async () => {
+    const answers = held('setMyTheme')
+    const picking = store.setTheme('dark')
+    server.settings.theme = 'system' // changed elsewhere after this one landed, while the line was down
+    await store.reload()
+    await answers[0]!(true)
+    expect(await picking).toBe(true)
     expect(store.theme).toBe('system')
   })
 

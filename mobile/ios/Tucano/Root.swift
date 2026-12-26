@@ -504,11 +504,13 @@ struct MoreScreen: View {
 
     /// Light, dark, or as the phone: the person's, on every device. Black is this phone's way of dark.
     private func pick(_ look: String) {
+        let was = black
         if look == "dark" || look == "oled" { black = look == "oled" }
         appearance = look
         Task {
-            await store.setTheme(look == "oled" ? "dark" : look)
-            appearance = Look(theme: store.theme, black: black).rawValue // a refusal brings the one before back
+            // One refused leaves both as they were.
+            if !(await store.setTheme(look == "oled" ? "dark" : look)) { black = was }
+            appearance = Look(theme: store.theme, black: black).rawValue
         }
     }
 

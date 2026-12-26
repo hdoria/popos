@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
-import { speakAs } from "../Account";
+import { pickLook, speakAs } from "../Account";
+import { Links } from "../Links";
 
 const kept = vi.hoisted(() => new Map<string, string>());
 vi.mock("@react-native-async-storage/async-storage", () => ({
@@ -48,4 +49,28 @@ test("the language of before says nothing once the server spoke", async () => {
     setTimeout(done);
   });
   expect(words).toStrictEqual(["pt"]);
+});
+
+test("a look the server refused leaves how dark this phone was", async () => {
+  const phone = (accepts: boolean) => {
+    const store = {
+      setTheme: async (theme: string) => {
+        store.theme = accepts ? theme : store.theme;
+        return accepts;
+      },
+      theme: "light",
+    };
+    return store;
+  };
+  Links.setBlack(true);
+  await pickLook(phone(false), "dark");
+  expect([Links.appearance, Links.black]).toStrictEqual(["light", true]);
+  await pickLook(phone(true), "dark");
+  expect([Links.appearance, Links.black]).toStrictEqual(["dark", false]);
+  await pickLook(phone(false), "oled");
+  expect([Links.appearance, Links.black]).toStrictEqual(["light", false]);
+  await pickLook(phone(true), "oled");
+  expect([Links.appearance, Links.black]).toStrictEqual(["oled", true]);
+  await pickLook(phone(true), "light");
+  expect([Links.appearance, Links.black]).toStrictEqual(["light", true]);
 });

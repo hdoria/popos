@@ -93,6 +93,24 @@ struct PreferencesTests {
         #expect(refused?.failed == true && preferences.language == "pt")
     }
 
+    @Test("are read again when a state read meanwhile had another value")
+    func doubted() throws {
+        var preferences = try opened()
+        let access = preferences.access
+        _ = preferences.pick("theme", .string("dark"))
+        preferences.opened(try settings(#"{"theme":"system"}"#))
+        let again = preferences.landed("theme", under: access)
+        preferences.opened(try settings(#"{"theme":"system"}"#)) // read after the server took it: later
+        let end = preferences.ended("theme", accepted: true, under: access)
+        #expect(again && end == .init() && preferences.theme == "system")
+        _ = preferences.pick("theme", .string("dark"))
+        let plain = preferences.landed("theme", under: access)
+        preferences.opened(try settings(#"{"theme":"light"}"#))
+        preferences.heard(try settings(#"{"theme":"light"}"#))
+        let told = preferences.landed("theme", under: access), other = preferences.landed("theme", under: access + 1)
+        #expect(!plain && !told && !other)
+    }
+
     @Test("leave the phone with the access, and an answer from before changes nothing")
     func signedOut() throws {
         var preferences = try opened()

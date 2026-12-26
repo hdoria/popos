@@ -963,12 +963,17 @@ final class Store {
     /// No agent starts to work, for the whole installation.
     var paused: Bool { preferences.paused }
 
-    func setTheme(_ theme: String) async { if theme != self.theme { await choose("theme", .string(theme)) { try await self.link.call("setMyTheme", ["theme": $0]) } } }
+    /// False: refused, and the one before is back.
+    func setTheme(_ theme: String) async -> Bool {
+        if theme == self.theme { return true }
+        return await choose("theme", .string(theme)) { try await self.link.call("setMyTheme", ["theme": $0]) }
+    }
     func setLanguage(_ language: String) async { await choose("language", .string(language)) { try await self.link.call("setMyLanguage", ["language": $0]) } }
     func setPaused(_ paused: Bool) async { await choose("paused", .bool(paused)) { try await self.link.call("pauseAgents", ["paused": $0]) } }
 
     /// A preference picked here: it shows at once, the last pick stays, and one refused gives way to what was there.
-    private func choose(_ key: String, _ value: JSON, _ write: @MainActor (JSON) async throws -> Void) async {
+    @discardableResult
+    private func choose(_ key: String, _ value: JSON, _ write: @MainActor (JSON) async throws -> Void) async -> Bool {
         let access = preferences.access
         var next: JSON? = preferences.pick(key, value) ? value : nil
         while let sending = next {
@@ -978,11 +983,14 @@ final class Store {
             }
             // A state asked for before this answer may be from before the change.
             await reloading?.value
-            guard let end = preferences.ended(key, accepted: refused == nil, under: access) else { return }
+            if refused == nil, preferences.landed(key, under: access) { await reload() }
+            guard let end = preferences.ended(key, accepted: refused == nil, under: access) else { return true }
             if end.keep != nil, key == "paused" { pauseReplies() }
             if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
+            if end.failed { return false }
             next = end.next
         }
+        return true
     }
 
     /// The replies follow the pause the server confirmed.
