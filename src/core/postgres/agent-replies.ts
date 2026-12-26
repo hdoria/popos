@@ -162,8 +162,9 @@ import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
-import { isQuiet, noteRound, quietRule } from './routine-quiet'
+import { isQuiet, noteReach, noteRound, quietRule, reachRule } from './routine-quiet'
 import type { Missed } from './routine-quiet'
+import { outOfReach } from './routine-reach'
 import { BY_ROUTINE } from './routine-runs'
 import { endQuietly } from './routine-silence'
 import { heldAfter, insertProposal, offeredTools, proposalOutcomes, proposalsOn, stillOffered } from './tool-approvals'
@@ -1087,6 +1088,11 @@ export class AgentReplies implements ChatAgents {
       // is told to the sites.
       const personal = state.uses.length || opened || web ? undefined : withheld.background
       const connected = again || writing || opened || this.options.services === undefined ? [] : await availableServices(c, a)
+      // A routine's run hears that something it was given isn't here, and can't end as if it had been looked at.
+      const beyond = row.by_routine ? await outOfReach(c, a, connected.length) : undefined
+      if (beyond) {
+        noteReach(state.missed, beyond)
+      }
       // Nor the names of folders, and not with a service either: what the agent wrote with them in sight would go there a
       // round later. The agent then gives the path as the person wrote it.
       const folders = web || connected.length > 0 || !offered.includes('create_document') ? [] : places.paths
@@ -1117,7 +1123,7 @@ export class AgentReplies implements ChatAgents {
       // What it says before it looked anything up came from no source. A lead that may end without a word shows none,
       // and nobody waits for a routine's.
       const draft = untouched && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
-      const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
+      const response = this.ask(service, { instructions: request.instructions + instructions + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
       return { response, draft, tools, offered, asks, dm, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, files, web }
     })
   }

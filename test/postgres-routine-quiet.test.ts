@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { Client } from "pg";
 import type { Pool } from "pg";
 import {
   afterAll,
@@ -13,6 +14,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 
 import type {
@@ -77,6 +79,14 @@ const quote: Step = ({ reads }) => ({
   text: `It says ${reads?.at(-1)?.results[0]?.output ?? "nothing"}`,
   tokens: 1,
 });
+// What a query came back with.
+const rowsOf = (answer: unknown): unknown[] =>
+  typeof answer === "object" &&
+  answer !== null &&
+  "rows" in answer &&
+  Array.isArray(answer.rows)
+    ? answer.rows
+    : [];
 const nothing = async (): Promise<void> => {
   await Promise.resolve();
 };
@@ -155,11 +165,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return messages.find((m) => m.id === id) ?? null;
     };
 
-    // An agent that reads the wiki, every request the provider got, what each page heard, and how a routine of that
-    // agent runs to its end.
+    // An agent that reads the wiki, every request the provider got, what each page heard, who was told that a reply of
+    // theirs changed and after how much of that, and how a routine of that agent runs to its end.
     const setup = async (...steps: Step[]) => {
       const sent: ReplyRequest[] = [];
       const heard: ChatDelivery[] = [];
+      const told: { after: number; conversation: string; person: string }[] =
+        [];
       const service: AgentService = {
         model: "test",
         reply: async (request) => {
@@ -172,6 +184,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       };
       server = agentChat(pool, {
+        changed: (person, conversation) => {
+          told.push({ after: heard.length, conversation, person });
+        },
         deliver: (out) => {
           heard.push(...out);
         },
@@ -189,9 +204,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const save = async (
         person: string,
         conversationId: string,
-        scope: NonNullable<RoutineInput["scope"]> = "me"
+        scope: NonNullable<RoutineInput["scope"]> = "me",
+        id?: string
       ) =>
         await routines.save(person, {
+          ...(id === undefined ? {} : { id }),
           agentId: agent.id,
           conversationId,
           enabled: true,
@@ -253,6 +270,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         save,
         sent,
         settled,
+        told,
       };
     };
 
@@ -319,6 +337,73 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [next.id]
       );
       expect(news.rows).toStrictEqual([{ person_id: reader }]);
+    }, 60_000);
+
+    it("tells whoever it ran for that it ended, once it did", async () => {
+      const d = await setup(quiet);
+      const reader = await join("member");
+      const channel = await d.channel(reader);
+      const routine = await d.save(owner, channel, "channel");
+      const { id } = await d.run(owner, routine.id);
+      expect(d.heard.at(-1)?.event).toMatchObject({
+        message: { id, noNews: true },
+        type: "message_changed",
+      });
+      expect(d.told.at(-1)).toStrictEqual({
+        after: d.heard.length,
+        conversation: channel,
+        person: owner,
+      });
+    }, 60_000);
+
+    it("says so when it could look nothing up, since whoever wrote it lost their access", async () => {
+      const d = await setup(quiet, quiet, quiet);
+      const writer = await join("admin");
+      const channel = await d.channel(writer);
+      const routine = await d.save(writer, channel, "channel");
+      const before = await d.run(owner, routine.id);
+      expect(before.end).toMatchObject({ status: "done", text: null });
+      await admin.setBaseRole(owner, writer, "member");
+      const { end, id } = await d.run(owner, routine.id);
+      expect(end).toMatchObject({ reason: null, status: "done", text: QUIET });
+      expect(d.changed(id)).toStrictEqual([]);
+      await expect(opened(owner, id)).resolves.not.toHaveProperty("noNews");
+      // Reviewed and saved by who may run it, it goes back to saying nothing.
+      await d.save(owner, channel, "channel", routine.id);
+      const after = await d.run(owner, routine.id);
+      expect(after.end).toMatchObject({ status: "done", text: null });
+      const review = "the routine needs a review";
+      expect(
+        d.sent.map(({ instructions, tools }) => [
+          instructions.includes(review),
+          (tools ?? []).length > 0,
+        ])
+      ).toStrictEqual([
+        [false, true],
+        [true, false],
+        [false, true],
+      ]);
+    }, 60_000);
+
+    it("marks only a routine's request, not a message its channel's lead had nothing to add to", async () => {
+      const d = await setup(say("NOTHING_TO_ADD"));
+      const reader = await join("member");
+      const channel = await d.channel(reader);
+      await new PostgresChannels(pool, d.chat).setChannelAnswers(
+        { id: owner },
+        { agentId: d.agent.id, answers: "lead", id: channel }
+      );
+      const start = await d.chat.sendMessage(
+        { id: reader },
+        { conversationId: channel, text: "Good morning" }
+      );
+      await expect(d.settled(start)).resolves.toMatchObject({
+        reason: null,
+        status: "done",
+        text: null,
+      });
+      expect(start?.author.kind).toBe("person");
+      await expect(opened(reader, start?.id)).resolves.toStrictEqual(start);
     }, 60_000);
 
     it("tells the run the phrase, and takes it in any of the languages, however it is written", async () => {
@@ -555,6 +640,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const seen = await reports.executions(admins, query);
         expect(seen.rows.map((r) => r.id)).toStrictEqual([end?.id]);
       }
+    }, 60_000);
+
+    it("leaves the mark out with the rest of a request from before the history a member reads", async () => {
+      const d = await setup(quiet);
+      const reader = await join("member");
+      const channel = await d.channel(reader);
+      const routine = await d.save(owner, channel, "channel");
+      const { id } = await d.run(owner, routine.id);
+      await expect(opened(reader, id)).resolves.toHaveProperty("noNews", true);
+
+      await pool.query("UPDATE invites SET created_at = $1", [Date.now() + 1]);
+      // The database already keeps it back: the page would leave the row out all the same.
+      const asks = vi.spyOn(Client.prototype, "query");
+      const { messages } = await openingFor(pool, { id: reader });
+      const answers = await Promise.all(
+        asks.mock.results.map(({ value }): unknown => value)
+      );
+      asks.mockRestore();
+      const rows = answers.flatMap(rowsOf);
+      expect(rows).toContainEqual(
+        expect.objectContaining({
+          conversation_id: channel,
+          hidden: true,
+          id: "",
+          no_news: false,
+          text: "",
+        })
+      );
+      expect(rows).not.toContainEqual(
+        expect.objectContaining({ hidden: true, no_news: true })
+      );
+      expect(messages.filter((m) => m.noNews)).toStrictEqual([]);
+      await expect(opened(owner, id)).resolves.toHaveProperty("noNews", true);
     }, 60_000);
   }
 );

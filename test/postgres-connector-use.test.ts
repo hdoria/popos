@@ -2232,6 +2232,175 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(run([list(), quiet])).resolves.toMatchObject(posted);
     }, 60_000);
 
+    // What a run is told of a source it isn't offered, and what became of one that said only the phrase.
+    const UNSEEN = "can't be checked in this run";
+    const UNNAMED = "Don't name it, even if your instructions do.";
+    const quietly = say("Nothing new.");
+    const kept = { status: "done", text: null };
+    const said = { status: "done", text: "Nothing new." };
+    const mark = async (id: string, status: string): Promise<void> => {
+      await sql.query("UPDATE connectors SET status = $2 WHERE id = $1", [
+        id,
+        status,
+      ]);
+    };
+
+    it("never ends a run quietly while a service of its agent's isn't ready, and says so without its name", async () => {
+      const [tracker, vault] = [await service(), await service()];
+      const s = await server();
+      const connected = {
+        Tracker: await connects(s, tracker),
+        Vault: await connects(s, vault, "Vault"),
+      };
+      const d = await desk(s, { connected });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      await expect(run([read(), quietly])).resolves.toMatchObject(kept);
+      expect(s.sent.join("\n")).not.toContain(UNSEEN);
+      for (const status of ["signin", "review"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one state after the other
+        await mark(connected.Vault, status);
+        // The first run that finds it so, and the ones after it. Whether it reads the other one or not.
+        for (const steps of [[quietly], [read(), quietly]]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
+          await expect(run(steps)).resolves.toMatchObject(said);
+          expect(s.sent).toHaveLength(steps.length);
+          for (const sent of s.sent) {
+            expect(sent).toContain(UNSEEN);
+            expect(sent).toContain(UNNAMED);
+            expect(sent).toContain(String.raw`\"Tracker\" (read only)`);
+            expect(sent).not.toContain("Vault");
+          }
+        }
+      }
+      // More than the phrase goes out as it is, and a person who asks hears nothing of it.
+      await expect(run([say("Two pears")])).resolves.toMatchObject({
+        status: "done",
+        text: "Two pears",
+      });
+      s.sent.length = 0;
+      await d.ask([say("Hello")]);
+      expect(s.sent.join("\n")).not.toContain(UNSEEN);
+
+      await mark(connected.Vault, "ready");
+      await expect(run([read(), quietly])).resolves.toMatchObject(kept);
+      expect(s.sent.join("\n")).not.toContain(UNSEEN);
+    }, 60_000);
+
+    it("says so in every run after the one that found the sign-in gone", async () => {
+      const fake = await service({ auth: { token: TOKEN } });
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      await expect(run([read(), quietly])).resolves.toMatchObject(kept);
+      // Someone took the token back at the service.
+      fake.auth = { token: "another-token-that-opens-nothing-AbC1" };
+      await expect(run([read(), quietly])).resolves.toMatchObject(said);
+      const { rows } = await sql.query(
+        "SELECT c.status FROM connectors c JOIN connector_access a ON a.connector_id = c.id WHERE a.agent_id = $1",
+        [d.agent.id]
+      );
+      expect(rows).toStrictEqual([{ status: "signin" }]);
+      for (const due of [false, true]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
+        await expect(run([quietly], d.actor, due)).resolves.toMatchObject(said);
+        expect(s.sent[0]).toContain(UNSEEN);
+        expect(s.sent[0]).not.toContain("Tracker");
+      }
+    }, 60_000);
+
+    it("counts a service that went or came back halfway through a run as one it didn't read", async () => {
+      const [tracker, vault] = [await service(), await service()];
+      const s = await server();
+      const connected = {
+        Tracker: await connects(s, tracker),
+        Vault: await connects(s, vault, "Vault"),
+      };
+      const d = await desk(s, { connected });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      for (const status of ["signin", "ready"]) {
+        tracker.answers[READ.name] = async () => {
+          await mark(connected.Vault, status);
+          return text("No pears");
+        };
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
+        await expect(run([read(), quietly])).resolves.toMatchObject(said);
+        expect(s.sent.map((sent) => sent.includes(UNSEEN))).toStrictEqual(
+          status === "signin" ? [false, true] : [true, false]
+        );
+      }
+      await expect(run([read(), quietly])).resolves.toMatchObject(kept);
+    }, 60_000);
+
+    it("says so when a channel's run gets no service, for its writer or for who reads it", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      await expect(d.run([quietly], owner)).resolves.toMatchObject(kept);
+      const sees = async (agents: string[]): Promise<void> => {
+        await s.admin.setPersonAccess(owner, d.actor, {
+          agents,
+          channels: [],
+          mode: "picked",
+          sectors: [],
+        });
+      };
+      await sees([]);
+      await expect(d.run([quietly], owner)).resolves.toMatchObject(said);
+      expect(s.sent[0]).toContain(UNSEEN);
+      expect(s.sent[0]).not.toContain("Tracker");
+      await sees([d.agent.id]);
+      await expect(d.run([quietly], owner)).resolves.toMatchObject(kept);
+
+      await s.admin.setBaseRole(owner, d.writer, "member");
+      await expect(d.run([quietly], owner)).resolves.toMatchObject(said);
+      expect(s.sent[0]).toContain("the routine needs a review");
+      expect(s.sent[0]).toContain(UNNAMED);
+      expect(s.sent[0]).not.toContain("Tracker");
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
+    it("doesn't take the team's own knowledge for the service a run asked for and wasn't offered", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake, wiki: "read" });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const search = (query: string): Step => calling("wiki_search", { query });
+      // It had read the wiki, so no service was offered any more.
+      await expect(
+        run([
+          search("pears"),
+          together(search("plums"), read()),
+          search("figs"),
+          quietly,
+        ])
+      ).resolves.toMatchObject(said);
+      expect(fake.calls).toStrictEqual([]);
+      // The same with a call nobody could read, unless the service was read after it.
+      const garbled = calling("service_read", { q: "pears" });
+      await expect(
+        run([garbled, search("plums"), quietly])
+      ).resolves.toMatchObject(said);
+      await expect(run([garbled, read(), quietly])).resolves.toMatchObject(
+        kept
+      );
+      // Nor is a slip with the wiki made up for by a service.
+      await expect(
+        run([calling("wiki_search", {}), read(), quietly])
+      ).resolves.toMatchObject(said);
+    }, 60_000);
+
     it("says in the history that a routine was what the server kept from a service", async () => {
       const fake = await service();
       const held = new EventTarget();
