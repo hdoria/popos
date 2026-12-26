@@ -1348,7 +1348,98 @@ describe('the preferences', () => {
   })
 })
 
-interface LookCase { name: string; theme: string; black: boolean; steps: string[]; look: string; blackAfter: boolean; sent: string[]; refused: boolean }
+const REFUSED = 'Não consegui salvar a configuração.'
+const UNSURE = 'A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.'
+const PROFILE_UNSURE = 'A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.'
+
+describe('a change whose answer never came', () => {
+  let taken: boolean
+  let reaches: boolean
+  let me: Record<string, Json>
+
+  beforeEach(async () => {
+    taken = true
+    reaches = true
+    me = { id: 'me', name: 'Me', about: '', picture: null }
+    const others = line.call
+    line.call = (name, params) => {
+      if (name === 'snapshot') {
+        if (!reaches) throw new Error('no line')
+        return { ...(others(name, params) as object), people: [me] }
+      }
+      const answer = others(name, params)
+      const sent = params as Record<string, Json>
+      if (name === 'pauseAgents') {
+        if (taken && sent.paused === true) server.settings.paused = true
+        else if (taken) delete server.settings.paused
+      } else if (name === 'setMyLanguage') {
+        if (taken) server.settings.language = sent.language!
+      } else if (name === 'setMyName' || name === 'setMyPicture') {
+        if (taken) me = { ...me, ...sent }
+      } else return answer
+      throw new Error('the line went')
+    }
+    await store.reload()
+  })
+
+  test('that the server has when it is read again says nothing', async () => {
+    await store.setPaused(true)
+    await store.setLanguage('en')
+    await store.setMyName('Ana', 'Sales')
+    await store.setMyPicture('data:x')
+    expect([store.paused, store.language, store.me?.name, store.me?.about, store.me?.picture]).toEqual([true, 'en', 'Ana', 'Sales', 'data:x'])
+    await store.tellAbout('Ana', 'Support')
+    await store.setMyPicture(null)
+    await store.setPaused(false)
+    expect([store.paused, store.me?.about, store.me?.picture, store.problem]).toEqual([false, 'Support', null, null])
+  })
+
+  test('is not said refused while nobody knows, and what the server has shows once it is read', async () => {
+    reaches = false
+    await store.setPaused(true)
+    expect([store.paused, store.problem]).toEqual([true, UNSURE])
+    await expect(store.setMyName('Ana')).rejects.toMatchObject({ why: PROFILE_UNSURE, offline: true })
+    await expect(store.setMyPicture('data:x')).rejects.toMatchObject({ why: PROFILE_UNSURE })
+    await store.tellAbout('Ana', 'Sales')
+    expect(store.problem).toBe(PROFILE_UNSURE)
+    reaches = true
+    await store.reload()
+    expect([store.paused, store.me?.name, store.me?.about, store.me?.picture]).toEqual([true, 'Ana', 'Sales', 'data:x'])
+  })
+
+  test('that the server never took goes back once it is read', async () => {
+    taken = false
+    await store.setPaused(true)
+    expect([store.paused, store.problem]).toEqual([false, UNSURE])
+    await expect(store.setMyName('Ana')).rejects.toMatchObject({ why: PROFILE_UNSURE })
+    // The same as it was before, with no state read since: it proves nothing.
+    reaches = false
+    await expect(store.setMyName('Me')).rejects.toMatchObject({ why: PROFILE_UNSURE })
+  })
+
+  test('says nothing of who was here to who comes next', async () => {
+    const others = line.call
+    let lose = (): void => {}
+    line.call = (name, params) => (name === 'setMyName' || name === 'pauseAgents' ? new Promise((_, fail) => { const before = lose; lose = () => { before(); fail(new Error('the line went')) } }) : others(name, params))
+    const telling = store.tellAbout('Ana', 'Sales')
+    const pausing = store.setPaused(true)
+    await settled()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    lose()
+    await Promise.all([telling, pausing])
+    expect([store.problem, store.paused]).toEqual([null, false])
+  })
+
+  test('refused by the server is still a refusal', async () => {
+    const others = line.call
+    line.call = (name, params) => { if (name === 'setMyName') throw new Refused('Nome repetido.'); return others(name, params) }
+    await expect(store.setMyName('Ana')).rejects.toMatchObject({ why: 'Nome repetido.', offline: false })
+    await store.tellAbout('Ana', 'Sales')
+    expect(store.problem).toBe('Não consegui salvar o que você faz. Nome repetido.')
+  })
+})
+
+interface LookCase { name: string; theme: string; black: boolean; steps: string[]; look: string; blackAfter: boolean; sent: string[]; refused: boolean; unsure?: boolean }
 // The same table runs on the iPhone's Core (PreferencesTests.swift).
 const LOOKS: LookCase[] = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../look-cases.json'), 'utf8'))
 
@@ -1360,8 +1451,10 @@ describe('the look, picked while something else happens', () => {
     let answer = (_no?: Error | InstanceType<typeof Refused>): void => {}
     let bring: (() => void) | null = null
     let held = false
+    let down = false
     const others = line.call
     line.call = (name, params) => {
+      if (name === 'snapshot' && down) throw new Error('no line')
       const known = others(name, params)
       if (name === 'setMyTheme') return new Promise((done, fail) => { answer = (no) => (no === undefined ? done(null) : fail(no)) })
       if (name !== 'snapshot' || !held) return known
@@ -1381,6 +1474,9 @@ describe('the look, picked while something else happens', () => {
       reload: () => store.reload(),
       ask: () => { held = true; void store.reload() },
       bring: () => bring?.(),
+      down: () => { down = true },
+      up: () => { down = false; return store.reload() },
+      shows: (what) => expect(store.look(black)).toBe(what),
       leave: () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null }),
     }
     for (const step of look.steps) {
@@ -1389,8 +1485,8 @@ describe('the look, picked while something else happens', () => {
       if (name === 'pick') expect(store.look(black)).toBe(what)
       await settled()
     }
-    expect({ look: store.look(black), black, sent: asked('setMyTheme').map((p) => (p as { theme: string }).theme), refused: store.problem !== null })
-      .toEqual({ look: look.look, black: look.blackAfter, sent: look.sent, refused: look.refused })
+    expect({ look: store.look(black), black, sent: asked('setMyTheme').map((p) => (p as { theme: string }).theme), refused: store.problem?.startsWith(REFUSED) ?? false, unsure: store.problem === UNSURE })
+      .toEqual({ look: look.look, black: look.blackAfter, sent: look.sent, refused: look.refused, unsure: look.unsure ?? false })
     // Nothing is left on its way: what the server says next is what shows.
     if (!look.steps.includes('leave')) {
       await steps.elsewhere!('light')

@@ -127,6 +127,56 @@ struct PreferencesTests {
         #expect(own?.keep == .string("light"))
     }
 
+    @Test("stay in view when their answer is lost, until the server says")
+    func lost() {
+        var picks = Picks()
+        _ = picks.pick("theme", .string("dark"), own: true)
+        let end = picks.ended("theme", accepted: false, answered: false)
+        #expect(end == .init(own: true, lost: true) && picks.shown("theme", .string("light")) == .string("dark") && picks.going("theme"))
+        let unread = picks.unsure("theme", .string("light"))
+        picks.opened(["theme": .string("light")])
+        #expect(unread && picks.shown("theme", .string("light")) == .string("light") && !picks.going("theme"))
+        let another = picks.unsure("theme", .string("light"))
+        _ = picks.pick("theme", .string("dark"))
+        _ = picks.ended("theme", accepted: false, answered: false)
+        picks.heard("theme")
+        let saved = picks.unsure("theme", .string("dark"))
+        #expect(another && !saved)
+    }
+
+    @Test("whose answer is lost say nothing of one picked since")
+    func lostThenPicked() {
+        var picks = Picks()
+        _ = picks.pick("theme", .string("dark"))
+        _ = picks.ended("theme", accepted: false, answered: false)
+        let now = picks.pick("theme", .string("system")), unsure = picks.unsure("theme", .string("light"))
+        #expect(now && !unsure && picks.shown("theme", .string("light")) == .string("system"))
+    }
+
+    @Test("take what a whole state leaves out for off")
+    func leftOut() {
+        var picks = Picks()
+        _ = picks.pick("paused", .bool(false))
+        _ = picks.ended("paused", accepted: false, answered: false)
+        picks.opened(["theme": .string("light")])
+        let resumed = picks.unsure("paused", nil)
+        _ = picks.pick("paused", .bool(true))
+        _ = picks.ended("paused", accepted: false, answered: false)
+        picks.opened([:])
+        #expect(!resumed && picks.shown("paused", nil) == nil)
+        let paused = picks.unsure("paused", nil)
+        #expect(paused)
+    }
+
+    @Test("a profile was saved when all that was sent is what the server has")
+    func profile() throws {
+        let me = try JSONDecoder().decode(Person.self, from: Data(#"{"id":"p","name":"Ana","about":"Sales"}"#.utf8))
+        #expect(ProfileChange(name: "Ana", about: "Sales").saved(in: me) && ProfileChange(name: "Ana").saved(in: me))
+        #expect(!ProfileChange(name: "Ana", about: "Support").saved(in: me) && !ProfileChange(name: "Bia").saved(in: me))
+        #expect(ProfileChange(picture: nil).saved(in: me) && !ProfileChange(picture: "data:x").saved(in: me))
+        #expect(!ProfileChange(name: "Ana").saved(in: nil))
+    }
+
     @Test("follow the pause of the installation, and keep it when a person's own settings come")
     func pause() throws {
         guard case .event(.agentsPaused(let paused))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agents_paused","paused":true}}"#) else { Issue.record("agents_paused"); return }
@@ -234,7 +284,8 @@ struct PreferencesTests {
     private var answer: CheckedContinuation<Void, any Error>?
     private var held = false, bringing: CheckedContinuation<Void, Never>?
     private var reading: Task<Void, Never>?
-    private var signedOut = false
+    private var signedOut = false, down = false
+    private(set) var unsure = false
 
     init(theme: String, black: Bool) {
         self.theme = theme
@@ -247,11 +298,11 @@ struct PreferencesTests {
     func reread() async { await reading?.value }
     func reload() async {
         await reread()
-        let state = state, held = held
+        let state = state, held = held, down = down
         self.held = false
         let task = Task {
             if held { await withCheckedContinuation { bringing = $0 } }
-            if !signedOut { preferences.opened(state) }
+            if !signedOut, !down { preferences.opened(state) }
             reading = nil
         }
         reading = task
@@ -263,7 +314,10 @@ struct PreferencesTests {
             await choose(look, keepBlack: { self.black = $0 }, write: { value in
                 if case .string(let theme) = value { self.sent.append(theme) }
                 try await withCheckedThrowingContinuation { self.answer = $0 }
-            }, ended: { end, _ in if end.failed { self.refused = true } })
+            }, ended: { end, _ in
+                if end.failed { self.refused = true }
+                if end.unsure { self.unsure = true }
+            })
         }
     }
 
@@ -281,6 +335,9 @@ struct PreferencesTests {
         case "reload": await reload()
         case "ask": held = true; Task { await reload() }
         case "bring": bringing?.resume(); bringing = nil
+        case "down": down = true
+        case "up": down = false; await reload()
+        case "shows": #expect(preferences.look(black: black).rawValue == what)
         case "leave": preferences.left(); signedOut = true
         default: Issue.record("a step nobody knows: \(step)")
         }
@@ -289,7 +346,7 @@ struct PreferencesTests {
 }
 
 private struct LookCase: Decodable, CustomTestStringConvertible {
-    let name: String, theme: String, black: Bool, steps: [String], look: String, blackAfter: Bool, sent: [String], refused: Bool
+    let name: String, theme: String, black: Bool, steps: [String], look: String, blackAfter: Bool, sent: [String], refused: Bool, unsure: Bool?
     var testDescription: String { name }
 
     /// The same table runs on the Android Store (Store.test.ts).
@@ -311,10 +368,50 @@ private struct LookCase: Decodable, CustomTestStringConvertible {
             if step.hasPrefix("pick ") { #expect("pick " + phone.preferences.look(black: phone.black).rawValue == step) }
         }
         #expect(phone.preferences.look(black: phone.black).rawValue == look.look)
-        #expect(phone.black == look.blackAfter && phone.sent == look.sent && phone.refused == look.refused)
+        #expect(phone.black == look.blackAfter && phone.sent == look.sent && phone.refused == look.refused && phone.unsure == (look.unsure ?? false))
         // Nothing is left on its way: what the server says next is what shows.
         try await phone.step("elsewhere light")
         try await phone.step("told")
         #expect(phone.preferences.look(black: phone.black) == .light)
+    }
+}
+
+/// The Store's part in a change of the profile, with a server that takes it or not, and a line that may be gone.
+@MainActor private final class Profile: PreferenceKeeper {
+    var preferences = Preferences()
+    var reads = true, saved = "", leaves = false
+    func reread() async {}
+    func reload() async { if reads { preferences.opened(Settings()) } }
+
+    func change(to name: String, taken: Bool, _ error: (any Error)?) async -> ProfileWrite {
+        await change({
+            if taken { self.saved = name }
+            if self.leaves { self.preferences.left() }
+            if let error { throw error }
+        }, has: { self.saved == name })
+    }
+}
+
+@Suite("A change of the profile")
+@MainActor struct ProfileTests {
+    private let gone = URLError(.networkConnectionLost)
+
+    @Test("whose answer never came is saved when the server has it, and else nobody knows")
+    func lost() async {
+        let profile = Profile()
+        let had = await profile.change(to: "Ana", taken: true, gone), not = await profile.change(to: "Bia", taken: false, gone)
+        // The same as it was before, with no state read since: it proves nothing.
+        profile.reads = false
+        let unread = await profile.change(to: "Ana", taken: false, gone)
+        #expect(had == .saved && not == .unsure && unread == .unsure)
+    }
+
+    @Test("answered is what the answer says, and one from an access that ended says nothing")
+    func answered() async {
+        let profile = Profile()
+        let yes = await profile.change(to: "Ana", taken: true, nil), no = await profile.change(to: "Bia", taken: false, Link.Failure.refused("no"))
+        profile.leaves = true
+        let left = await profile.change(to: "Ana", taken: true, gone)
+        #expect(yes == .saved && no == .refused("no") && left == .left)
     }
 }

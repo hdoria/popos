@@ -20,6 +20,8 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
+import { lossyLine } from "./helpers/lossy-line";
+import type { LossyLine } from "./helpers/lossy-line";
 import { phoneApp } from "./helpers/phone-app";
 import type { PhoneApp, PhoneStore } from "./helpers/phone-app";
 import { waitFor } from "./helpers/postgres-page";
@@ -59,15 +61,40 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
   let revocations = "";
   let ownerKey = "";
   let ownerId = "";
+  let line: LossyLine | undefined;
   const phones: PhoneStore[] = [];
 
   /** The app opened on one more phone, with this person's key. */
-  const phone = async (key: string): Promise<PhoneStore> => {
-    const store = new app.Store({ id: randomUUID(), origin, pin: null }, key);
+  const phone = async (key: string, by = origin): Promise<PhoneStore> => {
+    const store = new app.Store(
+      { id: randomUUID(), origin: by, pin: null },
+      key
+    );
     phones.push(store);
     store.start();
     await waitFor("the phone to be live", () => store.phase === "live");
     return store;
+  };
+
+  /** Someone an invite brought. */
+  const joined = async (name: string): Promise<{ id: string; key: string }> => {
+    if (sql === undefined) {
+      throw new Error("the proof made no database");
+    }
+    const people = new PostgresPeople(sql);
+    const invite = await people.createInvite(
+      { id: ownerId },
+      { role: "member" }
+    );
+    const person = await people.join(invite.code, name, Date.now());
+    if ("error" in person) {
+      throw new Error(person.error);
+    }
+    const saved = await sql.query<{ id: string }>(
+      "SELECT id FROM people WHERE name = $1",
+      [name]
+    );
+    return { id: saved.rows[0]?.id ?? "", key: person.key };
   };
 
   beforeAll(async () => {
@@ -150,6 +177,7 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     for (const store of phones) {
       store.stop();
     }
+    await line?.close();
     if (server !== undefined && server.exitCode === null) {
       const gone = once(server, "exit");
       server.kill("SIGTERM");
@@ -279,18 +307,7 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
   }, 60_000);
 
   it("receives who an invite brought, once", async () => {
-    if (sql === undefined) {
-      throw new Error("the proof made no database");
-    }
-    const people = new PostgresPeople(sql);
-    const invite = await people.createInvite(
-      { id: ownerId },
-      { role: "member" }
-    );
-    const bia = await people.join(invite.code, "Bia Ficticia", Date.now());
-    if ("error" in bia) {
-      throw new Error(bia.error);
-    }
+    const bia = await joined("Bia Ficticia");
     const one = await phone(bia.key);
     expect(one.firstSetup).toBeNull();
     expect(one.arrival?.byId).toBe(ownerId);
@@ -301,4 +318,52 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     expect(again.arrival).toBeNull();
     expect(again.me?.about).toBe("Cuida das vendas");
   }, 60_000);
+
+  it("ends on what the server has when an answer is lost, and says no refusal", async () => {
+    line = await lossyLine(origin);
+    const { id, key } = await joined("Davi Ficticio");
+    const member = await phone(key, line.origin);
+    const saved = async (): Promise<unknown[]> => {
+      const row = await sql?.query<{ about: string; language: string }>(
+        "SELECT about, prefs->>'language' AS language FROM people WHERE id = $1",
+        [id]
+      );
+      return [row?.rows[0]?.language, row?.rows[0]?.about];
+    };
+
+    // The line falls and comes back by itself: the app reads the server again, and has nothing to say.
+    line.lose("setMyLanguage", false);
+    await member.setLanguage("en");
+    expect([member.language, member.problem]).toStrictEqual(["en", null]);
+    line.lose("setMyName", false);
+    await member.tellAbout("Davi Ficticio", "Cuida das compras");
+    expect([member.me?.about, member.problem]).toStrictEqual([
+      "Cuida das compras",
+      null,
+    ]);
+    await expect(saved()).resolves.toStrictEqual(["en", "Cuida das compras"]);
+
+    // It stays down: nobody knows, until the server is read.
+    line.lose("setMyLanguage", true);
+    await member.setLanguage("pt");
+    expect([member.language, member.problem]).toStrictEqual([
+      "pt",
+      "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.",
+    ]);
+    line.up();
+    await waitFor("the line to come back", () => member.phase === "live");
+    await member.reload();
+    expect(member.language).toBe("pt");
+    await expect(saved()).resolves.toStrictEqual(["pt", "Cuida das compras"]);
+
+    // An administrator's pause goes the same way.
+    const owner = await phone(ownerKey, line.origin);
+    line.lose("pauseAgents", false);
+    await owner.setPaused(true);
+    expect([owner.paused, owner.problem]).toStrictEqual([true, null]);
+    await waitFor("the member to see it", () => member.paused);
+    await owner.setPaused(false);
+    await waitFor("the member to see it end", () => !member.paused);
+    expect(line.lost()).toBe(4);
+  }, 90_000);
 });

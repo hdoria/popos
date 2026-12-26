@@ -41,7 +41,7 @@ import {
 import type { Answer } from '../core/Questions'
 import type { OwnTexts, ToolProposal } from '../core/Proposals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
-import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, lacksFirstAgent, lookOf, openingLeaves, partsOf } from '../core/Preferences'
+import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, lacksFirstAgent, lookOf, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
@@ -554,7 +554,7 @@ export class Store {
       const snap = await this.link.call('snapshot', Snapshot)
       if (this.closed || this.phase === 'signedOut') return
       this.s.settings = snap.settings
-      for (const [key, value] of Object.entries(snap.settings.raw)) this.picks.reread(key, value)
+      this.picks.opened(snap.settings.raw)
       this.s.firstSetup = snap.firstSetup
       this.s.arrival = snap.arrival
       this.s.served = snap.served
@@ -1261,13 +1261,36 @@ export class Store {
   submitDecisions(messageId: string): Promise<void> { return this.act('submitDecisions', { messageId }, t('Não consegui enviar as respostas.')) }
   /** Without `about`, what they said they do stays as it is. */
   async setMyName(name: string, about?: string): Promise<void> {
-    await this.request('setMyName', { name, ...(about !== undefined && { about }) })
+    await this.saveProfile('setMyName', { name, ...(about !== undefined && { about }) })
     this.needsName = false
   }
   /** What someone said they do when they joined, saved behind the screens: a banner when it fails. */
-  tellAbout(name: string, about: string): Promise<void> { return this.act('setMyName', { name, about }, t('Não consegui salvar o que você faz.')) }
+  async tellAbout(name: string, about: string): Promise<void> {
+    const picks = this.picks
+    try {
+      await this.saveProfile('setMyName', { name, about })
+    } catch (e) {
+      if (picks !== this.picks || this.closed || !(e instanceof Refusal)) return
+      this.problem = e.offline ? e.why : `${t('Não consegui salvar o que você faz.')} ${e.why}`
+    }
+  }
   /** Null takes it off. */
-  async setMyPicture(picture: string | null): Promise<void> { await this.request('setMyPicture', { picture }) }
+  setMyPicture(picture: string | null): Promise<void> { return this.saveProfile('setMyPicture', { picture }) }
+  /** Without an answer it may have been saved: the whole state, read again, says so, and else nobody knows. */
+  private async saveProfile(method: string, sent: ProfileChange): Promise<void> {
+    const picks = this.picks
+    try {
+      await this.request(method, { ...sent })
+    } catch (e) {
+      if (!(e instanceof Refusal) || !e.offline || picks !== this.picks || this.closed) throw e
+      await this.reloading // it may be from before the change
+      const { reads } = picks
+      await this.reload()
+      if (picks !== this.picks || this.closed) throw e
+      if (picks.reads > reads && profileHas(this.me, sent)) return
+      throw new Refusal(t('A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.'), true)
+    }
+  }
   /** Leaving this Tucano for good. */
   async leave(): Promise<void> { await this.request('leave') }
   async removePerson(id: string): Promise<void> { await this.request('removePerson', { id }) }
@@ -1567,7 +1590,10 @@ export class Store {
   setLanguage(language: string): Promise<void> { return this.choose('language', language, (value) => this.link.call('setMyLanguage', { language: value })) }
   setPaused(paused: boolean): Promise<void> { return this.choose('paused', paused, (value) => this.link.call('pauseAgents', { paused: value })) }
 
-  /** A preference picked here: it shows at once, the last pick stays, and one refused gives way to what was there. */
+  /**
+   * A preference picked here: it shows at once, the last pick stays, and one refused gives way to what was there.
+   * One without an answer stays in view until the server says what it has.
+   */
   private async choose(key: string, value: JSON, write: (value: JSON) => Promise<unknown>, here?: { own: boolean | undefined; keep: (own: boolean) => void }): Promise<void> {
     const picks = this.picks
     const now = picks.pick(key, value, here?.own)
@@ -1590,6 +1616,10 @@ export class Store {
       if (end.failed) this.problem = `${t('Não consegui salvar a configuração.')} ${refused ?? ''}`.trim()
       this.changed()
       next = end.next
+      if (end.lost !== true) continue
+      await this.reload()
+      if (picks !== this.picks || this.closed) return
+      if (picks.unsure(key, this.settings.raw[key])) this.problem = t('A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.')
     }
   }
 

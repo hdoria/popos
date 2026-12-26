@@ -143,6 +143,7 @@ export interface PhoneStore {
   phase: string;
   problem: string | null;
   putOffFirstSetup: () => Promise<void>;
+  reload: () => Promise<void>;
   request: (
     method: string,
     params?: Record<string, unknown>
