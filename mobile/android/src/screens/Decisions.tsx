@@ -192,7 +192,7 @@ function Answering({
         </View>
       ) : null}
       {step === REVIEW ? (
-        <Review questions={questions} answers={answers} sending={sending} onEdit={(i) => setStep(i)} onSend={onSend} />
+        <Review questions={questions} answers={answers} sending={sending} onEdit={(i) => setStep(i)} onSend={() => { if (takes()) onSend(); }} />
       ) : (
         <DecisionStep
           key={step}
