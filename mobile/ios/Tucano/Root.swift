@@ -410,6 +410,8 @@ struct MoreScreen: View {
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
         }
         .background(Theme.bg)
+        // Only the list says whether there is a link to it here.
+        .onAppear { if store.aiUnread { Task { await store.readAi() } } }
         .navigationTitle("Você")
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $full) {

@@ -49,6 +49,12 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
     return () => sub.remove()
   }, [])
 
+  // The tab stays alive when another is in front. Only the list says whether there is a link to it here.
+  const shown = nav.tab === 3 && nav.current.length === 0
+  useEffect(() => {
+    if (shown && store.aiUnread) store.launch(() => store.readAi())
+  }, [shown, store])
+
   const out = Icons.AutoMirrored.Rounded.OpenInNew
   const pending = store.serves('decideMemory') ? store.memories.filter((m) => m.state === 'pending').length : 0
   const approvals = store.pendingApprovals.length
