@@ -3,7 +3,7 @@
 // behind it (src/renderer/src/rpc.ts), in a stand-in browser. A server may have
 // taken a request that failed for the page, and then the state still comes on
 // the line of events. Or it takes the request, and says there that it could not
-// read the state.
+// read the state. And before any request, the line itself may be refused.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -55,8 +55,16 @@ class Line {
     this.readyState = 2;
   }
 
+  // Answered with anything but a line: the browser closes it for good.
+  refused(): void {
+    this.close();
+    this.onerror?.();
+  }
+
   says(name: string, data = ""): void {
-    this.hears.get(name)?.({ data });
+    if (this.readyState === 1) {
+      this.hears.get(name)?.({ data });
+    }
   }
 
   sends(what: object): void {
@@ -94,12 +102,21 @@ const settle = async (): Promise<void> => {
 const STATE = { you: "ana" };
 const AGAIN = "I couldn't answer now. Try again.";
 
-// A page just loaded, whose app asked for its first state and heard `first`.
-// Any other request hears `other`.
-const load = async (first: number, other = 502) => {
-  const { document } = parseHTML("<html lang='en'><body></body></html>");
-  const line = new Line();
+// A page just loaded, whose line of events said nothing yet. Once it does, its
+// app asks for its first state and hears `first`. Any other request hears
+// `other`. `refusing`: its lines are refused, until it is told otherwise.
+const start = async (first: number, other = 502, refusing = false) => {
+  const { document, Event: PageEvent } = parseHTML(
+    "<html lang='en'><body></body></html>"
+  );
+  Object.assign(document, { visibilityState: "visible" });
+  // Each line that the page asked for, and how long after it loaded.
+  const lines: Line[] = [];
+  const linesAt: number[] = [];
+  const loadedAt = Date.now();
+  const line = (): Line => lines.at(-1) ?? new Line();
   const asked: string[] = [];
+  let refuses = refusing;
   let access = 200;
   let reloads = 0;
   const window = Object.assign(new EventTarget(), {
@@ -108,11 +125,21 @@ const load = async (first: number, other = 502) => {
         Object.assign(new Event("message"), { data, ports, source: window })
       );
     },
+    // What the bridge gives the app.
+    tucano: { reload: (): void => undefined },
   });
   vi.stubGlobal("window", window);
   const browser = {
     EventSource: function EventSource() {
-      return line;
+      const next = new Line();
+      lines.push(next);
+      linesAt.push(Date.now() - loadedAt);
+      if (refuses) {
+        queueMicrotask(() => {
+          next.refused();
+        });
+      }
+      return next;
     },
     MessageChannel: channel,
     document,
@@ -145,11 +172,10 @@ const load = async (first: number, other = 502) => {
   const connected = connect(() => {
     // No event is told in these tests.
   });
-  line.says("hello", "line-1");
-  await connected;
   // What the app heard of its first state: nothing yet, the state or an error.
   let app: unknown = "waiting";
   const opening = async (): Promise<void> => {
+    await connected;
     try {
       app = await call("snapshot");
     } catch (error) {
@@ -166,24 +192,54 @@ const load = async (first: number, other = 502) => {
     // As the server says that it could not do what the request with this number
     // asked. `passing`: what failed may pass, as it marks its first state.
     fails: async (id: number, passing?: true) => {
-      line.sends({ error: AGAIN, id, ...(passing && { passing }) });
+      line().sends({ error: AGAIN, id, ...(passing && { passing }) });
       await settle();
     },
-    line,
+    // The first word of the line: the page is let in.
+    hello: async () => {
+      line().says("hello", "line-1");
+      await settle();
+    },
+    lines,
+    linesAt,
+    // The page goes out of sight, or comes back on screen.
+    looks: (visibilityState: "hidden" | "visible") => {
+      Object.assign(document, { visibilityState });
+      document.dispatchEvent(new PageEvent("visibilitychange"));
+    },
+    networkBack: () => {
+      window.dispatchEvent(new Event("online"));
+    },
+    refuses: (on: boolean) => {
+      refuses = on;
+    },
     reloads: () => reloads,
     // The person's device: the server refuses all of it from now on.
     signOut: () => {
       access = 401;
     },
+    // As the app asks for it, when a screen of its own can't be drawn.
+    startsOver: () => {
+      window.tucano.reload();
+    },
     // As the server sends it to the request with this number.
     stateComes: async () => {
-      line.sends({ id: 1, result: STATE });
+      line().sends({ id: 1, result: STATE });
       await settle();
     },
   };
 };
 
+// The same page, let in at once: its app asked for its first state.
+const load = async (first: number, other = 502) => {
+  const page = await start(first, other);
+  await page.hello();
+  const [line = new Line()] = page.lines;
+  return { ...page, line };
+};
+
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 
 describe("the page's first request", () => {
   beforeEach(() => {
@@ -386,5 +442,129 @@ describe("the page's first request", () => {
     expect(page.app()).toStrictEqual(STATE);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(page.reloads()).toBe(0);
+  });
+});
+
+describe("a line refused before its first word", () => {
+  type Page = Awaited<ReturnType<typeof start>>;
+
+  beforeEach(() => {
+    kept = new Map();
+    vi.useFakeTimers();
+    // The longest of each wait: 1 s, 2 s, 4 s, up to 30 s.
+    vi.spyOn(Math, "random").mockReturnValue(1);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["8 seconds", 8000],
+    ["an hour", HOUR],
+  ])(
+    "opens the page after %s of refusals, without loading it again",
+    async (_what, refusedFor) => {
+      const page = await start(204, 502, true);
+      await vi.advanceTimersByTimeAsync(refusedFor);
+      page.refuses(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await page.hello();
+      await page.stateComes();
+      expect(page.app()).toStrictEqual(STATE);
+      const { length } = page.lines;
+      page.networkBack();
+      page.looks("visible");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(page.lines).toHaveLength(length);
+      expect(page.reloads()).toBe(0);
+    }
+  );
+
+  // Each page takes a moment of its own within each wait, so those refused
+  // together don't all ask together.
+  it.each([
+    ["earliest", 0, [500, 1000, 2000, 4000, 8000, 15_000, 15_000]],
+    ["latest", 1, [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]],
+  ])(
+    "asks only for the line, for as long as it is refused, at the %s of each wait",
+    async (_what, random, waits) => {
+      vi.spyOn(Math, "random").mockReturnValue(random);
+      const page = await start(204, 502, true);
+      await vi.advanceTimersByTimeAsync(HOUR);
+      const waited = page.linesAt
+        .slice(1)
+        .map((at, n) => at - (page.linesAt[n] ?? 0));
+      expect(waited.slice(0, waits.length)).toStrictEqual(waits);
+      expect(new Set(waited.slice(waits.length))).toStrictEqual(
+        new Set(waits.slice(-1))
+      );
+      expect(page.reloads()).toBe(0);
+      expect(tries()).toBeUndefined();
+    }
+  );
+
+  it.each([
+    [
+      "the network comes back",
+      (page: Page) => {
+        page.networkBack();
+      },
+    ],
+    [
+      "the page is on screen again",
+      (page: Page) => {
+        page.looks("visible");
+      },
+    ],
+  ])(
+    "asks at once when %s, instead of the try that waited",
+    async (_what, happens) => {
+      const page = await start(204, 502, true);
+      // Asked at 0, 1, 3, 7, 15 and 31 s. The next one would be at 61 s.
+      await vi.advanceTimersByTimeAsync(40_000);
+      page.looks("hidden");
+      await settle();
+      expect(page.lines).toHaveLength(6);
+      happens(page);
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(page.linesAt.slice(6)).toStrictEqual([
+        40_000, 41_000, 43_000, 47_000, 55_000, 71_000,
+      ]);
+    }
+  );
+
+  it("asks for no other line while one is on its way", async () => {
+    const page = await start(204);
+    page.networkBack();
+    page.looks("visible");
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.lines).toHaveLength(1);
+  });
+
+  it("says that the device was signed out, and asks for no more lines", async () => {
+    const page = await start(204, 502, true);
+    await vi.advanceTimersByTimeAsync(8000);
+    page.signOut();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(page.document.body.textContent).toContain("signed out");
+    const { length } = page.lines;
+    page.networkBack();
+    page.looks("visible");
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(page.lines).toHaveLength(length);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("asks for no more lines once the page is starting over", async () => {
+    const page = await start(204, 502, true);
+    await vi.advanceTimersByTimeAsync(8000);
+    const { length } = page.lines;
+    page.startsOver();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.lines).toHaveLength(length);
+    expect(page.reloads()).toBe(1);
   });
 });

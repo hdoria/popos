@@ -1,6 +1,7 @@
 // A page whose first state the server failed to read, on the built server with
 // a PostgreSQL of its own, in Chromium: it starts over by itself, waiting a
-// little longer each time, and opens once the database answers. Needs
+// little longer each time, and opens once the database answers. And a page
+// whose line of events is refused: it asks for the line again. Needs
 // `npm run build`, Chromium (Playwright) and Docker: runs only with
 // POSTGRES_PROOF=1.
 import { existsSync } from "node:fs";
@@ -73,7 +74,7 @@ const tries = async (page: Page): Promise<string | null> =>
 
 const ready = builtServerReady && existsSync(chromium.executablePath());
 
-describe.skipIf(!ready)("a first state the server failed to read", () => {
+describe.skipIf(!ready)("a page that can't open at first", () => {
   beforeAll(async () => {
     server = await builtServer("Pomar");
     server.command("owner", "Ana Prado");
@@ -131,6 +132,30 @@ describe.skipIf(!ready)("a first state the server failed to read", () => {
       expect(waits[1]).toBeGreaterThan(1800);
       expect(waits[2]).toBeGreaterThan(3600);
       await expect(tries(page)).resolves.toBeNull();
+      expect(problems).toStrictEqual([]);
+    },
+    LATE
+  );
+
+  it(
+    "opens by itself once its line of events is let through, without loading again",
+    async () => {
+      const { page } = await ownerPage();
+      // As the server answers while its database is away.
+      let lines = 0;
+      await page.route("**/events", async (route) => {
+        lines += 1;
+        await (lines > 4 ? route.continue() : route.fulfill({ status: 503 }));
+      });
+      let loads = 0;
+      page.on("request", (request) => {
+        loads += request.isNavigationRequest() ? 1 : 0;
+      });
+      await page.reload();
+      // The fifth line comes 8 to 15 s after the first.
+      await page.locator(APP).waitFor({ timeout: 60_000 });
+      expect(lines).toBe(5);
+      expect(loads).toBe(1);
       expect(problems).toStrictEqual([]);
     },
     LATE
