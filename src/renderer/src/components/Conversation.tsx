@@ -724,16 +724,15 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   useLayoutEffect(() => {
     const el = ref.current
     if (!back || !el || restored.current || focus) return
-    if (back === 'end') {
-      restored.current = true
-      stick.current = true
+    const row = back === 'end' ? null : el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(back.id)}"]`)
+    if (!row && rootId !== undefined) return
+    restored.current = true
+    stick.current = !row
+    if (!row || back === 'end') {
+      // None is near, or that one draws nothing: never a screen with no rows.
       el.scrollTop = el.scrollHeight
       return
     }
-    const row = el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(back.id)}"]`)
-    if (!row) return
-    restored.current = true
-    stick.current = false
     const restore = (): void => { el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - back.offset }
     restore()
     // Chromium replaces content-visibility estimates during the next layout. Its own scroll
@@ -747,7 +746,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       el.removeEventListener('wheel', cancel)
       el.removeEventListener('pointerdown', cancel)
     }
-  }, [back, shown, focus])
+  }, [back, shown, focus, rootId])
 
   // To the end when a message arrives or changes there; the rows growing on their own (a reply
   // streaming, an image loading) are watched below, so a word streamed doesn't lay the list out again.

@@ -271,6 +271,19 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
   });
 
+  it("opens at the end, and not on an empty screen, when what is near draws nothing", async () => {
+    await visit("undrawn=237", async (page) => {
+      await readUpTo(page, "long-235");
+      await open(page, "other");
+      await remove(page, ["long-235", "long-236"]);
+      await open(page, "long");
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await page.waitForSelector('.messages > [data-id="long-259"]');
+    });
+  });
+
   it("goes back to the line of a routine's runs, also when the run that named it is deleted", async () => {
     await visit("quiet=230,231,232", async (page) => {
       await readUpTo(page, "no-news:long-230");

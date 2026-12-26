@@ -73,9 +73,29 @@ const note = (n: number): Message => ({
   text: "Called **Cedar**",
 });
 const notes = new Set(query.get("note")?.split(",").map(Number));
+// The answer to work handed over, as older versions brought it back: kept, and never drawn.
+const undrawn = (n: number): Message => ({
+  ...said("long", n),
+  author: { id: "cedar", kind: "agent" },
+  run: {
+    delegation: {
+      back: "result",
+      conversationId: "other",
+      id: "handed",
+      rootId: "other-0",
+      to: "cedar",
+    },
+    status: "done",
+    steps: [],
+  },
+});
+const answers = new Set(query.get("undrawn")?.split(",").map(Number));
 const line = (n: number): Message => {
   if (lines.has(n)) {
     return quiet(n);
+  }
+  if (answers.has(n)) {
+    return undrawn(n);
   }
   return notes.has(n) ? note(n) : said("long", n);
 };
