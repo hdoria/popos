@@ -416,6 +416,9 @@ export const ImportAgentsDialog = ({
 }): ReactNode => {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // One id for this file as it was picked: tried again after an answer that got
+  // lost, the server makes nothing twice.
+  const clientId = useRef<string>(undefined);
   const sent = useRef(false);
   const shown = useShown();
   const { preview, text } = picked;
@@ -428,7 +431,11 @@ export const ImportAgentsDialog = ({
     setSaving(true);
     setError(null);
     try {
-      const made = await call("importAgentFile", { text });
+      clientId.current ??= crypto.randomUUID();
+      const made = await call("importAgentFile", {
+        clientId: clientId.current,
+        text,
+      });
       toast(
         L("ui.agentTransfer.imported", { n: made.agents.length }),
         undefined,

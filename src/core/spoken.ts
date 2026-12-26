@@ -52,6 +52,19 @@ export function firstSentences(
   return { cut: true, text: kept.trim() || text.slice(0, limit).trim() };
 }
 
+// An answer that begins with the person's name and a colon, as lines do in a call
+// of many, without them. The marks before the words stay. Undefined while what
+// came so far may still turn out to be the name.
+export function unlabeled(text: string, name: string): string | undefined {
+  const label = `${name}:`;
+  const marks = /^(?:\s*\[\[[^\]]*\]\])*\s*/u.exec(text)?.[0] ?? "";
+  const words = text.slice(marks.length);
+  if (words.startsWith(label)) {
+    return marks + words.slice(label.length).trimStart();
+  }
+  return words !== "" && label.startsWith(words) ? undefined : text;
+}
+
 // The kind of voice a name suggests, in the languages here. A guess, until
 // someone can choose an agent's voice.
 export function voiceHint(name: string): "feminine" | "masculine" {

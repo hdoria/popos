@@ -16,6 +16,9 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { PostgresAdministration } from "../src/core/postgres/administration";
+import { pruneMade } from "../src/core/postgres/made-once";
+import { RECEIPT_RETENTION_MS } from "../src/core/postgres/message-receipts";
+import { NAME_LOCK } from "../src/core/postgres/person-names";
 import { PostgresTeams } from "../src/core/postgres/teams";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { accessSummary, EVERYTHING, withTeams } from "../src/shared/access";
@@ -26,6 +29,7 @@ import type {
 } from "../src/shared/agent-transfer";
 import { AGENT_LIMITS } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
+import { FAILED } from "../src/shared/rpc";
 import type { Snapshot } from "../src/shared/rpc";
 import type { Agent, Person, PersonAccess, Skill } from "../src/shared/types";
 import { phoneApp } from "./helpers/phone-app";
@@ -119,6 +123,12 @@ const file = (names: string[], skills?: Record<string, unknown>[]): string =>
     names.map((name) => agentIn(name)),
     skills
   );
+const ask = async (
+  page: Page,
+  text: string,
+  clientId: string
+): Promise<AgentFileImport> =>
+  await page.call<AgentFileImport>("importAgentFile", { clientId, text });
 const recipe = (name: string, agents: string[]) => ({
   agents,
   body: "1. Read the numbers.",
@@ -206,6 +216,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "SELECT (SELECT count(*) FROM agents) || ' ' || (SELECT count(*) FROM skills) || ' ' || (SELECT count(*) FROM activity) AS kept"
       );
       return rows[0]?.kept ?? "";
+    };
+    // Until so many are held back by a lock.
+    const heldBack = async (what: string, n: number): Promise<void> => {
+      await waitFor(what, async () => {
+        const { rows } = await sql.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        );
+        return rows[0]?.n === n;
+      });
     };
 
     beforeAll(async () => {
@@ -1009,6 +1028,295 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         other.hangUp();
       }
     }, 90_000);
+
+    describe("asked again with the same id", () => {
+      it("answers with what the first one made, and makes and tells nothing more", async () => {
+        const boss = await pageOf(owner);
+        const text = file(["Faro", "Lia"], [recipe("week", ["lia"])]);
+        const first = await ask(boss, text, "one");
+        expect(first).toMatchObject({
+          agents: [{ name: "Faro" }, { name: "Lia" }],
+          skills: 1,
+        });
+        const after = await kept();
+        await boss.call("snapshot");
+        const news = boss.events().length;
+        await expect(ask(boss, text, "one")).resolves.toStrictEqual(first);
+        // One more line of the same person, as a phone that came back.
+        await expect(
+          ask(await pageOf(owner), text, "one")
+        ).resolves.toStrictEqual(first);
+        await expect(kept()).resolves.toBe(after);
+        await boss.call("snapshot");
+        expect(
+          boss
+            .events()
+            .slice(news)
+            .filter(({ type }) => type === "agent" || type === "skills_changed")
+        ).toStrictEqual([]);
+
+        // A new id is a new import, and so is each one without any.
+        const again = await ask(boss, text, "two");
+        expect(again.agents.map(({ name }) => name)).toStrictEqual([
+          "Faro 2",
+          "Lia 2",
+        ]);
+        await bring(boss, ["Faro"]);
+        await bring(boss, ["Faro"]);
+        await expect(listed(boss)).resolves.toHaveLength(6);
+      });
+
+      it("waits for the first one while it is being written, and makes one", async () => {
+        const text = file(["Faro"], [recipe("week", ["faro"])]);
+        const boss = await pageOf(owner);
+        const lines = [boss, await pageOf(owner), await pageOf(owner)];
+        const holder = await sql.connect();
+        const answered: AgentFileImport[] = [];
+        try {
+          // The names are held, so the first one can't finish.
+          await holder.query("BEGIN");
+          await holder.query("SELECT pg_advisory_xact_lock($1)", [NAME_LOCK]);
+          const all = lines.map(async (page) => {
+            answered.push(await ask(page, text, "at-once"));
+          });
+          await heldBack("the three to be waiting", 3);
+          expect(answered).toStrictEqual([]);
+          await holder.query("COMMIT");
+          await Promise.all(all);
+        } finally {
+          holder.release();
+        }
+        expect(new Set(answered.map((a) => JSON.stringify(a))).size).toBe(1);
+        await expect(listed(boss)).resolves.toStrictEqual(
+          answered[0]?.agents.map(({ id }) => id)
+        );
+      });
+
+      it("lets a change of access through between the first one and the one that waits", async () => {
+        const text = file(["Faro"], [recipe("week", ["faro"])]);
+        const [boss, again] = [await pageOf(owner), await pageOf(owner)];
+        const administration = new PostgresAdministration(pool);
+        const rita = await make(boss, "Rita");
+        await select(narrow, [rita.id]);
+        const holder = await sql.connect();
+        const ended: string[] = [];
+        const all: Promise<unknown>[] = [];
+        const run = (name: string, work: Promise<unknown>): void => {
+          all.push(
+            (async () => {
+              const made = await work;
+              ended.push(name);
+              return made;
+            })()
+          );
+        };
+        try {
+          // The first one has its receipt and waits for the names. The change
+          // waits for it, and the second one waits behind the change.
+          await holder.query("BEGIN");
+          await holder.query("SELECT pg_advisory_xact_lock($1)", [NAME_LOCK]);
+          run("first", ask(boss, text, "between"));
+          await heldBack("the first to wait for the names", 1);
+          run(
+            "change",
+            administration.setPersonAccess(owner.id, narrow.id, only([]))
+          );
+          await heldBack("the change to wait for the first", 2);
+          run("second", ask(again, text, "between"));
+          await heldBack("the second to wait too", 3);
+          expect(ended).toStrictEqual([]);
+          await holder.query("COMMIT");
+          const [first, , second] = await Promise.all(all);
+          expect(second).toStrictEqual(first);
+        } finally {
+          holder.release();
+        }
+        expect(ended.toSorted()).toStrictEqual(["change", "first", "second"]);
+        await expect(selection(narrow)).resolves.toStrictEqual(only([]));
+        await expect(listed(boss)).resolves.toHaveLength(2);
+      }, 30_000);
+
+      it("counts only the skills that are still here", async () => {
+        const boss = await pageOf(owner);
+        const text = file(
+          ["Faro"],
+          [recipe("week", ["faro"]), recipe("month", ["faro"])]
+        );
+        const first = await ask(boss, text, "gone");
+        expect(first.skills).toBe(2);
+        await sql.query("DELETE FROM skills WHERE name = 'week'");
+        await expect(ask(boss, text, "gone")).resolves.toStrictEqual({
+          ...first,
+          skills: 1,
+        });
+      });
+
+      it("leaves out the agents that were removed since", async () => {
+        const boss = await pageOf(owner);
+        const text = file(["Faro", "Lia"]);
+        const first = await ask(boss, text, "removed");
+        const [faro = "", lia = ""] = first.agents.map(({ id }) => id);
+        const remove = async (id: string): Promise<void> => {
+          await boss.call("archiveAgent", { archived: true, id });
+          await boss.call("deleteAgent", { id });
+        };
+        await remove(faro);
+        await expect(ask(boss, text, "removed")).resolves.toStrictEqual({
+          ...first,
+          agents: [{ id: lia, name: "Lia" }],
+        });
+        await remove(lia);
+        await expect(ask(boss, text, "removed")).resolves.toStrictEqual({
+          ...first,
+          agents: [],
+        });
+      });
+
+      it("is each person's own: the same id from someone else is another import", async () => {
+        const boss = await pageOf(owner);
+        const mine = await ask(boss, file(["Faro"]), "shared");
+        const helper = await pageOf(keeper);
+        // The same file, and another one: neither finds the first person's.
+        const theirs = await ask(helper, file(["Faro"]), "shared");
+        expect(theirs.agents[0]?.name).toBe("Faro 2");
+        expect(theirs.agents[0]?.id).not.toBe(mine.agents[0]?.id);
+        await select(narrow, []);
+        const some = await pageOf(narrow);
+        const other = await ask(some, file(["Lia"]), "shared");
+        expect(other.agents.map(({ name }) => name)).toStrictEqual(["Lia"]);
+        await expect(listed(some)).resolves.toStrictEqual(
+          other.agents.map(({ id }) => id)
+        );
+      });
+
+      it("refuses the id with another file, and an id that isn't one", async () => {
+        const boss = await pageOf(owner);
+        await ask(boss, file(["Faro"]), "taken");
+        const after = await kept();
+        await expect(refusal(ask(boss, file(["Lia"]), "taken"))).resolves.toBe(
+          L("core.madeOnce.conflict")
+        );
+        for (const clientId of ["", "with space", "x".repeat(101)]) {
+          await expect(
+            refusal(ask(boss, file(["Lia"]), clientId))
+          ).resolves.not.toBe("ok");
+        }
+        await expect(kept()).resolves.toBe(after);
+      });
+
+      it("asks again who asks, before it says what was made", async () => {
+        const helper = await pageOf(keeper);
+        await ask(helper, file(["Faro"]), "before");
+        await manages(keeper, false);
+        await expect(
+          refusal(ask(helper, file(["Faro"]), "before"))
+        ).resolves.toBe(L("server.postgresAgents.notAllowed"));
+        await manages(keeper, true);
+      });
+
+      it("keeps no mark of one that failed, and says that it failed", async () => {
+        const boss = await pageOf(owner);
+        const text = file(["Faro"], [recipe("week", ["faro"])]);
+        await sql.query(
+          "ALTER TABLE skills ADD CONSTRAINT no_week CHECK (name <> 'week')"
+        );
+        await expect(ask(boss, text, "failed")).rejects.toMatchObject({
+          code: FAILED,
+          message: L("server.postgresChat.couldntAnswerTryAgain"),
+        });
+        await sql.query("ALTER TABLE skills DROP CONSTRAINT no_week");
+        // A refusal explained isn't one.
+        await expect(ask(boss, "{", "failed")).rejects.not.toHaveProperty(
+          "code",
+          FAILED
+        );
+        await expect(ask(boss, text, "failed")).resolves.toMatchObject({
+          agents: [{ name: "Faro" }],
+        });
+      });
+
+      it("keeps a digest and the ids, for a week, and nothing of the file", async () => {
+        const boss = await pageOf(owner);
+        const { agents } = await ask(boss, file(["Secretive"]), "digest");
+        const { rows } = await sql.query<{ at: string; content_hash: string }>(
+          "SELECT * FROM made_receipts WHERE client_id = 'digest'"
+        );
+        expect(rows).toMatchObject([
+          {
+            made: [agents[0]?.id],
+            method: "importAgentFile",
+            person_id: owner.id,
+          },
+        ]);
+        expect(rows[0]?.content_hash).toMatch(/^[0-9a-f]{64}$/u);
+        expect(JSON.stringify(rows)).not.toMatch(/secretive/iu);
+        const count = async (): Promise<number> => {
+          const left = await sql.query(
+            "SELECT 1 FROM made_receipts WHERE client_id = 'digest'"
+          );
+          return left.rows.length;
+        };
+        const at = Number(rows[0]?.at);
+        await pruneMade(pool, at + RECEIPT_RETENTION_MS);
+        await expect(count()).resolves.toBe(1);
+        await pruneMade(pool, at + RECEIPT_RETENTION_MS + 1);
+        await expect(count()).resolves.toBe(0);
+      });
+
+      it("brings them in once when the answer never reaches the phone, through the app's own line", async () => {
+        const boss = await pageOf(owner);
+        const { ImportDesk, Link, fetchHttp } = await phoneApp();
+        const link = new Link(base, owner.id, null, undefined, fetchHttp);
+        const sent: unknown[] = [];
+        let lost = 2;
+        const team: PhoneTeam = {
+          agents: [],
+          // The team stays as it was: only the server can say that they came in.
+          reload: async () => {
+            await Promise.resolve();
+          },
+          request: new Proxy(link.call, {
+            apply: async (call, _team, args: unknown[]): Promise<unknown> => {
+              const answer: unknown = await Reflect.apply(call, link, args);
+              if (args[0] === "importAgentFile") {
+                sent.push(args[1]);
+                lost -= 1;
+                if (lost >= 0) {
+                  throw new Error("the answer was lost");
+                }
+              }
+              return answer;
+            },
+          }),
+        };
+        const hangUp = link.incoming(() => {});
+        try {
+          const desk = new ImportDesk(team);
+          const bytes = new TextEncoder().encode(file(["Faro", "Lia"]));
+          await desk.pick(picked(bytes));
+          await desk.confirm();
+          expect([desk.unsure, desk.repeats, desk.done]).toStrictEqual([
+            true,
+            true,
+            null,
+          ]);
+          await desk.confirm();
+          expect(desk.unsure).toBeTruthy();
+          await desk.confirm();
+          expect(desk.done?.map(({ name }) => name)).toStrictEqual([
+            "Faro",
+            "Lia",
+          ]);
+          expect(sent).toHaveLength(3);
+          expect(new Set(sent.map((p) => JSON.stringify(p))).size).toBe(1);
+          await expect(listed(boss)).resolves.toStrictEqual(
+            desk.done?.map(({ id }) => id).toSorted()
+          );
+        } finally {
+          hangUp();
+        }
+      }, 90_000);
+    });
 
     it("takes back what it gave, as long as a file may be", async () => {
       const boss = await pageOf(owner);

@@ -5,7 +5,7 @@
 // routine, and their skills for them alone.
 import { randomUUID } from "node:crypto";
 
-import { and, arrayOverlaps, eq, isNull, or, sql } from "drizzle-orm";
+import { and, arrayOverlaps, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import { seesAgent } from "../../shared/access";
@@ -32,6 +32,8 @@ import { presentPerson } from "./agents";
 import type { PostgresAgents } from "./agents";
 import type { ChatDelivery } from "./chat";
 import { drizzleOn } from "./drizzle";
+import { madeBefore, recordMade } from "./made-once";
+import type { MadeRequest } from "./made-once";
 import { agentNameKey, looksLikePerson, NAME_LOCK } from "./person-names";
 import { agents, people } from "./schema";
 import { SKILLS_LOCK } from "./skills";
@@ -180,6 +182,26 @@ async function grant(
   );
 }
 
+// What an earlier import made, as it is now: the agents that are still here, by
+// their names of today, and how many of its skills are.
+async function importedBefore(
+  c: PoolClient,
+  made: readonly string[]
+): Promise<AgentFileImport> {
+  const db = drizzleOn(c);
+  const rows = await db
+    .select({ id: agents.id, name: agents.name })
+    .from(agents)
+    .where(and(inArray(agents.id, [...made]), isNull(agents.deletedAt)));
+  const names = new Map(rows.map(({ id, name }) => [id, name]));
+  const found = made.flatMap((id) => {
+    const name = names.get(id);
+    return name === undefined ? [] : [{ id, name }];
+  });
+  const recipes = await db.$count(skills, inArray(skills.id, [...made]));
+  return { agents: found, skills: recipes };
+}
+
 export class AgentTransfer {
   private readonly agents: Pick<PostgresAgents, "add" | "announce">;
   private readonly pool: Pool;
@@ -281,6 +303,7 @@ export class AgentTransfer {
             ...(agent.was === undefined ? {} : { was: agent.was }),
           })),
           left: plan.left,
+          once: true,
           skills: plan.skills.map((skill) => ({
             body: skill.body,
             description: skill.description,
@@ -294,15 +317,25 @@ export class AgentTransfer {
   }
 
   // All of it or nothing. The page showed a preview, and the file comes again: it
-  // is read and checked as if no one had seen it.
+  // is read and checked as if no one had seen it. With a `clientId`, one asked
+  // again answers with what the first made (made-once.ts), and tells no one.
   async import(
     actorId: string,
     text: string,
+    clientId?: string,
     now = Date.now()
   ): Promise<AgentFileImport> {
     const made = await transaction(this.pool, async (c) => {
       await shareAdministration(c);
       const actor = await manager(c, actorId);
+      const request: MadeRequest | undefined =
+        clientId === undefined
+          ? undefined
+          : { clientId, method: "importAgentFile", personId: actor.id };
+      const before = request && (await madeBefore(c, request, text, now));
+      if (before !== undefined) {
+        return { ...(await importedBefore(c, before)), news: false, out: [] };
+      }
       const file = readAgentFile(text);
       await c.query("SELECT pg_advisory_xact_lock($1)", [NAME_LOCK]);
       await c.query("SELECT pg_advisory_xact_lock($1)", [SKILLS_LOCK]);
@@ -351,17 +384,24 @@ export class AgentTransfer {
       if (recipes.length > 0) {
         await drizzleOn(c).insert(skills).values(recipes);
       }
+      if (request !== undefined) {
+        await recordMade(c, request, [
+          ...ids.values(),
+          ...recipes.map(({ id }) => id),
+        ]);
+      }
       return {
         agents: plan.agents.map(({ key, name }) => ({
           id: ids.get(key) ?? "",
           name,
         })),
+        news: recipes.length > 0,
         out,
         skills: recipes.length,
       };
     });
     this.agents.announce(made.out);
-    if (made.skills > 0) {
+    if (made.news) {
       this.skillsChanged();
     }
     return { agents: made.agents, skills: made.skills };

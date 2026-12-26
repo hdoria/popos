@@ -36,6 +36,8 @@ struct AgentExport: View {
     @State private var desk: ExportDesk
     @State private var error: String?
     @State private var shared: URL?
+    /// The last one shared: `shared` is empty by the time the share sheet has closed.
+    @State private var out: URL?
 
     init(store: Store, agent: Agent) {
         self.store = store
@@ -55,7 +57,9 @@ struct AgentExport: View {
         }
         .tint(Theme.accent)
         .presentationDetents([.large])
-        .sheet(item: $shared, onDismiss: { ExportFile.erase() }) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
+        .onChange(of: desk.file == nil) { if let file = desk.file { announce(brings(file)) } }
+        .onChange(of: desk.blocked) { if $1 == .many { announce(tooMany) } }
+        .sheet(item: $shared, onDismiss: { if let out { Task { await ExportFile.erase(out, after: ExportFile.grace) } } }) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
         .leaves(store, allowed: store.exportsAgents) {
             desk.close()
             shared = nil
@@ -76,7 +80,7 @@ struct AgentExport: View {
                 Toggle(isOn: Binding(get: { desk.has(a.id) }, set: { if $0 != desk.has(a.id) { desk.toggle(a.id) } })) { Text(verbatim: oneLine(a.name)) }
             }
         } header: { Text("Agentes para exportar") } footer: {
-            if desk.blocked == .many { Text("Um arquivo leva até \(AgentFileLimits.agents) agentes.") }
+            if desk.blocked == .many { Text(verbatim: tooMany) }
         }
         Section {
             Button(desk.preparing ? "Preparando o arquivo…" : "Preparar o arquivo") { prepare() }.disabled(desk.preparing || desk.blocked != nil)
@@ -85,10 +89,8 @@ struct AgentExport: View {
 
     /// The file as the server wrote it, to be read before it leaves the phone.
     @ViewBuilder private func written(_ file: AgentFile) -> some View {
-        let agents = String(localized: "\(file.agents.count) agentes")
-        let skills = file.skills.isEmpty ? String(localized: "nenhuma skill") : String(localized: "\(file.skills.count) skills")
         Section {
-            Text("O arquivo tem \(agents) e \(skills).").font(.system(size: 16, weight: .semibold))
+            Text(verbatim: brings(file)).font(.system(size: 16, weight: .semibold))
             Text("Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos.").font(.footnote).foregroundStyle(Theme.text2)
         }
         if !file.findings.isEmpty {
@@ -110,14 +112,31 @@ struct AgentExport: View {
         }
     }
 
+    private var tooMany: String { String(localized: "Um arquivo leva até \(AgentFileLimits.agents) agentes.") }
+
+    private func brings(_ file: AgentFile) -> String {
+        let agents = String(localized: "\(file.agents.count) agentes")
+        let skills = file.skills.isEmpty ? String(localized: "nenhuma skill") : String(localized: "\(file.skills.count) skills")
+        return String(localized: "O arquivo tem \(agents) e \(skills).")
+    }
+
     private func prepare() {
         error = nil
-        Task { do { try await desk.prepare() } catch { self.error = words(error) } }
+        Task { do { try await desk.prepare() } catch { wrong(error) } }
+    }
+
+    private func wrong(_ e: any Error) {
+        let why = words(e)
+        error = why
+        announce(why, failed: true)
     }
 
     private func share(_ file: AgentFile) {
         guard shared == nil else { return }
-        do { shared = try ExportFile.write(file.name, file.text) } catch { store.problem = String(localized: "Não consegui gerar o arquivo neste aparelho.") }
+        do {
+            let made = try ExportFile.write(file.name, file.text)
+            (out, shared) = (made, made)
+        } catch { store.problem = String(localized: "Não consegui gerar o arquivo neste aparelho.") }
     }
 
     private func findingName(_ kind: String) -> String {
@@ -157,10 +176,11 @@ struct AgentImport: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.json, .plainText, UTType(filenameExtension: "md") ?? .plainText]) { picked in
             switch picked {
             case .success(let url): run { try await desk.pick(size: nil) { try PickedFile.read(url) } }
-            case .failure: error = words(FileProblem.unread)
+            case .failure: wrong(FileProblem.unread)
             }
         }
         .onChange(of: store.agents) { desk.look() }
+        .onChange(of: desk.unsure && !desk.sending) { if $1 { announce([inDoubt, desk.repeats ? askAgain : lookAgain].joined(separator: " ")) } }
         .onChange(of: desk.done) { if let done = $1 { came(done) } }
         .leaves(store, allowed: store.importsAgents) {
             desk.close()
@@ -186,9 +206,13 @@ struct AgentImport: View {
             }
             if desk.unsure && !desk.sending {
                 Section {
-                    Text("A resposta não chegou, e os agentes podem ter entrado.").font(.system(size: 15, weight: .semibold))
-                    Text("Confira a prévia de novo antes de importar: se eles já entraram, os nomes aparecem como já em uso aqui.").font(.footnote).foregroundStyle(Theme.text2)
-                    Button("Conferir de novo") { run { try await desk.recheck() } }.disabled(desk.reading)
+                    Text(verbatim: inDoubt).font(.system(size: 15, weight: .semibold))
+                    Text(verbatim: desk.repeats ? askAgain : lookAgain).font(.footnote).foregroundStyle(Theme.text2)
+                    if desk.repeats {
+                        Button("Tentar de novo") { run { try await desk.confirm() } }.disabled(desk.reading)
+                    } else {
+                        Button("Conferir de novo") { run { try await desk.recheck() } }.disabled(desk.reading)
+                    }
                 }
             } else {
                 Section {
@@ -233,9 +257,19 @@ struct AgentImport: View {
         }
     }
 
+    private var inDoubt: String { String(localized: "Não deu para confirmar a importação, e os agentes podem ter entrado.") }
+    private var askAgain: String { String(localized: "Tente de novo: se eles já entraram, nada entra duas vezes.") }
+    private var lookAgain: String { String(localized: "Confira a prévia de novo antes de importar: se eles já entraram, os nomes aparecem como já em uso aqui.") }
+
     private func run(_ work: @escaping @MainActor () async throws -> Void) {
         error = nil
-        Task { do { try await work() } catch { self.error = words(error) } }
+        Task { do { try await work() } catch { wrong(error) } }
+    }
+
+    private func wrong(_ e: any Error) {
+        let why = words(e)
+        error = why
+        announce(why, failed: true)
     }
 
     /// Who came in: said, and the page of the first one, when this person sees it.

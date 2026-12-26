@@ -113,11 +113,14 @@ export function FormSection({
   header = null,
   footer = null,
   footerColor,
+  footerSpoken = false,
   background,
   children,
 }: {
   header?: string | null;
   footer?: string | null;
+  /** The footer is a notice: a screen reader says it when it shows up. */
+  footerSpoken?: boolean;
   footerColor?: Color;
   background?: Color;
   children?: ReactNode;
@@ -127,7 +130,7 @@ export function FormSection({
     <View style={{ alignSelf: 'stretch', paddingHorizontal: 16, gap: 6 }}>
       {header != null && header.length > 0 ? <GroupLabel text={header} style={{ paddingLeft: 4, paddingTop: 2 }} /> : null}
       <View style={{ alignSelf: 'stretch', backgroundColor: background ?? T.panel, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 4 }}>{children}</View>
-      {footer != null && footer.length > 0 ? <Text style={[body(13), { color: footerColor ?? T.text3, paddingHorizontal: 4 }]}>{footer}</Text> : null}
+      {footer != null && footer.length > 0 ? <Text accessibilityLiveRegion={footerSpoken ? 'polite' : undefined} style={[body(13), { color: footerColor ?? T.text3, paddingHorizontal: 4 }]}>{footer}</Text> : null}
     </View>
   );
 }

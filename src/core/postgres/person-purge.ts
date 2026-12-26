@@ -10,7 +10,7 @@ import { forgetEmailOf } from './person-emails'
 import { forgetWordsSavedAs } from './proposal-words'
 import {
   agentMemories, agentReplies, aiUsage, browserSessionPeople, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
-  documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, personKeys, pushDevices, readState, routines, routineWatchers, tasks, teamCardComments, teamCards, toolApprovals, unread
+  documentArrivals, emailOutbox, madeReceipts, messageNotices, messageReceipts, people, personalMemories, personKeys, pushDevices, readState, routines, routineWatchers, tasks, teamCardComments, teamCards, toolApprovals, unread
 } from './schema'
 
 const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
@@ -71,6 +71,7 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.delete(unread).where(eq(unread.personId, id))
   await db.delete(messageNotices).where(eq(messageNotices.personId, id))
   await db.delete(messageReceipts).where(eq(messageReceipts.personId, id))
+  await db.delete(madeReceipts).where(eq(madeReceipts.personId, id))
 
   // DM deletion cascades through messages, files, routines, replies, approvals and question drafts.
   // In channels the private direction for a retry goes, and what they were asked to approve in a service, for their
