@@ -762,13 +762,17 @@ private struct SendFiles: View {
         .padding(.horizontal, 16)
     }
 
+    private var title: Text {
+        let names = offer.agents.map(\.name).formatted(.list(type: .and))
+        return Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)")
+    }
+
     private var option: some View {
         Button { draft.leave = on ? nil : offer.leave } label: {
             HStack(spacing: 10) {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 20)).foregroundStyle(on ? Theme.accent : Theme.text3)
                 VStack(alignment: .leading, spacing: 2) {
-                    let names = offer.agents.map(\.name).formatted(.list(type: .and))
-                    Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)").font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                    title.font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
                     if on { Text(hint).font(.caption) }
                 }
                 Spacer(minLength: 0)
@@ -777,8 +781,10 @@ private struct SendFiles: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint(hint)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        // A switch, which says that it is off too.
+        .accessibilityRepresentation {
+            Toggle(isOn: Binding(get: { on }, set: { draft.leave = $0 ? offer.leave : nil })) { title }.accessibilityHint(hint)
+        }
     }
 }
 
