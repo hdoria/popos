@@ -3,6 +3,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+import { isSeq, parseDocument } from "yaml";
+
 const REPO = path.join(import.meta.dirname, "../..");
 export const read = (file: string): string =>
   readFileSync(path.join(REPO, file), "utf-8");
@@ -28,7 +30,8 @@ const loads = (file: string): string[] =>
         ) ?? to
     );
 
-const reached = (from: readonly string[]): string[] => {
+/** These files and all they load of this repository. */
+export const reached = (from: readonly string[]): string[] => {
   const found = new Set(from);
   for (const file of found) {
     if (/\.tsx?$/u.test(file)) {
@@ -61,5 +64,18 @@ export const unlisted = (
     (file) =>
       !file.startsWith("locales/") &&
       !listed.some((glob) => path.matchesGlob(file, glob))
+  );
+};
+
+/** Whether a pull request that changes only this file starts the workflow. */
+export const watches = (workflow: string, file: string): boolean => {
+  const paths = parseDocument(read(workflow)).getIn([
+    "on",
+    "pull_request",
+    "paths",
+  ]);
+  return (
+    isSeq(paths) &&
+    paths.items.some((glob) => path.matchesGlob(file, String(glob)))
   );
 };
