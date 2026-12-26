@@ -1124,8 +1124,8 @@ export class Store {
   get draftsAgents(): boolean { return this.managesAgents && this.s.agentAccess.answers && this.serves('draftAgent') }
   /** What may be done to this agent: its form, bringing it back, or nothing. */
   offers(a: Agent): 'edit' | 'restore' | null { return this.managesAgents ? this.s.agentAccess.offers(a) : null }
-  /** A new agent may start in test, seen only by who manages agents. */
-  get testsAgents(): boolean { return this.managesAgents && this.serves('releaseAgent') && this.s.agentAccess.testsFirst(this.me, this.people) }
+  /** A new agent may start in test, seen only by who manages agents. `first`: the first of all, which never does. */
+  testsAgents(first = false): boolean { return this.managesAgents && this.serves('releaseAgent') && this.s.agentAccess.testsFirst(this.me, this.people, first) }
   private readonly agentReleases = new AgentReleases(this, () => this.changed())
   /** May give this agent in test to the team. */
   releases(a: Agent): boolean { return this.serves('releaseAgent') && this.s.agentAccess.releases(a) }
@@ -1144,9 +1144,9 @@ export class Store {
    * Makes the agent and puts it in its channels: its id, or null when this person doesn't see it.
    * Made, it stays, even when a channel doesn't take it.
    */
-  async createAgent(form: AgentFields, handleTyped: boolean): Promise<string | null> {
+  async createAgent(form: AgentFields, handleTyped: boolean, first = false): Promise<string | null> {
     const { sessions } = this
-    const f = { ...form, testing: form.testing && this.testsAgents }
+    const f = { ...form, testing: form.testing && this.testsAgents(first) }
     const id = await this.makeAgent(f, handleTyped)
     if (id === null) return null
     if (this.agent(id) === null && sessions === this.sessions) await this.reload()

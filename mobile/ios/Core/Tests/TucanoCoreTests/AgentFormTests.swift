@@ -27,6 +27,10 @@ struct AgentFormTests {
         #expect(f.look == AgentLook(color: "teal", customColor: "#112233", avatar: controller, avatarFinish: "felt"))
         #expect(f.ai == AiChoice(provider: "openai", model: "gpt-6-luna", account: "c1"))
         #expect(f.channels == ["geral"])
+        #expect([f.wiki, "\(f.testing)"] == ["none", "false"])
+        let trial = AgentFields(try read(#"{"id":"a","testing":true,"wiki":"read"}"#), in: [])
+        #expect(trial.testing)
+        #expect(trial.readsWiki)
     }
 
     @Test func aNewAgentStartsInTestAndEachChoiceIsSentOnlyWhenMade() throws {

@@ -67,6 +67,8 @@ export const FirstAgentBack = createContext<((back: (() => void) | null) => void
  */
 export function FirstAgentFlow({ done, gone = done }: { done: () => void; gone?: () => void }) {
   const store = useStore();
+  // The first of all: decided once, since making it changes the team.
+  const [first] = useState(() => store.team.length === 0);
   const T = useTheme();
   const [born, setBorn] = useState<AgentPlan | null>(null); // a template, ready: the agent being born
   const [picked, setPicked] = useState<AgentTemplateKind | null>(null);
@@ -125,7 +127,7 @@ export function FirstAgentFlow({ done, gone = done }: { done: () => void; gone?:
       <AnimatedContent targetState={born} contentKey={(b) => (b != null ? 'birth' : 'choosing')} transitionSpec={transition} style={{ backgroundColor: T.bg }}>
         {(plan) =>
           plan != null ? (
-            <AgentBirth plan={plan} change={setBorn} back={() => setBorn(null)} done={() => doneRef.current()} />
+            <AgentBirth plan={plan} first={first} change={setBorn} back={() => setBorn(null)} done={() => doneRef.current()} />
           ) : (
             <Choosing
               picked={picked}
@@ -149,6 +151,7 @@ export function FirstAgentFlow({ done, gone = done }: { done: () => void; gone?:
       {editing != null ? (
         <AgentEditor
           existing={null}
+          first={first}
           job={editing.job}
           onDismiss={() => setEditing(null)}
           created={() => doneRef.current()}
@@ -469,10 +472,11 @@ export class AgentPlan {
   }
 }
 
-function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p: AgentPlan) => void; back: () => void; done: () => void }) {
+function AgentBirth({ plan, first, change, back, done }: { plan: AgentPlan; first: boolean; change: (p: AgentPlan) => void; back: () => void; done: () => void }) {
   const store = useStore();
   const T = useTheme();
   const [naming, setNaming] = useState(false);
+  const tests = store.testsAgents(first);
   const [testing, setTesting] = useState(firstAsked.testing);
   const calling = useRef(false); // at once, before the next drawing: two quick taps make one agent
   const [busy, setBusy] = useState(false);
@@ -501,7 +505,7 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
     setBusy(true);
     void (async () => {
       try {
-        await store.createAgent({ ...newAgent, name, handle, role: tpl.role, look: { color: plan.color }, instructions: tpl.instructions, testing }, true);
+        await store.createAgent({ ...newAgent, name, handle, role: tpl.role, look: { color: plan.color }, instructions: tpl.instructions, testing }, true, first);
         if (!alive.current) return;
         haptic('confirm');
         done();
@@ -538,7 +542,7 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
           />
         </View>
         <BirthCard plan={plan} change={change} naming={naming} setNaming={setNaming} nameFocus={nameFocus} style={{ marginTop: 20 }} />
-        {store.testsAgents ? (
+        {tests ? (
           <View style={{ alignSelf: 'stretch', marginTop: 14, marginHorizontal: -16 }}>
             <TestFirst testing={testing} onChange={setTesting} />
           </View>
@@ -547,7 +551,7 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
       </ScrollView>
       <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 6, gap: 4 }}>
         <BigButton
-          title={store.testsAgents && testing ? t('Criar') : tpl.feminine ? t('Chamar a %@ pro time', name) : t('Chamar o %@ pro time', name)}
+          title={tests && testing ? t('Criar') : tpl.feminine ? t('Chamar a %@ pro time', name) : t('Chamar o %@ pro time', name)}
           enabled={!busy && name.length > 0 && wrong === null}
           busy={busy}
           onClick={call}

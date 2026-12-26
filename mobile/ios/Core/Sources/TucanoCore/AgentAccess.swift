@@ -17,9 +17,10 @@ public struct AgentAccess: Equatable, Sendable {
     }
 
     /// Whether a new agent may start in test: with someone here to keep it from, and for whoever sees every agent (no one
-    /// could show the others this one before its release). Not before the app knows who this person is.
-    public func testsFirst(_ me: Person?, among people: [Person]) -> Bool {
-        guard manage, let me else { return false }
+    /// could show the others this one before its release). Not before the app knows who this person is, and never
+    /// the `first` agent of all: whoever is here already would find a team without one.
+    public func testsFirst(_ me: Person?, among people: [Person], first: Bool = false) -> Bool {
+        guard manage, !first, let me else { return false }
         return !me.limited && people.count > 1
     }
 

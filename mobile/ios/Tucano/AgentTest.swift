@@ -7,7 +7,7 @@ import UIKit
 
 extension Store: AgentServer {}
 
-/// Whether a new agent starts in test, where that is offered (Store.testsAgents).
+/// Whether a new agent starts in test, where that is offered (Store.testsAgents(first:)).
 struct TestFirst: View {
     @Binding var testing: Bool
 

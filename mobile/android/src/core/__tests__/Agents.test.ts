@@ -209,10 +209,12 @@ test('starting in test is offered as on the page: to who manages agents, sees th
   expect(access.testsFirst(owner, [owner])).toBe(false)
   expect(access.testsFirst(me({ limited: true }), [owner, me()])).toBe(false)
   expect(new AgentAccess().testsFirst(me(), [owner, me()])).toBe(false)
+  // The first of all is for whoever is here already.
+  expect(access.testsFirst(me(), [owner, me()], true)).toBe(false)
   // Not before the app knows who this person is.
   expect(access.testsFirst(null, [owner, me()])).toBe(false)
-  expect((await open(team(manager, TESTS))).store.testsAgents).toBe(true)
-  expect((await open(team(manager))).store.testsAgents).toBe(false)
+  expect((await open(team(manager, TESTS))).store.testsAgents()).toBe(true)
+  expect((await open(team(manager))).store.testsAgents()).toBe(false)
 })
 
 test('an agent in test goes to the team by who manages agents, on a server that takes it', async () => {
@@ -278,7 +280,7 @@ test('signed out, nothing of making agents stays: not the right, nor an answer s
   const late = store.createAgent({ ...firstAsked, name: 'Bia' }, false)
   await vi.waitFor(() => expect(calls).toBe(2))
   store.phase = 'signedOut'
-  expect([store.managesAgents, store.testsAgents]).toEqual([false, false])
+  expect([store.managesAgents, store.testsAgents()]).toEqual([false, false])
   answer({ id: 'novo', name: 'Bia' })
   expect(await late).toBeNull()
   expect(store.problem).toBeNull()
@@ -318,4 +320,45 @@ test('signed out while an agent goes into its channels, it goes into no other an
   expect(await store.createAgent({ ...askedAll, testing: false }, false)).toBeNull()
   expect(methods(sent)).toEqual(['createAgent', 'setChannelMembers'])
   expect(store.problem).toBeNull()
+})
+
+test('the first agent of all is made for the team, whatever the form says', async () => {
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: () => ({ id: 'novo', name: 'Ana' }) }, joined({ id: 'novo', name: 'Ana' }, team(manager, TESTS)))
+  expect(await store.createAgent({ ...firstAsked, name: 'Ana' }, false, true)).toBe('novo')
+  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '' }]])
+})
+
+test('released late, the agent is read again, and shows no more as in test', async () => {
+  const made = { id: 'novo', name: 'Ana', instructions: '' }
+  const at = { reads: 0 }
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: lose })
+  await expect(store.createAgent({ ...firstAsked, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
+  const answer = call.getMockImplementation()!
+  call.mockImplementation(async (...args: unknown[]) =>
+    args[0] === 'snapshot' ? joined({ ...made, ...(at.reads++ === 0 && { testing: true }) }, team(manager, TESTS)) : answer(...args))
+  expect(await store.createAgent({ ...newAgent, name: 'Ana' }, false)).toBe('novo')
+  expect(methods(sent)).toEqual(['createAgent', 'releaseAgent'])
+  expect(store.agent('novo')?.raw).not.toHaveProperty('testing')
+})
+
+test('a creation that fails after signing out is not remembered for whoever comes next', async () => {
+  let fail = () => {}
+  const { store } = await open(team(manager, TESTS), { createAgent: () => new Promise((_, no) => { fail = () => no(new Error('offline')) }) as unknown as JSON })
+  const late = store.createAgent({ ...firstAsked, name: 'Ana' }, false)
+  store.phase = 'signedOut'
+  fail()
+  await expect(late).rejects.toMatchObject({ offline: true })
+  store.agents = [Agent.decode({ id: 'x', name: 'Ana', instructions: '' })]
+  expect(store.madeBefore('Ana')).toBeNull()
+})
+
+test('a release still on its way at the sign-out keeps nothing busy, and says nothing afterwards', async () => {
+  let answer = () => {}
+  const { store } = await open(joined({ id: 't', name: 'Teo', testing: true }, team(manager, TESTS)), { releaseAgent: () => new Promise((done) => { answer = () => done(null) }) as unknown as JSON })
+  const late = store.releaseAgent('t')
+  expect(store.releasing('t')).toBe(true)
+  store.phase = 'signedOut'
+  expect(store.releasing('t')).toBe(false)
+  answer()
+  expect(await late).toBe(false)
 })

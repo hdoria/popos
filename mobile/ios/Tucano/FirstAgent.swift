@@ -10,6 +10,8 @@ struct FirstAgentFlow: View {
     let done: () -> Void
     var gone: (() -> Void)?
 
+    // The first of all: decided once, since making it changes the team.
+    @State private var first: Bool?
     @State private var born: AgentPlan? // a template, ready: the agent being born
     @State private var picked: AgentTemplate.Kind?
     @State private var text = ""
@@ -24,18 +26,19 @@ struct FirstAgentFlow: View {
     var body: some View {
         Group {
             if let plan = Binding($born) {
-                AgentBirth(plan: plan, back: { withAnimation(.spring(duration: 0.4)) { born = nil } }, done: done)
+                AgentBirth(plan: plan, first: first == true, back: { withAnimation(.spring(duration: 0.4)) { born = nil } }, done: done)
                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
             } else {
                 choosing.transition(.opacity)
             }
         }
         .background(Theme.bg.ignoresSafeArea())
+        .onAppear { if first == nil { first = store.team.isEmpty } }
         .onDisappear { dictation.stop() }
         .onChange(of: store.managesAgents, initial: true) { if !$1 { (gone ?? done)() } }
         .onChange(of: dictation.problem) { if let p = dictation.problem { problem = p; dictation.problem = nil } }
         .sheet(item: $form, onDismiss: { if made { done() } }) {
-            AgentEditor(existing: nil, job: $0.job) { _ in made = true }
+            AgentEditor(existing: nil, job: $0.job, first: first == true) { _ in made = true }
         }
     }
 
@@ -222,6 +225,7 @@ struct AgentPlan: Equatable {
 
 private struct AgentBirth: View {
     @Binding var plan: AgentPlan
+    let first: Bool
     let back: () -> Void
     let done: () -> Void
     @Environment(Store.self) private var store
@@ -249,7 +253,7 @@ private struct AgentBirth: View {
                     Spacer(minLength: 0)
                 }
                 card.padding(.top, 20)
-                if store.testsAgents {
+                if store.testsAgents(first: first) {
                     TestFirst(testing: $testing).padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous)).padding(.top, 14)
                 }
                 if let told { Text(told).font(.footnote).foregroundStyle(Theme.danger).padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading) }
@@ -261,7 +265,7 @@ private struct AgentBirth: View {
             VStack(spacing: 4) {
                 Button { Task { await call() } } label: {
                     if busy { ProgressView().tint(.white) } else {
-                        Text(store.testsAgents && testing ? String(localized: "Criar") : t.feminine ? String(localized: "Chamar a \(name) pro time") : String(localized: "Chamar o \(name) pro time")).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(store.testsAgents(first: first) && testing ? String(localized: "Criar") : t.feminine ? String(localized: "Chamar a \(name) pro time") : String(localized: "Chamar o \(name) pro time")).lineLimit(1).minimumScaleFactor(0.8)
                     }
                 }
                 .buttonStyle(.big)
@@ -363,7 +367,7 @@ private struct AgentBirth: View {
         busy = true
         defer { busy = false }
         do {
-            _ = try await store.createAgent(fields, handleTyped: true)
+            _ = try await store.createAgent(fields, handleTyped: true, first: first)
             guard store.managesAgents else { return } // closed meanwhile
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             done()

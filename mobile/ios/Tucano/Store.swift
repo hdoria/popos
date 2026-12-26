@@ -434,8 +434,8 @@ final class Store {
     var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
     /// What may be done to this agent: its form, bringing it back, or nothing.
     func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
-    /// A new agent may start in test, seen only by who manages agents.
-    var testsAgents: Bool { managesAgents && serves("releaseAgent") && agentAccess.testsFirst(me, among: people) }
+    /// A new agent may start in test, seen only by who manages agents. `first`: the first of all, which never does.
+    func testsAgents(first: Bool = false) -> Bool { managesAgents && serves("releaseAgent") && agentAccess.testsFirst(me, among: people, first: first) }
     /// May give this agent in test to the team.
     func releases(_ a: Agent) -> Bool { serves("releaseAgent") && agentAccess.releases(a) }
     func releasing(_ id: String) -> Bool { agentReleases.going(id) }
@@ -841,10 +841,10 @@ final class Store {
     // agents
     /// Makes the agent and puts it in its channels: its id, or nil when this person doesn't see it.
     /// Made, it stays, even when a channel doesn't take it.
-    func createAgent(_ form: AgentFields, handleTyped: Bool) async throws -> String? {
+    func createAgent(_ form: AgentFields, handleTyped: Bool, first: Bool = false) async throws -> String? {
         let session = sessions
         var f = form
-        f.testing = form.testing && testsAgents
+        f.testing = form.testing && testsAgents(first: first)
         guard let id = try await makeAgent(f, handleTyped: handleTyped) else { return nil }
         let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if agent(id) == nil, session == sessions { await reload() }

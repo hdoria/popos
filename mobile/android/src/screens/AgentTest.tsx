@@ -58,7 +58,7 @@ export function AgentInTest({ agent }: { agent: Agent }) {
       </Text>
       {store.releases(agent) ? (
         <View style={{ alignItems: 'flex-start' }}>
-          <SmallButton title={t('Liberar para a equipe')} enabled={!store.releasing(agent.id)} onClick={release} />
+          <SmallButton title={t('Liberar para a equipe')} enabled={!store.releasing(agent.id)} style={{ minHeight: 44 }} onClick={release} />
         </View>
       ) : null}
     </View>

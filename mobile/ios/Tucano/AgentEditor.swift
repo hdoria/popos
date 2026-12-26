@@ -26,6 +26,7 @@ enum Characters {
 struct AgentEditor: View {
     var existing: Agent?
     var job = "" // what the person said the new agent will do: a draft is made of it at once
+    var first = false // the first agent of all
     var created: (String?) -> Void = { _ in } // made: its id, or nil when this person doesn't see it yet
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -49,7 +50,7 @@ struct AgentEditor: View {
     }
     /// The agent as it is now, not as it was when the form opened.
     private var current: Agent? { existing.map { store.agent($0.id) ?? $0 } }
-    private var testing: Bool { current.map(\.inTest) ?? (store.testsAgents && f.testing) }
+    private var testing: Bool { current.map(\.inTest) ?? (store.testsAgents(first: first) && f.testing) }
     /// Who may no longer do this, or was signed out, stops seeing the form.
     private var allowed: Bool { current.map { store.offers($0) == .edit } ?? store.managesAgents }
 
@@ -103,7 +104,7 @@ struct AgentEditor: View {
                         if store.serves("wiki"), !f.wikiKnown { Text("O app não conhece a escolha atual deste agente sobre a wiki. Ela fica como está até você mudar aqui.") }
                     }
                 }
-                if existing == nil, store.testsAgents { Section { TestFirst(testing: $form.fields.testing) } }
+                if existing == nil, store.testsAgents(first: first) { Section { TestFirst(testing: $form.fields.testing) } }
                 if !channels.isEmpty {
                     Section {
                         ForEach(channels) { c in
@@ -327,7 +328,7 @@ struct AgentEditor: View {
         defer { busy = false }
         do {
             var made: String?
-            if let a = existing { try await store.updateAgent(a.id, from: was, to: f) } else { made = try await store.createAgent(f, handleTyped: handleTyped) }
+            if let a = existing { try await store.updateAgent(a.id, from: was, to: f) } else { made = try await store.createAgent(f, handleTyped: handleTyped, first: first) }
             guard allowed else { return } // closed meanwhile: the person stays where they are
             if existing == nil { created(made) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)

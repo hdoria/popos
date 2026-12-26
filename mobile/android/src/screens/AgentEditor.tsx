@@ -69,11 +69,14 @@ function modelLabel(e: AiEntry): string {
  */
 export function AgentEditor({
   existing,
+  first = false,
   job: said = '',
   onDismiss,
   created = () => {},
 }: {
   existing: Agent | null;
+  /** The first agent of all. */
+  first?: boolean;
   /** What the person said the new agent will do: a draft is made of it at once. */
   job?: string;
   onDismiss: () => void;
@@ -156,7 +159,8 @@ export function AgentEditor({
     : wrong === 'handle-taken' ? t('@%@ já existe.', f.handle)
     : t('Escolha um apelido com 2 a 32 letras minúsculas, números, - ou _.');
   const canSave = savesForm(form, was, id, store.agents);
-  const testing = existing === null ? store.testsAgents && f.testing : inTest(existing);
+  const tests = existing === null && store.testsAgents(first);
+  const testing = existing === null ? tests && f.testing : inTest(existing);
 
   const save = (replace = false) => {
     if (!replace && existing !== null && overwrites(was, f, existing)) {
@@ -169,7 +173,7 @@ export function AgentEditor({
     store.launch(async () => {
       try {
         let made: string | null = null;
-        if (existing === null) made = await store.createAgent(f, handleTyped);
+        if (existing === null) made = await store.createAgent(f, handleTyped, first);
         else await store.updateAgent(existing, was, f);
         // Closed meanwhile: the person stays where they are.
         if (!alive.current) return;
@@ -325,7 +329,7 @@ export function AgentEditor({
               {existing !== null && store.isAdmin ? <FormToggle title={t('Abrir páginas da web')} checked={f.web} onChange={(web) => set({ web })} /> : null}
             </FormSection>
           ) : null}
-          {existing === null && store.testsAgents ? <TestFirst testing={f.testing} onChange={(on) => set({ testing: on })} /> : null}
+          {tests ? <TestFirst testing={f.testing} onChange={(on) => set({ testing: on })} /> : null}
           {channels.length > 0 ? (
             <FormSection header={t('Canais')} footer={testing ? t('Este agente está em teste. Ele só entra em canais depois de liberado para a equipe.') : null}>
               {channels.map((c) => (

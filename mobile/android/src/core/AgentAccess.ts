@@ -25,10 +25,11 @@ export class AgentAccess {
 
   /**
    * Whether a new agent may start in test: with someone here to keep it from, and for whoever sees every agent (no one
-   * could show the others this one before its release). Not before the app knows who this person is.
+   * could show the others this one before its release). Not before the app knows who this person is, and never the `first`
+   * agent of all: whoever is here already would find a team without one.
    */
-  testsFirst(me: Person | null, people: readonly Person[]): boolean {
-    return this.manage && me !== null && !me.limited && people.length > 1
+  testsFirst(me: Person | null, people: readonly Person[], first = false): boolean {
+    return !first && this.manage && me !== null && !me.limited && people.length > 1
   }
 
   /** May give this agent in test to the team. */

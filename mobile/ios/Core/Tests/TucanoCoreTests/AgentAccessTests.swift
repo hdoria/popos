@@ -43,6 +43,8 @@ struct AgentAccessTests {
         let access = AgentAccess(manage: true)
         #expect(access.testsFirst(me, among: [me, other]))
         #expect(!access.testsFirst(me, among: [me]))
+        // The first of all is for whoever is here already.
+        #expect(!access.testsFirst(me, among: [me, other], first: true))
         // It would not see the others of its own, so it could show them to no one.
         #expect(!access.testsFirst(picked, among: [picked, other]))
         #expect(!access.testsFirst(nil, among: [me, other]))
