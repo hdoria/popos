@@ -10,6 +10,16 @@ The server gets the caller's identity from the session. [PostgresAdministration]
 
 Removal and voluntary departure both drop custom roles and revoke unused invites from the departing person. A closed channel they looked after [passes to its longest-standing active reader](postgres-channels.md#when-someone-leaves-the-installation), if any. The channel history names the successor. Nobody gains access. The server receives the changes to channels, sign-ins and invites only after commit. A failure to record the activity rolls back the whole operation.
 
+## What ends at once
+
+Removal and voluntary departure end what the person had under way with the agents, in the same transaction:
+
+- Their replies, waiting or being written, are cancelled. After the commit the server drops the call to the AI provider, and the place goes to the next reply in the queue. A provider can still charge for a call that was dropped.
+- Their proposals waiting for approval and the questions an agent asked them expire. Nobody else could decide them.
+- Their routines go off, and their own runs end. A run of a shared routine that someone else started [goes on](postgres-routines.md#changed-while-it-runs).
+
+Nobody else's reply ends, not even in the same conversation. If the operation rolls back, the replies go on and no call is dropped. `stopWorkOf` in `src/core/postgres/person-suspension.ts` does it, for a [suspension](postgres-suspension.md) too.
+
 ## What a purge deletes
 
 - The person's conversations with agents, including messages, attachments, question drafts, replies, approvals and routines in those conversations.
@@ -38,5 +48,5 @@ Administrators see departures from the last 30 days. The owner also sees older a
 With Node.js 24 and Docker, run the [PostgreSQL proof](postgres-proof.md) against disposable installations.
 
 ```sh
-POSTGRES_PROOF=1 npm test -- test/postgres-person-exit.test.ts test/postgres-drizzle-schema.test.ts
+POSTGRES_PROOF=1 npm test -- test/postgres-person-exit.test.ts test/postgres-removed-person-replies.test.ts test/postgres-drizzle-schema.test.ts
 ```

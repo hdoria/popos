@@ -1,6 +1,7 @@
 // What ends when an account is suspended (PostgresAdministration.suspendPerson, docs/postgres-suspension.md). The
 // caller holds the administration lock and has checked who may suspend. Nothing of the person's is deleted but their
-// keys: reactivating never brings back anything stopped here.
+// keys: reactivating never brings back anything stopped here. What they had under way (`stopWorkOf`) ends the same
+// when they are removed or leave.
 import { and, eq, inArray } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { freeHolds } from './browser-holds'
@@ -14,8 +15,9 @@ import { agentQuestions, agentReplies, emailCodes, routines, toolApprovals } fro
 export const openSince = (at: string): string => `(reactivated_at IS NULL OR reactivated_at <= ${at})`
 
 // What the server ends after the commit: requests of these devices still on their way, and calls to the AI service.
+// Nobody who was removed comes back, so everything of theirs is refused by who they are, whatever the device.
 export interface Stopped {
-  devices: string[]
+  devices?: string[]
   replies: { id: string; requestedBy: string; conversationId: string }[]
   routines: boolean
 }
@@ -31,9 +33,12 @@ export async function revokeKeysOf(c: PoolClient, id: string, now: number): Prom
   return rows.map((r) => r.hash)
 }
 
-export async function stopEverythingOf(c: PoolClient, id: string, now: number): Promise<Stopped> {
+// Their routines go off, and the replies, approvals and questions of theirs still open end. Only theirs: a run of their
+// routine that someone else started and another person's reply in the same conversation go on. The caller holds the
+// administration lock alone. One that also takes conversations takes them first, as whoever saves a routine or
+// publishes an answer does.
+export async function stopWorkOf(c: PoolClient, id: string, now: number): Promise<Omit<Stopped, 'devices'>> {
   const db = drizzleOn(c)
-  const keys = await revokeKeysOf(c, id, now)
   const paused = await db.update(routines).set({ enabled: false, nextAt: null })
     .where(and(eq(routines.owner, id), eq(routines.enabled, true))).returning({ id: routines.id })
   const replies = await db.update(agentReplies).set({ status: 'cancelled', reason: null, finishedAt: now })
@@ -43,8 +48,14 @@ export async function stopEverythingOf(c: PoolClient, id: string, now: number): 
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.status, 'pending')))
   await db.update(agentQuestions).set({ status: 'expired', answers: null, closedAt: now })
     .where(and(eq(agentQuestions.requestedBy, id), eq(agentQuestions.status, 'open')))
-  await db.delete(emailCodes).where(eq(emailCodes.personId, id))
+  return { replies, routines: paused.length > 0 }
+}
+
+export async function stopEverythingOf(c: PoolClient, id: string, now: number): Promise<Stopped> {
+  const keys = await revokeKeysOf(c, id, now)
+  const work = await stopWorkOf(c, id, now)
+  await drizzleOn(c).delete(emailCodes).where(eq(emailCodes.personId, id))
   await forgetBrowsers(c, id)
   await freeHolds(c, { personId: id })
-  return { devices: keys.map(deviceIdFromHash), replies, routines: paused.length > 0 }
+  return { devices: keys.map(deviceIdFromHash), ...work }
 }

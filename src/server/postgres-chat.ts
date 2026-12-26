@@ -627,9 +627,12 @@ export class PostgresChatPages {
     }
   }
 
-  // Every line of this person ends now (they were removed): their pages start over, and sign-in refuses them. One
-  // whose sign-in was checked before the removal committed opens nothing after this either.
-  closePerson(personId: string, leaving = false): void {
+  // Every line of this person ends now (they were removed or suspended): their pages start over, and sign-in refuses
+  // them. One whose sign-in was checked before that committed opens nothing after this either. `stopped`: the calls made
+  // for them end too, and nothing asked with one of these devices is answered any more, even once a suspended account is
+  // open again.
+  closePerson(personId: string, { leaving = false, stopped }: { leaving?: boolean | undefined; stopped?: Stopped | undefined } = {}): void {
+    for (const device of stopped?.devices ?? []) this.goneDevices.add(device)
     this.gone.add(personId)
     this.accessMoved()
     for (const line of [...this.lines.values()]) {
@@ -639,13 +642,9 @@ export class PostgresChatPages {
       if (leaving) setImmediate(line.end)
       else line.end()
     }
-  }
-
-  // This person's account was suspended: their lines end, the calls made for them stop, and nothing asked with one of
-  // their devices is answered any more, even once the account is open again.
-  suspendPerson(personId: string, stopped: Stopped): void {
-    for (const device of stopped.devices) this.goneDevices.add(device)
-    this.closePerson(personId)
+    if (!stopped) {
+      return
+    }
     this.replies.archived(stopped.replies)
     if (stopped.routines) this.tell({ type: 'routines_changed' })
   }
