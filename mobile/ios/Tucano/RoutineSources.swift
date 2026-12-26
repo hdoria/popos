@@ -8,7 +8,7 @@ extension Store: SourcesServer {}
 
 extension Store {
     /// A routine opens to be changed, or, for whoever can't, to say what it can look up.
-    func opens(_ r: Routine) -> Bool { canEdit(r) || serves("routineSources") }
+    func opens(_ r: Routine) -> Bool { canEdit(r) || servesSources }
 }
 
 extension View {
@@ -48,7 +48,7 @@ struct RoutineSourcesSection: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        if let shelf, store.serves("routineSources") {
+        if let shelf, store.servesSources {
             Section("Fontes") {
                 if shelf.failed {
                     VStack(alignment: .leading, spacing: 8) {

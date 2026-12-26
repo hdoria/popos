@@ -62,7 +62,7 @@ export interface PhoneApp {
     server: {
       request: PhoneLink["call"];
       routines: unknown[];
-      serves: (name: string) => boolean;
+      servesSources: boolean;
     },
     routine: unknown
   ) => PhoneSourcesShelf;

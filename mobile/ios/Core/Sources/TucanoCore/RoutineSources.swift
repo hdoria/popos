@@ -65,7 +65,7 @@ public struct RoutineSources: Decodable, Equatable, Sendable {
 @MainActor
 public protocol SourcesServer: AnyObject {
     var routines: [Routine] { get }
-    func serves(_ need: String...) -> Bool
+    var servesSources: Bool { get }
     @discardableResult
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON?
 }
@@ -144,7 +144,7 @@ public final class SourcesShelf {
     }
 
     private func again() {
-        guard server.serves("routineSources"), reads.ask() else { return }
+        guard server.servesSources, reads.ask() else { return }
         let opening = opening // taken now: the read starts later, and by then this may be over
         reading = Task { await read(opening) }
     }

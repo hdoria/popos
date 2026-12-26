@@ -86,9 +86,7 @@ class Server {
   routines: Routine[] = [routine]
   served = true
   readonly calls: Call[] = []
-  serves(...need: string[]): boolean {
-    return this.served && need.every((name) => name === 'routineSources')
-  }
+  get servesSources(): boolean { return this.served }
   request(method: string, params: Record<string, Json> = {}): Promise<Json | null> {
     return new Promise((resolve, reject) => {
       this.calls.push({ method, params, answer: (json = null) => resolve(json), lose: () => reject(new Error('lost')) })
@@ -231,6 +229,7 @@ describe('the news that change what a routine can look up', () => {
     ['a folder changed', { type: 'docs' }],
     ['the skills changed', { type: 'skills_changed' }],
     ['its agent changed', agent('cedar')],
+    ['it was changed', { type: 'routine', routine: { id: 'weekly', agentId: 'cedar', conversationId: 'garden', scope: 'channel' } }],
   ])('%s: read again, with the last answer in view', async (_name, event) => {
     const { server, shelf } = await shelfWith(wiki)
     shelf.heard(news(event), null)
@@ -244,6 +243,9 @@ describe('the news that change what a routine can look up', () => {
     ['its channel has other readers', conversation({ people: [{ id: 'a', since: 2 }] }), garden({ people: [{ id: 'a', since: 1 }] })],
     ['its channel is new here', conversation(), null],
     ['its agent was archived', agent('cedar', { archived: true }), null],
+    ['its agent was deleted', agent('cedar', { deleted: true }), null],
+    ...(Object.entries({ kind: 'dm', name: 'orchard', owner: 'ana', archived: true, pair: true, createdBy: 'ana', members: ['cedar', 'fern'], people: [{ id: 'a', since: 1 }] }) as [string, Json][])
+      .map(([field, now]): [string, Json, Conversation] => [`its channel has another ${field}`, conversation({ [field]: now }), garden()]),
     ['it was removed', { type: 'routine_removed', id: 'weekly' }, null],
   ])('%s: what was read goes at once, and the server says what is left', async (_name, event, before) => {
     const { server, shelf } = await shelfWith(wiki)

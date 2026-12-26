@@ -14,7 +14,7 @@ export function RoutineSources({ routine }: { routine: Routine }) {
   const [shelf] = useState(() => new SourcesShelf(store, routine));
   useSyncExternalStore(shelf.subscribe, shelf.getVersion);
   useEffect(() => store.showsSources(shelf), [store, shelf]);
-  if (!store.serves('routineSources')) return null;
+  if (!store.servesSources) return null;
   const { failed, sources } = shelf;
   const waiting = store.phase === 'offline' ? t('Sem conexão: tentando de novo') : t('Carregando…');
   const said = sources !== null ? saySources(sources, shelf.shared, t, L10n.isEnglish ? 'en' : 'pt') : { text: failed ? t('Não consegui carregar esta parte.') : waiting, note: null };

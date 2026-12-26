@@ -66,7 +66,7 @@ export function saySources({ kinds, services, review }: RoutineSources, shared: 
 
 export interface SourcesServer {
   readonly routines: readonly Routine[]
-  serves(...need: string[]): boolean
+  readonly servesSources: boolean
   request(method: string, params?: Record<string, JSON>): Promise<JSON | null>
 }
 
@@ -155,7 +155,7 @@ export class SourcesShelf {
   }
 
   private again(): Promise<void> {
-    if (this.server.serves('routineSources') && this.reads.ask()) this.reading = this.read()
+    if (this.server.servesSources && this.reads.ask()) this.reading = this.read()
     return this.reading
   }
 

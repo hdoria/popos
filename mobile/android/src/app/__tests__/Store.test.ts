@@ -725,6 +725,22 @@ describe('what the routine on screen can look up', () => {
     expect(sources()).toHaveLength(2)
   })
 
+  test('is not asked of a server that lists nothing, though it answers whatever else', async () => {
+    expect(store.servesSources).toBe(true)
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'snapshot') return answer
+      const { postgres: _, ...older } = answer as Record<string, Json>
+      return older
+    }
+    server.calls = []
+    await store.reload()
+    await settled()
+    expect([store.serves('routineSources'), store.servesSources]).toEqual([true, false])
+    expect(sources()).toEqual([])
+  })
+
   test('is read again when the line comes back', async () => {
     await store.reload()
     await settled()

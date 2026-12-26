@@ -31,8 +31,8 @@ import { AgentMemoriesOf } from './AgentMemories';
 import { BrowserCard, ComputerCard } from './AgentPanels';
 import { startsInvites } from './Invites';
 import { PeopleContent } from './People';
+import { OpenRoutine, opens } from './OpenRoutine';
 import { RoutineEditor } from './RoutineEditor';
-import { RoutineSourcesSheet } from './RoutineSources';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
 import { TeamMeeting, TeamWikiAdd, TeamWikiPart } from './TeamPending';
 
@@ -620,16 +620,6 @@ export function RoutinesScreen() {
       {adding ? <RoutineEditor existing={null} onDismiss={() => setAdding(false)} /> : null}
     </>
   );
-}
-
-/** A routine opens to be changed, or, for whoever can't, to say what it can look up. */
-const opens = (store: Store, r: Routine): boolean => store.canEdit(r) || store.serves('routineSources');
-
-function OpenRoutine({ routine, onDismiss }: { routine: Routine; onDismiss: () => void }) {
-  const store = useStore();
-  // As it opened: a form isn't swapped for another screen under whoever is writing in it.
-  const [edits] = useState(() => store.canEdit(routine));
-  return edits ? <RoutineEditor existing={routine} onDismiss={onDismiss} /> : <RoutineSourcesSheet routine={routine} onDismiss={onDismiss} />;
 }
 
 function RoutineCard({ store, r, tap }: { store: Store; r: Routine; tap: () => void }) {

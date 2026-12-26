@@ -164,7 +164,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         {
           request: link.call.bind(link),
           routines: [],
-          serves: (name) => name === "routineSources",
+          servesSources: true,
         },
         app.Routine.decode(routine)
       );

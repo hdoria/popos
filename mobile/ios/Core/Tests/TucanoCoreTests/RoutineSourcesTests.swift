@@ -11,7 +11,7 @@ private final class FakeServer: SourcesServer {
     private(set) var calls: [(method: String, params: [String: JSON])] = []
     private var waiting: [Int: CheckedContinuation<JSON?, Error>] = [:]
 
-    func serves(_ need: String...) -> Bool { served && need == ["routineSources"] }
+    var servesSources: Bool { served }
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
         calls.append((method, params))
         let n = calls.count - 1
@@ -201,7 +201,8 @@ struct RoutineSourcesTests {
     }
 
     @Test("a routine, a service, a folder, the skills or its agent changed: read again, with the last answer in view",
-          arguments: [#"{"type":"routines_changed"}"#, #"{"type":"connections"}"#, #"{"type":"docs"}"#, #"{"type":"skills_changed"}"#, #"{"type":"agent","agent":{"id":"cedar","name":"cedar"}}"#])
+          arguments: [#"{"type":"routines_changed"}"#, #"{"type":"connections"}"#, #"{"type":"docs"}"#, #"{"type":"skills_changed"}"#, #"{"type":"agent","agent":{"id":"cedar","name":"cedar"}}"#,
+                      #"{"type":"routine","routine":{"id":"weekly","agentId":"cedar","conversationId":"garden","scope":"channel"}}"#])
     func again(_ news: String) async throws {
         let (server, shelf) = try await shelf(with: wiki)
         shelf.heard(try event(news), before: nil)
@@ -212,13 +213,25 @@ struct RoutineSourcesTests {
     @Test("their access may have changed: what was read goes at once, and the server says what is left",
           arguments: [#"{"type":"people","people":[]}"#, #"{"type":"agent_access","access":{}}"#, #"{"type":"conversation_removed","id":"garden"}"#,
                       #"{"type":"conversation","conversation":{"id":"garden","kind":"channel","name":"garden","members":["cedar"],"people":[{"id":"a","since":2}]}}"#,
-                      #"{"type":"agent","agent":{"id":"cedar","name":"cedar","archived":true}}"#, #"{"type":"routine_removed","id":"weekly"}"#])
+                      #"{"type":"agent","agent":{"id":"cedar","name":"cedar","archived":true}}"#, #"{"type":"agent","agent":{"id":"cedar","name":"cedar","deleted":true}}"#, #"{"type":"routine_removed","id":"weekly"}"#])
     func withdrawn(_ news: String) async throws {
         let (server, shelf) = try await shelf(with: wiki)
         shelf.heard(try event(news), before: try garden(#","people":[{"id":"a","since":1}]"#))
         #expect(shelf.sources == nil && !shelf.failed)
         try await server.lose(1) // whoever lost it gets the refusal of the page: not "none"
         #expect(shelf.sources == nil && shelf.failed && server.calls.count == 2)
+    }
+
+    @Test("another reader of its channel is any change of these",
+          arguments: [#""kind":"dm""#, #""name":"orchard""#, #""owner":"ana""#, #""archived":true"#, #""pair":true"#, #""createdBy":"ana""#, #""members":["cedar","fern"]"#, #""people":[{"id":"a","since":1}]"#])
+    func audience(_ change: String) async throws {
+        let key = change.prefix { $0 != ":" }
+        let same = [#""kind":"channel""#, #""name":"garden""#, #""members":["cedar"]"#].filter { !$0.hasPrefix(key) }
+        let changed = #"{"type":"conversation","conversation":{"id":"garden",\#((same + [change]).joined(separator: ","))}}"#
+        let (server, shelf) = try await shelf(with: wiki)
+        shelf.heard(try event(changed), before: try garden())
+        await settle()
+        #expect(shelf.sources == nil && server.calls.count == 2)
     }
 
     @Test("an answer from before the access changed doesn't come back")
@@ -239,5 +252,46 @@ struct RoutineSourcesTests {
         shelf.heard(try event(news), before: try garden())
         await settle()
         #expect(shelf.sources?.kinds == ["wiki"] && server.calls.count == 1)
+    }
+}
+
+/// The app around it has no test of its own: these hold its source to what the shelf counts on.
+@Suite("What a routine can look up, in the app")
+struct RoutineSourcesAppTests {
+    private func source(_ name: String) throws -> String {
+        try String(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Tucano/\(name)").standardizedFileURL, encoding: .utf8)
+    }
+    /// These, one after the other.
+    private func inOrder(_ text: String, _ parts: String...) -> Bool {
+        var rest = text[...]
+        for part in parts {
+            guard let found = rest.range(of: part) else { return false }
+            rest = rest[found.upperBound...]
+        }
+        return true
+    }
+
+    @Test("the Store asks only a server that lists it, and tells the shelf of the sign-out, the line and the news")
+    func store() throws {
+        let store = try source("Store.swift")
+        #expect(store.contains("private var onPostgres: Bool { served.methods != nil }"))
+        #expect(store.contains(#"var servesSources: Bool { onPostgres && serves("routineSources") }"#))
+        #expect(inOrder(store, "var phase", "didSet", "for shelf in sources.allObjects { shelf.forget() }", "conversations = []"))
+        #expect(inOrder(store, "phase = .live", "for shelf in sources.allObjects { Task { await shelf.load() } }", "offline.cache(snap)"))
+        #expect(inOrder(store, "private func apply(_ e: Event) {", "for shelf in sources.allObjects { if case .conversation(let c) = e { shelf.heard(e, before: conversation(c.id)) } else { shelf.heard(e, before: nil) } }", "switch e {"))
+        #expect(inOrder(store, "func sourcesShelf(", "sources.add(shelf)", "if phase == .live { Task { await shelf.load() } }", "return shelf"))
+    }
+
+    @Test("the screen says a failure before anything else, and only whoever may change a routine gets its form")
+    func screens() throws {
+        let part = try source("RoutineSources.swift")
+        #expect(part.contains("func opens(_ r: Routine) -> Bool { canEdit(r) || servesSources }"))
+        #expect(inOrder(part, "if let shelf, store.servesSources {", "if shelf.failed {", "Não consegui carregar esta parte.", "} else if let said"))
+        #expect(part.contains("if edits ?? store.canEdit(routine) { RoutineEditor(existing: routine) } else { RoutineSourcesSheet(routine: routine) }"))
+        #expect(part.contains("shelf = store.sourcesShelf(routine)"))
+        let lists = try source("Screens.swift")
+        #expect(!lists.contains("RoutineEditor(existing: $0)"))
+        #expect(lists.components(separatedBy: "OpenRoutine(routine: $0)").count == 3 && lists.components(separatedBy: "if store.opens(r) {").count == 3)
+        #expect(try source("RoutineEditor.swift").contains(".routineSources($sources, of: existing)"))
     }
 }

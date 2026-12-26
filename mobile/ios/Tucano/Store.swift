@@ -437,6 +437,12 @@ final class Store {
     func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
     func editsChannel(_ c: Conversation) -> Bool { c.edited(by: you, among: people) }
 
+    /// On PostgreSQL: it lists what it answers, and says that some things changed without sending them.
+    private var onPostgres: Bool { served.methods != nil }
+
+    /// It says what a routine can look up. An older server lists nothing, and refuses to say.
+    var servesSources: Bool { onPostgres && serves("routineSources") }
+
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
         switch a {

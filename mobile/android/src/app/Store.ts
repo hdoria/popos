@@ -681,6 +681,12 @@ export class Store {
   /** This Tucano answers every one of these methods: an entry that leads to another isn't shown. */
   serves(...need: string[]): boolean { return this.s.served.all(...need) }
 
+  /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
+  private get onPostgres(): boolean { return this.s.served.methods !== null }
+
+  /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
+  get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
+
   /** Written by this phone's person. */
   isMine(a: Author): boolean {
     if (a.kind === 'me') return true
