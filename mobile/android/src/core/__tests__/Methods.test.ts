@@ -281,7 +281,7 @@ it('no app asks for what only a program on the server could give', () => {
 
 it('the iPhone hears that the invites or the people changed', () => {
   const store = readFileSync(join(mobile, 'ios/Tucano/Store.swift'), 'utf8')
-  expect(store).toMatch(/case \.invites: invitesRevision \+= 1/)
+  expect(store).toMatch(/case \.invites\(let floor\):(?:(?!\n\s+case )[^])*invitesRevision \+= 1/)
   expect(store).toMatch(/case \.people\(let list, let gone\):\s+people = list\s+peopleRevision \+= 1/)
 })
 

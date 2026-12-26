@@ -44,7 +44,7 @@ struct TodayScreen: View {
                 }
                 if !needs.isEmpty {
                     needsYou.padding(.top, 8)
-                } else if !anyoneWorking && store.phase == .live {
+                } else if !anyoneWorking && store.phase == .live && store.inboxKnown {
                     allClear
                 }
                 if store.phase == .live { ActivityFeed(); FirstSteps() }

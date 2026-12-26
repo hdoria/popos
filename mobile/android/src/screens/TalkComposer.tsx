@@ -62,9 +62,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
   const [images, setImages] = useState<Picked[]>(() => store.offline.draft(conversationId,thread).images);
   const [docs, setDocs] = useState<Picked[]>(() => store.offline.draft(conversationId,thread).docs);
   useEffect(()=>{
-    if (store.phase === 'signedOut') return;
-    try {store.offline.saveDraft(conversationId,thread,{images,docs})}
-    catch {store.problem=t('Não consegui guardar os anexos neste aparelho.')}
+    store.keepMedia(conversationId,thread,{images,docs});
   },[store,conversationId,thread,images,docs]); // files that aren't photos, going with the message
   const dictation = rememberDictation();
   const [attach, setAttach] = useState(false);
