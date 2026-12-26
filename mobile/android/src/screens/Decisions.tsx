@@ -63,14 +63,14 @@ class AskCalls {
   };
 }
 
-/** The card, answered through the store: each decision's answer is kept on the server, then all go as my message. */
-export function StoreAskCard({ id, questions, saved }: { id: string; questions: Decision[]; saved: (Answer | null)[] | null }) {
+/** The card, answered through the store: each decision's answer is kept on the server, then all go as my message. `takes`: whether a tap now was meant for it. */
+export function StoreAskCard({ id, questions, saved, takes }: { id: string; questions: Decision[]; saved: (Answer | null)[] | null; takes: () => boolean }) {
   const store = useStoreRef();
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const calls = useMemo(() => new AskCalls(store, id, bump), [store, id]);
   return (
     <View style={{ alignSelf: 'stretch', gap: 12 }}>
-      <Answering key={id} id={id} questions={questions} saved={saved} sending={calls.sending} onAnswer={calls.answer} onSend={calls.send} />
+      <Answering key={id} id={id} questions={questions} saved={saved} sending={calls.sending} takes={takes} onAnswer={calls.answer} onSend={calls.send} />
     </View>
   );
 }
@@ -98,6 +98,7 @@ function Answering({
   questions,
   saved,
   sending,
+  takes,
   onAnswer,
   onSend,
 }: {
@@ -105,6 +106,7 @@ function Answering({
   questions: Decision[];
   saved: (Answer | null)[] | null;
   sending: boolean;
+  takes: () => boolean;
   onAnswer: (index: number, answer: Answer | null) => void;
   onSend: () => void;
 }) {
@@ -125,6 +127,7 @@ function Answering({
   });
 
   function commit(index: number, answer: Answer | null) {
+    if (!takes()) return;
     drafts.delete(draftKey(id, index));
     const next = [...answers];
     next[index] = answer;
