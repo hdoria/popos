@@ -225,10 +225,10 @@ export interface ServiceAction {
   // The answer that asked for it ran code, or another of the conversation asked to.
   // Code may read the files sent, and what is in one shape the arguments.
   ranCode?: true;
-  // The answer that asked for it was sent a picture or a PDF, or asked to read a
-  // document or a connected service, or another of the conversation did, or
-  // asked to open a web page or searched the web. What is written there may
-  // shape the arguments just the same, with no code.
+  // The answer that asked for it was sent a picture or a PDF, or read a document
+  // or a connected service. Or another of the conversation was sent one or asked
+  // to read any of these, to open a web page or to search the web. What is
+  // written there may shape the arguments just the same, with no code.
   readOutside?: true;
 }
 
