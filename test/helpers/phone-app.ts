@@ -97,7 +97,12 @@ export interface PhoneReply {
 }
 
 export interface PhoneMessage {
+  at: number;
+  author: { kind: string };
+  conversationId: string;
   id: string;
+  /** A routine's request whose run found nothing new. */
+  noNews: boolean;
   text: string;
 }
 
@@ -265,7 +270,7 @@ export interface PhoneStore {
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
   messageById: (id: string) => PhoneMessage | null;
-  messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  messages: ReadonlyMap<string, PhoneMessage>;
   notice: string | null;
   offline: { pending: PhoneSend[] };
   /** This conversation came on screen. */
