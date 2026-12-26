@@ -6,6 +6,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { stopReading } from '../app/ReadAloud';
+import { type FileLeave, type GivenLeave, stands } from '../core/AgentFiles';
 import { Attach } from '../core/Attach';
 import { useTabShown } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
@@ -14,6 +15,7 @@ import { Field, Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { alpha, body, useTheme } from '../ui/Theme';
 import { AnimatedVisibility, DropdownMenu, MenuItem, Spinner, useHapticFeedback } from './Chat';
+import { SendFiles } from './SendFiles';
 import { rememberDictation, type Dictation } from './TalkDictation';
 
 /** A photo ready to go with a message: as the agents get it (a JPEG, base64), and its thumbnail. A file that isn't a photo too, as it is. */
@@ -72,6 +74,19 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
   const [sending, setSending] = useState<string | null>(null); // a file going up, by name
   const [loadingPhotos, setLoadingPhotos] = useState(0); // photos still being read
   const [readingFiles, setReadingFiles] = useState(false);
+
+  // The leave for the agents to have the files is for one message, exactly as the person saw it: these files, in this
+  // conversation, to these agents. Anything else takes it back for good.
+  const [given, setGiven] = useState<GivenLeave | null>(null);
+  const attached = images.length > 0 || docs.length > 0;
+  const held = [images, docs, conversationId, thread, store];
+  const offerNow = () => store.fileOffer(text, conversationId, [...images, ...docs]);
+  const offer = offerNow();
+  const allowed = stands(given, offer?.leave ?? null, held);
+  useEffect(() => { if (given !== null && !allowed) setGiven(null); }, [given, allowed]);
+  // Whether the agents have a computer to open any file on.
+  useEffect(() => { if (attached) void store.computers.read(); }, [attached, store]);
+  const sentOnce = useRef<Picked[] | null>(null);
 
   // The latest of each, for what finishes later (a send, a file read).
   const latest = useRef({ text, images, docs });
@@ -163,9 +178,12 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
   };
 
   const send = () => {
-    if (busy || !canSend) return;
+    // A second tap before the next drawing finds the photos of the message that went: each message has a list of its own.
+    if (busy || !canSend || sentOnce.current === images) return;
     dictation.stop();
-    if (!store.enqueue(conversationId, thread, text.trim(), { images, docs })) return;
+    const now: FileLeave | null = offerNow()?.leave ?? null;
+    if (!store.enqueue(conversationId, thread, text.trim(), { images, docs }, allowed && stands(given, now, held) ? now : null)) return;
+    sentOnce.current = images;
     haptic.performHapticFeedback('contextClick');
     setText(''); setImages([]); setDocs([]);
     store.keepDraft('',conversationId,thread);
@@ -228,7 +246,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
               <Text style={[body(13),{color:T.text2}]}>{p.state==='sending'?t('Enviando…'):p.state==='queued'?t('Na fila'):t('Não enviado')}</Text>
               {p.state==='failed'&&<Pressable accessibilityRole="button" onPress={()=>store.retryPending(p)}><Text style={{color:T.accent}}>{t('Tentar novamente')}</Text></Pressable>}
               {p.state!=='sending'&&<Pressable accessibilityRole="button" onPress={()=>Alert.alert(t('Descartar mensagem?'),undefined,[{text:t('Cancelar')},{text:t('Descartar'),onPress:()=>store.removePending(p)}])}><Text style={{color:T.danger}}>{t('Descartar')}</Text></Pressable>}
-              {p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>{setText(p.text);setImages(p.images);setDocs(p.docs);store.removePending(p)}}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
+              {p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>{setText(p.text);setImages([...p.images]);setDocs([...p.docs]);store.removePending(p)}}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
             </View>
           </View>)}</ScrollView>}
       {suggestions}
@@ -281,6 +299,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
           ))}
         </ScrollView>
       ) : null}
+      {offer !== null ? <SendFiles offer={offer} on={allowed} onChange={(on) => setGiven(on && offer.leave !== null ? { leave: offer.leave, files: held } : null)} /> : null}
       <View style={{ alignSelf: 'stretch', paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
         <View ref={attachAnchor} collapsable={false} style={{ paddingBottom: 2 }}>
           <Pressable

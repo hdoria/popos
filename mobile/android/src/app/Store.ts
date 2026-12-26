@@ -45,6 +45,7 @@ import { Served } from '../core/Served'
 import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
 import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
+import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
@@ -294,10 +295,10 @@ export class Store {
 
   readonly offline: Offline
   private flushingQueue = false
-  enqueue(chat:string,thread:string|null,text:string,media:MediaDraft):boolean {
+  enqueue(chat:string,thread:string|null,text:string,media:MediaDraft,leave:FileLeave|null=null):boolean {
     if (this.phase === 'signedOut') return false
     try {
-      this.offline.enqueue(chat,thread,text,media)
+      this.offline.enqueue(chat,thread,text,media,leave)
       this.changed()
       void this.flushQueue()
       return true
@@ -329,10 +330,17 @@ export class Store {
           this.changed()
           continue
         }
+        // While it waited, a channel's agents or its people may have changed: its files go to no one else.
+        if(item.leave && !sameAgents(item.leave, this.calledBy(item.text,item.conversation))){
+          this.offline.setState(item,'failed')
+          this.problem=t('A mensagem agora chama outros agentes. Edite-a para escolher de novo se eles recebem os arquivos.')
+          this.changed()
+          continue
+        }
         this.offline.setState(item,'sending')
         this.changed()
         const ok=await this.send(item.text,item.conversation,item.thread,
-          item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})))
+          item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})),{clientId:item.id,...leaveParams(item.leave??null)})
         if(this.closed || !this.offline.pending.includes(item)) return
         if(ok) this.offline.discard(item)
         else this.offline.setState(item,'failed')
@@ -777,9 +785,10 @@ export class Store {
   /**
    * True once the server has it. A line that broke mid-way may have delivered it anyway: then it
    * shows up in the conversation in a few seconds, and that counts as sent (no double).
+   * `more`: the send's own id, and the leave for the agents to have the files (leaveParams).
    */
-  async send(text: string, conversationId: string, thread: string | null = null, images: Record<string, JSON>[] = [], files: Record<string, JSON>[] = []): Promise<boolean> {
-    const p: Record<string, JSON> = { conversationId, text }
+  async send(text: string, conversationId: string, thread: string | null = null, images: Record<string, JSON>[] = [], files: Record<string, JSON>[] = [], more: Record<string, JSON> = {}): Promise<boolean> {
+    const p: Record<string, JSON> = { conversationId, text, ...more }
     if (thread !== null) p.threadId = thread
     if (images.length > 0) p.images = images
     // Files that aren't photos go with the message: the server keeps them with it and reads them for the agents.
@@ -800,6 +809,16 @@ export class Store {
       this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
       return false
     }
+  }
+
+  private calledBy(text: string, conversationId: string): Agent[] {
+    return calledBy(text, this.conversation(conversationId), this.agents, this.isShared)
+  }
+
+  /** The option to send a message's files to the agents it calls: only once the server said that they answer. */
+  fileOffer(text: string, conversationId: string, files: readonly AttachedFile[]): FileOffer | null {
+    if (!this.loaded || !this.replyBook.active) return null
+    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => !this.computers.lost && this.computers.standing(a) === 'ready')
   }
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */

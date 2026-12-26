@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system'
 import { randomUUID } from 'expo-crypto'
+import type { FileLeave } from '../core/AgentFiles'
 import { Snapshot, type JSON, type Message } from '../core/Models'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { eraseExports } from './ExportFile'
@@ -7,10 +8,13 @@ import { eraseExports } from './ExportFile'
 export type Attachment = { name: string; mime: string; data: string; size: number; thumbnail: string | null }
 export type MediaDraft = { images: Attachment[]; docs: Attachment[] }
 export type PendingSend = MediaDraft & {
+  /** Goes up as the send's own: asked again, the server writes the message once. */
   id: string
   conversation: string
   thread: string | null
   text: string
+  /** The person let the agents it calls have its files. */
+  leave?: FileLeave
   created: number
   state: 'queued' | 'sending' | 'failed'
 }
@@ -97,8 +101,8 @@ export class Offline {
     if (!media.docs.length && !media.images.length) this.remove(key)
     else this.write(key, media)
   }
-  enqueue(conversation: string, thread: string | null, text: string, media: MediaDraft) {
-    const item: PendingSend = { id: randomUUID(), conversation, thread, text, ...media, created: Date.now(), state: 'queued' }
+  enqueue(conversation: string, thread: string | null, text: string, media: MediaDraft, leave: FileLeave | null = null) {
+    const item: PendingSend = { id: randomUUID(), conversation, thread, text, ...media, ...(leave !== null && { leave }), created: Date.now(), state: 'queued' }
     this.write('send-' + item.id, item)
     this.pending.push(item)
   }

@@ -1,0 +1,140 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, test } from 'vitest'
+import { type FileLeave, calledBy, fileOffer, leaveParams, mentionedHandles, sameAgents, stands } from '../AgentFiles'
+import { Agent, Conversation, type JSON } from '../Models'
+
+const agent = (id: string, more: Record<string, JSON> = {}): Agent => Agent.decode({ id, name: id.toUpperCase(), handle: id, ...more })
+const lia = agent('lia')
+const bob = agent('bob')
+const agents = [lia, bob, agent('old', { archived: true }), agent('trial', { testing: true }), agent('tuca', { kind: 'tuca' })]
+const channel = (more: Record<string, JSON> = {}): Conversation => Conversation.decode({ id: 'c', kind: 'channel', name: 'team', members: ['lia'], ...more })
+const dm = (name: string): Conversation => Conversation.decode({ id: 'd', kind: 'dm', name })
+const ids = (list: readonly Agent[]): string[] => list.map((a) => a.id)
+
+const file = (bytes: string | number[], size = 10) => ({ data: Buffer.from(bytes as string).toString('base64'), size })
+const PDF = file('%PDF-1.4 made up')
+const PNG = file([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
+const JPEG = file([0xff, 0xd8, 0xff, 0xe0, 1])
+const GIF = file('GIF89a')
+const WEBP = file('RIFF1234WEBPVP8 ')
+const NOTES = file('plain notes, and no more')
+const MB = 1024 * 1024
+const none = (_: Agent): boolean => false
+const every = (_: Agent): boolean => true
+
+describe('the agents a message calls', () => {
+  const says = (text: string, c: Conversation | null = channel(), shared = false) => ids(calledBy(text, c, agents, shared))
+
+  test('are the one of the direct conversation, whatever is written', () => {
+    expect(says('hi @bob', dm('lia'))).toEqual(['lia'])
+    expect(says('hi', dm('old'))).toEqual([])
+    expect(says('hi', dm('unknown'))).toEqual([])
+  })
+
+  test('are the ones named in a channel, once each and in order, with or without other people', () => {
+    expect(says('@Bob and @lia, and @bob again', channel(), true)).toEqual(['bob', 'lia'])
+    expect(says('@bob', channel({ members: [] }))).toEqual(['bob'])
+    // One archived, one in test, one that isn't of the team, one that isn't here: nobody else answers in their place.
+    for (const name of ['old', 'trial', 'tuca', 'unknown']) expect(says(`@${name} hi`)).toEqual([])
+  })
+
+  test('are the only one of a channel where the person is alone, unless someone chose who answers', () => {
+    expect(says('hi')).toEqual(['lia'])
+    expect(says('hi', channel({ members: ['lia', 'old'] }))).toEqual(['lia'])
+    expect(says('  ')).toEqual([])
+    expect(says('hi', channel(), true)).toEqual([])
+    expect(says('hi', channel({ answers: 'lead' }))).toEqual([])
+    expect(says('hi', channel({ members: ['lia', 'bob'] }))).toEqual([])
+    // One this person can't see may be there too: the server counts it.
+    expect(says('hi', channel({ members: ['lia', 'hidden'] }))).toEqual([])
+    expect(says('hi', channel({ members: [] }))).toEqual([])
+  })
+
+  test('are none between two people, in a conversation set aside or in one that isn’t here', () => {
+    expect(says('@lia hi', channel({ pair: true }))).toEqual([])
+    expect(says('@lia hi', channel({ archived: true }))).toEqual([])
+    expect(says('@lia hi', null)).toEqual([])
+  })
+
+  test('are read as the server reads them', () => {
+    expect(mentionedHandles('@lia, (@bob) é@ana x@no @@no a_@no @x `@code` @a-b- @LIA')).toEqual(['lia', 'bob', 'ana', 'a-b'])
+    expect(mentionedHandles('```\n@lia\n``` @bob\n~~~ @open')).toEqual(['bob'])
+  })
+})
+
+describe('the option to send the files', () => {
+  const offers = (files: { data: string; size: number }[], computes = none, text = 'read', called = [lia]) => fileOffer(text, files, called, computes)
+
+  test('is there for a picture or a PDF, by what is in the file', () => {
+    for (const f of [PDF, PNG, JPEG, GIF, WEBP]) expect(offers([f])?.leave).toEqual({ any: false, to: ['lia'] })
+    expect(offers([NOTES, PDF], none, 'read', [bob, lia])).toMatchObject({ over: null, leave: { any: false, to: ['bob', 'lia'] } })
+    expect(offers([NOTES])).toBeNull()
+    expect(offers([file('RIFF1234WAVEfmt ')])).toBeNull()
+  })
+
+  test('is for any file when every agent has a computer to open it on', () => {
+    expect(offers([NOTES], every)?.leave).toEqual({ any: true, to: ['lia'] })
+    expect(offers([NOTES, PDF], (a) => a.id === 'lia', 'read', [lia, bob])?.leave).toEqual({ any: false, to: ['lia', 'bob'] })
+    expect(offers([NOTES], (a) => a.id === 'lia', 'read', [lia, bob])).toBeNull()
+  })
+
+  test('is not there without an agent, a file or words', () => {
+    expect(offers([PDF], every, 'read', [])).toBeNull()
+    expect(offers([], every)).toBeNull()
+    expect(offers([PDF], every, ' \n')).toBeNull()
+  })
+
+  test('says what is over the limits, and gives no leave, unless it goes to a computer', () => {
+    const over = (sizes: number[]) => offers(sizes.map((size) => ({ ...PDF, size })))
+    expect(over([MB, MB, MB])).toMatchObject({ over: null })
+    expect(over([1, 1, 1, 1])).toMatchObject({ over: 'count', leave: null })
+    expect(over([5 * MB])).toMatchObject({ over: null })
+    expect(over([5 * MB + 1])).toMatchObject({ over: 'size', leave: null })
+    expect(over([4 * MB, 4 * MB])).toMatchObject({ over: null })
+    expect(over([4 * MB, 4 * MB, 1])).toMatchObject({ over: 'total', leave: null })
+    // What stays in the chat doesn't count.
+    expect(offers([PDF, NOTES, NOTES, NOTES])).toMatchObject({ over: null })
+    expect(offers([PDF, PDF, PDF, PDF], every)).toMatchObject({ over: null, leave: { any: true } })
+  })
+})
+
+describe('the leave the person gave', () => {
+  const leave: FileLeave = { any: false, to: ['lia', 'bob'] }
+  const [images, docs] = [[1], [2]]
+  const given = { leave, files: [images, docs] }
+
+  test('stands only for the same files, the same agents and the same reach', () => {
+    expect(stands(given, { any: false, to: ['lia', 'bob'] }, [images, docs])).toBe(true)
+    expect(stands(given, leave, [[1], docs])).toBe(false)
+    expect(stands(given, leave, [images, [2]])).toBe(false)
+    for (const other of [{ any: true, to: ['lia', 'bob'] }, { any: false, to: ['lia'] }, { any: false, to: ['lia', 'eva'] }, null]) {
+      expect(stands(given, other, [images, docs])).toBe(false)
+    }
+    expect(stands(null, leave, [images, docs])).toBe(false)
+  })
+
+  test('goes to the agents it was given for, in any order, and to no one else', () => {
+    expect(sameAgents(leave, [bob, lia])).toBe(true)
+    expect(sameAgents(leave, [lia])).toBe(false)
+    expect(sameAgents({ any: false, to: ['lia'] }, [lia, bob])).toBe(false)
+    expect(sameAgents({ any: false, to: ['lia'] }, [bob])).toBe(false)
+  })
+
+  test('is said to the server only when there is one', () => {
+    expect(leaveParams(null)).toEqual({})
+    expect(leaveParams(leave)).toEqual({ shareFiles: true })
+    expect(leaveParams({ any: true, to: ['lia'] })).toEqual({ shareFiles: true, shareAnyFile: true })
+  })
+})
+
+/** The iPhone's screens have no tests of their own: what they must not lose, read in their code. */
+test.each([
+  ['Chat.swift', 'other agents, or another computer, take the leave back', /let offer = store\.fileOffer\(draft, in: conversationId\)[\s\S]*\.onChange\(of: offer\?\.leave\) \{ draft\.offered\(offer\?\.leave\) \}/],
+  ['Chat.swift', 'leaving the conversation takes it back', /\.onDisappear \{ dictation\.stop\(\); draft\.leave = nil \}/],
+  ['Chat.swift', 'it is checked again as the message goes', /guard draft\.beginSend\(\)[^}]*\}[^}]*draft\.offered\(store\.fileOffer\(draft, in: conversationId\)\?\.leave\)[^}]*store\.queue\(draft/],
+  ['Offline.swift', 'it is kept with the message', /media: LocalMedia\(draft\), leave: draft\.leave\)/],
+  ['Offline.swift', 'a message that waited goes to no one else', /if let leave = item\.leave, !leave\.reaches\(called\(by: item\.text, in: item\.conversation\)\) \{\s+item\.state = \.failed[\s\S]*?continue\s+\}\s+item\.state = \.sending/],
+  ['Offline.swift', 'it goes up with the send’s own id', /more: item\.leave\.params\.merging\(\["clientId": \.string\(item\.id\.uuidString\)\]\)/],
+])('on the iPhone (%s), %s', (file, _what, code) => {
+  expect(readFileSync(new URL(`../../../../ios/Tucano/${file}`, import.meta.url), 'utf8')).toMatch(code)
+})

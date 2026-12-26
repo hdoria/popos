@@ -82,6 +82,13 @@ test('restarting keeps a queued thread reply, but never automatically retries an
   expect(new Offline('server').pending.map((p) => p.text)).toEqual(['Beta'])
 })
 
+test('a queued message keeps, over a restart, whether its files go to the agents and to which', () => {
+  const box = new Offline('server')
+  box.enqueue('chat', null, 'Read it', media, { any: true, to: ['lia'] })
+  box.enqueue('chat', null, 'Only here', media)
+  expect(new Offline('server').pending.map((p) => p.leave)).toEqual([{ any: true, to: ['lia'] }, undefined])
+})
+
 test('attachment drafts belong to one server and thread, and forgetting the server removes them', () => {
   const box = new Offline('one')
   box.saveDraft('chat', 'root', media)

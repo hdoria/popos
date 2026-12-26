@@ -536,9 +536,12 @@ final class Store {
 
     /// True once the server has it. A line that broke mid-way may have delivered it anyway: then
     /// it shows up in the conversation in a few seconds, and that counts as sent (no double).
+    /// `more`: the send's own id, and the leave for the agents to have the files (FileLeave).
     @discardableResult
-    func send(_ text: String, to conversationId: String, thread: String? = nil, images: [[String: JSON]] = [], files: [[String: JSON]] = []) async -> Bool {
-        var p: [String: JSON] = ["conversationId": .string(conversationId), "text": .string(text)]
+    func send(_ text: String, to conversationId: String, thread: String? = nil, images: [[String: JSON]] = [], files: [[String: JSON]] = [], more: [String: JSON] = [:]) async -> Bool {
+        var p = more
+        p["conversationId"] = .string(conversationId)
+        p["text"] = .string(text)
         if let thread { p["threadId"] = .string(thread) }
         if !images.isEmpty { p["images"] = .array(images.map { .object($0) }) }
         // Files that aren't photos go with the message: the server keeps them with it and reads them for the agents.
@@ -557,6 +560,19 @@ final class Store {
             }
             problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.")
             return false
+        }
+    }
+
+    func called(by text: String, in conversationId: String) -> [Agent] {
+        Mentions.called(by: text, in: conversation(conversationId), agents: agents, shared: isShared)
+    }
+
+    /// The option to send a message's files to the agents it calls: only once the server said that they answer.
+    func fileOffer(_ draft: ChatDraft, in conversationId: String) -> FileOffer? {
+        _ = replyNews
+        guard loaded, replyBook.active else { return nil }
+        return FileOffer(draft.text, files: draft.images.map(\.data) + draft.docs.map(\.data), called: called(by: draft.text, in: conversationId)) {
+            !computers.lost && computers.standing($0) == .ready
         }
     }
 

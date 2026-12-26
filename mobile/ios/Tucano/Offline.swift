@@ -31,6 +31,7 @@ struct PendingSend: Identifiable, Codable {
     let thread: String?
     let text: String
     let media: LocalMedia
+    var leave: FileLeave? // for the agents to have the files
 }
 
 /// Files are scoped to a paired device, excluded from backup and protected while locked.
@@ -141,7 +142,7 @@ extension Store {
         guard phase != .signedOut else { return false }
         do {
             try offline.put(PendingSend(conversation: conversation, thread: thread,
-                                        text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines), media: LocalMedia(draft)))
+                                        text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines), media: LocalMedia(draft), leave: draft.leave))
             flushQueue()
             return true
         } catch { problem = error.localizedDescription; return false }
@@ -158,11 +159,19 @@ extension Store {
                         try offline.put(item)
                         continue
                     }
+                    // While it waited, a channel's agents or its people may have changed: its files go to no one else.
+                    if let leave = item.leave, !leave.reaches(called(by: item.text, in: item.conversation)) {
+                        item.state = .failed
+                        try offline.put(item)
+                        problem = String(localized: "A mensagem agora chama outros agentes. Edite-a para escolher de novo se eles recebem os arquivos.")
+                        continue
+                    }
                     item.state = .sending
                     try offline.put(item)
                     let images = item.media.images.map { ["name": JSON.string($0.name), "mime": .string($0.mime ?? "image/jpeg"), "data": .string($0.data.base64EncodedString())] }
                     let files = item.media.docs.map { ["name": JSON.string($0.name), "data": .string($0.data.base64EncodedString())] }
-                    let ok = await send(item.text, to: item.conversation, thread: item.thread, images: images, files: files)
+                    let ok = await send(item.text, to: item.conversation, thread: item.thread, images: images, files: files,
+                                        more: item.leave.params.merging(["clientId": .string(item.id.uuidString)]) { $1 })
                     guard !stopped, phase != .signedOut else { return }
                     if ok { try offline.discard(item) }
                     else { item.state = .failed; try offline.put(item) }

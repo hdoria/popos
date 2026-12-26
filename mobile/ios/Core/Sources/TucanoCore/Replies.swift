@@ -298,7 +298,7 @@ public struct ReplyBook: Sendable {
         return heard + atOpening.filter { lists[$0.conversationId] == nil }
     }
 
-    private var active: Bool { access.available && !access.paused }
+    public var active: Bool { access.available && !access.paused }
 
     private func shown(_ conversationId: String) -> [AgentReply] {
         active ? lists[conversationId] ?? [] : []

@@ -336,7 +336,8 @@ export class ReplyBook {
     return [...heard, ...this.atOpening.filter((w) => !this.lists.has(w.conversationId))]
   }
 
-  private get active(): boolean {
+  /** Agents answer now. */
+  get active(): boolean {
     return this.access.available && !this.access.paused
   }
 
