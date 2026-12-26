@@ -29,6 +29,14 @@ describe('a proposal waiting', () => {
     expect(b.proposed('other')).toEqual([])
   })
 
+  test('that ended is told in its own conversation and thread, and in no other', () => {
+    const b = book(proposing('p', 'pending', { threadId: 't' }))
+    b.heard('d', [AgentReply.decode(proposing('q', 'pending', { conversationId: 'd' }))])
+    b.heard('c', [AgentReply.decode(proposing('p', 'done', { threadId: 't' }))])
+    expect([b.ended('c'), b.ended('c', 't')].map((r) => r?.proposal?.id)).toEqual(['p', 'p'])
+    expect([b.ended('d'), b.ended('other'), b.ended('c', 'u')]).toEqual([null, null, null])
+  })
+
   test('can still be refused while agents are paused', () => {
     const b = book(proposing('p'))
     b.paused(true)

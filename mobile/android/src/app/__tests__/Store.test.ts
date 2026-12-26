@@ -585,6 +585,21 @@ describe('what an agent proposes', () => {
     expect(asked('agentReplies')).toHaveLength(1)
   })
 
+  test('decided says nothing to who signed out while its end was read back', async () => {
+    const [p1] = store.proposals()
+    let readBack = (): void => {}
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === 'agentReplies' ? new Promise((resolve) => { readBack = () => resolve(answer) }) : answer
+    }
+    const going = store.decideProposal(p1!, true)
+    await settled()
+    store.phase = 'signedOut'
+    readBack()
+    expect(await going).toBeNull()
+  })
+
   test('waits for nobody on a server that takes no decision', async () => {
     server.methods = ['agentReplies']
     await live()

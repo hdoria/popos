@@ -40,6 +40,15 @@ struct ProposalsTests {
         #expect(b.ended("c") == nil)
     }
 
+    @Test("one that ended is told in its own conversation and thread, and in no other")
+    func endedPlaces() throws {
+        var b = book(try proposing("p", thread: "t"))
+        b.heard("d", [try proposing("q")])
+        b.heard("c", [try proposing("p", "done", thread: "t")])
+        #expect(b.ended("c")?.proposal?.id == "p" && b.ended("c", thread: "t")?.proposal?.id == "p")
+        #expect(b.ended("d") == nil && b.ended("other") == nil && b.ended("c", thread: "u") == nil)
+    }
+
     @Test("one that had ended before this phone saw it wait says nothing over the field")
     func before() throws {
         let b = book(try proposing("1", "done"))
