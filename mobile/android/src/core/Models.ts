@@ -959,19 +959,15 @@ export class ConnectorTool {
 
 export type SkillInit = Init<Skill, 'id'>
 
-/** A recipe agents follow for a kind of task. One an agent proposes waits for the person. */
+/** A recipe agents follow for a kind of task. */
 export class Skill {
   readonly id: string
   readonly name: string
   readonly description: string
   readonly body: string
   readonly agents: string[]
-  /** active, pending, archived */
+  /** active, archived */
   readonly state: string
-  readonly replaces: string | null
-  readonly proposedBy: string | null
-  readonly reason: string | null
-  readonly source: string | null
   readonly updatedAt: number
 
   constructor(f: SkillInit) {
@@ -981,10 +977,6 @@ export class Skill {
     this.body = f.body ?? ''
     this.agents = f.agents ?? []
     this.state = f.state ?? 'active'
-    this.replaces = f.replaces ?? null
-    this.proposedBy = f.proposedBy ?? null
-    this.reason = f.reason ?? null
-    this.source = f.source ?? null
     this.updatedAt = f.updatedAt ?? 0
   }
 
@@ -1005,10 +997,6 @@ export class Skill {
       body: c.str('body', ''),
       agents: c.strs('agents'),
       state: c.str('state', 'active'),
-      replaces: c.str('replaces'),
-      proposedBy: c.str('proposedBy'),
-      reason: c.str('reason'),
-      source: c.str('source'),
       updatedAt: c.dbl('updatedAt', 0),
     })
   }
@@ -2234,41 +2222,6 @@ export class WikiReview {
 }
 
 // from the server's own Claude Code and Codex
-
-export type LocalSkillInit = Init<LocalSkill, 'source' | 'name', 'id'>
-
-export class LocalSkill {
-  readonly source: string
-  readonly name: string
-  readonly description: string | null
-  readonly origin: string | null
-
-  constructor(f: LocalSkillInit) {
-    this.source = f.source
-    this.name = f.name
-    this.description = f.description ?? null
-    this.origin = f.origin ?? null
-  }
-
-  get id(): string {
-    return this.source
-  }
-
-  copy(p: Partial<LocalSkillInit> = {}): LocalSkill {
-    return new LocalSkill({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): LocalSkill {
-    const c = keyed(json, true)
-    return new LocalSkill({ source: c.need('source', Decodable.string), name: c.need('name', Decodable.string), description: c.str('description'), origin: c.str('origin') })
-  }
-
-  static list: Decodable<LocalSkill[]> = (json) => listOf(LocalSkill)(json)
-}
 
 export type HarnessMcpInit = Init<HarnessMcp, 'key' | 'name', 'id'>
 

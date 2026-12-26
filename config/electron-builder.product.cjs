@@ -25,7 +25,8 @@ module.exports = {
     extendInfo: {
       CFBundleDisplayName: name,
       NSAppleEventsUsageDescription: `${name} opens the Terminal for you when you ask it to.`,
-      NSMicrophoneUsageDescription: `${name} listens only while you dictate, from your click on the microphone until the next one.`
+      NSCameraUsageDescription: `${name} shows you to the people in a call, and before it to yourself, only while your camera is on there.`,
+      NSMicrophoneUsageDescription: `${name} listens while you dictate, from your click on the microphone until the next one, and while you are in a call.`
     }
   },
   win: { artifactName: `${identity.executable}-win-\${arch}.\${ext}` },

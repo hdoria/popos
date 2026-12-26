@@ -15890,7 +15890,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 14
+      "count": 13
     },
     "typescript/no-meaningless-void-operator": {
       "count": 4
@@ -15899,7 +15899,7 @@
       "count": 1
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 2
+      "count": 1
     },
     "typescript/parameter-properties": {
       "count": 1
