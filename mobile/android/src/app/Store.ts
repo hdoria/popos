@@ -1190,6 +1190,9 @@ export class Store {
   // agents
   /** May create agents and change them: the server says who, whatever their role. */
   get managesAgents(): boolean { return this.s.agentAccess.manage && this.serves('createAgent', 'updateAgent') }
+  /** May take agents out in a file, and bring them in from one: who manages them, as the page has it. */
+  get exportsAgents(): boolean { return this.s.agentAccess.manage && this.serves('exportAgents') }
+  get importsAgents(): boolean { return this.s.agentAccess.manage && this.serves('previewAgentFile', 'importAgentFile') }
   /** An AI service can write what a new agent does, from a few words. */
   get draftsAgents(): boolean { return this.managesAgents && this.s.agentAccess.answers && this.serves('draftAgent') }
   /** What may be done to this agent: its form, bringing it back, or nothing. */

@@ -789,19 +789,6 @@ public struct WikiReview: Decodable, Sendable {
     public var findings: [WikiFinding]?
 }
 
-// MARK: from the server's own Claude Code and Codex
-
-public struct HarnessMcp: Decodable, Identifiable, Hashable, Sendable {
-    public var key: String
-    public var name: String
-    public var kind: String?
-    public var address: String?
-    public var harnesses: [String]?
-    public var missing: [String]?
-    public var added: Bool?
-    public var id: String { key }
-}
-
 public struct Account: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var engine: String

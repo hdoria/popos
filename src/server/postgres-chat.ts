@@ -121,10 +121,13 @@ interface Line {
   next?: Asked
   // Whether the line ended.
   ended: boolean
-  // The bytes it has ready and not yet sent, and its calls that wait for some of them to leave (LINE: lineBytes).
+  // The bytes it has ready and not yet sent, how many of its calls run, and those that wait for some of it to leave
+  // (opening-room.ts: whenLess). `open`: whether its socket is.
   unsent: () => number
+  running: number
   less: (() => void)[]
   lessBytes: number
+  open: () => boolean
   // Whether a phone app reads it, not a page.
   phone: boolean
   // Who its page was last told has no access any more, by id (former-names.ts).
@@ -148,6 +151,16 @@ const turnAway = (line: Line, call: Asked): void => {
     line.send({ id: call.id, error: L('server.postgresChat.couldntAnswerTryAgain') })
   }
   line.holding -= 1
+}
+
+// What a call is answered, unless its line was muted meanwhile. `done`: told once, when the answer is counted in the
+// line's unsent bytes, or at once when it never will be.
+const reply = (line: Line, wire: Wire, done: () => void, thoughMuted = false): void => {
+  if (line.muted && !thoughMuted) {
+    done()
+    return
+  }
+  line.send(wire, done)
 }
 
 // Calls that end a session or a device: they run whatever their line holds.
@@ -261,7 +274,7 @@ export class PostgresChatPages {
     // reading takes a turn like an opening, one reading at a time, and starts only while little is unsent. A page is
     // downloaded before its turn, so a slow site holds up no file and no opening.
     this.readersFree = readersWaitOn(
-      serverReadings(this.openings, { downloads: turns(this.room.downloadsAtOnce), room: () => mayRead(this.unsent, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
+      serverReadings(this.openings, { downloads: turns(this.room.downloadsAtOnce), room: (alone) => mayRead(this.unsentOf.values(), alone, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
     )
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
@@ -655,7 +668,7 @@ export class PostgresChatPages {
     if (req.destroyed || res.destroyed || res.closed) return
     // Keep the stream open until it ends, then retire its HTTP/1 socket.
     // Otherwise EventSource can keep reusing it after server.close().
-    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes); if (bytes < 0 && !res.destroyed && res.socket?.destroyed === false) { letOn(line) } }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
+    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes); if (bytes < 0) { letOn(line) } }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
     const id = randomUUID()
     let closed = false
     // Nothing more once the line ended: an opening or an answer still on its way when its person was removed.
@@ -680,7 +693,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, less: [], lessBytes: 0, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, less: [], lessBytes: 0, open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -732,13 +745,13 @@ export class PostgresChatPages {
         whenLess(line, this.room, {
           atOnce: NEVER_WAITS.has(method),
           size: text.length,
-          go: () => {
+          go: (done) => {
             void this.answer(person, method, call.params, line.device).then(
               (result) => {
-                if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
+                reply(line, { id, result }, done, NEVER_WAITS.has(method))
               },
               (error: unknown) => {
-                if (!line.muted) line.send({ id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) })
+                reply(line, { id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) }, done)
               }
             )
           },

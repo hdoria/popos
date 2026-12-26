@@ -29,9 +29,13 @@ People write the instructions and the skills, so they can hold a name, a price o
 
 Someone who sees only some agents can export only those. To them, another agent's id gets the same answer as one that doesn't exist.
 
+In the phone apps, the share button on the agent's page does the same: the app shows the file, and then opens the phone's own sharing. Its copy of the file goes away when the sharing ends, when the person signs out, and when the app opens again.
+
 ## Importing
 
 In **New agent**, choose **Import from a file**. The page shows every agent and skill with its whole text, the names they will have here, and what in the file stays out. Nothing is saved until the person confirms.
+
+In the phone apps, it is in the **+** of the team. If the answer to an import gets lost, the app says that the agents may have come in, and shows a new preview before it lets anyone import again.
 
 - Every agent comes in [in test](postgres-agents.md#testing-before-the-team-sees-it): only people who manage agents see it until its release. It has no wiki, folder, connection, channel or routine, and answers through the installation's default AI. A folder or a skill open to every agent here stays closed to it until the release too, because nobody here wrote what it is told.
 - Someone who sees only some agents gets the ones they import added to [their selection](postgres-member-access.md), as with a channel they create. They can talk to them, edit them and release them right away. Nobody else's selection changes. If they stop managing agents, the ones still in test disappear for them, and come back with the permission or at the release. An administrator sees every agent, but may have a selection from before, which applies again if they become a member. What they import is added to it too.

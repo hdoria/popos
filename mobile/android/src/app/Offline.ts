@@ -2,6 +2,7 @@ import { Directory, File, Paths } from 'expo-file-system'
 import { randomUUID } from 'expo-crypto'
 import { Snapshot, type JSON, type Message } from '../core/Models'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { eraseExports } from './ExportFile'
 import { Links } from './Links'
 
 export type Attachment = { name: string; mime: string; data: string; size: number; thumbnail: string | null }
@@ -20,6 +21,7 @@ export function eraseOffline(id: string) {
   Links.setAppearance('system')
   const folder = directory(id)
   if (folder.exists) folder.delete()
+  eraseExports()
   void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id, 'app:language-' + id]).catch(() => {})
 }
 
