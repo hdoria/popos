@@ -129,12 +129,12 @@ export function useSheetFocus(onClose: () => void): RefCallback<HTMLElement> {
         } else if (event.key === "Escape") {
           // Not the one that gives up on a character being composed, nor one
           // still held down since it closed what was over the sheet, nor one
-          // for a window over it that didn't hear it: the search only does with
-          // the focus in its field.
+          // for the search over it, which hears Esc only with the focus in its
+          // field.
           if (
             !event.isComposing &&
             !event.repeat &&
-            getState().dialog === null
+            getState().dialog?.kind !== "search"
           ) {
             event.preventDefault();
             close.current();

@@ -972,6 +972,18 @@ describe("esc in a sheet", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it("closes it with a window asked for that the Leve doesn't draw", async () => {
+    const close = vi.fn<() => void>();
+    await show(
+      <Sheet title="Pasta" onClose={close}>
+        <button type="button">um</button>
+      </Sheet>
+    );
+    openDialog({ kind: "invite" });
+    await key("Escape");
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it("closes it as the page asks by now, and is taken for the page behind", async () => {
     const before = vi.fn<() => void>();
     const now = vi.fn<() => void>();
