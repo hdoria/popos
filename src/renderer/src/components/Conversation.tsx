@@ -1183,7 +1183,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
             {words}
           </MessageWords>
-          {!grouped && <SpokenMark message={message} />}
+          <SpokenMark message={message} />
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.reach && <ReachNote message={message} />}
           {run?.result && <ResultCard message={message} />}

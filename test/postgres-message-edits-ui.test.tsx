@@ -396,16 +396,22 @@ describe("what was said in a call", () => {
   it.each([false, true])(
     "is marked beside what was typed (light view: %s)",
     async (light) => {
-      const said = [mine, answer].map((message) => ({
-        ...message,
-        id: `${message.id}-said`,
-        spoken: true as const,
-      }));
+      // The last two are lines of the agent in a row, which the view groups.
+      const said = [mine, answer, { ...answer, at: 13, id: "m-next" }].map(
+        (message) => ({
+          ...message,
+          id: `${message.id}-said`,
+          spoken: true as const,
+        })
+      );
       await show([mine, answer, ...said], { light });
       const marked = [...document.querySelectorAll(".msg__spoken")].map(
         (mark) => mark.closest<HTMLElement>("[data-id]")?.dataset.id
       );
       expect(marked).toStrictEqual(said.map(({ id }) => id));
+      expect(
+        document.querySelector('[data-id="m-next-said"]')?.className
+      ).toContain("--grouped");
       // The head of a message of mine is never shown.
       expect(
         document.querySelector(".msg--me .msg__head .msg__spoken")
