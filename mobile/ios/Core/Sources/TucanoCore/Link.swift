@@ -247,7 +247,7 @@ public actor Link {
         for _ in 0..<50 where client == nil { try await Task.sleep(nanoseconds: 100_000_000) }
         guard let client else { throw Failure.offline }
         // Not answered on this server: said here, without asking, as on the page (rpc.ts). Its state always is.
-        if method != "snapshot", served?.all([method]) == false { throw Failure.refused(String(localized: "Isso ainda não está disponível neste servidor.", bundle: .main)) }
+        if method != "snapshot", served?.all([method]) == false { throw Failure.refused(String(localized: "Isso ainda não está disponível neste servidor.", bundle: Words.bundle)) }
         seq += 1
         let id = seq
         var req = URLRequest(url: URL(string: "rpc?c=\(client)", relativeTo: origin.appendingPathComponent(""))!)

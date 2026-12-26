@@ -215,6 +215,12 @@ struct LinkTests {
         #expect(try await answered(link, server, "wiki", "true") == .bool(true))
         #expect(await failure(Task { try await link.call("saveSkill") }) == refused)
         #expect(server.asked == 3)
+        // In the language the app speaks.
+        Words.come(from: { WordsTests.spoken ?? .main })
+        let english = try WordsTests.language("en", ["Isso ainda não está disponível neste servidor.": "Not here yet"])
+        await WordsTests.$spoken.withValue(english) {
+            #expect(await failure(Task { try await link.call("saveSkill") }) == .refused("Not here yet"))
+        }
 
         // The list changed, and so does what goes. The state itself is always asked for.
         _ = try await answered(link, server, "snapshot", #"{"postgres":{"methods":["saveSkill"]}}"#)
