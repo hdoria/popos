@@ -42,7 +42,7 @@ import type { Answer } from '../core/Questions'
 import type { OwnTexts, ToolProposal } from '../core/Proposals'
 import { type Reading, Told, readBack } from '../core/Decision'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
-import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, lacksFirstAgent, lookOf, openingLeaves, partsOf, profileHas } from '../core/Preferences'
+import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
 import { turned } from '../core/RoutineForm'
@@ -1419,17 +1419,20 @@ export class Store {
   }
   /** Null takes it off. */
   setMyPicture(picture: string | null): Promise<void> { return this.saveProfile('setMyPicture', { picture }) }
-  /** Without an answer it may have been saved: the whole state, read again, says so, and else nobody knows. */
-  private async saveProfile(method: string, sent: ProfileChange): Promise<void> {
+  private saveProfile(method: string, sent: ProfileChange): Promise<void> {
+    return this.saving(() => this.request(method, { ...sent }), () => profileHas(this.me, sent), t('A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.'))
+  }
+  /** Without an answer it may have been saved: the whole state, read again, says so (`has`), and else nobody knows (`unsure`). */
+  private async saving(write: () => Promise<unknown>, has: () => boolean, unsure: string): Promise<void> {
     const picks = this.picks
     try {
-      await this.request(method, { ...sent })
+      await write()
     } catch (e) {
       if (!(e instanceof Refusal) || !e.offline || picks !== this.picks || this.closed) throw e
       const read = await this.reload()
       if (picks !== this.picks || this.closed) throw e
-      if (read && profileHas(this.me, sent)) return
-      throw new Refusal(t('A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.'), true)
+      if (read && has()) return
+      throw new Refusal(unsure, true)
     }
   }
   /** Leaving this Tucano for good. */
@@ -1988,9 +1991,11 @@ export class Store {
       if (end.lost !== true) continue
       await this.reload()
       if (picks !== this.picks || this.closed) return
-      if (picks.unsure(key, this.settings.raw[key])) this.problem = t('A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.')
+      if (picks.unsure(key, this.settings.raw[key])) this.problem = this.unsureOfSetting
     }
   }
+
+  private get unsureOfSetting(): string { return t('A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.') }
 
   /** The server's word on one of the settings. */
   private settle(key: string, value: JSON): void {
@@ -1999,10 +2004,20 @@ export class Store {
     this.changed()
   }
 
-  /** The app opens without what is missing. A failure is only said: nothing waits on it. */
-  putOffFirstSetup(): Promise<void> { return this.act('putOffFirstSetup', { later: true }, t('Não consegui salvar a configuração.')) }
+  /** The app opens without what is missing. */
+  putOffFirstSetup(): Promise<void> { return this.tellOpening('putOffFirstSetup', () => this.request('putOffFirstSetup', { later: true })) }
   /** The team was met: nothing receives this person again. */
-  endArrival(): Promise<void> { return this.act('endArrival', {}, t('Não consegui salvar a configuração.')) }
+  endArrival(): Promise<void> { return this.tellOpening('endArrival', () => this.request('endArrival', {})) }
+  /** A failure is only said: nothing waits on it. */
+  private async tellOpening(told: 'endArrival' | 'putOffFirstSetup', write: () => Promise<unknown>): Promise<void> {
+    const picks = this.picks
+    try {
+      await this.saving(write, () => openingKept(told, { arrival: this.arrival, setup: this.firstSetup }), this.unsureOfSetting)
+    } catch (e) {
+      if (picks !== this.picks || this.closed || !(e instanceof Refusal)) return
+      this.problem = e.offline ? e.why : `${t('Não consegui salvar a configuração.')} ${e.why}`
+    }
+  }
 
   /** A step of the first opening was left: what the server has to know of it. */
   async leftStep(step: OpeningStep, later = false): Promise<void> {

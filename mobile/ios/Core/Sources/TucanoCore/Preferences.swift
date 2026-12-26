@@ -226,7 +226,7 @@ extension PreferenceKeeper {
         }
     }
 
-    /// A change of the profile. Without an answer it may have been saved: the whole state, read again,
+    /// A change of the profile, or a step left of the first opening. Without an answer it may have been saved: the whole state, read again,
     /// says so (`has`), and else nobody knows.
     public func change(_ write: @MainActor () async throws -> Void, has: @MainActor () -> Bool) async -> ProfileWrite {
         let access = preferences.access
@@ -256,7 +256,7 @@ extension PreferenceKeeper {
     }
 }
 
-/// How a change of the profile ended. `left`: the access it was asked under ended before it.
+/// How such a change ended. `left`: the access it was asked under ended before it.
 public enum ProfileWrite: Equatable, Sendable { case saved, refused(String), unsure, left }
 
 /// What a person changes of their own profile: only what is sent.
@@ -383,7 +383,17 @@ public enum OpeningStep: Hashable, Sendable {
         return steps.indices.contains(to) ? to : nil
     }
 
-    public enum Tells: Sendable { case endArrival, putOffFirstSetup }
+    public enum Tells: Sendable {
+        case endArrival, putOffFirstSetup
+
+        /// The whole state, read again after an answer that never came, has what the server was told, or nothing is left to tell.
+        public func kept(setup: FirstSetup?, arrival: Arrival?) -> Bool {
+            switch self {
+            case .endArrival: arrival == nil
+            case .putOffFirstSetup: setup.map { $0.later || $0.agentId != nil } ?? true
+            }
+        }
+    }
 
     /// What the server has to know of a step left: `later` is the first agent's "Depois".
     public func leaves(later: Bool, lacksAgent: Bool) -> Tells? {

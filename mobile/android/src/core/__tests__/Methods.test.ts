@@ -369,6 +369,11 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /link\.call\("snapshot"[^\n]*\n[^\n]*\n\s+preferences\.opened\(snap\.settings\)/],
     ['Store.swift', /case \.settings\(let s\):\s+preferences\.heard\(s\)/],
   ],
+  'a step left of the opening is told as a change that may be lost': [
+    ['Store.swift', /func putOffFirstSetup\(\) async \{ await tell\(\.putOffFirstSetup\)/],
+    ['Store.swift', /func endArrival\(\) async \{ await tell\(\.endArrival\)/],
+    ['Store.swift', /await change\(write, has: \{ told\.kept\(setup: self\.firstSetup, arrival: self\.arrival\) \}\)/],
+  ],
   'a state asked for again waits for the one on its way': [
     ['Store.swift', /func reload\(\) async -> Bool \{\s+await reread\(\)\s+return await catchUp\(\)\s+\}/],
     ['Store.swift', /func reread\(\) async \{ _ = await reloading\?\.value \}/],

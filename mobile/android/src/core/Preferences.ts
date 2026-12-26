@@ -346,3 +346,12 @@ export const openingLeaves = (
     ? "putOffFirstSetup"
     : null;
 };
+
+/** The whole state, read again after an answer that never came, has what the server was told of a step left, or nothing is left to tell. */
+export const openingKept = (
+  told: "endArrival" | "putOffFirstSetup",
+  now: { readonly arrival: Arrival | null; readonly setup: FirstSetup | null }
+): boolean =>
+  told === "endArrival"
+    ? now.arrival === null
+    : now.setup === null || now.setup.later || now.setup.agentId !== null;

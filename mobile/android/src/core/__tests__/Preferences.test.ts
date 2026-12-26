@@ -14,6 +14,7 @@ import {
   limited,
   lookOf,
   openingGoes,
+  openingKept,
   openingLeaves,
   openingSteps,
   profileHas,
@@ -304,6 +305,22 @@ describe("the first opening", () => {
     expect(leaves("firstAgent", true, false)).toBeNull();
     expect(leaves("firstAgent", false, true)).toBeNull();
     expect(leaves("deal", false, true)).toBeNull();
+  });
+
+  it("knows a step left was kept by what the server says next", () => {
+    const setup = (later: boolean, agentId: string | null = null) => ({
+      arrival: null,
+      setup: { agentId, later },
+    });
+    expect(openingKept("putOffFirstSetup", setup(true))).toBe(true);
+    expect(openingKept("putOffFirstSetup", setup(false))).toBe(false);
+    // Made on another device meanwhile, or nothing is missing any more: there is nothing to put off.
+    expect(openingKept("putOffFirstSetup", setup(false, "a"))).toBe(true);
+    const over = { arrival: null, setup: null };
+    expect(openingKept("putOffFirstSetup", over)).toBe(true);
+    expect(openingKept("endArrival", over)).toBe(true);
+    const arrival = { agentIds: [], byId: null };
+    expect(openingKept("endArrival", { arrival, setup: null })).toBe(false);
   });
 
   it("shows who an invite brought the agents that answer them, or that none does", () => {

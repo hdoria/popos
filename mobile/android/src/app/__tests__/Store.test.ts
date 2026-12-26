@@ -2210,7 +2210,11 @@ describe('a change whose answer never came', () => {
   let reaches: boolean
   let me: Record<string, Json>
 
+  const lacking = { firstSetup: { later: false }, arrival: { agentIds: ['a'], byId: 'p' } }
+
   beforeEach(async () => {
+    server.agents = []
+    server.postgres = { ...lacking }
     taken = true
     reaches = true
     me = { id: 'me', name: 'Me', about: '', picture: null }
@@ -2229,6 +2233,10 @@ describe('a change whose answer never came', () => {
         if (taken) server.settings.language = sent.language!
       } else if (name === 'setMyName' || name === 'setMyPicture') {
         if (taken) me = { ...me, ...sent }
+      } else if (name === 'putOffFirstSetup') {
+        if (taken) server.postgres = { ...server.postgres, firstSetup: { later: sent.later! } }
+      } else if (name === 'endArrival') {
+        if (taken) server.postgres = { firstSetup: server.postgres.firstSetup! }
       } else return answer
       throw new Error('the line went')
     }
@@ -2268,6 +2276,51 @@ describe('a change whose answer never came', () => {
     // The same as it was before, with no state read since: it proves nothing.
     reaches = false
     await expect(store.setMyName('Me')).rejects.toMatchObject({ why: PROFILE_UNSURE })
+  })
+
+  test('of a step of the opening is told as any other: only when nobody knows', async () => {
+    await store.leftStep('firstAgent', true)
+    await store.leftStep('team')
+    expect([store.firstSetup, store.arrival, store.problem]).toEqual([{ agentId: null, later: true }, null, null])
+
+    for (const [step, later] of [['firstAgent', true], ['team', false]] as const) {
+      server.postgres = { ...lacking }
+      reaches = true
+      await store.reload()
+      store.problem = null
+      reaches = false
+      await store.leftStep(step, later)
+      expect(store.problem).toBe(UNSURE)
+      // The line is back: what the server took shows.
+      reaches = true
+      await store.reload()
+      expect(step === 'team' ? store.arrival : store.firstSetup).toEqual(step === 'team' ? null : { agentId: null, later: true })
+
+      server.postgres = { ...lacking }
+      taken = false
+      await store.reload()
+      store.problem = null
+      await store.leftStep(step, later)
+      expect([store.problem, store.firstSetup, store.arrival]).toEqual([UNSURE, { agentId: null, later: false }, { agentIds: ['a'], byId: 'p' }])
+      taken = true
+    }
+  })
+
+  test.each([['firstAgent', true, 'putOffFirstSetup'], ['team', false, 'endArrival']] as const)('of the step %s, refused, says why, and says nothing to who comes next', async (step, later, method) => {
+    const others = line.call
+    let end = (_: unknown): void => {}
+    line.call = (name, params) => (name === method ? new Promise((_, fail) => { end = fail }) : others(name, params))
+    const refused = store.leftStep(step, later)
+    end(new Refused('Agora não.'))
+    await refused
+    expect(store.problem).toBe(`${REFUSED} Agora não.`)
+
+    store.problem = null
+    const left = store.leftStep(step, later)
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    end(new Error('the line went'))
+    await left
+    expect([store.problem, store.firstSetup, store.arrival]).toEqual([null, null, null])
   })
 
   test('says nothing of who was here to who comes next', async () => {

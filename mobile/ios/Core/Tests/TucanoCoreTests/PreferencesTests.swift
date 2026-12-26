@@ -373,6 +373,21 @@ private struct LookCase: Decodable, CustomTestStringConvertible {
     }
 }
 
+@Suite("A step left of the first opening")
+struct OpeningKeptTests {
+    @Test("was kept when the server says so next, or when nothing is left to tell")
+    func kept() {
+        func putOff(_ setup: FirstSetup?) -> Bool { OpeningStep.Tells.putOffFirstSetup.kept(setup: setup, arrival: nil) }
+        #expect(putOff(FirstSetup(agentId: nil, later: true)))
+        #expect(!putOff(FirstSetup(agentId: nil, later: false)))
+        // Made on another device meanwhile, or nothing is missing any more.
+        #expect(putOff(FirstSetup(agentId: "a", later: false)) && putOff(nil))
+        let arrival = Arrival(.object(["arrival": .object(["agentIds": .array([])])]))
+        #expect(arrival != nil && !OpeningStep.Tells.endArrival.kept(setup: nil, arrival: arrival))
+        #expect(OpeningStep.Tells.endArrival.kept(setup: FirstSetup(agentId: nil, later: false), arrival: nil))
+    }
+}
+
 @Suite("The look, picked while something else happens")
 @MainActor struct LookTests {
     @Test("ends where the server and this phone say", arguments: try LookCase.all)
