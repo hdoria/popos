@@ -637,9 +637,6 @@ public struct Question: Decodable, Identifiable, Hashable, Sendable {
         decisions = c.value(.decisions, [])
         answers = c.value(.answers, [])
     }
-
-    /// What closing it without an answer sends up.
-    public var dismissal: [String: JSON] { ["messageId": .string(id)] }
 }
 
 /// What waits on this person: approvals they can decide, questions to them, and (admins) what a member asked to apply.

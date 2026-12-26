@@ -260,7 +260,7 @@ struct RoutineEditor: View {
                 r["trigger"] = existing?.trigger
             } else if when == "poll" { r["trigger"] = trigger }
             else if case .object(let t)? = existing?.trigger, t["kind"]?.plain == "webhook" { r["trigger"] = existing?.trigger } // a webhook stays as it was
-            let saved = try await store.request("saveRoutine", ["routine": .object(r)])
+            let saved = try await store.request(.saveRoutine(r))
             // No routine said the server's clock before: this one's next run does. On another
             // clock, it goes again with the time moved, so it runs when it was picked here.
             if !preserveSchedule, case .object(let back)? = saved, r["trigger"] == nil, case .object(let s)? = back["schedule"], let t = s["time"]?.plain,

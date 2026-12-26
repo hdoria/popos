@@ -177,7 +177,7 @@ struct WikiAddMenu<Label: View>: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 guard let data = try? Data(contentsOf: url) else { return }
                 do {
-                    try await store.request("wikiAddFile", ["name": .string(url.lastPathComponent), "data": .string(data.base64EncodedString())])
+                    try await store.request(.wikiAddFile(url.lastPathComponent, data))
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 } catch { store.problem = error.localizedDescription }
             }
@@ -241,7 +241,7 @@ struct WikiPageScreen: View {
             }
         }
         .confirmationDialog("Apagar \(title)?", isPresented: $removing, titleVisibility: .visible) {
-            Button("Apagar", role: .destructive) { Task { await store.perform("wikiRemove", ["title": .string(title)], failed: String(localized: "Não consegui apagar.")); store.wikiRevision += 1; dismiss() } }
+            Button("Apagar", role: .destructive) { Task { await store.perform(.wikiRemove(title), failed: String(localized: "Não consegui apagar.")); store.wikiRevision += 1; dismiss() } }
         } message: { Text("Fica no histórico; dá pra voltar.") }
         .sheet(isPresented: $editing) { if let page { WikiEditor(page: page) { self.page = $0 } } }
         .task(id: "\(store.wikiRevision)\(store.phase == .live)") { await load() }

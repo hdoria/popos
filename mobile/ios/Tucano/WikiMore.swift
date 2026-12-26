@@ -42,13 +42,7 @@ struct WikiAddSheet: View {
         busy = true
         defer { busy = false }
         do {
-            if kind == .note {
-                var p: [String: JSON] = ["text": .string(text)]
-                if !title.isEmpty { p["title"] = .string(title) }
-                try await store.request("wikiAddNote", p)
-            } else {
-                try await store.request("wikiAddLink", ["url": .string(text.trimmingCharacters(in: .whitespaces))])
-            }
+            if kind == .note { try await store.request(.wikiAddNote(text, title: title)) } else { try await store.request(.wikiAddLink(text)) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             store.problem = nil
             dismiss()
@@ -75,7 +69,7 @@ struct WikiSourcesScreen: View {
                         }
                     }
                 }
-                .swipeActions { Button("Ler de novo", systemImage: "arrow.clockwise") { Task { await store.perform("wikiIngestAgain", ["id": .string(s.id)], failed: String(localized: "Não consegui.")) } }.tint(Theme.accent) }
+                .swipeActions { Button("Ler de novo", systemImage: "arrow.clockwise") { Task { await store.perform(.wikiIngestAgain(s.id), failed: String(localized: "Não consegui.")) } }.tint(Theme.accent) }
                 .listRowBackground(Theme.panel)
             }
             if sources?.isEmpty == true { ContentUnavailableView("Nenhuma fonte ainda", systemImage: "tray").listRowBackground(Color.clear) }
@@ -83,7 +77,7 @@ struct WikiSourcesScreen: View {
         .scrollContentBackground(.hidden).background(Theme.bg)
         .overlay { if sources == nil { ProgressView() } }
         .navigationTitle("Fontes")
-        .task(id: "\(store.wikiRevision)\(store.phase == .live)") { guard store.phase == .live else { return }; sources = ((try? await store.request("wikiSources", as: [WikiSource].self)) ?? []).sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) } }
+        .task(id: "\(store.wikiRevision)\(store.phase == .live)") { guard store.phase == .live else { return }; sources = ((try? await store.request(.wikiSources, as: [WikiSource].self)) ?? []).sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) } }
         .sheet(isPresented: Binding(get: { reading != nil }, set: { if !$0 { reading = nil } })) {
             NavigationStack {
                 ScrollView { MarkdownView(text: reading?.text ?? "", size: 15).padding(20) }.background(Theme.bg)
@@ -102,7 +96,7 @@ struct WikiSourcesScreen: View {
     }
 
     private func open(_ s: WikiSource) async {
-        guard case .object(let o)? = try? await store.request("wikiSource", ["id": .string(s.id)]) else { return }
+        guard case .object(let o)? = try? await store.request(.wikiSource(s.id)) else { return }
         reading = (s.title ?? "", o["text"]?.plain ?? "")
     }
 }
@@ -116,7 +110,7 @@ struct WikiReviewScreen: View {
         List {
             Section {
                 Button(review?.running == true ? "Revisando…" : "Revisar agora", systemImage: "sparkle.magnifyingglass") {
-                    Task { await store.perform("wikiRunReview", failed: String(localized: "Não consegui começar a revisão.")); await load() }
+                    Task { await store.perform(.wikiRunReview, failed: String(localized: "Não consegui começar a revisão.")); await load() }
                 }
                 .disabled(review?.running == true)
                 if let at = review?.at { Text("Última revisão: \(When.ago(at))").font(.caption).foregroundStyle(Theme.text3) }
@@ -129,7 +123,7 @@ struct WikiReviewScreen: View {
                         Pill(text: word(f.kind), color: Theme.warn)
                         MarkdownView(text: f.text ?? "", size: 15)
                         HStack {
-                            Button("Ignorar") { Task { await store.perform("wikiDismissFinding", ["id": .string(f.id)], failed: String(localized: "Não consegui.")); await load() } }.buttonStyle(.bordered)
+                            Button("Ignorar") { Task { await store.perform(.wikiDismissFinding(f.id), failed: String(localized: "Não consegui.")); await load() } }.buttonStyle(.bordered)
                             if let c = f.change {
                                 NavigationLink(value: Route.wikiChange(c.id)) { Text("Ver o conserto") }.buttonStyle(.borderedProminent)
                             }
@@ -149,7 +143,7 @@ struct WikiReviewScreen: View {
         .refreshable { await load() }
     }
 
-    private func load() async { review = try? await store.request("wikiReview", as: WikiReview.self) }
+    private func load() async { review = try? await store.request(.wikiReview, as: WikiReview.self) }
 
     private func word(_ k: String?) -> String {
         ["broken": String(localized: "link quebrado"), "missing": String(localized: "página faltando"), "orphan": String(localized: "página solta"), "contradiction": String(localized: "contradição"), "stale": String(localized: "desatualizada"), "duplicate": String(localized: "repetida"), "link": String(localized: "falta um link"), "log": String(localized: "parece um registro")][k ?? ""] ?? (k ?? "")
@@ -198,7 +192,7 @@ struct WikiSchemaScreen: View {
     private func load() async {
         failed = nil
         do {
-            let t = try await store.request("wikiSchema")?.plain ?? ""
+            let t = try await store.request(.wikiSchema)?.plain ?? ""
             original = t
             text = t
         } catch { failed = error.localizedDescription }
@@ -210,7 +204,7 @@ struct WikiSchemaScreen: View {
         defer { busy = false }
         error = nil
         do {
-            try await store.request("wikiSaveSchema", ["text": .string(text)])
+            try await store.request(.wikiSaveSchema(text))
             original = text
             dismiss()
         } catch { self.error = String(localized: "Não consegui salvar. \(error.localizedDescription)") }
@@ -237,7 +231,7 @@ struct WikiHistoryScreen: View {
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Histórico")
-        .task { versions = ((try? await store.request("wikiHistory", ["title": .string(title)], as: [WikiVersion].self)) ?? []).sorted { $0.at > $1.at } }
+        .task { versions = ((try? await store.request(.wikiHistory(title), as: [WikiVersion].self)) ?? []).sorted { $0.at > $1.at } }
         .sheet(item: $open) { v in
             WikiVersionSheet(version: v) {
                 store.wikiRevision += 1
@@ -282,7 +276,7 @@ struct WikiVersionSheet: View {
         defer { busy = false }
         error = nil
         do {
-            try await store.request("wikiRestore", ["id": .number(Double(version.id))])
+            try await store.request(.wikiRestore(version))
             restored()
         } catch { self.error = String(localized: "Não consegui voltar a esta versão. \(error.localizedDescription)") }
     }
