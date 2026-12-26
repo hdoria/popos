@@ -63,6 +63,8 @@ const running = async (n: number): Promise<void> => {
   await expect.poll(() => agentMessages().filter((m) => m.run?.status === 'working').length, { timeout: 8000 }).toBe(n)
 }
 const mine = (): Message[] => db.messages().filter((m) => m.author.kind === 'person')
+// The steers in a reply's own chain: what the person wrote, and whether the agent took it (done) or not (error).
+const steers = (m: Message): unknown[] => (m.run?.steps ?? []).filter((s) => s.kind === 'steer').map((s) => [s.input, s.status])
 
 // Every text the agent gets back from the call, the steer handed over with it included.
 const allText = (r: unknown): string => ((r as { content: { text: string }[] }).content.map((c) => c.text ?? '').join('\n'))
@@ -134,12 +136,12 @@ describe('a prompt that arrives while a reply is running', () => {
   it('only one of the two holds the kept session, the other reads the whole conversation', async () => {
     db.saveAgent(agent())
     db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] })
-    const seen: string[] = []
+    const seen: { session: string; prompt: string }[] = []
     const base = fakeEngine('claude', { delayMs: 1, sessions: true })
     const engine: Engine = {
       ...base,
       async *run(turn) {
-        seen.push(turn.session ? `${turn.session.resume ? 'resume' : 'new'} ${turn.session.id}` : 'no session')
+        seen.push({ session: turn.session ? 'kept' : 'none', prompt: turn.prompt })
         yield* base.run(turn)
       }
     }
@@ -147,9 +149,11 @@ describe('a prompt that arrives while a reply is running', () => {
     await r.send('d1', 'comece, demore 1 s')
     await r.send('d1', 'e isto também')
     await r.idle()
-    // A session can only go on in one reply: the one already there keeps it, the second reads it all.
-    expect(seen.filter((s) => s !== 'no session')).toHaveLength(1)
-    expect(seen.filter((s) => s === 'no session')).toHaveLength(1)
+    // A session can only go on in one reply: the one already there keeps it, the second reads it all,
+    // what came before its own message too.
+    expect(seen.map((s) => s.session)).toStrictEqual(['kept', 'none'])
+    expect(seen[1]?.prompt).toContain('comece, demore 1 s')
+    expect(seen[1]?.prompt).toContain('e isto também')
   })
 
   it('one at a time: it waits, says so, and starts only when the reply above it ended', async () => {
@@ -321,7 +325,8 @@ describe('the limit of sessions running at once', () => {
 })
 
 describe('two replies of one agent in the same DM', () => {
-  it("a steer from one reply's pill reaches that reply alone", async () => {
+  // From either pill: with the first one alone, a steer that always went to the older reply would pass.
+  it.each(['quais tarefas?', 'e as de ontem?'])("a steer from one reply's pill reaches that reply alone (the reply to: %s)", async (asked) => {
     const results: { reply: number; text: string }[] = []
     const written = latch() // each reply stops after its first call until the steer is in
     let turns = 0
@@ -350,12 +355,18 @@ describe('two replies of one agent in the same DM', () => {
     await r.send('d1', 'e as de ontem?')
     // Two sessions of the same agent, running side by side in one DM.
     await running(2)
-    const first = agentMessages().find((m) => m.run?.status === 'working')!
-    await r.send('d1', 'mude de plano: só as abertas', [], undefined, undefined, { mode: 'steer', steerTo: first.id })
+    const prompt = mine().find((m) => m.text === asked)!
+    const pill = agentMessages().find((m) => m.run?.replyTo === prompt.id)!
+    await r.send('d1', 'mude de plano: só as abertas', [], undefined, undefined, { mode: 'steer', steerTo: pill.id })
     written.open()
     await r.idle()
     const told = results.filter((x) => x.text.includes('mude de plano'))
-    expect(told).toHaveLength(1) // handed to the reply the pill belongs to, and not to the other one
+    expect(told).toHaveLength(1) // handed to one of the two, and not to the other one
+    // The one it was handed to is the reply the pill belongs to, and only that one has it in its chain.
+    const own = agentMessages().filter((m) => m.id === pill.id)
+    expect(own.map((m) => m.text)).toStrictEqual([`ok ${told[0]?.reply}`])
+    expect(own.map(steers)).toStrictEqual([[['mude de plano: só as abertas', 'done']]])
+    expect(agentMessages().filter((m) => m.id !== pill.id).map(steers)).toStrictEqual([[]])
   })
 })
 
@@ -480,10 +491,14 @@ describe('a steer the reply ended without taking', () => {
     await r.send('d1', 'outra coisa, no canal', [], undefined, undefined, { mode: 'steer' })
     const second = mine()[1]!
     expect(second.sendMode).toBeUndefined() // not handed over: it isn't the reply's place
+    // Its own reply runs in a thread of its own: what is written there is for that one.
+    await running(2)
+    await r.send('d1', 'só nesta thread', [], second.id, undefined, { mode: 'steer' })
     written.open()
     await r.idle()
     expect(agentMessages()).toHaveLength(2) // it got a reply of its own
     expect(agentMessages()[1]?.run?.replyTo).toBe(second.id)
+    expect(agentMessages().map(steers)).toStrictEqual([[], [['só nesta thread', 'error']]])
   })
 })
 
