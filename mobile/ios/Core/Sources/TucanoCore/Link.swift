@@ -235,6 +235,8 @@ public actor Link {
     }
 
     private func post(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
+        // Files a person let some agents have go only on the line whose state said who the message calls.
+        if client == nil, params["shareFiles"] == .bool(true) { throw Failure.gone }
         for _ in 0..<50 where client == nil { try await Task.sleep(nanoseconds: 100_000_000) }
         guard let client else { throw Failure.offline }
         seq += 1

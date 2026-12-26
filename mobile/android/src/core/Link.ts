@@ -358,6 +358,8 @@ export class Link {
   private async post(method: string, params: Record<string, JSON>): Promise<JSON | null> {
     for (let i = 0; i < 50; i++) {
       if (this.client !== null) break
+      // Files a person let some agents have go only on the line whose state said who the message calls.
+      if (params.shareFiles === true) throw new Link.Failure.Gone()
       await delay(100)
     }
     const answer = new Deferred<JSON | null>()

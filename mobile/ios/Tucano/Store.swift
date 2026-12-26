@@ -550,10 +550,9 @@ final class Store {
     }
 
     /// The same for one that was waiting, with its files. nil: the line went before it did, and nothing was written. Who
-    /// it calls has to be checked again: files go only on the line whose state said so.
+    /// it calls has to be checked again.
     func send(_ item: PendingSend) async -> Bool? {
-        if item.leave != nil { guard await link.quiet() < .infinity, phase == .live else { return nil } }
-        return await send(item.params, Outgoing(conversation: item.conversation, thread: item.thread, text: item.text, existing: stored.values))
+        await send(item.params, Outgoing(conversation: item.conversation, thread: item.thread, text: item.text, existing: stored.values))
     }
 
     private func send(_ p: [String: JSON], _ outgoing: Outgoing) async -> Bool? {

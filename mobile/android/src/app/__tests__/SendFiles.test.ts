@@ -11,7 +11,6 @@ const { line, Refused, Offline, Gone } = vi.hoisted(() => ({
   line: {
     call: (_method: string, _params: unknown): unknown => null,
     hear: (_: unknown): unknown => null,
-    quiet: 0,
     there: true,
     reconnect: (): void => {},
   },
@@ -52,7 +51,7 @@ vi.mock('../../core/Link', () => ({
   Link: class {
     static Failure = { Refused, SignedOut: class {}, Offline, Gone }
     static stale = (away: number, quiet: number) => away > 5 || quiet > 25
-    quiet = () => line.quiet
+    quiet = () => 0
     reconnect = () => line.reconnect()
     incoming = (hear: (i: unknown) => unknown) => {
       line.hear = hear
@@ -98,7 +97,6 @@ beforeEach(async () => {
   computing = []
   answer = () => null
   sent = []
-  line.quiet = 0
   line.there = true
   line.reconnect = vi.fn()
   line.call = (method, params) => {
@@ -265,14 +263,6 @@ describe('a message with files', () => {
       expect(sent).toHaveLength(2)
       expect(store.offline.pending).toMatchObject([{ state: 'failed' }])
       expect(store.problem).toBe('Não consegui enviar a mensagem.')
-    })
-
-    test('with no line, not before the state of the next one', async () => {
-      line.quiet = Infinity
-      others()
-      store.enqueue('c', null, 'read', media, leave)
-      await settled()
-      kept()
     })
   })
 

@@ -214,6 +214,7 @@ struct LinkTests {
         let server = try Talking()
         let (link, reading) = try await opened(server)
         defer { reading.cancel(); server.stop() }
+        for _ in 0..<500 where await link.quiet() == .infinity { try await Task.sleep(nanoseconds: 10_000_000) }
         server.gone(1)
         let files = Task { try await link.call("sendMessage", ["text": .string("read"), "shareFiles": .bool(true)]) }
         #expect(await failure(files) == .gone)
@@ -222,6 +223,25 @@ struct LinkTests {
         let words = Task { try await link.call("sendMessage", ["text": .string("hi")]) }
         for _ in 0..<500 where server.asked < 3 { try await Task.sleep(nanoseconds: 10_000_000) }
         #expect(server.asked == 3)
+        words.cancel()
+        await link.stop()
+    }
+
+    @Test("with no line, files a person let an agent have don't wait for the next one, and anything else does")
+    func filesWithoutALine() async throws {
+        let server = try Talking()
+        let link = Link(origin: try await server.start(), token: "k", answer: 0.4)
+        defer { server.stop() }
+        let words = Task { try await link.call("sendMessage", ["text": .string("hi")]) }
+        let asked = Date()
+        let files = Task { try await link.call("sendMessage", ["text": .string("read"), "shareFiles": .bool(true)]) }
+        #expect(await failure(files) == .gone)
+        #expect(Date().timeIntervalSince(asked) < 1)
+        let incoming = await link.incoming()
+        let reading = Task { for await _ in incoming {} }
+        defer { reading.cancel() }
+        for _ in 0..<500 where server.asked < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(server.asked == 1)
         words.cancel()
         await link.stop()
     }

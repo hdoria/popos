@@ -340,8 +340,7 @@ export class Store {
         }
         this.offline.setState(item,'sending')
         this.changed()
-        // Its files go only on the line whose state said who it calls: with none, that one's comes first.
-        const ok=item.leave && this.link.quiet()===Infinity ? null : await this.send(item.text,item.conversation,item.thread,
+        const ok=await this.send(item.text,item.conversation,item.thread,
           item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})),{clientId:item.id,...leaveParams(item.leave??null)})
         if(this.closed || !this.offline.pending.includes(item)) return
         if(ok===null && checked!==item.id){
