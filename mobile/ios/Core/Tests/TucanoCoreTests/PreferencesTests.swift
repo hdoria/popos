@@ -445,3 +445,14 @@ struct OpeningKeptTests {
         #expect(yes == .saved && no == .refused("no") && left == .left)
     }
 }
+
+@Suite("What the arrival says of the team")
+struct TeamSaysTests {
+    @Test("meets it, unless it is paused or there is no one to meet")
+    func says() {
+        #expect(Arrival.Team(agents: 2, paused: false) == .meet)
+        #expect(Arrival.Team(agents: 2, paused: true) == .paused)
+        #expect(Arrival.Team(agents: 0, paused: true) == .nobody)
+        #expect(Arrival.Team(agents: 0, paused: false) == .nobody)
+    }
+}

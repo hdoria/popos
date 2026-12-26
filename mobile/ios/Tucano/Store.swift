@@ -601,6 +601,8 @@ final class Store: PreferenceKeeper {
     var managesAgents: Bool { agentAccess.manage && serves("createAgent", "updateAgent") }
     /// An AI service can write what a new agent does, from a few words.
     var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
+    /// The pause is why no agent answers now: said to everyone, where the page says it.
+    var saysPaused: Bool { agentAccess.saysPaused(paused) }
     /// What may be done to this agent: its form, bringing it back, or nothing.
     func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
     /// A new agent may start in test, seen only by who manages agents. `first`: the first of all, which never does.

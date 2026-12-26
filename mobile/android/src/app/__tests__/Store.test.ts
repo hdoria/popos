@@ -2373,6 +2373,19 @@ describe('the pause, for who is not an administrator', () => {
     await store.reload()
     expect(said()).toEqual([false, false, false, false])
   })
+
+  test('is why no agent answers only while an AI service is here', async () => {
+    await news({ type: 'agent_access', access: { service: 'available', manage: false } })
+    expect(store.saysPaused).toBe(false)
+    await news({ type: 'agents_paused', paused: true })
+    expect(store.saysPaused).toBe(true)
+    await news({ type: 'agent_access', access: { service: 'unavailable', manage: false } })
+    expect(store.saysPaused).toBe(false)
+    await news({ type: 'agent_access', access: { service: 'available', manage: false } })
+    expect(store.saysPaused).toBe(true)
+    await news({ type: 'agents_paused', paused: false })
+    expect(store.saysPaused).toBe(false)
+  })
 })
 
 interface LookCase { name: string; theme: string; black: boolean; steps: string[]; look: string; blackAfter: boolean; sent: string[]; refused: boolean; unsure?: boolean }

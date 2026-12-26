@@ -18,6 +18,7 @@ import {
   openingLeaves,
   openingSteps,
   profileHas,
+  teamSays,
 } from "../Preferences";
 
 describe("preferences picked here", () => {
@@ -352,4 +353,13 @@ describe("the first opening", () => {
     expect(by(null)).toStrictEqual({ by: null, helps: owner });
     expect(arrivalPeople(null, [])).toStrictEqual({ by: null, helps: null });
   });
+});
+
+it("meets the team in the arrival, unless it is paused or there is no one to meet", () => {
+  expect([
+    teamSays(2, false),
+    teamSays(2, true),
+    teamSays(0, true),
+    teamSays(0, false),
+  ]).toStrictEqual(["meet", "paused", "nobody", "nobody"]);
 });

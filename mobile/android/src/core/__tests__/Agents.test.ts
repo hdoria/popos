@@ -433,3 +433,8 @@ test('given back, the access offers it again', async () => {
   hear(store, { type: 'agent_access', access: { service: 'available', manage: true } })
   expect([store.managesAgents, store.draftsAgents]).toEqual([true, true])
 })
+
+test('the pause is what stops the agents only where an AI service answers', () => {
+  const said = [new AgentAccess(false, true), new AgentAccess(true, false)].map((access) => [access.saysPaused(true), access.saysPaused(false)])
+  expect(said).toEqual([[true, false], [false, false]])
+})

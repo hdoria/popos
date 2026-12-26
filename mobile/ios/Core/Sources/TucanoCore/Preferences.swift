@@ -356,6 +356,13 @@ public struct Arrival: Equatable, Sendable {
         if let by = by(in: people), by.role != "member" { return by }
         return people.first { $0.role == "owner" }
     }
+
+    /// What it says of the agents that answer this person: the pause stops them, but doesn't take them away.
+    public enum Team: Equatable, Sendable {
+        case meet, nobody, paused
+
+        public init(agents: Int, paused: Bool) { self = agents == 0 ? .nobody : paused ? .paused : .meet }
+    }
 }
 
 private extension JSON {

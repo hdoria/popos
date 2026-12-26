@@ -1560,8 +1560,8 @@ export class Store {
   dismissFinding(id: string): Promise<void> { return this.act('wikiDismissFinding', { id }, t('Não consegui.')) }
 
   // agents
-  /** An AI service answers for them. */
-  get agentsAnswer(): boolean { return this.s.agentAccess.answers }
+  /** The pause is why no agent answers now: said to everyone, where the page says it. */
+  get saysPaused(): boolean { return this.s.agentAccess.saysPaused(this.paused) }
   /** May create agents and change them: the server says who, whatever their role. */
   get managesAgents(): boolean { return this.s.agentAccess.manage && this.serves('createAgent', 'updateAgent') }
   /** May take agents out in a file, and bring them in from one: who manages them, as the page has it. */

@@ -37,6 +37,11 @@ export class AgentAccess {
     return this.manage && inTest(a) && !a.archived && !a.deleted
   }
 
+  /** It is the pause that stops the agents: without an AI service none would answer after it either. */
+  saysPaused(paused: boolean): boolean {
+    return paused && this.answers
+  }
+
   static decode(json: JSON): AgentAccess {
     const o = obj(json)
     return new AgentAccess(o?.manage === true, o?.service === 'available')

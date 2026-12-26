@@ -296,6 +296,17 @@ export const arrivalPeople = <
   };
 };
 
+/** What the arrival says of the agents that answer this person: the pause stops them, but doesn't take them away. */
+export const teamSays = (
+  agents: number,
+  paused: boolean
+): "meet" | "nobody" | "paused" => {
+  if (agents === 0) {
+    return "nobody";
+  }
+  return paused ? "paused" : "meet";
+};
+
 export type OpeningStep = "found" | "deal" | "you" | "firstAgent" | "team";
 
 /** The first minutes on an installation, by what the server says is missing. */
