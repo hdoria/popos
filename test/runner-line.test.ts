@@ -734,16 +734,20 @@ describe("a runner connected to a server", () => {
       expect(new Set(went)).toStrictEqual(new Set(["not-open"]));
     });
 
-    // As before Node 24.20 and 26.7, whichever runs this.
-    it("ends it too where an answer cut off midway counts as written", async () => {
-      server.prependListener("request", (_req, res) => {
-        Object.defineProperty(res, "writableFinished", { value: true });
-      });
-      const { asking, jobs } = await flooded();
-      asking.destroy();
-      const went = await Promise.all(jobs);
-      expect(new Set(went)).toStrictEqual(new Set(["not-open"]));
-    });
+    // As before Node 24.20 and 26.7, whichever runs this. Windows takes a whole
+    // answer at once, however long, so there it is never cut off midway.
+    it.skipIf(process.platform === "win32")(
+      "ends it too where an answer cut off midway counts as written",
+      async () => {
+        server.prependListener("request", (_req, res) => {
+          Object.defineProperty(res, "writableFinished", { value: true });
+        });
+        const { asking, jobs } = await flooded();
+        asking.destroy();
+        const went = await Promise.all(jobs);
+        expect(new Set(went)).toStrictEqual(new Set(["not-open"]));
+      }
+    );
 
     it("keeps what it was asked when it hung up with the whole answer", async () => {
       let there: Socket | undefined;
