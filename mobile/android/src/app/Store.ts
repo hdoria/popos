@@ -938,6 +938,8 @@ export class Store {
     return this.showsProposals ? this.replyBook.proposed(conversationId, threadId) : []
   }
 
+  waitsOver(messageId: string): boolean { return this.showsProposals && this.replyBook.waitsOver(messageId) }
+
   /** The latest one in a conversation that ended while this phone had it waiting, until it is closed. */
   endedProposal(conversationId: string, threadId: string | null): AgentReply | null {
     return this.showsProposals ? this.replyBook.ended(conversationId, threadId) : null

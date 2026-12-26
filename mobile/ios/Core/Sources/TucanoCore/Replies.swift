@@ -45,6 +45,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var conversationId: String
     public var requestId: String // the message that asked for it: each agent it called has a reply of its own
     public var threadId: String?
+    public var answerId: String? // the agent's message, once written
     public var status: String // pending | running | done | failed | refused | cancelled
     public var picked: String? // lead | auto | choosing: who answers a message that named no agent; "choosing" is the choice itself
     public var reason: String?
@@ -58,7 +59,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     var now: [JSON?] // what it is reading or writing, and all the rest of it, as they came: only to tell news apart
     var rest: [String: JSON]
 
-    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, status, picked, reason, considering = "reading", leadOut, draft, step, proposal, truncated, unavailable = "attemptUnavailable" }
+    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, answerId, status, picked, reason, considering = "reading", leadOut, draft, step, proposal, truncated, unavailable = "attemptUnavailable" }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -66,6 +67,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         conversationId = c.value(.conversationId, "")
         requestId = c.value(.requestId, "")
         threadId = c.maybe(.threadId)
+        answerId = c.maybe(.answerId)
         status = c.value(.status, "")
         picked = c.maybe(.picked)
         reason = c.maybe(.reason)
@@ -241,6 +243,9 @@ public struct ReplyBook: Sendable {
             .reversed()
             .sorted { ($0.proposal?.createdAt ?? 0) < ($1.proposal?.createdAt ?? 0) }
     }
+
+    /// Whether what an agent proposed with this message still waits for this person.
+    public func waitsOver(_ messageId: String) -> Bool { proposed().contains { $0.answerId == messageId } }
 
     /// The latest one here that ended after this phone saw it wait, until it is closed: decided here or anywhere else, or out of time.
     public func ended(_ conversationId: String, thread: String? = nil) -> AgentReply? {

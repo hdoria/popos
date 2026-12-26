@@ -54,6 +54,8 @@ export class AgentReply {
     /** The message that asked for it: each agent it called has a reply of its own. */
     readonly requestId: string,
     readonly threadId: string | null,
+    /** The agent's message, once written. */
+    readonly answerId: string | null,
     /** pending | running | done | failed | refused | cancelled */
     readonly status: string,
     /** lead | auto | choosing: who answers a message that named no agent; "choosing" is the choice itself. */
@@ -78,7 +80,7 @@ export class AgentReply {
 
   with(p: { readonly draft?: string; readonly status?: string; readonly proposal?: null }): AgentReply {
     return new AgentReply(
-      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, p.status ?? this.status, this.picked, this.reason,
+      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
       p.proposal === undefined ? this.proposal : p.proposal, this.now, this.rest,
     )
@@ -114,6 +116,7 @@ export class AgentReply {
       c.str('conversationId', ''),
       c.str('requestId', ''),
       c.str('threadId'),
+      c.str('answerId'),
       c.str('status', ''),
       c.str('picked'),
       c.str('reason'),
@@ -273,6 +276,11 @@ export class ReplyBook {
       .filter((r) => r.proposal?.waits === true && (threadId === null || r.threadId === threadId))
       .reverse()
       .sort((a, b) => (a.proposal?.createdAt ?? 0) - (b.proposal?.createdAt ?? 0))
+  }
+
+  /** Whether what an agent proposed with this message still waits for this person. */
+  waitsOver(messageId: string): boolean {
+    return this.proposed().some((r) => r.answerId === messageId)
   }
 
   /** The latest one here that ended after this phone saw it wait, until it is closed: decided here or anywhere else, or out of time. */

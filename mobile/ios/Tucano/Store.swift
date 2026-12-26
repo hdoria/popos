@@ -685,6 +685,11 @@ final class Store {
         return showsProposals ? replyBook.proposed(conversationId, thread: thread) : []
     }
 
+    func waitsOver(_ messageId: String) -> Bool {
+        _ = replyNews
+        return showsProposals && replyBook.waitsOver(messageId)
+    }
+
     /// The latest one in a conversation that ended while this phone had it waiting, until it is closed.
     func endedProposal(_ conversationId: String, thread: String?) -> AgentReply? {
         _ = replyNews

@@ -5,8 +5,8 @@ import Testing
 /// What an agent's answer proposed (src/shared/tool-approvals.ts ToolProposalView), for whoever asked to decide.
 @Suite("The proposals of a conversation")
 struct ProposalsTests {
-    private func proposing(_ id: String, _ status: String = "pending", tool: String = "remember", at: Int = 1, thread: String? = nil) throws -> AgentReply {
-        let place = thread.map { #""threadId":"\#($0)","# } ?? ""
+    private func proposing(_ id: String, _ status: String = "pending", tool: String = "remember", at: Int = 1, thread: String? = nil, answer: String? = nil) throws -> AgentReply {
+        let place = (thread.map { #""threadId":"\#($0)","# } ?? "") + (answer.map { #""answerId":"\#($0)","# } ?? "")
         return try JSONDecoder().decode(AgentReply.self, from: Data(#"{"id":"r\#(id)","agentId":"a","conversationId":"c","requestId":"m1","status":"done",\#(place)"createdAt":1,"proposal":{"id":"\#(id)","tool":"\#(tool)","status":"\#(status)","state":"\#(status)","text":"words of \#(id)","createdAt":\#(at),"expiresAt":9}}"#.utf8))
     }
     private func book(_ list: AgentReply...) -> ReplyBook {
@@ -89,6 +89,16 @@ struct ProposalsTests {
         let later = b.reading()
         b.read("c", since: later, [try proposing("p", "done")])
         #expect(b.proposal("c", "p")?.status == "done")
+    }
+
+    @Test("the message it came with waits as long as its card does, and no other")
+    func message() throws {
+        var b = book(try proposing("p", answer: "m2"), try proposing("q"))
+        #expect(b.waitsOver("m2"))
+        #expect(!b.waitsOver("m1") && !b.waitsOver("rp"))
+        for status in ["done", "refused", "expired"] { #expect(!book(try proposing("p", status, answer: "m2")).waitsOver("m2")) }
+        b.decided("c", reply: "rp")
+        #expect(!b.waitsOver("m2"))
     }
 
     @Test("one the server refused to decide still waits")
