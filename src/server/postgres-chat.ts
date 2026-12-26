@@ -93,7 +93,8 @@ const OPENING_WAIT_MS = 20_000
 
 // One method a page may call: its answer for this person (signed in, as the database has them now), or a Refusal.
 // `device`: the device the page signed in with (src/core/postgres/devices.ts deviceIdOf), when the server said it.
-export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string }) => Promise<unknown>
+// `stopped`: aborted when the server stops. A method that may take long lets go then of what it has not begun to save.
+export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string; stopped?: AbortSignal }) => Promise<unknown>
 
 interface Line {
   person: string
@@ -222,6 +223,9 @@ const OPENING_TURN_MS = 60_000
 // what was said meanwhile. A line that ends makes every version of it come back and ask, and its person keeps their
 // place. The rest of the 60 s is for the opening to be read and to arrive.
 const PHONE_WAIT_MS = 40_000
+// How long a line whose calls still run is kept when the server stops: what is cut short is answered in far less. A
+// call that goes on after it is waited for, and its page hears nothing more.
+const LAST_ANSWERS_MS = 2000
 
 export class PostgresChatPages {
   // Cap file parsing across documents and wiki uploads together.
@@ -235,7 +239,7 @@ export class PostgresChatPages {
   readonly replies: AgentReplies
   readonly tools: ToolApprovals
   private readonly agentPages: PostgresAgentPages
-  private stopping = false
+  private readonly stopped = new AbortController()
   private readonly active = new Set<Promise<unknown>>()
   private readonly lines = new Map<string, Line>()
   private readonly openings: Turns
@@ -466,12 +470,30 @@ export class PostgresChatPages {
 
   // No more replies are taken, and the calls in progress end; they are taken back at the next start.
   async stop(): Promise<void> {
-    this.stopping = true
+    this.stopped.abort()
     this.readersFree()
     clearInterval(this.sweep)
     clearInterval(this.pruning)
-    for (const line of this.lines.values()) line.end()
+    for (const line of this.lines.values()) {
+      // The answer of a call that runs still goes out, as of a link just cut short (`answered`).
+      if (line.running === 0) {
+        line.end()
+      } else {
+        setTimeout(line.end, LAST_ANSWERS_MS).unref()
+      }
+    }
     await Promise.all([this.clock.stop(), this.replies.stop(), this.tools.stop(), Promise.allSettled(this.active)])
+  }
+
+  private get stopping(): boolean {
+    return this.stopped.signal.aborted
+  }
+
+  // A line's call was answered. The last one of a server that stops ends the line.
+  private answered(line: Line): void {
+    if (this.stopping && line.running === 0) {
+      line.end()
+    }
   }
 
   // Agents have a voice in calls here (docs/adr/0019): every opening from now on says so.
@@ -751,7 +773,11 @@ export class PostgresChatPages {
         whenLess(line, this.room, {
           atOnce: NEVER_WAITS.has(method),
           size: text.length,
-          go: (done) => {
+          go: (over) => {
+            const done = (): void => {
+              over()
+              this.answered(line)
+            }
             void this.answer(person, method, call.params, line.device).then(
               (result) => {
                 reply(line, { id, result }, done, NEVER_WAITS.has(method))
@@ -868,6 +894,12 @@ export class PostgresChatPages {
     }, Math.max(left, 0)).unref()
   }
 
+  // Whether an opening would go to nobody. Nor does one go to a line kept for a last answer while the server stops: it
+  // is the largest answer there is, and its page starts over anyway.
+  private opensNoMore(line: Line): boolean {
+    return line.ended || line.muted || this.stopping
+  }
+
   // Read, written out and compressed in its turn (OPENINGS_AT_ONCE), which it gives back once the opening is ready to
   // leave, whether or not the page took a byte of it (event-stream.ts). An opening whose line ended or was muted
   // while it waited, or that waited into the server's stop, reads nothing. The line's access is noted when the read
@@ -881,13 +913,13 @@ export class PostgresChatPages {
     let leaving = false
     let unused = false
     try {
-      if (!call || line.ended || line.muted || this.stopping) {
+      if (!call || this.opensNoMore(line)) {
         unused = true
         return
       }
       for (let tries = 0; tries < OPENING_TRIES; tries++) {
         const got = await this.read(line, person, call.params)
-        if (line.muted || line.ended) return
+        if (this.opensNoMore(line)) return
         if (got.access === line.access) {
           const { former, postgres } = got.value as Pick<Snapshot, 'former' | 'postgres'>
           line.former = idsOf(former ?? [])
@@ -920,7 +952,7 @@ export class PostgresChatPages {
     const answer = this.methods.get(method as Method)
     if (!answer) return Promise.reject(new Refusal(`${method} is not available on PostgreSQL yet`))
     // The HTTP call has already returned 204. Drain its work before releasing the database.
-    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), ...(device !== undefined ? { device } : {}) }))
+    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}) }))
     this.active.add(pending)
     try {
       const result = await pending
