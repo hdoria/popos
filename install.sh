@@ -2,7 +2,7 @@
 # Installs or updates PopOS:
 #   curl -fsSL https://github.com/hdoria/popos/releases/latest/download/install.sh | sh
 #
-# On a Mac: the app (signed and notarized by Apple) goes into Applications; the
+# On a Mac with Apple silicon: the app (signed and notarized by Apple) goes into Applications; the
 # "from the internet" mark is cleared all the same. A Tucano on the same computer
 # is another app: nothing here closes it or touches its files.
 # On Linux: the .deb with apt (Ubuntu, Debian and their family), else the AppImage
@@ -32,10 +32,10 @@ fetch() { # fetch <url or file> <to>
 }
 
 install_mac() {
-  # Apple silicon or Intel. uname says x86_64 in a Terminal running under Rosetta, so ask the chip.
-  ARCH=x64
-  [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && ARCH=arm64
-  ZIP="${TUCANO_ZIP:-$LATEST/popos-mac-$ARCH.zip}"
+  # uname says x86_64 in a Terminal running under Rosetta, so ask the chip.
+  [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] ||
+    fail "O PopOS precisa de um Mac com chip Apple. Neste Mac, abra o endereço do servidor no navegador." "PopOS needs a Mac with Apple silicon. On this Mac, open the server's address in the browser."
+  ZIP="${TUCANO_ZIP:-$LATEST/popos-mac-arm64.zip}"
   DEST="${TUCANO_DEST:-/Applications}"
   [ -w "$DEST" ] || [ -n "$TUCANO_DEST" ] || DEST="$HOME/Applications"
   mkdir -p "$DEST"
