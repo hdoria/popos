@@ -64,7 +64,7 @@ beforeEach(() => {
 
 const draw = (conversationId = 'c', thread: string | null = null): Piece[] => onScreen(h(Composer, { conversationId, thread }))
 const box = (all = draw()) => all.find((p) => (p.props as { accessibilityRole?: string }).accessibilityRole === 'checkbox')?.props as
-  | { accessibilityState: { checked: boolean }; onPress: () => void } | undefined
+  | { accessibilityHint: string; accessibilityState: { checked: boolean }; onPress: () => void } | undefined
 const ticked = (all = draw()) => box(all)?.accessibilityState.checked
 const said = (all = draw()) => all.filter((p) => p.type === 'Text').map((p) => p.props.children)
 const type = (text: string, ...where: Parameters<typeof draw>) => draw(...where).find((p) => p.type === 'Field')!.props.onValueChange!(text)
@@ -80,6 +80,8 @@ describe('the option to send the files', () => {
     expect(ticked()).toBe(false)
     expect(said()).toContain(ONE)
     expect(said()).not.toContain(HINT)
+    // A screen reader says it before the person chooses.
+    expect(box()!.accessibilityHint).toBe(HINT)
     box()!.onPress()
     expect(ticked()).toBe(true)
     expect(said()).toContain(HINT)
@@ -162,11 +164,15 @@ describe('the option to send the files', () => {
     expect(ticked(draw('d'))).toBe(false)
   })
 
-  test('gives way to the reason when there are too many', () => {
-    docs = [PDF, PDF, PDF, PDF]
+  test.each([
+    ['too many', [1, 1, 1, 1], 'Até 3 imagens e PDFs por mensagem vão para o agente.'],
+    ['one too big', [5.1], 'Cada imagem ou PDF enviado ao agente pode ter até 5 MB.'],
+    ['too much in all', [3, 3, 3], 'As imagens e os PDFs enviados ao agente somam no máximo 8 MB.'],
+  ])('gives way to the reason when there are %s', (_what, sizes, reason) => {
+    docs = sizes.map((mb) => ({ ...PDF, size: mb * 1024 * 1024 }))
     type('@lia read')
     expect(box()).toBeUndefined()
-    expect(said()).toContain('Até 3 imagens e PDFs por mensagem vão para o agente.')
+    expect(said()).toContain(reason)
   })
 
   test('is not offered for a file the server would leave in the chat, nor without words', () => {

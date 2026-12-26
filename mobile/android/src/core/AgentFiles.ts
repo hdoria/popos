@@ -36,13 +36,15 @@ const MENTION = /(^|[^\w@])@([a-z0-9][a-z0-9_-]{1,31})\b/gi
 export const mentionedHandles = (text: string): string[] =>
   [...new Set([...text.replace(CODE, ' ').matchAll(MENTION)].map((m) => m[2].toLowerCase()))]
 
-const inTest = (a: Agent): boolean => a.raw.testing === true
-
-/** The agents a message calls, as the server finds them (agent-replies.ts `called`). `shared`: other people are here. */
+/**
+ * The agents a message calls, as the server finds them (agent-replies.ts `called`): whoever isn't set aside and, in a
+ * channel, isn't in test. No other is left out here, or its files would go to one nobody named. `shared`: other people
+ * are here.
+ */
 export function calledBy(text: string, c: Conversation | null, agents: readonly Agent[], shared: boolean): Agent[] {
   if (c === null || c.archived || c.pair) return []
-  if (!c.isChannel) return agents.filter((a) => a.id === c.name && a.isTeam)
-  const callable = agents.filter((a) => a.isTeam && !inTest(a))
+  if (!c.isChannel) return agents.filter((a) => a.id === c.name && !a.archived)
+  const callable = agents.filter((a) => !a.archived && a.raw.testing !== true)
   const handles = mentionedHandles(text)
   if (handles.length > 0) return handles.flatMap((h) => callable.find((a) => a.handle.toLowerCase() === h) ?? [])
   if (shared || c.answers !== null || text.trim() === '') return []

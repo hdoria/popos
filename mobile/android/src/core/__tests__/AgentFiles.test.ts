@@ -28,14 +28,20 @@ describe('the agents a message calls', () => {
   test('are the one of the direct conversation, whatever is written', () => {
     expect(says('hi @bob', dm('lia'))).toEqual(['lia'])
     expect(says('hi', dm('old'))).toEqual([])
+    // One in test answers whoever talks to it there.
+    expect(says('hi', dm('trial'))).toEqual(['trial'])
+    expect(says('hi', dm('tuca'))).toEqual(['tuca'])
     expect(says('hi', dm('unknown'))).toEqual([])
   })
 
   test('are the ones named in a channel, once each and in order, with or without other people', () => {
     expect(says('@Bob and @lia, and @bob again', channel(), true)).toEqual(['bob', 'lia'])
     expect(says('@bob', channel({ members: [] }))).toEqual(['bob'])
-    // One archived, one in test, one that isn't of the team, one that isn't here: nobody else answers in their place.
-    for (const name of ['old', 'trial', 'tuca', 'unknown']) expect(says(`@${name} hi`)).toEqual([])
+    // Whoever the server calls is named, of the team or not.
+    expect(says('@tuca and @lia')).toEqual(['tuca', 'lia'])
+    expect(says('hi', channel({ members: ['tuca'] }))).toEqual(['tuca'])
+    // One archived, one in test, one that isn't here: nobody else answers in their place.
+    for (const name of ['old', 'trial', 'unknown']) expect(says(`@${name} hi`)).toEqual([])
   })
 
   test('are the only one of a channel where the person is alone, unless someone chose who answers', () => {
@@ -132,9 +138,16 @@ test.each([
   ['Chat.swift', 'other agents, or another computer, take the leave back', /let offer = store\.fileOffer\(draft, in: conversationId\)[\s\S]*\.onChange\(of: offer\?\.leave\) \{ draft\.offered\(offer\?\.leave\) \}/],
   ['Chat.swift', 'leaving the conversation takes it back', /\.onDisappear \{ dictation\.stop\(\); draft\.leave = nil \}/],
   ['Chat.swift', 'it is checked again as the message goes', /guard draft\.beginSend\(\)[^}]*\}[^}]*draft\.offered\(store\.fileOffer\(draft, in: conversationId\)\?\.leave\)[^}]*store\.queue\(draft/],
-  ['Offline.swift', 'it is kept with the message', /media: LocalMedia\(draft\), leave: draft\.leave\)/],
-  ['Offline.swift', 'a message that waited goes to no one else', /if let leave = item\.leave, !leave\.reaches\(called\(by: item\.text, in: item\.conversation\)\) \{\s+item\.state = \.failed[\s\S]*?continue\s+\}\s+item\.state = \.sending/],
-  ['Offline.swift', 'it goes up with the send’s own id', /more: item\.leave\.params\.merging\(\["clientId": \.string\(item\.id\.uuidString\)\]\)/],
+  ['Offline.swift', 'it is kept with the message', /offline\.put\(PendingSend\(draft, to: conversation, thread: thread\)\)/],
+  ['Offline.swift', 'a message brought back to the field asks again', /Button\("Editar"\) \{[^}]*\}\s+item\.edit\(draft\)\s+remove\(item\)/],
+  ['Offline.swift', 'a message that waited goes to no one else', /guard item\.reaches\(called\(by: item\.text, in: item\.conversation\)\) else \{\s+item\.state = \.failed[\s\S]*?continue\s+\}\s+item\.state = \.sending/],
+  ['Offline.swift', 'and are checked again when that line went', /let ok = await send\(item\)[\s\S]*if ok == nil, checked != item\.id \{\s+checked = item\.id\s+item\.state = \.queued\s+try offline\.put\(item\)\s+await reload\(\)\s+continue/],
+  ['Store.swift', 'it goes up as the core writes it', /func send\(_ item: PendingSend\) async -> Bool\? \{[^}]*\}\s*\}\s+return await send\(item\.params, /],
+  ['Store.swift', 'its files don’t go before the state of the line they go on', /if item\.leave != nil \{ guard await link\.quiet\(\) < \.infinity, phase == \.live else \{ return nil \} \}/],
+  ['Store.swift', 'a line that went isn’t a message that may have arrived', /catch Link\.Failure\.gone \{\s+return nil/],
+  ['Store.swift', 'back in the app, a new line waits for its state', /func resume\(\) \{(?:(?!link\.reconnect)[\s\S])*private func startOver\(\) \{\s+if phase == \.live \{ phase = \.connecting \}\s+Task \{ await link\.reconnect\(\) \}/],
+  ['Store.swift', 'the option goes by what the server said', /return FileOffer\(draft, in: conversation\(conversationId\), agents: agents, people: people,\s+replies: loaded \? replyBook\.access : nil, computers: computers\)/],
+  ['Chat.swift', 'a screen reader hears whether it is on', /accessibilityRepresentation \{\s+Toggle\(isOn: Binding\(get: \{ on \}/],
 ])('on the iPhone (%s), %s', (file, _what, code) => {
   expect(readFileSync(new URL(`../../../../ios/Tucano/${file}`, import.meta.url), 'utf8')).toMatch(code)
 })

@@ -237,6 +237,22 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     events.cancel()
   })
 
+  test('files a person let an agent have go only on the line they were checked on', async () => {
+    const s = await server()
+    const l = link(s.origin, s.token)
+    const events = l.incoming()
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    s.gone.add('c1')
+    expect(await failure(l.call('sendMessage', { text: 'read', shareFiles: true }))).toBeInstanceOf(Link.Failure.Gone)
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
+    expect(s.calls).toEqual([])
+    // Asked again by whoever checked it, it goes.
+    expect(await l.call('sendMessage', { text: 'read', shareFiles: true })).toEqual({ ok: true })
+    expect(s.calls.map((c) => c[0])).toEqual(['c2'])
+    l.stop()
+    events.cancel()
+  })
+
   test("what's waiting fails when the line stops, and reconnect opens a new one on the same stream", async () => {
     const s = await server()
     s.answer = () => null

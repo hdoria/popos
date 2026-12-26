@@ -10,17 +10,6 @@ public struct FileLeave: Codable, Hashable, Sendable {
     public let to: [String]
 
     public init(any: Bool, to: [String]) { self.any = any; self.to = to }
-
-    /// A message that waited calls the agents the person allowed, and no other.
-    public func reaches(_ called: [Agent]) -> Bool { to.sorted() == called.map(\.id).sorted() }
-}
-
-public extension FileLeave? {
-    /// What sendMessage takes: nothing at all without a leave.
-    var params: [String: JSON] {
-        guard let self else { return [:] }
-        return self.any ? ["shareFiles": .bool(true), "shareAnyFile": .bool(true)] : ["shareFiles": .bool(true)]
-    }
 }
 
 /// The option above the field. Over a limit there is no leave to give: the server would refuse the message.
@@ -43,6 +32,15 @@ public struct FileOffer: Sendable {
         agents = called
         self.any = any
         over = any ? nil : Self.limit(going.map(\.count))
+    }
+
+    /// For what is written and attached now, by what the server said. `replies`: nil before it said whether agents answer.
+    @MainActor public init?(_ draft: ChatDraft, in c: Conversation?, agents: [Agent], people: [Person], replies: ReplyAccess?, computers: ComputerBook) {
+        guard let replies, replies.available, !replies.paused else { return nil }
+        self.init(draft.text, files: draft.images.map(\.data) + draft.docs.map(\.data),
+                  called: Mentions.called(by: draft.text, in: c, agents: agents, shared: people.count > 1)) {
+            !computers.lost && computers.standing($0) == .ready
+        }
     }
 
     private static func limit(_ sizes: [Int]) -> Limit? {
@@ -79,11 +77,13 @@ public enum Mentions {
         return found
     }
 
-    /// The agents a message calls, as the server finds them (agent-replies.ts `called`). `shared`: other people are here.
+    /// The agents a message calls, as the server finds them (agent-replies.ts `called`): whoever isn't set aside and, in a
+    /// channel, isn't in test. No other is left out here, or its files would go to one nobody named. `shared`: other
+    /// people are here.
     public static func called(by text: String, in c: Conversation?, agents: [Agent], shared: Bool) -> [Agent] {
         guard let c, !c.archived, !c.pair else { return [] }
-        if !c.isChannel { return agents.filter { $0.id == c.name && $0.isTeam } }
-        let callable = agents.filter { $0.isTeam && $0.raw["testing"] != .bool(true) }
+        if !c.isChannel { return agents.filter { $0.id == c.name && !$0.archived } }
+        let callable = agents.filter { !$0.archived && $0.raw["testing"] != .bool(true) }
         let named = handles(text)
         if !named.isEmpty { return named.compactMap { h in callable.first { $0.handle.lowercased() == h } } }
         guard !shared, c.answers == nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }

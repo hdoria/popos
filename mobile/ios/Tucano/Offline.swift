@@ -2,38 +2,6 @@ import SwiftUI
 import CryptoKit
 import TucanoCore
 
-struct LocalMedia: Codable {
-    struct Part: Codable {
-        let name: String
-        let mime: String?
-        let data: Data
-    }
-    let images: [Part]
-    let docs: [Part]
-
-    @MainActor init(_ draft: ChatDraft) {
-        images = draft.images.map { Part(name: $0.name, mime: $0.mime, data: $0.data) }
-        docs = draft.docs.map { Part(name: $0.name, mime: nil, data: $0.data) }
-    }
-
-    @MainActor func restore(_ draft: ChatDraft) {
-        draft.images = images.map { ($0.name, $0.mime ?? "image/jpeg", $0.data) }
-        draft.docs = docs.map { ($0.name, $0.data) }
-    }
-}
-
-struct PendingSend: Identifiable, Codable {
-    enum State: String, Codable { case queued, sending, failed }
-    var state = State.queued
-    var id = UUID()
-    var created = Date()
-    let conversation: String
-    let thread: String?
-    let text: String
-    let media: LocalMedia
-    var leave: FileLeave? // for the agents to have the files
-}
-
 /// Files are scoped to a paired device, excluded from backup and protected while locked.
 /// A send interrupted after dispatch must never be replayed automatically.
 @MainActor @Observable
@@ -141,8 +109,7 @@ extension Store {
     func queue(_ draft: ChatDraft, to conversation: String, thread: String?) -> Bool {
         guard phase != .signedOut else { return false }
         do {
-            try offline.put(PendingSend(conversation: conversation, thread: thread,
-                                        text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines), media: LocalMedia(draft), leave: draft.leave))
+            try offline.put(PendingSend(draft, to: conversation, thread: thread))
             flushQueue()
             return true
         } catch { problem = error.localizedDescription; return false }
@@ -152,6 +119,7 @@ extension Store {
         flushingQueue = true
         Task {
             defer { flushingQueue = false }
+            var checked: UUID?
             do {
                 while phase == .live, !stopped, var item = offline.pending.first(where: { $0.state == .queued }) {
                     guard conversations.contains(where: { $0.id == item.conversation }) else {
@@ -160,20 +128,25 @@ extension Store {
                         continue
                     }
                     // While it waited, a channel's agents or its people may have changed: its files go to no one else.
-                    if let leave = item.leave, !leave.reaches(called(by: item.text, in: item.conversation)) {
+                    guard item.reaches(called(by: item.text, in: item.conversation)) else {
                         item.state = .failed
                         try offline.put(item)
-                        problem = String(localized: "A mensagem agora chama outros agentes. Edite-a para escolher de novo se eles recebem os arquivos.")
+                        problem = String(localized: "A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.")
                         continue
                     }
                     item.state = .sending
                     try offline.put(item)
-                    let images = item.media.images.map { ["name": JSON.string($0.name), "mime": .string($0.mime ?? "image/jpeg"), "data": .string($0.data.base64EncodedString())] }
-                    let files = item.media.docs.map { ["name": JSON.string($0.name), "data": .string($0.data.base64EncodedString())] }
-                    let ok = await send(item.text, to: item.conversation, thread: item.thread, images: images, files: files,
-                                        more: item.leave.params.merging(["clientId": .string(item.id.uuidString)]) { $1 })
+                    let ok = await send(item)
                     guard !stopped, phase != .signedOut else { return }
-                    if ok { try offline.discard(item) }
+                    if ok == nil, checked != item.id {
+                        checked = item.id
+                        item.state = .queued
+                        try offline.put(item)
+                        await reload()
+                        continue
+                    }
+                    if ok == nil { problem = String(localized: "Não consegui enviar a mensagem.") }
+                    if ok == true { try offline.discard(item) }
                     else { item.state = .failed; try offline.put(item) }
                 }
             } catch { problem = error.localizedDescription }
@@ -193,7 +166,7 @@ struct OutboxRows: View {
             ScrollView {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.text.isEmpty ? item.media.docs.first?.name ?? item.media.images.first?.name ?? "" : item.text).lineLimit(1)
+                        Text(item.text.isEmpty ? item.media.name ?? "" : item.text).lineLimit(1)
                         HStack {
                             switch item.state {
                             case .sending: ProgressView(); Text("Enviando…")
@@ -212,8 +185,7 @@ struct OutboxRows: View {
                                 if !draft.hasContent && !draft.busy {
                                     Button("Editar") {
                                         guard !draft.hasContent, !draft.busy, current(item) else { return }
-                                        draft.text = item.text
-                                        item.media.restore(draft)
+                                        item.edit(draft)
                                         remove(item)
                                     }
                                 }

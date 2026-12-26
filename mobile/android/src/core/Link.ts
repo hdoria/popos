@@ -341,7 +341,9 @@ export class Link {
     try {
       return await this.post(method, params)
     } catch (e) {
-      if (!(e instanceof Link.Failure.Gone)) throw e
+      // Files a person let some agents have wait for the new line's state, which says who the message calls now: whoever
+      // sent it checks it again.
+      if (!(e instanceof Link.Failure.Gone) || params.shareFiles === true) throw e
       // The line it named was gone (the app slept): it never reached the core, so once more
       // on the new line is safe.
       try {
