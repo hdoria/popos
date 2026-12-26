@@ -1100,6 +1100,7 @@
   "core.index.browserDidntAnswerIn60S": "o navegador não respondeu em 60 s",
   "core.index.changeAnAgent": "mudar {hasName, select, true {{name}} other {um agente}}",
   "core.index.changesToAgentsOnlyAnAdmin": "Mudanças em agentes que só um admin aplica.",
+  "core.index.channelOpenToEveryone": "Este canal está aberto pra todo mundo agora. Pra escolher quem lê, feche ele primeiro.",
   "core.index.channelWasDeleted": "O canal foi excluído.",
   "core.index.chooseAValidModel": "Escolha um modelo válido.",
   "core.index.chooseAZipFile": "Escolha um arquivo .zip.",

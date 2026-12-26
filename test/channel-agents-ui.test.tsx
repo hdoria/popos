@@ -1,5 +1,5 @@
-// The channel's window and Leve's sheet of a group (useAgentChoice), up to the call: each sends only the agents the
-// person turned, over whoever is in the channel by then.
+// The channel's windows and Leve's sheet of a group (channel-choice.ts), up to the call: each sends only the agents and
+// the people the person turned, over whoever is in the channel by then.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import {
@@ -88,14 +88,17 @@ const agents = ["lia", "nina", "rafa"].map(agentOf);
 const people: Person[] = [
   { about: "", id: "ana", name: "Ana", role: "owner" },
   { about: "", id: "bruno", name: "Bruno", role: "admin" },
+  { about: "", id: "carla", name: "Carla", role: "member" },
+  { about: "", id: "davi", name: "Davi", role: "member" },
 ];
-const channel = (members: string[]): Conversation => ({
+const channel = (members: string[], readers?: string[]): Conversation => ({
   createdAt: 1,
   createdBy: "ana",
   id: "sales",
   kind: "channel",
   members,
   name: "sales",
+  ...(readers && { people: readers.map((id) => ({ id, since: 1 })) }),
   unread: 0,
 });
 
@@ -134,9 +137,9 @@ const now = async (...members: string[]): Promise<void> => {
     emit({ conversation: channel(members), type: "conversation" });
   });
 };
-const sent = (): unknown[] =>
+const sent = (asked = "setChannelMembers"): unknown[] =>
   rpc.mock.calls.flatMap(([method, params]) =>
-    method === "setChannelMembers" ? [params] : []
+    method === asked ? [params] : []
   );
 
 // Each of the two places, and how it is opened, read and saved.
@@ -177,26 +180,34 @@ const inGroup = {
   },
 };
 
-describe.each([inWindow, inGroup])("the agents picked in $name", (place) => {
-  beforeAll(async () => {
-    rpc.mockResolvedValueOnce({
-      agents,
-      approvals: [],
-      artifacts: [],
-      browsers: [],
-      computers: [],
-      connectors: [],
-      conversations: [channel(["lia"])],
-      memories: [],
-      messages: [],
-      people,
-      routines: [],
-      settings: { language: "en", theme: "system" },
-      skills: [],
-      you: "ana",
-    });
-    await store.start();
+const start = async (): Promise<void> => {
+  rpc.mockResolvedValueOnce({
+    agents,
+    approvals: [],
+    artifacts: [],
+    browsers: [],
+    computers: [],
+    connectors: [],
+    conversations: [channel(["lia"])],
+    memories: [],
+    messages: [],
+    people,
+    routines: [],
+    settings: { language: "en", theme: "system" },
+    skills: [],
+    you: "ana",
   });
+  await store.start();
+};
+const close = async (): Promise<void> => {
+  await settle(() => {
+    store.openDialog(null);
+    root.unmount();
+  });
+};
+
+describe.each([inWindow, inGroup])("the agents picked in $name", (place) => {
+  beforeAll(start);
 
   beforeEach(async () => {
     setLang("en");
@@ -207,12 +218,7 @@ describe.each([inWindow, inGroup])("the agents picked in $name", (place) => {
     await place.open();
   });
 
-  afterEach(async () => {
-    await settle(() => {
-      store.openDialog(null);
-      root.unmount();
-    });
-  });
+  afterEach(close);
 
   it("sends only who comes in, and leaves who someone else put there", async () => {
     await click("Agent nina");
@@ -259,5 +265,135 @@ describe.each([inWindow, inGroup])("the agents picked in $name", (place) => {
     expect(place.button().disabled).toBe(place.offWhenIdle);
     await place.save();
     expect(sent()).toStrictEqual([]);
+  });
+});
+
+// Who reads the channel by now, once this page hears of it: everyone, or only those.
+const readBy = async (...readers: string[]): Promise<void> => {
+  await settle(() => {
+    emit({
+      conversation: channel(["lia"], readers.length > 0 ? readers : undefined),
+      type: "conversation",
+    });
+  });
+};
+const inPeople = {
+  ...inWindow,
+  everyone: "ui.dialogs.wholeTeam" as const,
+  on: (label: string) => button(label).classList.contains("is-on"),
+  open: async () => {
+    await settle(() => {
+      store.openDialog({ id: "sales", kind: "channel-people" });
+      root.render(<Dialogs />);
+    });
+  },
+};
+const inSheet = {
+  ...inGroup,
+  everyone: "ui.leve.team.group.wholeCompany" as const,
+  on: (label: string) => button(label).getAttribute("aria-pressed") === "true",
+};
+
+describe.each([inPeople, inSheet])("who reads it, picked in $name", (place) => {
+  const saved = async (): Promise<unknown[]> => {
+    await place.save();
+    return sent("setChannelPeople");
+  };
+  // The whole team, and each of the others.
+  const shown = (): boolean[] =>
+    [L(place.everyone), "Bruno", "Carla", "Davi"].map(place.on);
+
+  beforeAll(start);
+
+  beforeEach(() => {
+    setLang("en");
+    rpc.mockReset();
+    rpc.mockResolvedValue(undefined);
+    root = createRoot(at);
+  });
+
+  afterEach(close);
+
+  it("sends only who comes in and who goes out, and leaves out whoever left", async () => {
+    await readBy("ana", "bruno", "carla");
+    await place.open();
+    await click("Davi");
+    await readBy("ana", "carla");
+    expect(shown()).toStrictEqual([false, false, true, true]);
+    await click("Carla");
+    await expect(saved()).resolves.toStrictEqual([
+      { add: ["davi"], id: "sales", remove: ["carla"] },
+    ]);
+    // What someone turned back sends nothing.
+    rpc.mockClear();
+    await place.open();
+    await click("Davi");
+    await click("Davi");
+    await expect(saved()).resolves.toStrictEqual([]);
+  });
+
+  it("sends nothing when nobody was turned, whatever others did meanwhile", async () => {
+    await readBy("ana", "bruno", "carla");
+    await place.open();
+    await readBy("ana", "carla");
+    await expect(saved()).resolves.toStrictEqual([]);
+    // It closes all the same.
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("sends nothing of an open one closed meanwhile, and shows who reads it", async () => {
+    await readBy();
+    await place.open();
+    expect(shown()).toStrictEqual([true, true, true, true]);
+    await readBy("ana", "bruno");
+    expect(shown()).toStrictEqual([false, true, false, false]);
+    await expect(saved()).resolves.toStrictEqual([]);
+  });
+
+  it("closes an open one to whoever was picked, and to whoever closes it", async () => {
+    await readBy();
+    await place.open();
+    await click(L(place.everyone));
+    expect(shown()).toStrictEqual([false, false, false, false]);
+    await click("Bruno");
+    await expect(saved()).resolves.toStrictEqual([
+      { id: "sales", people: ["ana", "bruno"] },
+    ]);
+    rpc.mockClear();
+    await close();
+    root = createRoot(at);
+    await place.open();
+    await click(L(place.everyone));
+    await expect(saved()).resolves.toStrictEqual([
+      { id: "sales", people: ["ana"] },
+    ]);
+  });
+
+  it("only adds who was picked when someone else closed it first", async () => {
+    await readBy();
+    await place.open();
+    await click(L(place.everyone));
+    await click("Bruno");
+    await readBy("ana", "carla");
+    expect(shown()).toStrictEqual([false, true, true, false]);
+    await expect(saved()).resolves.toStrictEqual([
+      { add: ["bruno"], id: "sales" },
+    ]);
+  });
+
+  it("opens one only its keeper is in, and never one someone came into meanwhile", async () => {
+    await readBy("ana");
+    await place.open();
+    await click(L(place.everyone));
+    await click(L(place.everyone));
+    await click(L(place.everyone));
+    expect(shown()).toStrictEqual([true, true, true, true]);
+    await readBy("ana", "carla");
+    expect(button(L(place.everyone)).disabled).toBeTruthy();
+    expect(shown()).toStrictEqual([false, false, true, false]);
+    await readBy("ana");
+    await expect(saved()).resolves.toStrictEqual([
+      { id: "sales", people: null },
+    ]);
   });
 });

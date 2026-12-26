@@ -434,6 +434,7 @@
   "core.index.browserDidntAnswerIn60S": "tarayıcı 60 sn içinde yanıt vermedi",
   "core.index.changeAnAgent": "{hasName, select, true {{name}} other {bir ajan}} değiştir",
   "core.index.changesToAgentsOnlyAnAdmin": "Ajanlardaki değişiklikleri yalnızca bir yönetici uygulayabilir.",
+  "core.index.channelOpenToEveryone": "Bu kanal artık herkese açık. Kimin okuyacağını seçmek için önce kapat.",
   "core.index.channelWasDeleted": "Kanal silindi.",
   "core.index.chooseAValidModel": "Geçerli bir model seç.",
   "core.index.chooseAZipFile": "Bir .zip dosyası seç.",
