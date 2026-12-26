@@ -223,3 +223,97 @@ struct PreferencesTests {
         #expect(try ids("") == [nil, "o"])
     }
 }
+
+/// The Store's part in a preference, with a server that answers when the test says.
+@MainActor private final class Phone: PreferenceKeeper {
+    var preferences = Preferences()
+    var black: Bool
+    var refused = false
+    private var theme: String // what the server has
+    private(set) var sent: [String] = []
+    private var answer: CheckedContinuation<Bool, Never>?
+    private var held = false, bringing: CheckedContinuation<Void, Never>?
+    private var reading: Task<Void, Never>?
+    private var signedOut = false
+
+    init(theme: String, black: Bool) {
+        self.theme = theme
+        self.black = black
+        preferences.opened(state)
+    }
+
+    private var state: Settings { Settings().having("theme", .string(theme)) }
+
+    func reread() async { await reading?.value }
+    func reload() async {
+        await reread()
+        let state = state, held = held
+        self.held = false
+        let task = Task {
+            if held { await withCheckedContinuation { bringing = $0 } }
+            if !signedOut { preferences.opened(state) }
+            reading = nil
+        }
+        reading = task
+        await task.value
+    }
+
+    private func pick(_ look: Look) {
+        Task {
+            await choose(look, keepBlack: { self.black = $0 }, write: { value in
+                if case .string(let theme) = value { self.sent.append(theme) }
+                guard await withCheckedContinuation({ self.answer = $0 }) else { throw Link.Failure.refused("no") }
+            }, ended: { end, _ in if end.failed { self.refused = true } })
+        }
+    }
+
+    func step(_ step: String) async throws {
+        let words = step.split(separator: " ").map(String.init), what = words.last ?? ""
+        switch words.first {
+        case "pick": pick(try #require(Look(rawValue: what)))
+        case "take": theme = try #require(sent.last)
+        case "answer": answer?.resume(returning: true); answer = nil
+        case "accept": try await self.step("take"); try await self.step("answer")
+        case "refuse": answer?.resume(returning: false); answer = nil
+        case "elsewhere": theme = what
+        case "told": preferences.heard(state)
+        case "reload": await reload()
+        case "ask": held = true; Task { await reload() }
+        case "bring": bringing?.resume(); bringing = nil
+        case "leave": preferences.left(); signedOut = true
+        default: Issue.record("a step nobody knows: \(step)")
+        }
+        for _ in 0..<30 { await Task.yield() }
+    }
+}
+
+private struct LookCase: Decodable, CustomTestStringConvertible {
+    let name: String, theme: String, black: Bool, steps: [String], look: String, blackAfter: Bool, sent: [String], refused: Bool
+    var testDescription: String { name }
+
+    /// The same table runs on the Android Store (Store.test.ts).
+    static var all: [LookCase] {
+        get throws {
+            let mobile = (0..<5).reduce(URL(filePath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+            return try JSONDecoder().decode([LookCase].self, from: Data(contentsOf: mobile.appending(path: "look-cases.json")))
+        }
+    }
+}
+
+@Suite("The look, picked while something else happens")
+@MainActor struct LookTests {
+    @Test("ends where the server and this phone say", arguments: try LookCase.all)
+    fileprivate func ends(_ look: LookCase) async throws {
+        let phone = Phone(theme: look.theme, black: look.black)
+        for step in look.steps {
+            try await phone.step(step)
+            if step.hasPrefix("pick ") { #expect("pick " + phone.preferences.look(black: phone.black).rawValue == step) }
+        }
+        #expect(phone.preferences.look(black: phone.black).rawValue == look.look)
+        #expect(phone.black == look.blackAfter && phone.sent == look.sent && phone.refused == look.refused)
+        // Nothing is left on its way: what the server says next is what shows.
+        try await phone.step("elsewhere light")
+        try await phone.step("told")
+        #expect(phone.preferences.look(black: phone.black) == .light)
+    }
+}

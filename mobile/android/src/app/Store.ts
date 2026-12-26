@@ -41,7 +41,7 @@ import {
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
-import { type Arrival, type FirstSetup, type OpeningStep, Picks, lacksFirstAgent, openingLeaves } from '../core/Preferences'
+import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, lacksFirstAgent, lookOf, openingLeaves, partsOf } from '../core/Preferences'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
 import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
@@ -1259,15 +1259,22 @@ export class Store {
   }
 
   // settings
-  /** False: refused, and the one before is back. */
-  async setTheme(theme: string): Promise<boolean> { return theme === this.theme || await this.choose('theme', theme, (value) => this.link.call('setMyTheme', { theme: value })) }
-  setLanguage(language: string): Promise<boolean> { return this.choose('language', language, (value) => this.link.call('setMyLanguage', { language: value })) }
-  setPaused(paused: boolean): Promise<boolean> { return this.choose('paused', paused, (value) => this.link.call('pauseAgents', { paused: value })) }
+  /** The account's theme, as this phone draws it. `black`: how dark it was so far. */
+  look(black: boolean): Look { return lookOf(this.theme, this.picks.own('theme') ?? black) }
+  /** Light, dark, or as the phone, on every device. How dark is this phone's, kept with the theme it came with. */
+  async setLook(look: Look, keepBlack: (black: boolean) => void): Promise<void> {
+    const { black, theme } = partsOf(look)
+    if (theme !== this.theme || this.picks.going('theme')) return this.choose('theme', theme, (value) => this.link.call('setMyTheme', { theme: value }), { own: black, keep: keepBlack })
+    if (black !== undefined) keepBlack(black)
+    this.changed()
+  }
+  setLanguage(language: string): Promise<void> { return this.choose('language', language, (value) => this.link.call('setMyLanguage', { language: value })) }
+  setPaused(paused: boolean): Promise<void> { return this.choose('paused', paused, (value) => this.link.call('pauseAgents', { paused: value })) }
 
   /** A preference picked here: it shows at once, the last pick stays, and one refused gives way to what was there. */
-  private async choose(key: string, value: JSON, write: (value: JSON) => Promise<unknown>): Promise<boolean> {
+  private async choose(key: string, value: JSON, write: (value: JSON) => Promise<unknown>, here?: { own: boolean | undefined; keep: (own: boolean) => void }): Promise<void> {
     const picks = this.picks
-    const now = picks.pick(key, value)
+    const now = picks.pick(key, value, here?.own)
     this.changed()
     let next: JSON | undefined = now ? value : undefined
     while (next !== undefined) {
@@ -1280,15 +1287,14 @@ export class Store {
       // A state asked for before this answer may be from before the change.
       await this.reloading
       if (picks === this.picks && !this.closed && refused === null && picks.landed(key)) await this.reload()
-      if (picks !== this.picks || this.closed) return true
+      if (picks !== this.picks || this.closed) return
       const end = picks.ended(key, refused === null)
+      if (end.own !== undefined) here?.keep(end.own)
       if (end.keep !== undefined) this.settle(key, end.keep)
       if (end.failed) this.problem = `${t('Não consegui salvar a configuração.')} ${refused ?? ''}`.trim()
       this.changed()
-      if (end.failed) return false
       next = end.next
     }
-    return true
   }
 
   /** The server's word on one of the settings. */

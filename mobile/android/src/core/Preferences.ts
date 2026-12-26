@@ -4,6 +4,9 @@ interface Pick {
   // What the person wants now, and what is on its way to the server.
   wanted: JSON;
   sending: JSON;
+  // What goes with each on this phone only, kept once the server takes it.
+  wantedOwn: boolean | undefined;
+  own: boolean | undefined;
   // The server spoke of it since: its last word is this one, or a later one.
   told: boolean;
   // A whole state read meanwhile had another value: from before this one, or from after it.
@@ -18,6 +21,8 @@ export interface Ended {
   readonly keep?: JSON;
   /** Picked while the other was on its way: send this one now. */
   readonly next?: JSON;
+  /** Accepted: what went with it on this phone, to be kept now. */
+  readonly own?: boolean;
   /** Refused, with nothing newer: what the server had shows again. */
   readonly failed: boolean;
 }
@@ -31,20 +36,36 @@ export class Picks {
   private readonly picks = new Map<string, Pick>();
 
   /** Picked here. True: send it now. False: one is on its way, and this one follows it. */
-  pick(key: string, value: JSON): boolean {
+  pick(key: string, value: JSON, own?: boolean): boolean {
     const going = this.picks.get(key);
     if (going !== undefined) {
       going.wanted = value;
+      going.wantedOwn = own;
+      if (deepEqual(value, going.sending)) {
+        going.own = own;
+      }
       return false;
     }
     this.picks.set(key, {
       doubted: false,
       landed: false,
+      own,
       sending: value,
       told: false,
       wanted: value,
+      wantedOwn: own,
     });
     return true;
+  }
+
+  /** One of them is on its way. */
+  going(key: string): boolean {
+    return this.picks.has(key);
+  }
+
+  /** What goes with the one picked, on this phone only. */
+  own(key: string): boolean | undefined {
+    return this.picks.get(key)?.wantedOwn;
   }
 
   /** What to show, over what the server said. */
@@ -89,12 +110,16 @@ export class Picks {
     if (going === undefined) {
       return { failed: false };
     }
-    const keep = accepted && !going.told ? { keep: going.sending } : {};
+    const keep = {
+      ...(accepted && !going.told && { keep: going.sending }),
+      ...(accepted && going.own !== undefined && { own: going.own }),
+    };
     if (deepEqual(going.wanted, going.sending)) {
       this.picks.delete(key);
       return { ...keep, failed: !accepted };
     }
     going.sending = going.wanted;
+    going.own = going.wantedOwn;
     going.told = false;
     going.doubted = false;
     going.landed = false;
@@ -111,6 +136,14 @@ export const lookOf = (theme: string, black: boolean): Look => {
   }
   return theme === "light" ? "light" : "system";
 };
+
+/** What the account keeps of a look, and what only this phone does: how dark, when it is dark. */
+export const partsOf = (
+  look: Look
+): { readonly theme: string; readonly black?: boolean } =>
+  look === "dark" || look === "oled"
+    ? { black: look === "oled", theme: "dark" }
+    : { theme: look };
 
 /** The account's language, when the app has its words. Null: the phone's. */
 export const appLanguage = (language: JSON | undefined): "en" | "pt" | null =>

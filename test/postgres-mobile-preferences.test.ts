@@ -43,6 +43,10 @@ const PICTURE =
   "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
 
 const ROUNDS = 40;
+// How dark each phone is stays on it.
+const darkness = (): void => {
+  // Not looked at.
+};
 
 describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
   let app: PhoneApp;
@@ -163,7 +167,7 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     const other = await phone(ownerKey);
     const before = other.settings;
 
-    await one.setTheme("dark");
+    await one.setLook("dark", darkness);
     await one.setLanguage("en");
     await one.setMyName("Ana Trocada");
     await one.setMyPicture(PICTURE);
@@ -214,7 +218,7 @@ describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
     const round = async (turn: number): Promise<void> => {
       await Promise.all(
         all.map(async (store, i) => {
-          await store.setTheme(themes[(turn + i) % 3] ?? "system");
+          await store.setLook(themes[(turn + i) % 3] ?? "system", darkness);
         })
       );
       const saved = await sql?.query<{ theme: string }>(

@@ -43,7 +43,7 @@ export interface PhoneStore {
   setMyName: (name: string) => Promise<void>;
   setMyPicture: (picture: string | null) => Promise<void>;
   setPaused: (paused: boolean) => Promise<void>;
-  setTheme: (theme: string) => Promise<void>;
+  setLook: (look: string, keepBlack: (black: boolean) => void) => Promise<void>;
   settings: { raw: Record<string, unknown> };
   start: () => void;
   stop: () => void;

@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 
-import { type Look, appLanguage, lookOf } from "../core/Preferences";
+import { appLanguage } from "../core/Preferences";
 import { L10n } from "../ui/L10n";
 import { Links } from "./Links";
 import type { Store } from "./Store";
@@ -59,8 +59,8 @@ export const speakAs = (
 export const useAccountLook = (store: Store): Language | undefined => {
   const serverId = store.server.id;
   const [spoken, setSpoken] = useState<Language | undefined>();
-  const theme = useSyncExternalStore(store.subscribe, () =>
-    store.loaded ? store.theme : null
+  const look = useSyncExternalStore(store.subscribe, () =>
+    store.loaded ? store.look(Links.black) : null
   );
   const said = useSyncExternalStore(store.subscribe, () => {
     if (store.phase === "signedOut") {
@@ -70,10 +70,10 @@ export const useAccountLook = (store: Store): Language | undefined => {
   });
 
   useEffect(() => {
-    if (theme !== null) {
-      Links.setAppearance(lookOf(theme, Links.black));
+    if (look !== null) {
+      Links.setAppearance(look);
     }
-  }, [theme]);
+  }, [look]);
 
   useLayoutEffect(
     () =>
@@ -88,23 +88,4 @@ export const useAccountLook = (store: Store): Language | undefined => {
   useLayoutEffect(() => () => L10n.setLanguage(null), []);
 
   return spoken;
-};
-
-/**
- * Light, dark, or as the phone: the person's, on every device. Black is this phone's way of dark.
- * It shows at once, and one refused leaves both as they were.
- */
-export const pickLook = async (
-  store: Pick<Store, "setTheme" | "theme">,
-  look: Look
-): Promise<void> => {
-  const was = Links.black;
-  if (look === "dark" || look === "oled") {
-    Links.setBlack(look === "oled");
-  }
-  Links.setAppearance(look);
-  if (!(await store.setTheme(look === "oled" ? "dark" : look))) {
-    Links.setBlack(was);
-  }
-  Links.setAppearance(lookOf(store.theme, Links.black));
 };

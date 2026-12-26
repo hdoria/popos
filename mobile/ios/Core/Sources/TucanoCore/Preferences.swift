@@ -6,6 +6,8 @@ public struct Picks: Sendable {
     private struct Pick: Sendable {
         var wanted: JSON // what the person wants now…
         var sending: JSON // …and what is on its way to the server
+        var wantedOwn: Bool? // what goes with each on this phone only, kept once the server takes it
+        var own: Bool?
         var told = false // the server spoke of it since: its last word is this one, or a later one
         var doubted = false // a whole state read meanwhile had another value: from before this one, or from after it
         var landed = false // the server took it: a state read from now on has it, or a later one
@@ -19,16 +21,30 @@ public struct Picks: Sendable {
         public var keep: JSON?
         /// Picked while the other was on its way: send this one now.
         public var next: JSON?
+        /// Accepted: what went with it on this phone, to be kept now.
+        public var own: Bool?
         /// Refused, with nothing newer: what the server had shows again.
         public var failed = false
     }
 
     /// Picked here. True: send it now. False: one is on its way, and this one follows it.
-    public mutating func pick(_ key: String, _ value: JSON) -> Bool {
-        guard picks[key] == nil else { picks[key]?.wanted = value; return false }
-        picks[key] = Pick(wanted: value, sending: value)
-        return true
+    public mutating func pick(_ key: String, _ value: JSON, own: Bool? = nil) -> Bool {
+        guard var going = picks[key] else {
+            picks[key] = Pick(wanted: value, sending: value, wantedOwn: own, own: own)
+            return true
+        }
+        going.wanted = value
+        going.wantedOwn = own
+        if value == going.sending { going.own = own }
+        picks[key] = going
+        return false
     }
+
+    /// One of them is on its way.
+    public func going(_ key: String) -> Bool { picks[key] != nil }
+
+    /// What goes with the one picked, on this phone only.
+    public func own(_ key: String) -> Bool? { picks[key]?.wantedOwn }
 
     /// What to show, over what the server said.
     public func shown(_ key: String, _ said: JSON?) -> JSON? { picks[key]?.wanted ?? said }
@@ -57,12 +73,12 @@ public struct Picks: Sendable {
     /// The write on its way ended.
     public mutating func ended(_ key: String, accepted: Bool) -> Ended {
         guard var going = picks[key] else { return Ended() }
-        var end = Ended(keep: accepted && !going.told ? going.sending : nil)
+        var end = Ended(keep: accepted && !going.told ? going.sending : nil, own: accepted ? going.own : nil)
         if going.wanted == going.sending {
             picks[key] = nil
             end.failed = !accepted
         } else {
-            going = Pick(wanted: going.wanted, sending: going.wanted)
+            going = Pick(wanted: going.wanted, sending: going.wanted, wantedOwn: going.wantedOwn, own: going.wantedOwn)
             picks[key] = going
             end.next = going.sending
         }
@@ -84,6 +100,12 @@ public struct Preferences: Sendable {
     /// No agent starts to work, for the whole installation.
     public var paused: Bool { picks.shown("paused", settings.raw["paused"]) == .bool(true) }
 
+    /// The account's theme, as this phone draws it. `black`: how dark it was so far.
+    public func look(black: Bool) -> Look { Look(theme: theme, black: picks.own("theme") ?? black) }
+
+    /// This look asks for a write: another theme, or one after a write still on its way.
+    func asks(_ look: Look) -> Bool { look.theme != theme || picks.going("theme") }
+
     /// The whole state was read.
     public mutating func opened(_ said: Settings) {
         settings = said
@@ -103,7 +125,7 @@ public struct Preferences: Sendable {
     }
 
     /// Picked here. True: send it now. False: one is on its way, and this one follows it.
-    public mutating func pick(_ key: String, _ value: JSON) -> Bool { picks.pick(key, value) }
+    public mutating func pick(_ key: String, _ value: JSON, own: Bool? = nil) -> Bool { picks.pick(key, value, own: own) }
 
     /// The server took what is on its way. True: only the whole state, read again, says what it has now.
     public mutating func landed(_ key: String, under access: Int) -> Bool { access == self.access && picks.landed(key) }
@@ -124,6 +146,55 @@ public struct Preferences: Sendable {
     }
 }
 
+/// Who has the preferences of a person and writes them to the server: the Store.
+@MainActor public protocol PreferenceKeeper: AnyObject {
+    var preferences: Preferences { get set }
+    /// Waits for the whole state, when it is on its way.
+    func reread() async
+    /// The whole state again, as it is from now on.
+    func reload() async
+}
+
+extension PreferenceKeeper {
+    /// A preference picked here: it shows at once, the last pick stays, and one refused gives way to
+    /// what was there. `ended`: each write that ended, with what the server said against it, or ""
+    /// when it didn't answer. Nothing is told of a write whose access ended before it.
+    public func choose(
+        _ key: String, _ value: JSON, own: Bool? = nil,
+        write: @MainActor (JSON) async throws -> Void, ended: @MainActor (Picks.Ended, String?) -> Void
+    ) async {
+        let access = preferences.access
+        var next: JSON? = preferences.pick(key, value, own: own) ? value : nil
+        while let sending = next {
+            var refused: String?
+            do { try await write(sending) } catch {
+                if case Link.Failure.refused(let why) = error { refused = why } else { refused = "" }
+            }
+            // A state asked for before this answer may be from before the change.
+            await reread()
+            if refused == nil, preferences.landed(key, under: access) { await reload() }
+            guard let end = preferences.ended(key, accepted: refused == nil, under: access) else { return }
+            ended(end, refused)
+            next = end.next
+        }
+    }
+
+    /// Light, dark, or as the phone, on every device. How dark is this phone's, kept with the theme it came with.
+    public func choose(
+        _ look: Look, keepBlack: @MainActor (Bool) -> Void,
+        write: @MainActor (JSON) async throws -> Void, ended: @MainActor (Picks.Ended, String?) -> Void
+    ) async {
+        guard preferences.asks(look) else {
+            if let black = look.black { keepBlack(black) }
+            return
+        }
+        await choose("theme", .string(look.theme), own: look.black, write: write) { end, refused in
+            if let black = end.own { keepBlack(black) }
+            ended(end, refused)
+        }
+    }
+}
+
 /// What a field with a limit takes. A text saved when more fitted stays whole until the person changes
 /// it, and only gets shorter: what doesn't fit is what they add.
 public func limited(_ before: String, _ now: String, max: Int, saved: String) -> String {
@@ -138,6 +209,11 @@ public enum Look: String, Sendable {
     public init(theme: String, black: Bool) {
         self = theme == "dark" ? (black ? .oled : .dark) : theme == "light" ? .light : .system
     }
+
+    /// What the account keeps of it…
+    public var theme: String { self == .oled ? Look.dark.rawValue : rawValue }
+    /// …and what only this phone does: how dark, when it is dark.
+    public var black: Bool? { self == .oled ? true : self == .dark ? false : nil }
 }
 
 /// The account's language, when the app has its words. Nil: the phone's.

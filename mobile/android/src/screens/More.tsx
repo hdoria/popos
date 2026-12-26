@@ -5,8 +5,7 @@ import { Image } from 'expo-image'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Notifications } from '../app/Notifications'
 import { Help } from '../app/Help'
-import { pickLook } from '../app/Account'
-import { useAppearance, type Appearance } from '../app/Links'
+import { Links, useAppearance, type Appearance } from '../app/Links'
 import { Route, useNav } from '../app/Nav'
 import { Secrets } from '../app/Secrets'
 import type { Server } from '../app/Servers'
@@ -252,7 +251,7 @@ function AppearanceRow({ store }: { store: Store }) {
           trailingColor={T.actionText}
           onClick={() => {
             setOpen(false)
-            store.launch(() => pickLook(store, value))
+            store.launch(() => store.setLook(value, Links.setBlack))
           }}
         />
       ))}

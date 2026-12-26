@@ -15,7 +15,7 @@ struct Refusal: LocalizedError {
 /// One Tucano, live: the snapshot it sends when the line opens, kept current by its events.
 /// Everything the screens show comes from here, and every action goes through here.
 @MainActor @Observable
-final class Store {
+final class Store: PreferenceKeeper {
     enum Phase: Equatable { case connecting, live, offline, signedOut }
 
     let offline: Offline
@@ -63,7 +63,7 @@ final class Store {
             }
         }
     }
-    private var preferences = Preferences() // what the server said, and over it what was picked here
+    var preferences = Preferences() // what the server said, and over it what was picked here
     var settings: Settings { preferences.settings }
     private(set) var served = Served() // the methods this Tucano answers
     private(set) var agentAccess = AgentAccess() // what this person may do with agents
@@ -257,9 +257,12 @@ final class Store {
 
     /// The whole state again, as it is from now on: one already on its way may be from before.
     func reload() async {
-        await reloading?.value
+        await reread()
         await catchUp()
     }
+
+    /// Waits for the whole state, when it is on its way.
+    func reread() async { await reloading?.value }
 
     /// The whole state, for a line that opens or comes back: the one on its way serves. One at a
     /// time: with two, the failure of one would undo what the other brought.
@@ -963,34 +966,25 @@ final class Store {
     /// No agent starts to work, for the whole installation.
     var paused: Bool { preferences.paused }
 
-    /// False: refused, and the one before is back.
-    func setTheme(_ theme: String) async -> Bool {
-        if theme == self.theme { return true }
-        return await choose("theme", .string(theme)) { try await self.link.call("setMyTheme", ["theme": $0]) }
-    }
-    func setLanguage(_ language: String) async { await choose("language", .string(language)) { try await self.link.call("setMyLanguage", ["language": $0]) } }
-    func setPaused(_ paused: Bool) async { await choose("paused", .bool(paused)) { try await self.link.call("pauseAgents", ["paused": $0]) } }
+    /// The account's theme, as this phone draws it. `black`: how dark it was so far.
+    func look(black: Bool) -> Look { preferences.look(black: black) }
 
-    /// A preference picked here: it shows at once, the last pick stays, and one refused gives way to what was there.
-    @discardableResult
-    private func choose(_ key: String, _ value: JSON, _ write: @MainActor (JSON) async throws -> Void) async -> Bool {
-        let access = preferences.access
-        var next: JSON? = preferences.pick(key, value) ? value : nil
-        while let sending = next {
-            var refused: String?
-            do { try await write(sending) } catch {
-                if case Link.Failure.refused(let why) = error { refused = why } else { refused = "" }
-            }
-            // A state asked for before this answer may be from before the change.
-            await reloading?.value
-            if refused == nil, preferences.landed(key, under: access) { await reload() }
-            guard let end = preferences.ended(key, accepted: refused == nil, under: access) else { return true }
-            if end.keep != nil, key == "paused" { pauseReplies() }
-            if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
-            if end.failed { return false }
-            next = end.next
-        }
-        return true
+    func setLook(_ look: Look, keepBlack: @MainActor (Bool) -> Void) async {
+        await choose(look, keepBlack: keepBlack, write: { try await self.link.call("setMyTheme", ["theme": $0]) }, ended: said)
+    }
+    func setLanguage(_ language: String) async {
+        await choose("language", .string(language), write: { try await self.link.call("setMyLanguage", ["language": $0]) }, ended: said)
+    }
+    func setPaused(_ paused: Bool) async {
+        await choose("paused", .bool(paused), write: { try await self.link.call("pauseAgents", ["paused": $0]) }, ended: { end, refused in
+            if end.keep != nil { self.pauseReplies() }
+            self.said(end, refused)
+        })
+    }
+
+    /// A preference refused with nothing newer: the one before is back, and why goes to the banner.
+    private func said(_ end: Picks.Ended, _ refused: String?) {
+        if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
     }
 
     /// The replies follow the pause the server confirmed.

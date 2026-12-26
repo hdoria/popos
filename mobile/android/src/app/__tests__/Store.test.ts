@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
+import type { Look } from '../../core/Preferences'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
@@ -537,12 +540,15 @@ function held(method: string): ((accepted: boolean) => Promise<void>)[] {
   return answers
 }
 
+/** For a look picked where how dark this phone is doesn't matter. */
+const darkness = (): void => {}
+
 describe('the preferences', () => {
   /** A person's own settings, as the server sends them: without the installation's. */
   const told = (more: Record<string, Json>): Promise<void> => news({ type: 'settings', settings: { workspaceName: 'Me', theme: 'light', language: 'pt', ...more } })
 
   test('go up each by its own method, with nothing of the others', async () => {
-    await store.setTheme('dark')
+    await store.setLook('dark', darkness)
     await store.setLanguage('en')
     await store.setPaused(true)
     await store.setMyPicture('data:image/jpeg;base64,AA')
@@ -570,7 +576,7 @@ describe('the preferences', () => {
 
   test('refused go back to what was there, and say so', async () => {
     const answers = held('setMyTheme')
-    void store.setTheme('dark')
+    void store.setLook('dark', darkness)
     expect(store.theme).toBe('dark')
     await answers[0]!(false)
     expect(store.theme).toBe('light')
@@ -579,8 +585,8 @@ describe('the preferences', () => {
 
   test('picked twice in a row end in the last one, one write at a time', async () => {
     const answers = held('setMyTheme')
-    void store.setTheme('dark')
-    void store.setTheme('system')
+    void store.setLook('dark', darkness)
+    void store.setLook('system', darkness)
     expect(asked('setMyTheme')).toEqual([{ theme: 'dark' }])
     await told({ theme: 'dark' })
     await answers[0]!(true)
@@ -593,7 +599,7 @@ describe('the preferences', () => {
   test('one refused leaves the other on its way', async () => {
     const themes = held('setMyTheme')
     const languages = held('setMyLanguage')
-    void store.setTheme('dark')
+    void store.setLook('dark', darkness)
     void store.setLanguage('en')
     await languages[0]!(false)
     expect([store.theme, store.language]).toEqual(['dark', 'pt'])
@@ -610,7 +616,7 @@ describe('the preferences', () => {
     }
     const reading = store.reload()
     await settled()
-    const picking = store.setTheme('dark')
+    const picking = store.setLook('dark', darkness)
     await told({ theme: 'dark' })
     server.settings.theme = 'dark'
     bring()
@@ -631,7 +637,7 @@ describe('the preferences', () => {
 
   test('overtaken by another device end in the last one the server says', async () => {
     const answers = held('setMyTheme')
-    void store.setTheme('dark')
+    void store.setLook('dark', darkness)
     await told({ theme: 'system' })
     await answers[0]!(true)
     expect(store.theme).toBe('system')
@@ -639,11 +645,11 @@ describe('the preferences', () => {
 
   test('overtaken by a change that only a new state brings end in that one', async () => {
     const answers = held('setMyTheme')
-    const picking = store.setTheme('dark')
+    const picking = store.setLook('dark', darkness)
     server.settings.theme = 'system' // changed elsewhere after this one landed, while the line was down
     await store.reload()
     await answers[0]!(true)
-    expect(await picking).toBe(true)
+    await picking
     expect(store.theme).toBe('system')
   })
 
@@ -674,7 +680,7 @@ describe('the preferences', () => {
     await store.reload()
     expect([store.firstSetup, store.arrival]).not.toContain(null)
     const answers = held('setMyTheme')
-    void store.setTheme('dark')
+    void store.setLook('dark', darkness)
     await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
     expect([store.theme, store.language, store.settings.workspaceName, store.arrival, store.firstSetup]).toEqual(['system', null, '', null, null])
     await answers[0]!(false)
@@ -692,6 +698,57 @@ describe('the preferences', () => {
     expect(store.me?.picture).toBe('data:image/png;base64,AA')
     await news({ type: 'person_picture', id: 'me', picture: null })
     expect(store.me?.picture).toBeNull()
+  })
+})
+
+interface LookCase { name: string; theme: string; black: boolean; steps: string[]; look: string; blackAfter: boolean; sent: string[]; refused: boolean }
+// The same table runs on the iPhone's Core (PreferencesTests.swift).
+const LOOKS: LookCase[] = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../look-cases.json'), 'utf8'))
+
+describe('the look, picked while something else happens', () => {
+  test.each(LOOKS)('$name', async (look) => {
+    server.settings.theme = look.theme
+    await store.reload()
+    let black = look.black
+    let answer = (_accepted: boolean): void => {}
+    let bring: (() => void) | null = null
+    let held = false
+    const others = line.call
+    line.call = (name, params) => {
+      const known = others(name, params)
+      if (name === 'setMyTheme') return new Promise((done, fail) => { answer = (accepted) => (accepted ? done(null) : fail(new Refused('no'))) })
+      if (name !== 'snapshot' || !held) return known
+      held = false
+      return new Promise((done) => { bring = () => done(known) })
+    }
+    const take = (): void => { server.settings.theme = (asked('setMyTheme').at(-1) as { theme: string }).theme }
+    const steps: Record<string, (what: string) => unknown> = {
+      pick: (what) => void store.setLook(what as Look, (dark) => { black = dark }),
+      take,
+      answer: () => answer(true),
+      accept: () => { take(); answer(true) },
+      refuse: () => answer(false),
+      elsewhere: (theme) => { server.settings.theme = theme },
+      told: () => news({ type: 'settings', settings: { workspaceName: 'Me', theme: server.settings.theme!, language: 'pt' } }),
+      reload: () => store.reload(),
+      ask: () => { held = true; void store.reload() },
+      bring: () => bring?.(),
+      leave: () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null }),
+    }
+    for (const step of look.steps) {
+      const [name, what] = step.split(' ')
+      await steps[name!]!(what ?? '')
+      if (name === 'pick') expect(store.look(black)).toBe(what)
+      await settled()
+    }
+    expect({ look: store.look(black), black, sent: asked('setMyTheme').map((p) => (p as { theme: string }).theme), refused: store.problem !== null })
+      .toEqual({ look: look.look, black: look.blackAfter, sent: look.sent, refused: look.refused })
+    // Nothing is left on its way: what the server says next is what shows.
+    if (!look.steps.includes('leave')) {
+      await steps.elsewhere!('light')
+      await steps.told!('')
+      expect(store.look(black)).toBe('light')
+    }
   })
 })
 

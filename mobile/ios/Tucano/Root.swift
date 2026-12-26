@@ -40,8 +40,8 @@ struct RootView: View {
         opened
             .environment(\.locale, Spoken.shared.locale)
             // The person's own theme and language, wherever they changed them. The language is the one the server confirmed.
-            .onChange(of: store.loaded ? store.theme : nil, initial: true) { _, theme in
-                if let theme { appearance = Look(theme: theme, black: black).rawValue }
+            .onChange(of: store.loaded ? store.look(black: black) : nil, initial: true) { _, look in
+                if let look { appearance = look.rawValue }
             }
             .onAppear { Spoken.shared.remember(server.id) }
             .onChange(of: account, initial: true) { _, account in
@@ -504,14 +504,8 @@ struct MoreScreen: View {
 
     /// Light, dark, or as the phone: the person's, on every device. Black is this phone's way of dark.
     private func pick(_ look: String) {
-        let was = black
-        if look == "dark" || look == "oled" { black = look == "oled" }
-        appearance = look
-        Task {
-            // One refused leaves both as they were.
-            if !(await store.setTheme(look == "oled" ? "dark" : look)) { black = was }
-            appearance = Look(theme: store.theme, black: black).rawValue
-        }
+        guard let look = Look(rawValue: look) else { return }
+        Task { await store.setLook(look) { black = $0 } }
     }
 
     /// A soft group of rows, on the panel.
