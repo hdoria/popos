@@ -190,6 +190,34 @@ describe("the service's sign-in page", () => {
     expect(tab.at).toBe("");
   });
 
+  it("doesn't open while the window the person closed is still fading", async () => {
+    // Where the browser animates, the window is there until it has faded.
+    const fading = vi.fn<() => object>().mockReturnValue({
+      finished: new Promise(() => {}),
+    });
+    Object.assign(window.HTMLElement.prototype, { animate: fading });
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+    try {
+      await show("oauth");
+      await press();
+      await act(async () => {
+        document
+          .querySelector(`[title="${L("ui.modal.close")}"]`)
+          ?.dispatchEvent(new window.Event("click", { bubbles: true }));
+        await Promise.resolve();
+      });
+      expect(fading.mock.calls.length).toBeGreaterThan(0);
+      expect(document.querySelector("form")).not.toBeNull();
+      await answered({ result: { page: PAGE, signIn: "1" } });
+      expect(tab.closed).toBeTruthy();
+      expect(tab.at).toBe("");
+      expect(opens).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(window.HTMLElement.prototype, "animate");
+    }
+  });
+
   it("opens no tab for a service signed in to with a token", async () => {
     await show("token");
     await press();

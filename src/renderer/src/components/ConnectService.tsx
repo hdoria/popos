@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type {
   Dispatch,
   ReactNode,
+  RefObject,
   SetStateAction,
   SyntheticEvent,
 } from "react";
@@ -358,12 +359,15 @@ type SignIn = Extract<ConnectOutcome, { page: string }>;
 
 function ServiceForm({
   callback,
+  left,
   onBack,
   onDone,
   onPage,
   target,
 }: {
   callback: string;
+  // Closed before the service answered: its page doesn't open any more.
+  left: RefObject<boolean>;
   // Unset: there is nothing before this step.
   onBack?: () => void;
   onDone: () => void;
@@ -378,14 +382,6 @@ function ServiceForm({
   const [asksApp, setAsksApp] = useState(own !== undefined && !again);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Closed before the service answered: its page doesn't open any more.
-  const left = useRef(false);
-  useEffect(() => {
-    left.current = false;
-    return () => {
-      left.current = true;
-    };
-  }, []);
   const itsPage = atItsPage(target, values);
   const submit = async (e: SyntheticEvent): Promise<void> => {
     e.preventDefault();
@@ -627,6 +623,14 @@ export function ConnectServiceDialog({
     return { again, ...(entry === undefined ? {} : { entry }) };
   });
   const [signIn, setSignIn] = useState<SignIn | null>(null);
+  // From the press that closes it, or from losing the page it is on.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
   const back = signIn !== null && signedIn.includes(signIn.signIn);
   useEffect(() => {
     if (back) {
@@ -637,12 +641,16 @@ export function ConnectServiceDialog({
     <Modal
       className="connect-service"
       onClose={onClose}
+      onClosing={() => {
+        left.current = true;
+      }}
       title={titleOf(target)}
     >
       {target === null && <Catalog onPick={setTarget} />}
       {target !== null && signIn === null && (
         <ServiceForm
           callback={callback}
+          left={left}
           onBack={
             again === undefined
               ? () => {
