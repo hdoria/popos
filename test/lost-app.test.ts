@@ -15,6 +15,9 @@ const FILE = path.join(
 const SITE = "https://popos.example/os/";
 const APP = { src: `${SITE}assets/index-a1.js`, type: "module" };
 const BRIDGE = { src: `${SITE}tucano-web.js?v=0123`, type: "" };
+// Files the app's script imports, which the page names ahead.
+const PART = `${SITE}assets/part-a1.js`;
+const OTHER_PART = `${SITE}assets/other-a1.js`;
 const LOST = "Part of it didn't arrive.";
 const WAITING = "Waiting for the server to answer.";
 
@@ -36,6 +39,13 @@ let kept = new Map<string, string>();
 let loads = 0;
 let answer: () => Answer = () => ({ ok: true });
 let asked = 0;
+let ahead: string[] = [];
+// What the network does with a file the page asks for again.
+let bring: (file: string, signal: AbortSignal) => Promise<void> = async () => {
+  await Promise.resolve();
+};
+// What the page asked the network for, and its loads, in order.
+let order: string[] = [];
 // How long each load before this one lasted, and when this one began.
 let lasted: number[] = [];
 let since = 0;
@@ -56,8 +66,11 @@ const load = (): void => {
   vi.clearAllTimers();
   since = Date.now();
   loads += 1;
+  order.push("load");
   told = {};
-  page = parseHTML("<body><div id=root></div></body>").document;
+  page = parseHTML(
+    `<html><head>${ahead.map((href) => `<link rel="modulepreload" href="${href}">`).join("")}</head><body><div id=root></div></body></html>`
+  ).document;
   Object.defineProperty(page, "readyState", {
     configurable: true,
     value: "interactive",
@@ -96,6 +109,45 @@ const loseForGood = async (lose: () => void): Promise<number[]> => {
 const loseApp = (): void => {
   tell("error", APP);
 };
+// The browser says that one named ahead is there.
+const come = (file: string): void => {
+  for (const hear of told.load ?? []) {
+    hear({ target: page.querySelector(`link[href="${file}"]`) });
+  }
+};
+// As a browser does: its own copy of the page answers when it may, and being
+// sent to another site, which the page's protection refuses, is no answer.
+const answerOf = ({ cache, redirect }: RequestInit): Answer => {
+  const now = cache === "no-store" ? answer() : { ok: true };
+  return now !== "none" &&
+    now.type === "opaqueredirect" &&
+    redirect !== "manual"
+    ? "none"
+    : now;
+};
+const network = async (
+  url: string,
+  init: RequestInit & { signal: AbortSignal }
+): Promise<Partial<Response>> => {
+  if (init.method === "HEAD") {
+    asked += 1;
+    order.push("server");
+    const now = answerOf(init);
+    if (now === "none") {
+      throw new TypeError("Failed to fetch");
+    }
+    return { ok: false, status: 200, type: "basic", ...now };
+  }
+  order.push(`${init.cache ?? "default"} ${url}`);
+  // The answer begins before the file is all there.
+  return {
+    arrayBuffer: async () => {
+      await bring(url, init.signal);
+      order.push(`whole ${url}`);
+      return new ArrayBuffer(0);
+    },
+  };
+};
 const WAITS = [1000, 2000, 4000, 8000, 16_000];
 
 beforeEach(() => {
@@ -104,6 +156,11 @@ beforeEach(() => {
   loads = 0;
   lasted = [];
   asked = 0;
+  ahead = [];
+  order = [];
+  bring = async () => {
+    await Promise.resolve();
+  };
   answer = () => ({ ok: true });
   vi.stubGlobal("HTMLScriptElement", FakeScript);
   vi.stubGlobal("navigator", { language: "en-US" });
@@ -113,14 +170,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => kept.set(key, value),
   });
   vi.stubGlobal("location", { href: `${SITE}#/c/1`, reload: load });
-  vi.stubGlobal("fetch", async () => {
-    asked += 1;
-    const now = answer();
-    if (now === "none") {
-      throw new TypeError("Failed to fetch");
-    }
-    return { ok: false, status: 200, type: "basic", ...now };
-  });
+  vi.stubGlobal("fetch", network);
   load();
 });
 
@@ -250,6 +300,94 @@ describe("a file the app needs to open, lost by the network", () => {
   });
 });
 
+// A browser may keep that it lost one, and lose it again in each new load
+// without asking the network: WebKit does.
+describe("the files the page names ahead", () => {
+  beforeEach(() => {
+    ahead = [PART, OTHER_PART];
+    load();
+    order = [];
+  });
+
+  it("asks the network for what didn't come, whole, and only then loads the page", async () => {
+    bring = async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 3000);
+      });
+    };
+    come(OTHER_PART);
+    tell("error", APP);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(order).toStrictEqual(["server", `reload ${PART}`]);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(order).toStrictEqual([
+      "server",
+      `reload ${PART}`,
+      `whole ${PART}`,
+      "load",
+    ]);
+  });
+
+  it("asks for one that came after the app was lost no more than for the others", async () => {
+    tell("error", APP);
+    come(OTHER_PART);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(order).toContain(`reload ${PART}`);
+    expect(order).not.toContain(`reload ${OTHER_PART}`);
+  });
+
+  it("loads the page without the one that never comes, five times and no more", async () => {
+    bring = async () => {
+      await Promise.reject(new TypeError("Failed to fetch"));
+    };
+    await expect(loseForGood(loseApp)).resolves.toStrictEqual(WAITS);
+    expect(said()).toContain(LOST);
+  });
+
+  it("gives up on one that hangs", async () => {
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const limit = new AbortController();
+      setTimeout(() => {
+        limit.abort();
+      }, ms);
+      return limit.signal;
+    });
+    bring = async (_file, signal) => {
+      await new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", reject);
+      });
+    };
+    tell("error", APP);
+    await vi.advanceTimersByTimeAsync(5999);
+    expect(order).not.toContain("load");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(order.at(-1)).toBe("load");
+  });
+
+  it("stays when the network goes while they come, and loads once it is back", async () => {
+    bring = async () => {
+      answer = () => "none";
+      await Promise.reject(new TypeError("Failed to fetch"));
+    };
+    tell("error", APP);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(order).not.toContain("load");
+    answer = () => ({ ok: true });
+    bring = async () => {
+      await Promise.resolve();
+    };
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(order.filter((what) => what === "load")).toHaveLength(1);
+  });
+
+  it("are left alone while the server doesn't answer", async () => {
+    answer = () => "none";
+    tell("error", APP);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(new Set(order)).toStrictEqual(new Set(["server"]));
+  });
+});
+
 describe("a network that isn't there", () => {
   it("spends no try, says it waits, and loads the page when the server answers", async () => {
     answer = () => "none";
@@ -280,6 +418,20 @@ describe("a network that isn't there", () => {
     answer = () => ({ ok: true });
     await vi.advanceTimersByTimeAsync(1000);
     expect(loads).toBe(2);
+  });
+
+  it("asks no more often for having come and gone", async () => {
+    answer = () => "none";
+    tell("error", APP);
+    for (let times = 0; times < 5; times += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await vi.advanceTimersByTimeAsync(1500);
+      networkBack();
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    const before = asked;
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(asked - before).toBeLessThan(240);
   });
 
   it("loads once for each time it comes back after the last try, never more", async () => {
@@ -326,6 +478,8 @@ describe("a network that isn't there", () => {
     ["a sign-in that ended", { status: 401 }, 2],
     ["a refusal the page explains", { status: 403 }, 2],
     ["a sign-in on another site", { status: 0, type: "opaqueredirect" }, 2],
+    ["a proxy that refuses the question", { status: 405 }, 2],
+    ["a proxy that doesn't know the question", { status: 501 }, 2],
     ["a proxy with no server behind it", { status: 502 }, 1],
     ["a server that is starting", { status: 503 }, 1],
   ])("takes %s for an answer or not", async (_name, given, expected) => {

@@ -18,6 +18,9 @@
   const ANSWER_MS = 5000;
   // Requests with no answer before the page says that it is waiting.
   const PATIENCE = 4;
+  // What says that the server is there without being the page: a sign-in that
+  // ended, a refusal, and a proxy in front of it that takes no HEAD.
+  const THERE = new Set([401, 403, 405, 501]);
   const WORDS = new Map([
     [
       "en",
@@ -59,6 +62,9 @@
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   let said = false;
+  // What the browser said that arrived.
+  /** @type {WeakSet<EventTarget>} */
+  const came = new WeakSet();
 
   // The app's own script, which fails with any file it imports, and the bridge
   // it talks to the server through. An extension or a proxy may put others in
@@ -98,12 +104,32 @@
         redirect: "manual",
         signal: AbortSignal.timeout(ANSWER_MS),
       });
-      return (
-        ok || status === 401 || status === 403 || type === "opaqueredirect"
-      );
+      return ok || THERE.has(status) || type === "opaqueredirect";
     } catch {
       return false;
     }
+  };
+  // The files the page names ahead, asked for again before it loads. A browser
+  // may keep that it lost one, and lose it again in each new load without
+  // asking the network: WebKit does. Whole, so that the new load finds them in
+  // the browser, and only those that didn't come: on a slow network, all of them
+  // again would take far longer than the one that was lost.
+  /** @type {() => Promise<boolean>} */
+  const bringLost = async () => {
+    /** @type {NodeListOf<HTMLLinkElement>} */
+    const ahead = document.querySelectorAll("link[rel=modulepreload]");
+    const files = await Promise.allSettled(
+      [...ahead]
+        .filter((link) => !came.has(link))
+        .map(async ({ href }) => {
+          const file = await fetch(href, {
+            cache: "reload",
+            signal: AbortSignal.timeout(ANSWER_MS),
+          });
+          await file.arrayBuffer();
+        })
+    );
+    return files.every(({ status }) => status === "fulfilled");
   };
   // In the browser's language: the one chosen in the app is kept in the server.
   // The app's styles may be among what was lost, and it reads well without them.
@@ -160,7 +186,12 @@
     }
     asking = true;
     clearTimeout(timer);
-    if (await isServerThere()) {
+    // Without one of the files the page loads all the same, unless the network
+    // went away again meanwhile.
+    if (
+      (await isServerThere()) &&
+      ((await bringLost()) || (await isServerThere()))
+    ) {
       location.reload();
       return;
     }
@@ -205,6 +236,9 @@
   document.addEventListener(
     "load",
     ({ target }) => {
+      if (target !== null) {
+        came.add(target);
+      }
       if (known || !isNeeded(target) || target.type !== "module") {
         return;
       }

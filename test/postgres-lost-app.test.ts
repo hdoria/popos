@@ -35,13 +35,17 @@ let pageVersion = (): string => version;
 // What the network loses, and how many times each address was asked for.
 let lost = (_path: string): boolean => false;
 let asked = new Map<string, number>();
+// All that was asked for, in order.
+let order: string[] = [];
+// Whether the page now sends whoever comes to sign in on another site.
+let signedOut = false;
 const timesOf = (at: string): number => asked.get(at) ?? 0;
 
 const fileAt = (at: string): [string, string] | undefined => {
   if (at === "/") {
     // As the build leaves it: the app's script, and the files it imports named
     // ahead. The bridge goes where src/server/index.ts puts it.
-    const app = `<script type="module" crossorigin src="./assets/index-${pageVersion()}.js"></script><link rel="modulepreload" crossorigin href="./assets/part-${pageVersion()}.js">`;
+    const app = `<script type="module" crossorigin src="./assets/index-${pageVersion()}.js"></script>${["part", "more"].map((name) => `<link rel="modulepreload" crossorigin href="./assets/${name}-${pageVersion()}.js">`).join("")}`;
     return [
       "text/html; charset=utf-8",
       INDEX.replace('<script type="module" src="/src/main.tsx"></script>', "")
@@ -55,14 +59,17 @@ const fileAt = (at: string): [string, string] | undefined => {
   const code = {
     "/tucano-web.js": "window.bridge = true;",
     [`/assets/deep-${version}.js`]: `export const words = "The app, ${version}";`,
-    [`/assets/index-${version}.js`]: `import { words } from "./part-${version}.js"; if (!window.bridge) throw new Error("No bridge"); document.querySelector("#root").textContent = words;`,
+    [`/assets/index-${version}.js`]: `import { words } from "./part-${version}.js"; import "./more-${version}.js"; if (!window.bridge) throw new Error("No bridge"); document.querySelector("#root").textContent = words;`,
+    [`/assets/more-${version}.js`]: "export const more = true;",
     [`/assets/part-${version}.js`]: `export { words } from "./deep-${version}.js";`,
   }[at];
   return code === undefined ? undefined : ["text/javascript", code];
 };
 
+let origin = "";
 const server = createServer((req, res) => {
   const { pathname, searchParams } = new URL(req.url ?? "/", "http://site");
+  order.push(`${req.method ?? ""} ${pathname}`);
   if (req.method === "GET") {
     asked.set(pathname, timesOf(pathname) + 1);
   }
@@ -82,6 +89,19 @@ const server = createServer((req, res) => {
     res.writeHead(status, headers).end(body);
     return;
   }
+  if (pathname === "/sign-in") {
+    res.writeHead(200, { "content-type": "text/plain" }).end("Sign in here");
+    return;
+  }
+  if (signedOut && pathname === "/") {
+    // Another site to the browser, on this same server.
+    res
+      .writeHead(302, {
+        location: `${origin.replace("127.0.0.1", "localhost")}/sign-in`,
+      })
+      .end();
+    return;
+  }
   const file = fileAt(pathname);
   res
     .writeHead(file === undefined ? 404 : 200, {
@@ -92,7 +112,6 @@ const server = createServer((req, res) => {
     })
     .end(req.method === "HEAD" ? undefined : (file?.[1] ?? "not found"));
 });
-let origin = "";
 let browser: Browser;
 
 beforeAll(async () => {
@@ -109,6 +128,8 @@ beforeEach(() => {
   pageVersion = () => version;
   lost = () => false;
   asked = new Map();
+  order = [];
+  signedOut = false;
 });
 
 afterAll(async () => {
@@ -203,6 +224,37 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       expect(timesOf("/")).toBe(3);
       await expect(message(page).count()).resolves.toBe(0);
       await expect(triesOf(page)).resolves.toBeNull();
+    });
+
+    // WebKit loses it again in each new load without asking the network, if the
+    // page doesn't ask first.
+    it("asks for the file it lost before it loads again, and not for the others", async () => {
+      lost = (at) => at === "/assets/part-a.js" && !order.includes("HEAD /");
+      const page = await open();
+      await page.goto(origin);
+      await root(page).getByText("The app, a").waitFor();
+      const after = order.slice(order.indexOf("HEAD /"));
+      expect(after.slice(0, 3)).toStrictEqual([
+        "HEAD /",
+        "GET /assets/part-a.js",
+        "GET /",
+      ]);
+      // The new load finds it in the browser, and asks only for what is new.
+      expect(after.filter((what) => what.includes("/assets/"))).toStrictEqual([
+        "GET /assets/part-a.js",
+        "GET /assets/deep-a.js",
+      ]);
+    });
+
+    it("shows the sign-in when it ended and is on another site", async () => {
+      lost = (at) => {
+        signedOut ||= at === "/assets/part-a.js";
+        return at === "/assets/part-a.js";
+      };
+      const page = await open();
+      await page.goto(origin);
+      await page.getByText("Sign in here").waitFor();
+      expect(new URL(page.url()).hostname).toBe("localhost");
     });
 
     // Coming back, the browser has the app's files already and asks only for the
