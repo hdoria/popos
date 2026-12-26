@@ -1,11 +1,12 @@
 // The sheets of the Leve and the keyboard: opening one takes the focus into it,
-// Tab stays in the one on top, and closing it gives the focus back to what
-// opened it. Without this, Enter still acts on the page behind.
+// Tab stays in the one on top, Esc closes that one, and closing it gives the
+// focus back to what opened it. Without this, Enter still acts on the page behind.
 import { parseHTML } from "linkedom";
 import { act, useState } from "react";
 import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MockInstance } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
 import { L, setLang } from "../src/shared/lang";
@@ -17,6 +18,7 @@ const { document, window } = parseHTML(
 );
 Object.assign(globalThis, {
   document,
+  Element: window.Element,
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
   matchMedia: () => ({
@@ -123,6 +125,7 @@ const { LeveLogins } =
 const { ServicesPage } =
   await import("../src/renderer/src/components/leve/Accounts");
 const { Sheet } = await import("../src/renderer/src/components/leve/team/bits");
+const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { Modal } = await import("../src/renderer/src/components/Modal");
 const { openDialog } = await import("../src/renderer/src/store");
 
@@ -169,7 +172,7 @@ const submit = async (): Promise<void> => {
 };
 const key = async (
   name: string,
-  held: { repeat?: boolean; shiftKey?: boolean } = {},
+  held: { isComposing?: boolean; repeat?: boolean; shiftKey?: boolean } = {},
   type = "keydown"
 ): Promise<Event> => {
   const event = Object.assign(new window.Event(type, { cancelable: true }), {
@@ -180,6 +183,17 @@ const key = async (
     window.dispatchEvent(event);
   });
   return event;
+};
+// One that something on the page already took.
+const takenKey = async (name: string): Promise<void> => {
+  const event = Object.assign(
+    new window.Event("keydown", { cancelable: true }),
+    { key: name }
+  );
+  event.preventDefault();
+  await doing(() => {
+    window.dispatchEvent(event);
+  });
 };
 // Enter, and what a browser does with it when the page doesn't refuse it: each
 // one, those of a key held down too, presses the button that has the focus.
@@ -228,6 +242,14 @@ afterEach(async () => {
   });
   openDialog(null);
 });
+
+// A page as the app draws it, with the windows of the whole app over it.
+const inApp = (page: ReactNode): ReactNode => (
+  <>
+    {page}
+    <Dialogs />
+  </>
+);
 
 interface Opens {
   // What opens it.
@@ -298,7 +320,7 @@ describe.each(SHEETS)("$sheet", ({ by, first, leaves, mine, page }) => {
   let opener: Element;
   beforeEach(async () => {
     connectors = mine ? [mine] : [];
-    await show(page);
+    await show(inApp(page));
     opener = by();
     await press(opener);
   });
@@ -348,6 +370,45 @@ describe.each(SHEETS)("$sheet", ({ by, first, leaves, mine, page }) => {
     expect(dialogs()).toHaveLength(0);
     expect(active()).toBe(opener);
   });
+
+  it("gives the focus back once Esc closes it", async () => {
+    await key("Escape");
+    expect(dialogs()).toHaveLength(0);
+    expect(active()).toBe(opener);
+  });
+
+  it.each([
+    {
+      esc: async () => {
+        await key("Escape", { isComposing: true });
+      },
+      which: "gives up on a character being composed",
+    },
+    {
+      esc: async () => {
+        await takenKey("Escape");
+      },
+      which: "something on the page already took",
+    },
+  ])("stays open on an Esc that $which", async ({ esc }) => {
+    await esc();
+    expect(dialogs()).toHaveLength(1);
+  });
+
+  it("leaves Esc to a service's sign-in over it, then closes with the next", async () => {
+    openDialog({ id: "g2", kind: "oauth", url: "https://login.example" });
+    await show(inApp(page));
+    expect(dialogs()).toHaveLength(2);
+    await key("Escape");
+    await show(inApp(page));
+    // Held down a little longer, it is still the one that closed the sign-in.
+    await key("Escape", { repeat: true });
+    expect(dialogs()).toHaveLength(1);
+    expect(dialog().matches(".lv-sheet__box")).toBeTruthy();
+    await key("Escape");
+    expect(dialogs()).toHaveLength(0);
+    expect(active()).toBe(opener);
+  });
 });
 
 describe("a sheet that turns into another", () => {
@@ -385,6 +446,82 @@ describe("a sheet that turns into another", () => {
   );
 });
 
+// The answer to a service being linked comes once the sheet is gone.
+describe("a sheet closed while it links a service", () => {
+  const { addConnector } = answers;
+  let answer: () => void;
+  let connects: MockInstance<NonNullable<Answers["connectMyAccount"]>>;
+  beforeEach(() => {
+    const wait = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    answers.addConnector = async () => {
+      await wait;
+      return "g1";
+    };
+    connects = vi
+      .spyOn(answers, "connectMyAccount")
+      .mockImplementation(async () => {
+        await wait;
+        return {};
+      });
+  });
+  afterEach(() => {
+    answers.addConnector = addConnector;
+    connects.mockRestore();
+  });
+
+  describe.each([
+    {
+      mine: [],
+      page: <ServicesPage />,
+      start: async () => {
+        await press(button("Ligar o Google", dialog()));
+      },
+      which: "a service being linked",
+    },
+    {
+      mine: [google()],
+      page: <ServicesPage mine />,
+      start: submit,
+      which: "one's own account",
+    },
+  ])("$which", ({ mine, page, start }) => {
+    it.each([
+      {
+        close: async () => {
+          await press(button(L("ui.leve.services.notNow"), dialog()));
+        },
+        way: "its button",
+      },
+      {
+        close: async () => {
+          await key("Escape");
+        },
+        way: "Esc",
+      },
+    ])("stays closed, and goes on linking, after $way", async ({ close }) => {
+      connectors = mine;
+      await show(page);
+      const opener = button(L("ui.leve.services.connect"));
+      await press(opener);
+      await start();
+      expect(
+        button(L("ui.leve.services.connecting2"), dialog()).hasAttribute(
+          "disabled"
+        )
+      ).toBeTruthy();
+      await close();
+      expect(dialogs()).toHaveLength(0);
+      expect(active()).toBe(opener);
+      await doing(answer);
+      expect(connects).toHaveBeenCalledOnce();
+      expect(dialogs()).toHaveLength(0);
+      expect(active()).toBe(opener);
+    });
+  });
+});
+
 const stay = (): void => {
   /* Nothing closes it. */
 };
@@ -414,8 +551,15 @@ function Typing(): ReactNode {
   );
 }
 
-// `once`: what opens the second sheet goes away as it does.
-function Stacked({ once = false }: { once?: boolean }): ReactNode {
+// `once`: what opens the second sheet goes away as it does. `onClose`: of the
+// sheet under it.
+function Stacked({
+  once = false,
+  onClose = stay,
+}: {
+  once?: boolean;
+  onClose?: () => void;
+}): ReactNode {
   const [on, setOn] = useState(false);
   const [used, setUsed] = useState(false);
   const close = (): void => {
@@ -423,7 +567,7 @@ function Stacked({ once = false }: { once?: boolean }): ReactNode {
   };
   return (
     <>
-      <Sheet id="under" title="Pasta" onClose={stay}>
+      <Sheet id="under" title="Pasta" onClose={onClose}>
         {!(once && used) && (
           <button
             type="button"
@@ -499,15 +643,6 @@ function Asking({
 }
 
 describe("the focus in a sheet", () => {
-  it("goes back once Esc closes it", async () => {
-    await show(<LeveSettings />);
-    const opener = line(L("ui.leve.leveSettings.yourDevices"));
-    await press(opener);
-    await key("Escape");
-    expect(dialogs()).toHaveLength(0);
-    expect(active()).toBe(opener);
-  });
-
   it("stays in the field while the person types", async () => {
     await show(<Typing />);
     expect(active()).toBe(field("one"));
@@ -591,14 +726,7 @@ describe("the focus in a sheet", () => {
       </Sheet>
     );
     focusOn(button("dois"));
-    const taken = Object.assign(
-      new window.Event("keydown", { cancelable: true }),
-      { key: "Tab" }
-    );
-    taken.preventDefault();
-    await doing(() => {
-      window.dispatchEvent(taken);
-    });
+    await takenKey("Tab");
     expect(active()).toBe(button("dois"));
   });
 
@@ -791,5 +919,75 @@ describe("the focus in a sheet", () => {
       </Page>
     );
     expect(active()).toBe(field("next"));
+  });
+});
+
+describe("esc in a sheet", () => {
+  it("closes the one on top, and no other until it is pressed again", async () => {
+    const under = vi.fn<() => void>();
+    await show(<Stacked onClose={under} />);
+    const opener = button("nova");
+    await press(opener);
+    await key("Escape");
+    expect(dialogs()).toHaveLength(1);
+    expect(active()).toBe(opener);
+    await key("Escape", { repeat: true });
+    expect(under).not.toHaveBeenCalled();
+    await key("Escape");
+    expect(under).toHaveBeenCalledOnce();
+  });
+
+  it("is left to a question over it", async () => {
+    const close = vi.fn<() => void>();
+    const answer = vi.fn<() => void>();
+    await show(
+      <>
+        <Sheet title="Pasta" onClose={close}>
+          <button type="button">um</button>
+        </Sheet>
+        <Modal title="Tem certeza?" onClose={answer}>
+          <button type="button">sim</button>
+        </Modal>
+      </>
+    );
+    await key("Escape");
+    expect(answer).toHaveBeenCalledOnce();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("closes nothing under the search, wherever the focus is", async () => {
+    const close = vi.fn<() => void>();
+    await show(
+      <Sheet title="Pasta" onClose={close}>
+        <button type="button">um</button>
+      </Sheet>
+    );
+    openDialog({ kind: "search" });
+    // The mouse on an empty part of the search: nothing has the focus.
+    focused = undefined;
+    await key("Escape");
+    expect(close).not.toHaveBeenCalled();
+    openDialog(null);
+    await key("Escape");
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("closes it as the page asks by now, and is taken for the page behind", async () => {
+    const before = vi.fn<() => void>();
+    const now = vi.fn<() => void>();
+    await show(
+      <Sheet title="Pasta" onClose={before}>
+        <button type="button">um</button>
+      </Sheet>
+    );
+    await show(
+      <Sheet title="Pasta" onClose={now}>
+        <button type="button">um</button>
+      </Sheet>
+    );
+    const event = await key("Escape");
+    expect(before).not.toHaveBeenCalled();
+    expect(now).toHaveBeenCalledOnce();
+    expect(event.defaultPrevented).toBeTruthy();
   });
 });

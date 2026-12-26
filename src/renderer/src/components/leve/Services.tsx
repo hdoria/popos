@@ -193,7 +193,7 @@ function leadWords(kind: Kind | undefined, name: string, own: boolean): string {
 
 // One plain sentence on how it connects, then the browser's sign-in.
 function ConnectSheet({ kind, onClose, linking }: { kind: Kind; onClose: () => void; linking?: string }): ReactNode {
-  const box = useSheetFocus()
+  const box = useSheetFocus(onClose)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // Google, once Composio is signed in: each of its apps, linked from here rather than in the middle of a request.
@@ -332,7 +332,7 @@ export function MyServiceRow({ c, name = serviceName(c) }: { c: Connector; name?
 // Linking one's own account: what the colleagues get to do with it, that it is only theirs, then the browser's
 // sign-in (or the token, for a service that takes one).
 function MineSheet({ c, name, onClose }: { c: Connector; name: string; onClose: () => void }): ReactNode {
-  const box = useSheetFocus()
+  const box = useSheetFocus(onClose)
   const { busy, error, connect, saveToken } = useMyAccount(c.id)
   const [token, setToken] = useState('')
   // Linking each Google app is asked of the core by whoever looks after the Tucano; anyone else links them when a
@@ -703,7 +703,7 @@ const APPS: { id: string; name: () => string; what: () => string }[] = [
 type AppState = { app: string; url?: string; linked?: boolean }
 
 function GoogleApps({ id, onClose }: { id: string; onClose: () => void }): ReactNode {
-  const box = useSheetFocus()
+  const box = useSheetFocus(onClose)
   // On one that is each person's, the apps linked are the reader's own: their account's state says when to go on.
   const own = useStore((s) => !!s.connectors.find((c) => c.id === id && isPersonal(c)))
   const status = useStore((s) => {

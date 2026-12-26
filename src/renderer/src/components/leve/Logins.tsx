@@ -88,7 +88,7 @@ export function LeveLogins(): ReactNode {
 // Keeping a login, or changing or deleting one. The username and password, when changing, stay as
 // they were unless typed again: neither is ever shown back.
 function LoginSheet({ login: l, mine, onClose, onDone }: { login?: VaultLogin; mine: boolean; onClose: () => void; onDone: () => void }): ReactNode {
-  const box = useSheetFocus()
+  const box = useSheetFocus(onClose)
   const team = useStore((s) => s.agents.filter((a) => isTeam(a) && !a.archived))
   const [site, setSite] = useState(l ? host(l.origin) : '')
   const [username, setUsername] = useState('')
@@ -97,13 +97,6 @@ function LoginSheet({ login: l, mine, onClose, onDone }: { login?: VaultLogin; m
   const [busy, setBusy] = useState(false)
   const [sure, setSure] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => {
-    const esc = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [])
   const bad = site.trim() && !loginOrigin(site) ? L('ui.leve.logins.useTheSitesAddressLikeAccount') : ''
   const ready = !!site.trim() && !bad && (l ? true : !!username.trim() && !!password)
   const save = (): void => {
