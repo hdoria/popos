@@ -234,7 +234,7 @@ rm -r ~/.config/popos/calls/acme
 
 ## Test it
 
-The unit tests run with the general suite. The Docker tests need Chromium (`npx playwright install chromium`). The first makes the media of two companies and checks what is published, old credentials, what the voice service tells LiveKit when it takes someone out, a LiveKit that dies with someone inside, and sound between two browsers. The second installs PopOS too, joins them as above and makes a call in the browser through the HTTPS proxy. The third opens port 443 with a certificate from a test authority, makes a call that can use nothing else, and asks the relay for what it must refuse. The last two run only on Linux, and the third needs port 443 free.
+The unit tests run with the general suite. The Docker tests need Chromium (`npx playwright install chromium`). The first makes the media of two companies and checks what is published, old credentials, what the voice service tells LiveKit when it takes someone out, a LiveKit that dies with someone inside, and sound between two browsers. With the real voice service it also starts the agents' program with made-up keys, and takes it away. The second installs PopOS too, joins them as above and makes a call in the browser through the HTTPS proxy. The third opens port 443 with a certificate from a test authority, makes a call that can use nothing else, and asks the relay for what it must refuse. The last two run only on Linux, and the third needs port 443 free.
 
 ```bash
 CALLS_HOST_PROOF=1 npx vitest run test/calls-host-docker.test.ts test/calls-installed-docker.test.ts test/calls-turn-docker.test.ts
