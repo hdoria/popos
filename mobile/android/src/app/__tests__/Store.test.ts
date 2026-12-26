@@ -766,9 +766,6 @@ describe('what goes up', () => {
       ['watchRoutine', { id: 'r1', on: true }],
       ['removeRoutine', { id: 'r1' }],
     ])
-    server.calls = []
-    await store.saveRoutine({ name: 'New' })
-    expect(sent()).toEqual([['saveRoutine', { routine: { name: 'New' } }]])
   })
 
   test('a channel is made, renamed, given a topic and agents, and deleted', async () => {

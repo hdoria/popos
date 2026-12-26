@@ -971,13 +971,7 @@ final class Store: PreferenceKeeper {
     }
 
     func setEnabled(_ r: Routine, _ on: Bool) async {
-        var routine: [String: JSON] = [
-            "id": .string(r.id), "name": .string(r.name), "agentId": .string(r.agentId),
-            "conversationId": .string(r.conversationId), "prompt": .string(r.prompt), "enabled": .bool(on),
-        ]
-        if let s = r.schedule { routine["schedule"] = s }
-        if let t = r.trigger { routine["trigger"] = t }
-        await perform(.saveRoutine(routine), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."))
+        await perform(.saveRoutine(r.turned(on)), failed: on ? String(localized: "Não consegui ligar a rotina.") : String(localized: "Não consegui desligar a rotina."))
     }
 
     func run(_ r: Routine) async { await perform(.runRoutine(r.id), failed: String(localized: "Não consegui rodar a rotina.")) }
@@ -1207,7 +1201,6 @@ final class Store: PreferenceKeeper {
     }
 
     // routines
-    func saveRoutine(_ routine: [String: JSON]) async throws { try await request(.saveRoutine(routine)) }
     func removeRoutine(_ id: String) async throws { try await request(.removeRoutine(id)) }
     func checkTrigger(_ trigger: JSON) async throws -> String { try await request(.checkTrigger(trigger))?.plain ?? "" }
 
