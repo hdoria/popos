@@ -21,8 +21,11 @@ public enum Access {
 
     /// The keys of the drafts of a conversation, its threads' too (Store.draft).
     public static func drafts(_ keys: some Sequence<String>, of conversationId: String) -> [String] {
-        keys.filter { $0.hasPrefix(conversationId + "|") }
+        keys.filter { conversation(ofDraft: $0) == conversationId }
     }
+
+    /// The conversation of a draft, by its key.
+    public static func conversation(ofDraft key: String) -> String { String(key.prefix { $0 != "|" }) }
 
     /// News that comes late: an agent deleted for good doesn't come back.
     public static func revives(_ before: Agent?, _ now: Agent) -> Bool { before?.deleted == true && !now.deleted }

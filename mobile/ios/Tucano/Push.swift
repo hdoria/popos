@@ -86,12 +86,13 @@ import UserNotifications
         return [.banner, .list, .sound]
     }
 
-    /// This person lost a conversation: what the phone still shows of it goes.
-    nonisolated static func leave(server: String, conversation: String) async {
+    /// What the phone still shows of the conversations this person lost goes.
+    nonisolated static func leave(server: String, lost: @Sendable (String) -> Bool) async {
         let center = UNUserNotificationCenter.current()
         let gone = await center.deliveredNotifications().filter {
             let info = $0.request.content.userInfo
-            return ((info["server"] ?? info["tag"]) as? String) == server && ((info["conversation"] ?? info["conversationId"]) as? String) == conversation
+            guard ((info["server"] ?? info["tag"]) as? String) == server else { return false }
+            return ((info["conversation"] ?? info["conversationId"]) as? String).map(lost) ?? false
         }
         center.removeDeliveredNotifications(withIdentifiers: gone.map(\.request.identifier))
     }

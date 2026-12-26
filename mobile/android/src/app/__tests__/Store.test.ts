@@ -30,6 +30,7 @@ vi.mock('../Offline', () => ({
     muted = () => []
     recent = () => null
     cache() {}
+    conversations = () => new Set<string>()
     leave() {}
     reset() {}
   },

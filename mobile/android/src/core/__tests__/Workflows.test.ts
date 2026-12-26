@@ -9,7 +9,7 @@ import type { Server } from '../../app/Servers'
 const { call } = vi.hoisted(() => ({ call: vi.fn() }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
-vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null } }))
+vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null, leave() {} } }))
 vi.mock('../../app/Offline', () => ({
   Offline: class {
     pending = []
@@ -26,6 +26,7 @@ vi.mock('../../app/Offline', () => ({
       return null
     }
     cache() {}
+    conversations = () => new Set<string>()
   },
 }))
 vi.mock('../Link', () => ({

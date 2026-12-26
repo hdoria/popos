@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
-import { comesBack, contentOf, filesWithout, revives, withoutManaging } from '../core/Access'
+import { comesBack, contentOf, conversationOf, filesWithout, revives, withoutManaging } from '../core/Access'
 import { History } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { Outgoing } from '../core/Outgoing'
@@ -296,7 +296,7 @@ export class Store {
   readonly offline: Offline
   private flushingQueue = false
   enqueue(chat:string,thread:string|null,text:string,media:MediaDraft):boolean {
-    if (this.phase === 'signedOut') return false
+    if (this.phase === 'signedOut' || this.history.gone(chat)) return false
     try {
       this.offline.enqueue(chat,thread,text,media)
       this.changed()
@@ -349,12 +349,14 @@ export class Store {
       const text = await AsyncStorage.getItem(`${this.prefsKey}:drafts`)
       if (!text || this.closed || this.phase === 'signedOut') return
       const saved = JSON.parse(text) as Record<string, string>
+      let lost = false
       for (const [k, v] of Object.entries(saved)) {
-        const id = k.slice(0, k.indexOf('|'))
+        const id = conversationOf(k)
         // Lost while these were being read, or while the app was closed.
-        if (this.history.gone(id) || (this.loaded && this.conversation(id) === null)) continue
-        if (!this.drafts.has(k)) this.drafts.set(k, v)
+        if (this.history.gone(id) || (this.loaded && this.conversation(id) === null)) lost = true
+        else if (!this.drafts.has(k)) this.drafts.set(k, v)
       }
+      if (lost) this.saveDrafts()
     } catch {} finally {
       this.draftsLoaded = true
       this.changed()
@@ -372,6 +374,11 @@ export class Store {
     if (value === null) this.drafts.delete(key)
     else this.drafts.set(key, value)
     this.saveDrafts()
+  }
+  /** The photos and files of a draft. */
+  keepMedia(conversationId: string, thread: string | null, media: MediaDraft): void {
+    if (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId)) return
+    try { this.offline.saveDraft(conversationId, thread, media) } catch { this.problem = t('Não consegui guardar os anexos neste aparelho.') }
   }
   private saveDrafts(): void {
     void AsyncStorage.setItem(`${this.prefsKey}:drafts`, JSON.stringify(Object.fromEntries(this.drafts))).catch(() => {})
@@ -550,8 +557,14 @@ export class Store {
       }
       this.replyBook.open({ ...snap.replies, available: this.s.agentAccess.answers }, snap.atWork.filter((w) => !this.history.gone(w.conversationId)))
       this.lives.clear()
-      // What an access took while this was on its way, or while there was no line, goes from the phone too.
-      for (const c of before) if (this.conversation(c.id) === null) this.clearPhone(c.id)
+      // What an access took goes from the phone too: while this was on its way, while there was no line, or with the app
+      // closed, when all that says so is what was left here.
+      for (const id of new Set([...before.map((c) => c.id), ...[...this.drafts.keys()].map(conversationOf), ...this.offline.conversations()])) {
+        if (this.conversation(id) !== null) continue
+        this.history.leave(id)
+        this.clearPhone(id)
+      }
+      void Notifications.leave(this.server, (id) => this.conversation(id) === null)
       if (this.accessMeanwhile !== null && !this.s.agentAccess.manage) this.stopManaging()
       this.s.revision++
       this.s.invitesRevision++
@@ -720,12 +733,13 @@ export class Store {
     for (const a of this.artifacts) if (!files.includes(a)) this.fetched.delete(a.path)
     this.artifacts = files
     this.clearPhone(id)
+    void Notifications.leave(this.server, (shown) => shown === id)
     this.showWords(id)
     for (const [reply, l] of this.lives) if (l.conversationId === id) this.lives.delete(reply)
     this.bumpRevision()
   }
 
-  /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there, what waited to go, and its notifications. */
+  /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go. */
   private clearPhone(id: string): void {
     for (const proposal of this.replyBook.forget(id)) {
       this.ownWords.delete(proposal)
@@ -733,10 +747,9 @@ export class Store {
     }
     if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(id)
     let had = false
-    for (const key of [...this.drafts.keys()]) if (key.startsWith(`${id}|`)) had = this.drafts.delete(key)
+    for (const key of [...this.drafts.keys()]) if (conversationOf(key) === id) had = this.drafts.delete(key)
     if (had) this.saveDrafts()
     try { this.offline.leave(id) } catch { this.problem = t('Não consegui remover o envio.') }
-    void Notifications.leave(this.server, id)
   }
 
   /** Without managing agents: the ones in test go, and of the others what only a manager reads. */

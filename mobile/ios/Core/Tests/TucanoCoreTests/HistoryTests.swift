@@ -167,6 +167,7 @@ struct HistoryTests {
         let files = try make([Artifact].self, #"[{"id":"1","name":"a","conversationId":"c"},{"id":"2","name":"b","messageId":"c1"},{"id":"3","name":"c","conversationId":"d","messageId":"d1"},{"id":"4","name":"d"}]"#)
         #expect(Access.files(files, without: "c", ["c1"]).map(\.id) == ["3", "4"])
         #expect(Access.drafts(["c|", "c|c1", "cc|", "d|c"], of: "c") == ["c|", "c|c1"])
+        #expect(["c|", "c|c1"].map(Access.conversation(ofDraft:)) == ["c", "c"])
     }
 
     @Test("without managing agents, the ones in test go with their direct conversations, and the others lose their instructions")

@@ -315,10 +315,18 @@ final class Store {
             }
             replyBook.open(ReplyAccess(available: agentAccess.answers, paused: snap.replies.paused), snap.atWork.filter { !history.gone($0.conversationId) })
             lives.removeAll()
-            // What an access took while this was on its way, or while there was no line, goes from the phone too.
-            for c in before.conversations where conversation(c.id) == nil {
-                clearPhone(c.id, Set(before.messages.values.filter { $0.conversationId == c.id }.map(\.id)))
+            // What an access took goes from the phone too: while this was on its way, while there was no line, or with the
+            // app closed, when all that says so is what was left here.
+            let here = Set(conversations.map(\.id))
+            let kept = Set(before.conversations.map(\.id)).union((Array(drafts.keys) + openDrafts.keys).map(Access.conversation(ofDraft:)))
+                .union(offline.pending.map(\.conversation))
+            for id in kept.subtracting(here) {
+                history.leave(id)
+                clearPhone(id, Set(before.messages.values.filter { $0.conversationId == id }.map(\.id)))
             }
+            offline.keepDrafts(of: here)
+            let tag = server.id.uuidString
+            Task { await PushCenter.leave(server: tag) { !here.contains($0) } }
             if accessMeanwhile != nil, !agentAccess.manage { stopManaging() }
             replyNews += 1
             revision += 1
@@ -470,12 +478,14 @@ final class Store {
         for a in artifacts where !files.contains(a) { fetched[a.path] = nil }
         artifacts = files
         clearPhone(id, messages)
+        let tag = server.id.uuidString
+        Task { await PushCenter.leave(server: tag) { $0 == id } }
         repliesChanged(id)
         lives = lives.filter { $0.value.conversationId != id }
         revision += 1
     }
 
-    /// …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there, what waited to go, and its notifications.
+    /// …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go.
     private func clearPhone(_ id: String, _ messages: Set<String>) {
         for proposal in replyBook.forget(id) {
             ownWords[proposal] = nil
@@ -490,8 +500,6 @@ final class Store {
         for key in typed { drafts[key] = nil }
         if !typed.isEmpty { UserDefaults.standard.set(drafts, forKey: draftsKey) }
         offline.leave(id, drafts: typed + [id + "|"] + messages.map { id + "|" + $0 })
-        let server = server.id.uuidString
-        Task { await PushCenter.leave(server: server, conversation: id) }
     }
 
     /// This person lost it, and it hasn't come back.

@@ -10,10 +10,8 @@ struct LocalMedia: Codable {
     }
     let images: [Part]
     let docs: [Part]
-    var conversation: String? // whose draft it is: the file's name doesn't say
 
-    @MainActor init(_ draft: ChatDraft, conversation: String? = nil) {
-        self.conversation = conversation
+    @MainActor init(_ draft: ChatDraft) {
         images = draft.images.map { Part(name: $0.name, mime: $0.mime, data: $0.data) }
         docs = draft.docs.map { Part(name: $0.name, mime: nil, data: $0.data) }
     }
@@ -67,19 +65,31 @@ final class Offline {
         try dir.setResourceValues(values)
         try data.write(to: dir.appending(path: name), options: [.atomic, .completeFileProtection])
     }
-    private func mediaKey(_ key: String) -> String {
-        "media-" + SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    /// The files of a draft, in one named by its conversation and then by its key: what is left of a conversation is found
+    /// without reading any. Before, only by its key (`oldName`).
+    private static func name(_ key: String) -> String { prefix(of: Access.conversation(ofDraft: key)) + sha(key) }
+    private static func oldName(_ key: String) -> String { "media-" + sha(key) }
+    private static func prefix(of conversation: String) -> String { "media-" + sha(conversation) + "-" }
+    private static func sha(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    private var mediaFiles: [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("media-") }
     }
     func restore(_ draft: ChatDraft, key: String) {
-        let url = folder.appending(path: mediaKey(key))
-        if let media = try? JSONDecoder().decode(LocalMedia.self, from: Data(contentsOf: url)) { media.restore(draft) }
+        for name in [Self.name(key), Self.oldName(key)] {
+            guard let media = try? JSONDecoder().decode(LocalMedia.self, from: Data(contentsOf: folder.appending(path: name))) else { continue }
+            return media.restore(draft)
+        }
     }
     func save(_ draft: ChatDraft, key: String) throws {
-        let name = mediaKey(key)
-        if draft.images.isEmpty && draft.docs.isEmpty {
+        let empty = draft.images.isEmpty && draft.docs.isEmpty
+        if !empty { try write(JSONEncoder().encode(LocalMedia(draft)), Self.name(key)) }
+        for name in empty ? [Self.name(key), Self.oldName(key)] : [Self.oldName(key)] {
             let url = folder.appending(path: name)
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-        } else { try write(JSONEncoder().encode(LocalMedia(draft, conversation: key.split(separator: "|").first.map(String.init))), name) }
+        }
     }
     func put(_ item: PendingSend) throws {
         try write(JSONEncoder().encode(item), "send-" + item.id.uuidString)
@@ -93,14 +103,22 @@ final class Offline {
     /// This person lost a conversation: nothing kept for it stays. One being sent ends where it is (flushQueue).
     /// `drafts`: the keys its drafts may have, for the files from before each said whose it is.
     func leave(_ conversation: String, drafts: [String]) {
-        let names = Set(drafts.map(mediaKey))
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("media-") {
-            let mine = names.contains(file.lastPathComponent)
-                || (try? JSONDecoder().decode(LocalMedia.self, from: Data(contentsOf: file)))?.conversation == conversation
-            if mine { try? FileManager.default.removeItem(at: file) }
+        let old = Set(drafts.map(Self.oldName))
+        let mine = Self.prefix(of: conversation)
+        for file in mediaFiles where file.lastPathComponent.hasPrefix(mine) || old.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
         }
         for item in pending where item.conversation == conversation && item.state != .sending { try? discard(item) }
+    }
+    /// The conversations this person has: no other one keeps the files of a draft here.
+    func keepDrafts(of conversations: Set<String>) {
+        let here = Set(conversations.map(Self.prefix(of:)))
+        let length = Self.prefix(of: "").count
+        for file in mediaFiles {
+            let name = file.lastPathComponent
+            guard name.count > length, !here.contains(String(name.prefix(length))) else { continue } // shorter: an old name
+            try? FileManager.default.removeItem(at: file)
+        }
     }
     func reset() { pending = [] }
     func chatPins() -> Set<String> {
@@ -158,7 +176,7 @@ final class Offline {
 
 extension Store {
     func queue(_ draft: ChatDraft, to conversation: String, thread: String?) -> Bool {
-        guard phase != .signedOut else { return false }
+        guard phase != .signedOut, !lost(conversation) else { return false }
         do {
             try offline.put(PendingSend(conversation: conversation, thread: thread,
                                         text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines), media: LocalMedia(draft)))

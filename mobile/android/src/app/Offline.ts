@@ -67,10 +67,20 @@ export class Offline {
     if (file.exists) file.delete()
   }
   private key(chat: string, thread: string | null) {
-    return this.named(JSON.stringify([chat, thread]))
+    return 'media-' + encodeURIComponent(JSON.stringify([chat, thread])).replaceAll('_', '%5F').replaceAll('%', '_')
   }
-  private named(key: string) {
-    return 'media-' + encodeURIComponent(key).replaceAll('_', '%5F').replaceAll('%', '_')
+  /** Whose draft a key, or the file of one, is. */
+  private owner(name: string): string | null {
+    if (!name.startsWith('media-')) return null
+    try {
+      const key: unknown = JSON.parse(decodeURIComponent(name.slice('media-'.length).replace(/\.json$/, '').replaceAll('_', '%')))
+      return Array.isArray(key) && typeof key[0] === 'string' ? key[0] : null
+    } catch {
+      return null
+    }
+  }
+  private files(): File[] {
+    return this.folder.exists ? this.folder.list().filter((f) => f instanceof File) : []
   }
   draft(chat: string, thread: string | null): MediaDraft {
     const key = this.key(chat, thread)
@@ -108,11 +118,15 @@ export class Offline {
     this.remove('send-' + item.id)
     this.pending = this.pending.filter((p) => p.id !== item.id)
   }
+  /** The conversations with something kept here: files of a draft, or what waits to go. */
+  conversations(): Set<string> {
+    const owners = [...this.media.keys(), ...this.files().map((f) => f.name)].map((name) => this.owner(name))
+    return new Set([...owners.filter((id) => id !== null), ...this.pending.map((p) => p.conversation)])
+  }
   /** This person lost a conversation: nothing kept for it stays. One being sent ends where it is (Store.flushQueue). */
   leave(chat: string) {
-    const mine = this.named(JSON.stringify([chat]).slice(0, -1) + ',')
-    for (const key of [...this.media.keys()]) if (key.startsWith(mine)) this.media.delete(key)
-    for (const file of this.folder.exists ? this.folder.list() : []) if (file instanceof File && file.name.startsWith(mine)) file.delete()
+    for (const key of [...this.media.keys()]) if (this.owner(key) === chat) this.media.delete(key)
+    for (const file of this.files()) if (this.owner(file.name) === chat) file.delete()
     for (const item of this.pending) if (item.conversation === chat && item.state !== 'sending') this.discard(item)
   }
   reset() {

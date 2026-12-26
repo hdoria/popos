@@ -22,6 +22,9 @@ export function filesWithout(files: readonly Artifact[], conversationId: string,
   return files.filter((f) => f.conversationId !== conversationId && !(f.messageId !== null && messages.has(f.messageId)))
 }
 
+/** The conversation of a draft, by its key (Store.draft). */
+export const conversationOf = (draft: string): string => draft.slice(0, draft.indexOf('|'))
+
 /** News that comes late: an agent deleted for good doesn't come back. */
 export const revives = (before: Agent | null, now: Agent): boolean => before?.deleted === true && !now.deleted
 

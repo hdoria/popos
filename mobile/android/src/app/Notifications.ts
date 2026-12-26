@@ -94,12 +94,12 @@ export const Notifications = {
     } catch {}
   },
 
-  /** This person lost a conversation: what the phone still shows of it goes. */
-  async leave(server: Server, conversationId: string): Promise<void> {
+  /** What the phone still shows of the conversations this person lost goes. */
+  async leave(server: Server, lost: (conversationId: string) => boolean): Promise<void> {
     try {
       for (const { request } of await N.getPresentedNotificationsAsync()) {
         const data = request.content.data as Record<string, unknown> | null | undefined;
-        if (data?.server === server.id && data.conversation === conversationId) await N.dismissNotificationAsync(request.identifier);
+        if (data?.server === server.id && typeof data.conversation === 'string' && lost(data.conversation)) await N.dismissNotificationAsync(request.identifier);
       }
     } catch {}
   },
