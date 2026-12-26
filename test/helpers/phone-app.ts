@@ -108,6 +108,13 @@ export interface PhoneReleases {
   release: (id: string) => Promise<boolean>;
 }
 
+/** A reply this person asked for, as the phone offers another go at it or says how it ended. */
+export interface PhoneReply {
+  attempt: "continue" | "retry" | null;
+  id: string;
+  refusal: "access" | "routine" | "unknown" | null;
+}
+
 /** What the app holds and shows, live. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
@@ -146,10 +153,22 @@ export interface PhoneStore {
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
   messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  /** This conversation came on screen. */
+  opened: (conversationId: string) => void;
   paused: boolean;
   phase: string;
   problem: string | null;
   putOffFirstSetup: () => Promise<void>;
+  /** What shows a button to try again or to go on. */
+  replyAttempts: (
+    conversationId: string,
+    thread: string | null
+  ) => PhoneReply[];
+  /** What ended badly, with nothing to try: only said. */
+  replyOver: (
+    conversationId: string,
+    thread: string | null
+  ) => PhoneReply | null;
   request: (
     method: string,
     params?: Record<string, unknown>

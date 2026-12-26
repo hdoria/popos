@@ -1599,6 +1599,22 @@
         }
       }
     },
+    "A resposta de %@ foi cancelada porque a rotina mudou, foi desligada ou foi apagada.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@'s answer was cancelled because the routine was changed, turned off or deleted."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A resposta de %@ foi cancelada porque a rotina mudou, foi desligada ou foi apagada."
+          }
+        }
+      }
+    },
     "A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram.": {
       "localizations": {
         "en": {

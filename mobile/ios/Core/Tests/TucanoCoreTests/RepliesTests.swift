@@ -143,6 +143,32 @@ struct RepliesTests {
         #expect(book(try reply("r2", "running", #""picked":"lead","reading":true"#), try reply("r1", "refused")).over("c", thread: nil, archived: none)?.id == "r1")
     }
 
+    @Test("why the server cancelled one is said only when it gave a reason this app knows")
+    func refusal() throws {
+        #expect(try reply("r", "refused", #""reason":"interrupted""#).refusal == .routine)
+        #expect(try reply("r", "refused", #""reason":"revoked""#).refusal == .access)
+        for reason in ["something-new", "timeout", ""] { #expect(try reply("r", "refused", #""reason":"\#(reason)""#).refusal == .unknown) }
+        #expect(try reply("r", "refused").refusal == .unknown)
+        // The server stopped halfway: no routine changed.
+        #expect(try reply("r", "failed", #""reason":"interrupted""#).refusal == nil)
+        #expect(try reply("r", "cancelled").refusal == nil)
+    }
+
+    @Test("another go that a change took away doesn't come back with a read from before it")
+    func lateRead() throws {
+        let late = #""reason":"timeout""#, cut = #""truncated":true"#, shut = #","attemptUnavailable":true"#
+        let open = [try reply("r2", "failed", late), try reply("r1", "done", cut)]
+        var b = book()
+        b.heard("c", open)
+        let before = b.reading()
+        let after = b.reading()
+        b.read("c", since: after, [try reply("r2", "failed", late + shut), try reply("r1", "done", cut + shut)])
+        #expect(b.attempts("c", thread: nil, archived: none).isEmpty)
+        #expect(b.over("c", thread: nil, archived: none)?.id == "r2")
+        b.read("c", since: before, open)
+        #expect(b.attempts("c", thread: nil, archived: none).isEmpty)
+    }
+
     @Test("one that failed and takes no other go is still said: access changed, or its agent was archived")
     func over() throws {
         let late = #""reason":"timeout""#
