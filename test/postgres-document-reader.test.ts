@@ -6,6 +6,7 @@ import { Refusal } from '../src/core/postgres/refusal'
 import { checkZip, extractFile } from '../src/core/wiki-extract'
 import { bodyOf, fileKind } from '../src/core/postgres/documents-rules'
 import { documentReader, linkReader } from '../src/server/document-reader'
+import type { DestinationRules } from '../src/shared/destinations'
 import { ANY_DESTINATION } from '../src/shared/destinations'
 import { testDir } from './helpers/temp'
 import { oversizedWordFile, wordArchive, wordFile } from './helpers/word-file'
@@ -115,6 +116,15 @@ test('says where the page reader was stopped, and nothing else of it', async () 
   await expect(replying({ blocked: 42 })(url, ANY_DESTINATION)).resolves.toBeUndefined()
 })
 
+test('says where a page came from, and has no page when that makes no sense', async () => {
+  const url = 'https://example.com/'
+  const page = { title: 'Example', text: 'Body', led: ['https://example.com', 'https://other.example'] }
+  await expect(replying({ ...page, details: 'internal' })(url, ANY_DESTINATION)).resolves.toStrictEqual(page)
+  const odd = ['https://other.example', 42, ['other'], [42], null]
+  const read = await Promise.all(odd.map(async (led) => await replying({ ...page, led })(url, ANY_DESTINATION)))
+  expect(read.filter((one) => one !== undefined)).toStrictEqual([])
+})
+
 test('stops reading a page nobody waits for any more, and makes room for the next', async () => {
   const stalled = linkReader(reader('setInterval(() => {}, 1000)'), 60_000)
   const url = 'https://example.com/'
@@ -145,23 +155,24 @@ test('leaves the line when nobody waits for a reading that has not begun', async
 test('asks whether a page may still be read when its turn comes, and starts no reader if not', async () => {
   const stalled = documentReader(reader('setInterval(() => {}, 1000)'), 500)
   const begun = path.join(testDir('begun'), 'reader')
-  const code = `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(begun)}, ''); process.once('message', () => process.send({ title: 'Example', text: 'Body' }))`
+  const code = `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(begun)}, ''); process.once('message', (request) => process.send({ title: 'Example', text: JSON.stringify(request.destinations) }))`
   const read = linkReader(reader(code))
   const busy = [stalled('a.pdf', bytes), stalled('b.pdf', bytes)]
-  let may = true
-  const asked: boolean[] = []
-  const stands = async (): Promise<boolean> => {
-    asked.push(may)
-    return await Promise.resolve(may)
+  let list: DestinationRules | undefined = ANY_DESTINATION
+  const asked: unknown[] = []
+  const reach = async () => {
+    asked.push(list)
+    return await Promise.resolve(list)
   }
-  const waiting = read('https://example.com/', ANY_DESTINATION, undefined, stands)
-  may = false
+  const waiting = read('https://example.com/', reach)
+  list = undefined
   await expect(waiting).resolves.toBeUndefined()
-  expect(asked).toStrictEqual([false])
+  expect(asked).toHaveLength(1)
   expect(existsSync(begun)).toBeFalsy()
   await Promise.all(busy)
-  may = true
-  await expect(read('https://example.com/', ANY_DESTINATION, undefined, stands)).resolves.toStrictEqual({ title: 'Example', text: 'Body' })
+  // And it follows the list it is given then.
+  list = { restricted: true, domains: ['example.com'], revision: 2 }
+  await expect(read('https://example.com/', reach)).resolves.toStrictEqual({ title: 'Example', text: JSON.stringify(list) })
 })
 
 // Answers with when it began and when it ended.

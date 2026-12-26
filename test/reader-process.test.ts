@@ -3,8 +3,10 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { deflateSync } from "node:zlib";
 
 import ExcelJS from "exceljs";
@@ -14,6 +16,7 @@ import { beforeAll, expect, test, vi } from "vitest";
 import { documentReader, linkReader } from "../src/server/document-reader";
 import { READER_LIMITS } from "../src/server/reader-process";
 import { ANY_DESTINATION } from "../src/shared/destinations";
+import { MAX_WIKI_FILE } from "../src/shared/rpc-shapes";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const MINUTE = 60_000;
@@ -46,8 +49,8 @@ beforeAll(async () => {
 }, MINUTE);
 
 // One page that says `words`, after `opened` bytes of nothing: every two bytes make 128, and the ones that repeat take
-// almost no room in the file.
-function pdf(words: string, opened = 0): Buffer {
+// almost no room in the file. `beside`: how much the file has besides the page, which nobody reads.
+function pdf(words: string, opened = 0, beside = 0): Buffer {
   const said = Buffer.from(`BT /F1 12 Tf 20 100 Td (${words}) Tj ET`);
   const packed = deflateSync(
     Buffer.concat([
@@ -72,7 +75,11 @@ function pdf(words: string, opened = 0): Buffer {
     ]),
     Buffer.from("<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"),
   ];
-  const parts = [Buffer.from("%PDF-1.4\n")];
+  const parts = [
+    Buffer.from("%PDF-1.4\n%"),
+    Buffer.alloc(beside, "a"),
+    Buffer.from("\n"),
+  ];
   const length = (): number =>
     parts.reduce((sum, part) => sum + part.length, 0);
   const at: string[] = [];
@@ -115,9 +122,66 @@ test(
   "ends a reader that holds too much outside V8, which bounds only its own part",
   async () => {
     const read = linkReader(path.join(dir, "pages.mjs"), MINUTE);
+    // Once it is opened: what it may hold before is less.
+    const most = READER_LIMITS.memoryMb * 1.25;
     await expect(
-      read("https://example.com/hoard", ANY_DESTINATION)
+      read(`https://example.com/?opened=${most}`, ANY_DESTINATION)
     ).resolves.toBeUndefined();
+  },
+  2 * MINUTE
+);
+
+// Over what a reader may hold while it downloads, and well under what it may once it opens the page.
+const BETWEEN = 200;
+
+test.each([
+  {
+    said: undefined,
+    what: "ends it before the page is opened",
+    when: "downloaded",
+  },
+  { said: "Notes", what: "is all right once it is opened", when: "opened" },
+])(
+  "what takes a reader over its limit for a download $what",
+  async ({ said, when }) => {
+    expect(BETWEEN).toBeGreaterThan(READER_LIMITS.downloadMb);
+    expect(BETWEEN).toBeLessThan(READER_LIMITS.memoryMb - 100);
+    const read = linkReader(path.join(dir, "pages.mjs"), MINUTE);
+    const page = await read(
+      `https://example.com/?${when}=${BETWEEN}`,
+      ANY_DESTINATION
+    );
+    expect(page && "title" in page ? page.title : undefined).toBe(said);
+  },
+  2 * MINUTE
+);
+
+// In pieces of 1 KB, which take more than the same page in large ones.
+test(
+  "the largest page there may be is downloaded within that limit",
+  async () => {
+    const words = "Twenty letters or more of notes";
+    const more = pdf(words, 0, MAX_WIKI_FILE).length - MAX_WIKI_FILE;
+    const whole = pdf(words, 0, MAX_WIKI_FILE - more);
+    expect(whole).toHaveLength(MAX_WIKI_FILE);
+    const site = createServer((_, response) => {
+      response.writeHead(200, { "content-type": "application/pdf" });
+      const pieces = Array.from({ length: whole.length / 1024 }, (__, n) =>
+        whole.subarray(n * 1024, (n + 1) * 1024)
+      );
+      Readable.from(pieces).pipe(response);
+    });
+    site.listen(0, "127.0.0.1");
+    await once(site, "listening");
+    try {
+      const at = site.address();
+      const port = typeof at === "object" ? at?.port : undefined;
+      const read = linkReader(path.join(dir, "pages.mjs"), MINUTE);
+      const page = await read(`http://127.0.0.1:${port}/`, ANY_DESTINATION);
+      expect(page && "text" in page ? page.text : "").toContain(words);
+    } finally {
+      site.close();
+    }
   },
   2 * MINUTE
 );

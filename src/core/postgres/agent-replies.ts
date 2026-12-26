@@ -1395,7 +1395,8 @@ export class AgentReplies implements ChatAgents {
         permit: async (c) => await this.permitted(c, row, call),
         requestId: row.request_id,
         signal: AbortSignal.any([call.signal, AbortSignal.timeout(Math.max(1, this.left(state, true)))]),
-        visited: state.visited
+        visited: state.visited,
+        who: row.requested_by
       })
       if (!page) {
         return undefined

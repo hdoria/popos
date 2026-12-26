@@ -70,7 +70,7 @@ describe('explicit wiki sources', () => {
     const methods = new Map<Method, PostgresMethod>()
     const tell = vi.fn()
     const connect = vi.fn(async () => { throw new Error('unexpected database connection') })
-    serveWikiSources({ register: (m, action) => void methods.set(m, action), tell }, { connect } as never)
+    serveWikiSources({ onAccess: vi.fn<() => void>(), register: (m, action) => void methods.set(m, action), tell }, { connect } as never)
     expect([...methods.keys()].sort()).toEqual([...WIKI_SOURCE_METHODS].sort())
     expect(methods.has('wikiKeepMessage')).toBe(false)
     expect(methods.has('wikiAddLink')).toBe(true)

@@ -31,8 +31,12 @@ if (process.send === undefined) {
   const lost = readings.some((r) => r === undefined || r === "");
   process.stdout.write(`${JSON.stringify({ after, lost })}\n`);
 } else {
-  await readOne(async (request) => {
+  await readOne(async (request, turn) => {
     const asked = JSON.stringify(request);
+    if (asked.includes("url")) {
+      // A page may take that much only once it is opened.
+      await turn();
+    }
     const said = asked.includes("small.pdf") ? "read" : hoard();
     return await Promise.resolve(
       asked.includes("url") ? { text: said, title: "Kept" } : said
