@@ -45,6 +45,8 @@ const withServers = (count: number): string => `
     ${["Approvals", "Board", "Knowledge", "Operations", "Store"].map(row).join("")}
     <div class="rail__end"></div>
     ${item("Expand", "rail__expand")}${item("Settings", "rail__gear")}
+    <button class="rail__item rail__me"><span class="avatar avatar--me" style="width: 28px; height: 28px">AF</span>
+    <span class="rail__tip"><span class="rail__label">Ana Fictícia de Albuquerque</span></span></button>
   </nav>
   <div class="sidebar__list">Channels</div>`;
 
@@ -127,14 +129,14 @@ describe.skipIf(!existsSync(chromium.executablePath()))("the rail", () => {
       [2, 3, 8].map((count) => ({ count, height, width }))
     )
   )(
-    "keeps $count servers and the settings in reach at $width by $height",
+    "keeps $count servers, the settings and my face in reach at $width by $height",
     async ({ count, height, width }) => {
       await show("is-nav-open", withServers(count), width);
       await view.setViewportSize({ height, width });
-      // Under 760 px it scrolls to the settings; above, they are in sight.
-      const gear = await view.locator(".rail__gear").boundingBox();
-      const foot = (gear?.y ?? height) + (gear?.height ?? 0);
-      expect(width <= 760 || foot <= height).toBeTruthy();
+      // Under 760 px it scrolls to its foot; above, it is in sight.
+      const face = await view.locator(".rail__me").boundingBox();
+      const foot = (face?.y ?? height) + (face?.height ?? 0);
+      expect(width <= 760 ? 0 : Math.max(0, foot - height)).toBe(0);
       const missed = await view.evaluate(() =>
         [...document.querySelectorAll(".rail__item")].flatMap((button) => {
           button.scrollIntoView({ block: "nearest" });
@@ -171,7 +173,19 @@ describe.skipIf(!existsSync(chromium.executablePath()))("the rail", () => {
     });
   });
 
-  it("does the same on a tablet, wide but with no mouse", async () => {
+  it("cuts a long name under my face instead of widening the phone's rail", async () => {
+    await show("is-nav-open", withServers(0), 390);
+    await expect(
+      view.locator(".rail").evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).resolves.toBe(0);
+    await expect(
+      view
+        .locator(".rail__me .rail__label")
+        .evaluate((el) => el.scrollWidth > el.clientWidth)
+    ).resolves.toBeTruthy();
+  });
+
+  it("writes the names under the icons on a tablet too, wide but with no mouse", async () => {
     const tablet = await browser.newPage({
       hasTouch: true,
       isMobile: true,

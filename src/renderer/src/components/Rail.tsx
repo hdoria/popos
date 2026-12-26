@@ -1,8 +1,8 @@
 // The narrow column of icons at the window's left edge: the servers, when there
 // is more than one (RailServers.tsx), search, the activity bell, the pages
-// (Aprovações, Quadro, Conhecimento, Operação, Loja) and the settings at its
-// foot. The conversations are the column beside it (Sidebar.tsx), which can be
-// hidden while the rail stays.
+// (Aprovações, Quadro, Conhecimento, Operação, Loja) and, at its foot, the
+// settings and the person's own face. The conversations are the column beside it
+// (Sidebar.tsx), which can be hidden while the rail stays.
 import { useCallback, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
@@ -14,15 +14,19 @@ import { serves } from "../served";
 import {
   docsWaitingCount,
   inboxCount,
+  initials,
+  myProfileServed,
   noticesToRead,
   navigate,
   openDialog,
+  openMyProfile,
   pendingApprovals,
   peoplePageServed,
   shortcut,
   teamMode,
   updateSettings,
   useStore,
+  youPerson,
 } from "../store";
 import { useDesktopLayout } from "./DesktopBar";
 import { ContextMenu } from "./Dialogs";
@@ -42,7 +46,7 @@ import {
 } from "./sidebar-top";
 import type { TopItem } from "./sidebar-top";
 import { markStoreSeen, storeSeen } from "./store/seen";
-import { Icon } from "./ui";
+import { Icon, MeAvatar } from "./ui";
 
 // The Tuca heads the agents' list instead.
 type RailItem = Exclude<TopItem, "tuca">;
@@ -256,6 +260,25 @@ const SettingsButton = (): ReactNode => {
   );
 };
 
+// Whose window this is. Alone on a computer there is no one to tell apart.
+const MeButton = (): ReactNode => {
+  const me = useStore(youPerson);
+  const team = useStore(teamMode);
+  if (!me || !team || !myProfileServed()) {
+    return null;
+  }
+  return (
+    <RailButton
+      className="rail__me"
+      hint={L("ui.rail.yourProfile")}
+      label={me.name}
+      onClick={openMyProfile}
+    >
+      <MeAvatar initials={initials(me.name)} picture={me.picture} size={28} />
+    </RailButton>
+  );
+};
+
 export const Rail = (): ReactNode => {
   const desktop = useDesktopLayout();
   const platform = useStore((s) => s.platform);
@@ -365,6 +388,7 @@ export const Rail = (): ReactNode => {
         </RailButton>
       )}
       <SettingsButton />
+      <MeButton />
     </nav>
   );
 };

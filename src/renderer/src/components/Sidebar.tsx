@@ -20,8 +20,8 @@ import {
   markRead,
   navigate,
   openDialog,
-  peoplePageServed,
-  setTab,
+  myProfileServed,
+  openMyProfile,
   openDm,
   pinMiniApp,
   shortcut,
@@ -515,7 +515,7 @@ export function Sidebar(): ReactNode {
       <Rail />
       <div className="sidebar__list">
       {team && me && (
-        <button className="me-row" title={L('ui.sidebar.yourNameAndWhoCoversForYou')} disabled={!serves('updateSettings') && !peoplePageServed()} onClick={() => (serves('updateSettings') ? (setTab('settings', 'pessoas'), navigate({ kind: 'settings' })) : navigate({ kind: 'people' }))}>
+        <button className="me-row" title={L('ui.sidebar.yourNameAndWhoCoversForYou')} disabled={!myProfileServed()} onClick={openMyProfile}>
           <MeAvatar initials={initials(me.name)} picture={me.picture} size={24} />
           <span className="me-row__who">
             <strong>{me.name}</strong>

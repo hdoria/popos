@@ -9742,6 +9742,7 @@
   "ui.toolApprovals.editedThen": "Você mudou o texto antes de aprovar.",
   "ui.toolApprovals.serviceBlocked": "Nada foi enviado: este serviço, ou o endereço que renova a entrada dele, não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir, e aí é só pedir de novo ao agente.",
   "ui.rail.pages": "Páginas",
+  "ui.rail.yourProfile": "Seu perfil",
   "ui.reactions.list": "Reações",
   "ui.reactions.react": "Reagir",
   "ui.reactions.who": "Quem reagiu",
