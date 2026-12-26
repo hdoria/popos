@@ -768,6 +768,10 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       const m = JSON.parse(e.data)
       if (m && m.notify) return notify(m.notify)
       if (!loaded && m && firstAsk !== null && m.id === firstAsk) {
+        // The server failed to read the first state, and may read it next time (its database was restarting). No state
+        // came, so the page starts over, and the app isn't told, as when its request fails for a moment (below). A
+        // refusal comes without the mark: the app is told, and the page stays, for reloading can't change it.
+        if (m.passing === true) return startOver()
         loaded = true
         try {
           sessionStorage.removeItem(TRIES)

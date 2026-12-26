@@ -28140,7 +28140,7 @@
       "count": 1
     },
     "curly": {
-      "count": 67
+      "count": 66
     },
     "import/consistent-type-specifier-style": {
       "count": 9
@@ -30292,7 +30292,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 261
+      "count": 260
     },
     "typescript/consistent-type-definitions": {
       "count": 5
