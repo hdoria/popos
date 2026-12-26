@@ -17506,6 +17506,7 @@ button.agent-card__now:hover {
   max-width: var(--chat-w);
   margin: 0 auto;
   padding: 3px 28px 3px 74px;
+  container: no-news / inline-size;
 }
 .no-news__box {
   border: 1px solid var(--border);
@@ -17626,17 +17627,18 @@ button.agent-card__now:hover {
   max-width: none;
   padding: 10px 12px 8px;
 }
-/* On a phone the line takes the whole column, and says how many and when on a second row instead of cutting it.
-   The dots go: the words say how many failed. */
+/* On a phone the line takes the whole column. Where the column is narrow, there or beside an open thread, it says how
+   many and when on a second row instead of cutting it, and the dots go: the words say how many failed. */
 @media (max-width: 760px) {
   .no-news {
     padding-left: 28px;
   }
+}
+@container no-news (max-width: 560px) {
   .no-news__head {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     row-gap: 1px;
-    min-height: 44px;
   }
   .no-news__name {
     overflow: hidden;
@@ -17655,6 +17657,9 @@ button.agent-card__now:hover {
     grid-area: 1 / 3 / span 2;
     align-self: center;
   }
+}
+@media (pointer: coarse) {
+  .no-news__head,
   .no-news__run {
     min-height: 44px;
   }

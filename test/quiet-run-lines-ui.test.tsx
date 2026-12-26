@@ -37,11 +37,21 @@ Object.assign(globalThis, {
   window,
 });
 Object.assign(document, { oninput: null });
+const ROW = 40;
+const cameToView: Element[] = [];
 Object.assign(window.HTMLElement.prototype, {
   clientHeight: 600,
-  getBoundingClientRect: () => ({ bottom: 0, top: 0 }),
+  // A run is a row under the ones before it, on a list scrolled this far. Everything else is at its top.
+  getBoundingClientRect(this: HTMLElement) {
+    const at = [...document.querySelectorAll(".no-news__run")].indexOf(this);
+    const { scrollTop } = document.querySelector(".messages") ?? this;
+    return { bottom: 0, top: at === -1 ? 0 : at * ROW - scrollTop };
+  },
+  offsetHeight: ROW,
   scrollHeight: 2000,
-  scrollIntoView: vi.fn<() => void>(),
+  scrollIntoView(this: Element) {
+    cameToView.push(this);
+  },
   scrollTop: 0,
 });
 vi.mock(import("open-bot-avatar/dom"), () => ({
@@ -118,7 +128,7 @@ let root: ReturnType<typeof createRoot>;
 const replies = new Map<string, Message[]>();
 const render = async (
   messages: Message[],
-  more: { focus?: string; older?: boolean } = {}
+  more: { focus?: string; older?: boolean; replies?: undefined } = {}
 ): Promise<void> => {
   await act(async () => {
     state = { ...state, messages: { [garden.id]: messages } };
@@ -151,6 +161,7 @@ describe("the line of a routine's runs with nothing new, on the screen", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(DAY + 15 * HOUR));
     kept.clear();
+    cameToView.length = 0;
     loadOlder.mockClear();
     state = {
       ...store.getState(),
@@ -226,6 +237,41 @@ describe("the line of a routine's runs with nothing new, on the screen", () => {
     expect(expanded(head())).toBe("true");
     expect(runs().map(expanded)).toStrictEqual(["false", "true", "false"]);
     expect(document.querySelector(".no-news")?.className).toContain("is-flash");
+  });
+
+  it("brings into view the run, not the line, which can be taller than the screen", async () => {
+    await render([a, b, c], { focus: "c" });
+    expect(cameToView).toStrictEqual([runs().at(2)]);
+    // A message that is no run in a line, as before.
+    cameToView.length = 0;
+    const { noNews: _, ...news } = d;
+    await render([a, b, c, news], { focus: "d" });
+    expect(cameToView).toStrictEqual([document.querySelector('[data-id="d"]')]);
+  });
+
+  it("opens a line that was there on a run that comes later, where threads read in order", async () => {
+    const more = { focus: "b", older: true, replies: undefined };
+    await render([c, d], more);
+    expect(expanded(head())).toBe("false");
+    expect(cameToView).toStrictEqual([]);
+    await render([a, b, c, d], more);
+    expect(expanded(head())).toBe("true");
+    expect(runs().map(expanded)).toStrictEqual([
+      "false",
+      "true",
+      "false",
+      "false",
+    ]);
+    expect(cameToView).toStrictEqual([runs().at(1)]);
+    expect(document.querySelector(".no-news")?.className).toContain("is-flash");
+  });
+
+  it("keeps the run being read where it is when the page before puts others above it", async () => {
+    await render([c, d], { focus: "c", older: true });
+    const list = document.querySelector<HTMLElement>(".messages");
+    const { scrollTop } = list ?? { scrollTop: Number.NaN };
+    await render([a, b, c, d], { focus: "c", older: true });
+    expect(list?.scrollTop).toBe(scrollTop + 2 * ROW);
   });
 
   it("stays open, under the same button and with the right count, as runs come and go", async () => {

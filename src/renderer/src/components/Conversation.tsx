@@ -677,7 +677,8 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const received = useArrivalHere(conversationId) && lead === undefined
 
   // Opened on a message (a routine's run, say): scroll to it and flash it once. It may come a moment
-  // later, from further back. Folded into a routine's line, the line opens on it and is what flashes.
+  // later, from further back. Folded into a routine's line, the line opens on it and is what flashes; it can be
+  // taller than the screen, so it brings the run into view by itself (NoNewsLine).
   const holder = focus ? shown.find((x) => idsOf(x).includes(focus)) : undefined
   const focusAt = holder && rowKey(holder)
   // Anchor by id, not distance from the end: arrivals must never push a row being read off the list.
@@ -699,7 +700,9 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
     stick.current = false
-    el.scrollIntoView({ block: 'center' })
+    if (holder?.kind !== 'no-news') {
+      el.scrollIntoView({ block: 'center' })
+    }
     el.classList.add('is-flash')
     const t = setTimeout(() => el.classList.remove('is-flash'), 1800)
     return () => clearTimeout(t)
@@ -748,7 +751,9 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     return () => watch.disconnect()
   }, [shown, windowed.from, windowed.to, lead, replies, loading])
 
-  // Older messages came in above: what was on screen stays where it was (unless the browser kept it already).
+  // Older messages came in above, or into the line that was first: what was on screen stays where it was (unless
+  // the browser kept it already).
+  const oldest = messages[0]?.id
   useLayoutEffect(() => {
     const el = ref.current
     const was = before.current
@@ -760,11 +765,13 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     }
     const grown = el.scrollHeight - was.height
     if (grown > 0 && Math.abs(el.scrollTop - was.top) < 2) el.scrollTop = was.top + grown
-  }, [first])
+  }, [first, oldest])
 
   const more = (el: HTMLDivElement): void => {
     if (loading || windowed.top || el.scrollTop > 800 || (!start && !older)) return
-    const row = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
+    const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
+    // An open line grows from inside, above its first run.
+    const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
     before.current = { height: el.scrollHeight, top: el.scrollTop, row, y: row?.offsetHeight ? row.getBoundingClientRect().top : undefined }
     if (start > 0) {
       setAnchor(rowKey(shown[Math.max(0, start - MESSAGE_BATCH)]!))
@@ -778,7 +785,6 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const tried = useRef<{ first?: string; oldest?: string } | null>(null)
   useEffect(() => {
     const el = ref.current
-    const oldest = messages[0]?.id
     if (!el || loading || (tried.current?.first === first && tried.current?.oldest === oldest)) return
     tried.current = { first, oldest }
     more(el)
@@ -1901,10 +1907,19 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
   const target = aimed && runId(aimed)
   const [open, setOpen] = useState(!!target)
   const [shownRun, setShownRun] = useState<string | undefined>(target)
+  const [cameFor, setCameFor] = useState(target)
+  if (target !== cameFor) {
+    setCameFor(target)
+    if (target !== undefined) {
+      setOpen(true)
+      setShownRun(target)
+    }
+  }
+  const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!target) return
-    setOpen(true)
-    setShownRun(target)
+    if (target !== undefined) {
+      box.current?.querySelector('.no-news__run.is-open')?.scrollIntoView({ block: 'center' })
+    }
   }, [target])
   const quiet = line.runs.filter(foundNothing).length
   const failed = line.runs.length - quiet
@@ -1912,7 +1927,7 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
   const dots = line.runs.slice(-MAX_DOTS)
   return (
     <div className={`no-news ${open ? 'is-open' : ''}`} data-id={line.key}>
-      <div className="no-news__box">
+      <div className="no-news__box" ref={box}>
         <button className="no-news__head" aria-expanded={open} onClick={() => setOpen(!open)}>
           <Icon name="clock" size={14} />
           <span className="no-news__name">{line.name}</span>
@@ -1943,7 +1958,7 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
 })
 
 // One run in a routine's line: when, what it said (or why it failed), how many steps; its whole reply on a click.
-// One that ended without a reply opens to the routine's message, with the way to its thread.
+// One that ended without a reply opens to the routine's message.
 function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; open: boolean; onToggle: () => void; replies?: Map<string, Message[]> }): ReactNode {
   const { reply, ask } = pair
   const ok = foundNothing(pair)
