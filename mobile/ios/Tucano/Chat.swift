@@ -61,7 +61,7 @@ struct ChatScreen: View {
                     .accessibilityLabel("Mais opções")
                 }
             }
-            if threadRootId != nil {
+            if let threadRootId, !store.hidesSummary(threadRootId) {
                 ToolbarItem(placement: .primaryAction) { Button("Resumo", systemImage: "text.alignleft") { summary = true } }
             }
         }

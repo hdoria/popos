@@ -420,6 +420,8 @@ export class Conversation {
   readonly answers: string | null
   readonly lead: string | null
   readonly archived: boolean
+  /** The only ones who read a closed channel, and since when, as they came: only to tell a change (audienceLike). */
+  readonly people: JSON | null
 
   constructor(f: ConversationInit) {
     this.id = f.id
@@ -436,6 +438,7 @@ export class Conversation {
     this.answers = f.answers ?? null
     this.lead = f.lead ?? null
     this.archived = f.archived ?? false
+    this.people = f.people ?? null
   }
 
   get isChannel(): boolean {
@@ -445,6 +448,14 @@ export class Conversation {
   /** The same agents may answer here: a reply that could be asked again still can. */
   answersLike(other: Conversation): boolean {
     return deepEqual(this.members, other.members) && this.answers === other.answers && this.lead === other.lead && this.archived === other.archived
+  }
+
+  /** The same people read it, by the page's rule (store.ts conversationAudienceChanged): what they see of it is the same. */
+  audienceLike(other: Conversation): boolean {
+    return (
+      this.kind === other.kind && this.name === other.name && this.owner === other.owner && this.archived === other.archived &&
+      this.pair === other.pair && this.createdBy === other.createdBy && deepEqual(this.members, other.members) && deepEqual(this.people, other.people)
+    )
   }
 
   copy(p: Partial<ConversationInit> = {}): Conversation {
@@ -472,6 +483,7 @@ export class Conversation {
       answers: c.str('answers'),
       lead: c.str('lead'),
       archived: c.bool('archived', false),
+      people: c.maybe('people', Decodable.json),
     })
   }
 
@@ -533,6 +545,10 @@ export class Message {
   readonly id: string
   /** On a thread's first message: what the thread covered. */
   readonly threadSummary: string | null
+  /** When that summary was written: what a change of it sends back (Summaries.ts). 0: none yet. */
+  readonly threadSummaryAt: number
+  /** Whoever wrote it took it back: only its place in the conversation is left. */
+  readonly deleted: boolean
   readonly conversationId: string
   readonly author: Author
   readonly text: string
@@ -546,6 +562,8 @@ export class Message {
   constructor(f: MessageInit) {
     this.id = f.id
     this.threadSummary = f.threadSummary ?? null
+    this.threadSummaryAt = f.threadSummaryAt ?? 0
+    this.deleted = f.deleted ?? false
     this.conversationId = f.conversationId ?? ''
     this.author = f.author ?? Author.System
     this.text = f.text ?? ''
@@ -559,9 +577,9 @@ export class Message {
     return new Date(Math.trunc(this.at))
   }
 
-  /** What an agent wrote in answer: not a note that it failed, nor a question of its own. */
+  /** What an agent wrote in answer: not a note that it failed, nor a question of its own, nor one taken back. */
   get isAnswer(): boolean {
-    return this.author.kind === 'agent' && !this.failed && !this.asked && this.text.length > 0
+    return this.author.kind === 'agent' && !this.failed && !this.asked && !this.deleted && this.text.length > 0
   }
 
   copy(p: Partial<MessageInit> = {}): Message {
@@ -574,12 +592,17 @@ export class Message {
 
   static decode(json: JSON): Message {
     const c = keyed(json)
+    const summary = obj(c.maybe('threadSummary', Decodable.json))
+    const deleted = c.dbl('deletedAt') !== null
     return new Message({
       id: c.need('id', Decodable.string),
-      threadSummary: plain(at(obj(c.maybe('threadSummary', Decodable.json)), 'text')) ?? null,
+      threadSummary: plain(at(summary, 'text')) ?? null,
+      threadSummaryAt: num(at(summary, 'at')) ?? 0,
+      deleted,
       conversationId: c.str('conversationId', ''),
       author: c.value('author', Author.System, Author),
-      text: c.str('text', ''),
+      // It comes without words: every place that shows a message says so.
+      text: deleted ? L.t('Mensagem apagada') : c.str('text', ''),
       at: c.dbl('at', 0),
       threadId: c.str('threadId'),
       failed: c.bool('failed', false),
@@ -1219,6 +1242,8 @@ export class Snapshot {
   readonly arrival: Arrival | null
   /** The conversations with a proposal waiting for this person. */
   readonly proposedIn: string[]
+  /** When people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did. */
+  readonly summaryFloor: number
   /** The time zone the server's clock is in, which routines run by. */
   readonly serverZone: string | null
 
@@ -1246,6 +1271,7 @@ export class Snapshot {
     this.firstSetup = f.firstSetup ?? null
     this.arrival = f.arrival ?? null
     this.proposedIn = f.proposedIn ?? []
+    this.summaryFloor = f.summaryFloor ?? 0
     this.serverZone = f.serverZone ?? null
   }
 
@@ -1288,7 +1314,8 @@ export class Snapshot {
       firstSetup: firstSetupOf(postgres),
       arrival: arrivalOf(postgres),
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
-      serverZone: str(at(obj(at(c.o, 'postgres')), 'timeZone')) ?? null,
+      summaryFloor: num(at(obj(postgres), 'summaryFloor')) ?? 0,
+      serverZone: str(at(obj(postgres), 'timeZone')) ?? null,
     })
   }
 

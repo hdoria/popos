@@ -10,7 +10,7 @@ import { Event } from '../Wire'
 const { call } = vi.hoisted(() => ({ call: vi.fn() }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => [x, ...args].join('|') }))
-vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null } }))
+vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null, leave() {} } }))
 vi.mock('../../app/Offline', () => ({
   Offline: class {
     pending = []
@@ -19,6 +19,7 @@ vi.mock('../../app/Offline', () => ({
     muted = () => []
     recent = () => null
     cache() {}
+    conversations = () => new Set<string>()
   },
 }))
 vi.mock('../Link', () => ({

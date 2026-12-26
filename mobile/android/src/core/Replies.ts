@@ -152,6 +152,8 @@ export class ReplyBook {
   private readonly watched = new Set<string>()
   // The decisions whose end this phone hasn't said: the proposal of each, and its conversation.
   private readonly doubts = new Map<string, string>()
+  // Where each proposal seen here was made.
+  private readonly places = new Map<string, string>()
 
   /** A new snapshot: what was here is from before it. */
   open(access: ReplyAccess, atWork: readonly AtWork[] = []): void {
@@ -168,6 +170,7 @@ export class ReplyBook {
   left(): void {
     this.open({ available: false, paused: false })
     this.watched.clear()
+    this.places.clear()
     this.doubts.clear()
   }
 
@@ -192,7 +195,11 @@ export class ReplyBook {
 
   private keep(conversationId: string, list: readonly AgentReply[]): void {
     const heard = this.heardWords.get(conversationId)
-    for (const r of list) if (r.proposal?.waits === true) this.watched.add(r.proposal.id)
+    for (const { proposal } of list) {
+      if (proposal === null) continue
+      this.places.set(proposal.id, conversationId)
+      if (proposal.waits) this.watched.add(proposal.id)
+    }
     // One without words may be from after this person lost them: it is taken as it came.
     this.lists.set(conversationId, list.map((r) => (r.draft === null ? r : r.with({ draft: heard?.get(r.id) }))))
   }
@@ -235,13 +242,20 @@ export class ReplyBook {
     return true
   }
 
-  forget(conversationId: string): void {
+  /** This person reads that conversation no more. Returns the proposals that went with it, for what was written over them to go too. */
+  forget(conversationId: string): string[] {
+    const proposals = [...this.places].filter(([, place]) => place === conversationId).map(([id]) => id)
+    for (const id of proposals) {
+      this.places.delete(id)
+      this.watched.delete(id)
+    }
     this.told.set(conversationId, ++this.clock)
     this.lists.delete(conversationId)
     this.news.delete(conversationId)
     this.heardWords.delete(conversationId)
     this.atOpening = this.atOpening.filter((w) => w.conversationId !== conversationId)
     for (const [proposal, place] of this.doubts) if (place === conversationId) this.doubts.delete(proposal)
+    return proposals
   }
 
   /** Taken when a read goes out; `read` gives it back with the answer. */
