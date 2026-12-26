@@ -31,5 +31,7 @@ contextBridge.exposeInMainWorld('tucanoDesktop', {
   // This server's workspace name and picture, for the other servers' pages to show it by.
   face: (face: unknown): void => { ipcRenderer.send('server:face', face) },
   os: process.platform,
+  // Calls: this app gives the server's page the camera. One from before it doesn't say so (renderer/src/call-devices.ts).
+  camera: true,
   installUpdate: (): void => ipcRenderer.send('server:update-install')
 })
