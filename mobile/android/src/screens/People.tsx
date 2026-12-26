@@ -10,7 +10,7 @@ import { L10n, t } from '../ui/L10n'
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds'
 import { alpha, body, useTheme } from '../ui/Theme'
 import { LocalServersHolder } from './Home'
-import { InviteMaker, InvitesCard, startsInvites, useInviteRights } from './Invites'
+import { InviteMaker, InvitesCard, startsInvites, useInviteAccess } from './Invites'
 import { NameSheet } from './Join'
 import { DropdownMenu, MenuChoice, Refreshable } from './TeamKit'
 
@@ -63,9 +63,10 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
   const [editingMe, setEditingMe] = useState(false)
   const [removing, setRemoving] = useState<Person | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
-  const { rights } = useInviteRights()
+  const access = useInviteAccess()
 
   const me = store.me
+  const rights = access.rights(me)
   const others = store.people.filter((p) => p.id !== store.you)
   const chevron = Icons.AutoMirrored.Rounded.KeyboardArrowRight
 

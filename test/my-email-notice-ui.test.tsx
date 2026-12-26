@@ -628,6 +628,169 @@ describe("a browser signed out before the code counted", () => {
   });
 });
 
+const alert = (): string =>
+  document.querySelector("#here [role=alert]")?.textContent ?? "";
+const row = (): string =>
+  document.querySelector("#here .my-email")?.textContent ?? "";
+// Only the read that left first, or all of them but that one.
+const answersFirst = async (found: object): Promise<void> => {
+  const [first, ...later] = held;
+  held = [first!];
+  await answers("myEmail", found);
+  held = later;
+};
+const answersLater = async (found: object): Promise<void> => {
+  const [first, ...later] = held;
+  held = later;
+  await answers("myEmail", found);
+  held = [first!];
+};
+
+// The server says that the message didn't go while the page still reads the
+// address for having asked for the code: whichever read began last counts.
+describe("a code that could not be sent", () => {
+  const UNSENT: MyEmail = { ...OLD, pending: { ...CODE, unsent: true } };
+  const unsent = L("ui.myEmail.unsent", { email: MINE.email });
+  const sent = L("ui.myEmail.sent", { email: MINE.email });
+  // The code is asked for, and the read that follows it is on its way.
+  const asks = async (): Promise<void> => {
+    await submit(MINE.email);
+    await answers("askMyEmail", { result: CODE });
+    expect(held.at(-1)?.method).toBe("myEmail");
+  };
+  const opensForm = async (): Promise<void> => {
+    await here();
+    await answers("myEmail", { result: OLD });
+    await click(L("ui.myEmail.change"));
+  };
+
+  it("is told by the read that began last, when it comes last", async () => {
+    await opensForm();
+    await asks();
+    await news();
+    await answersFirst({ result: PENDING });
+    // What was asked for is here already, and the news still to come.
+    expect(row()).toContain(sent);
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe(unsent);
+  });
+
+  it("is told by the read that began last, when it comes first", async () => {
+    await opensForm();
+    await asks();
+    await news();
+    await answersLater({ result: UNSENT });
+    expect(alert()).toBe(unsent);
+    await answers("myEmail", { result: PENDING });
+    expect(alert()).toBe(unsent);
+  });
+
+  it("is told once the network that lost the news lets it through", async () => {
+    await opensForm();
+    await asks();
+    await news();
+    await answersLater(LOST);
+    await answers("myEmail", { result: PENDING });
+    expect(alert()).toBe("");
+    answer = () => ({ result: UNSENT });
+    await seconds(1);
+    expect(alert()).toBe(unsent);
+  });
+
+  it("is told by a read lost before it, once it is made again", async () => {
+    await opensForm();
+    await news();
+    const before = held;
+    held = [];
+    await asks();
+    const asked = held;
+    held = before;
+    answer = () => ({ result: UNSENT });
+    await answers("myEmail", LOST);
+    await seconds(1);
+    expect(alert()).toBe(unsent);
+    held = asked;
+    await answers("myEmail", { result: PENDING });
+    expect(alert()).toBe(unsent);
+  });
+
+  it("is told of the same code, left and asked for again at once", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: PENDING });
+    await click(L("shared.signIn.changeEmail"));
+    await asks();
+    // Until the read comes, the code left is still the one known here.
+    expect(row()).not.toContain(sent);
+    await news();
+    await answersFirst({ result: PENDING });
+    expect(row()).toContain(sent);
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe(unsent);
+  });
+
+  it("is told of that same code when the news comes first", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: PENDING });
+    await click(L("shared.signIn.changeEmail"));
+    await asks();
+    await news();
+    await answersLater({ result: UNSENT });
+    // The code left, for all the page knows.
+    expect(alert()).toBe("");
+    await answers("myEmail", { result: PENDING });
+    expect(alert()).toBe(unsent);
+  });
+
+  it("is over once a code counts, whatever was still being read", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: PENDING });
+    await seconds(1);
+    await click(L("shared.signIn.resend"));
+    await answers("askMyEmail", { result: CODE });
+    await typeCode();
+    await answers("confirmMyEmail", done);
+    await answers("myEmail", { result: PENDING });
+    expect(row()).not.toContain(sent);
+    expect(row()).toContain(MINE.email);
+  });
+
+  it("leaves it said that the news couldn't be read", async () => {
+    await opensForm();
+    await asks();
+    await news();
+    await answersLater({ error: "refused" });
+    await answers("myEmail", { result: PENDING });
+    expect(row()).toContain(sent);
+    expect(row()).toContain(L("ui.peopleRoles.couldntLoad"));
+  });
+
+  it("is not told by a read that left before the code was asked for", async () => {
+    await opensForm();
+    // The one before it could not go, and this one could.
+    await news();
+    await asks();
+    const asked = held.at(-1)!;
+    const before = held.slice(0, -1);
+    held = [asked];
+    await answers("myEmail", { result: PENDING });
+    expect(row()).toContain(sent);
+    held = before;
+    await answers("myEmail", { result: UNSENT });
+    expect(alert()).toBe("");
+    expect(row()).toContain(sent);
+  });
+
+  it("leaves what the server refused to read to be said", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { error: "refused" });
+    expect(alert()).toBe("refused");
+  });
+});
+
 // Whoever took this device's key shares its codes with it.
 describe("a change made with this device's key somewhere else", () => {
   it.each([

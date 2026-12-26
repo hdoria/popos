@@ -83,6 +83,13 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var choosing: Bool { picked == "choosing" }
     public var going: Bool { !leadOut && (status == "pending" || status == "running") }
 
+    /// The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES).
+    private static let lastingReasons: Set = [
+        "not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit",
+    ]
+    /// Nothing the person does in the conversation helps: someone has to see to the AI service.
+    public var lasting: Bool { reason.map(Self.lastingReasons.contains) ?? false }
+
     /// What the server takes on it now that it ended, by the page's rule (ReplyRows.tsx canAttempt).
     public var attempt: Attempt? {
         if unavailable { return nil }
@@ -245,10 +252,13 @@ public struct ReplyBook: Sendable {
         lists[conversationId]?.first { $0.proposal?.id == id }?.proposal
     }
 
-    /// The latest one, when the server cancelled it: said, with nothing to try. One nobody asked for isn't.
-    public func refused(_ conversationId: String, thread: String?) -> AgentReply? {
-        guard let last = shown(conversationId).first(where: { !$0.leadOut && !$0.considering }) else { return nil }
-        return last.status == "refused" && last.picked == nil && (thread == nil || last.threadId == thread) ? last : nil
+    /// The latest one, when it ended badly and there is nothing to try: only said, by the page's rule (PostgresAgents.tsx ReplyLines).
+    public func over(_ conversationId: String, thread: String?, archived: (String) -> Bool) -> AgentReply? {
+        guard let last = shown(conversationId).first(where: { !$0.leadOut && !$0.considering }), thread == nil || last.threadId == thread else { return nil }
+        // The server cancelled it. One nobody asked for isn't said.
+        if last.status == "refused" { return last.picked == nil ? last : nil }
+        guard last.status == "failed", let reason = last.reason, reason != "revoked" else { return nil }
+        return attempts(conversationId, thread: thread, archived: archived).contains { $0.id == last.id } ? nil : last
     }
 
     /// The server would refuse another go at this one: it was repeated already, here or on another device, or can't be any more.

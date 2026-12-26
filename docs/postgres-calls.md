@@ -42,7 +42,7 @@ Ninguém é chamado. Quem lê o canal entra quando quiser, e a reunião dura enq
 - **Outra aba ou aparelho.** Entrar por um segundo lugar tira a pessoa do primeiro, que avisa e oferece **Entrar por aqui**. Ele não volta sozinho.
 - **Depois de uma queda.** Se a conexão cai, a página tenta voltar e, se não consegue, oferece **Entrar de novo**. Se a página recarrega, como acontece quando o servidor reinicia, ela volta para a reunião com a câmera e o microfone como estavam, a não ser que a pessoa já tenha ido para outra aba ou aparelho.
 
-No aplicativo para computador só há microfone. O aplicativo não dá a câmera à página do servidor, e a prévia diz para abrir o servidor no navegador. Fora de HTTPS o navegador não dá nenhum dos dois.
+No aplicativo para computador, a primeira vez que alguém liga a câmera em um servidor, o aplicativo pergunta se deixa aquele servidor usá-la ([Isolation](desktop-client.md#isolation)). No macOS o sistema também pergunta, uma vez para o aplicativo. Um aplicativo de antes disso só tem microfone, e a prévia diz para atualizá-lo ou abrir o servidor no navegador. Fora de HTTPS o navegador não dá nenhum dos dois.
 
 O estado da reunião em que a página está fica em `src/renderer/src/call-room.ts`, e só `call-media.ts` usa o cliente do LiveKit, baixado quando a pessoa entra pela primeira vez.
 

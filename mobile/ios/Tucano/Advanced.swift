@@ -346,55 +346,6 @@ struct TokenSheet: View {
     }
 }
 
-/// The server's own Claude Code and Codex skills, to link: the agents read them from there.
-struct LocalSkillsSheet: View {
-    @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var list: [LocalSkill]?
-    @State private var linking: String?
-    @State private var error: String? // shown here: the app's alert can't come over a sheet
-    var body: some View {
-        NavigationStack {
-            List {
-                if let error { Section { Text(error).foregroundStyle(Theme.danger) }.listRowBackground(Theme.panel) }
-                ForEach(list ?? []) { s in
-                let linked = store.skills.contains { $0.source == s.source }
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(s.name).font(.subheadline.weight(.semibold).monospaced())
-                        Text(s.description ?? "").font(.caption).foregroundStyle(Theme.text2).lineLimit(2)
-                        Text(s.origin ?? "").font(.caption2).foregroundStyle(Theme.text3)
-                    }
-                    Spacer()
-                    if linked { Image(systemName: "checkmark").foregroundStyle(Theme.good) }
-                    else if linking == s.source { ProgressView() }
-                    else { Button("Ligar") { Task { await link(s) } }.buttonStyle(.bordered).controlSize(.small).disabled(linking != nil) }
-                }
-                .listRowBackground(Theme.panel)
-                }
-            }
-            .overlay { if list == nil && error == nil { ProgressView() } else if list?.isEmpty == true { ContentUnavailableView("Nenhuma skill no servidor", systemImage: "wand.and.stars") } }
-            .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Do Claude Code e Codex").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
-            .task { await load() }
-            .refreshable { await load() }
-        }
-        .tint(Theme.accent)
-    }
-
-    private func load() async {
-        do { list = try await store.request("localSkills", as: [LocalSkill].self); error = nil } catch { self.error = error.localizedDescription }
-    }
-
-    private func link(_ s: LocalSkill) async {
-        linking = s.source
-        defer { linking = nil }
-        do { try await store.request("linkSkill", ["source": .string(s.source), "agents": .array([])]); error = nil }
-        catch { self.error = String(localized: "Não consegui ligar \(s.name). \(error.localizedDescription)") }
-    }
-}
-
 /// The MCP servers set up in the server's Claude Code, Codex or OpenCode, to bring in as connectors.
 struct HarnessMcpsSheet: View {
     @Environment(Store.self) private var store

@@ -83,8 +83,8 @@ struct InvitesTests {
         d.flip(\.agents, "a1"); d.flip(\.channels, "c1")
         #expect(d.agents == ["a1"] && d.channels == ["c1"])
         let channel = try decode(#"{"id":"c1"}"#, as: Conversation.self)
-        #expect(!d.stale(InviteChoices(agents: [Agent(id: "a1", name: "Ana")], conversations: [channel])))
-        let gone = InviteChoices(agents: [Agent(id: "a1", name: "Ana")], conversations: [])
+        #expect(!d.stale(InviteChoices(agents: [Agent(id: "a1", name: "Ana")], conversations: [channel], teams: [])))
+        let gone = InviteChoices(agents: [Agent(id: "a1", name: "Ana")], conversations: [], teams: [])
         #expect(d.stale(gone))
         var all = d; all.seesAll = true
         #expect(!all.stale(gone))
@@ -98,7 +98,7 @@ struct InvitesTests {
     func choices() throws {
         let agents = try decode(#"[{"id":"a1","name":"A"},{"id":"a2","name":"B","testing":true},{"id":"a3","name":"C","archived":true},{"id":"a4","name":"D","kind":"tuca"}]"#, as: [Agent].self)
         let channels = try decode(#"[{"id":"c1","kind":"channel"},{"id":"c2","kind":"channel","people":["p1"]},{"id":"c3","kind":"channel","pair":true},{"id":"c4","kind":"channel","archived":true},{"id":"c5","kind":"dm"}]"#, as: [Conversation].self)
-        let c = InviteChoices(agents: agents, conversations: channels)
+        let c = InviteChoices(agents: agents, conversations: channels, teams: [])
         #expect(c.agents.map(\.id) == ["a1"])
         #expect(c.channels.map(\.id) == ["c1"])
     }
@@ -108,6 +108,29 @@ struct InvitesTests {
         let teams = try decode(#"[{"id":"t1","name":"Vendas","right":"edit","agents":["a1"],"channels":[]},{"id":"t2","name":"Suporte","right":"people","agents":[],"channels":[]},{"id":"t3","name":"RH","right":"read"}]"#, as: [InviteTeam].self)
         #expect(teams.filter(\.offered).map(\.id) == ["t1", "t2"])
         #expect(teams.map(\.gives) == [true, false, false])
+    }
+
+    @Test("an invite is called by its name, or else by what tells it from the others")
+    func whom() throws {
+        func whom(_ fields: String) throws -> String? { try decode("{\"id\":\"h1\"\(fields)}", as: OpenInvite.self).whom }
+        #expect(try whom(#","name":" Júlia ","about":"financeiro","email":"j@example.com""#) == "Júlia")
+        #expect(try whom(#","name":" ","about":" financeiro ","email":"j@example.com""#) == "financeiro")
+        #expect(try whom(#","email":"j@example.com""#) == "j@example.com")
+        #expect(try whom("") == nil)
+    }
+
+    @Test("the summary says the access that was asked, and only a member's teams")
+    func summary() throws {
+        let teams = try decode(#"[{"id":"t1","name":"Vendas","right":"edit"},{"id":"t2","name":"Suporte","right":"edit"}]"#, as: [InviteTeam].self)
+        let owner = InviteRights(role: "owner")
+        var d = InviteDraft()
+        d.about = " financeiro "; d.teams = ["t2"]
+        #expect(d.summary(owner, teams: teams) == InviteSummary(role: .member, about: "financeiro", sees: .picked, teams: ["Suporte"]))
+        #expect(d.summary(InviteRights(role: "member"), teams: teams).sees == nil)
+        d.seesAll = true
+        #expect(d.summary(owner, teams: teams).sees == .all)
+        d.role = .admin
+        #expect(d.summary(owner, teams: teams) == InviteSummary(role: .admin, about: "financeiro", sees: nil, teams: []))
     }
 
     @Test("the link is the page's, and opens the join")
