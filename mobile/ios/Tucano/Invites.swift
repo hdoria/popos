@@ -1,6 +1,7 @@
 import SwiftUI
 import TucanoCore
 import UIKit
+import UniformTypeIdentifiers
 import CoreImage.CIFilterBuiltins
 
 // Inviting someone, and the invites no one used yet, as the page does it
@@ -353,7 +354,9 @@ private struct InviteReady: View {
                 }
                 .buttonStyle(.big)
                 Button(copied ? String(localized: "Link copiado") : String(localized: "Copiar o link")) {
-                    UIPasteboard.general.url = ready.link
+                    // The link lets someone in: it leaves the clipboard on its own.
+                    UIPasteboard.general.setItems([[UTType.url.identifier: ready.link, UTType.utf8PlainText.identifier: ready.link.absoluteString]],
+                                                  options: [.expirationDate: Date(timeIntervalSinceNow: InviteLimits.copied)])
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     withAnimation { copied = true }
                     Task { try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation { copied = false } }

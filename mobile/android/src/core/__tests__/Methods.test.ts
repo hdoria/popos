@@ -151,6 +151,7 @@ const WIRED: Record<string, RegExp> = {
   'signed out, the list and its links go': /\.closedOut\(store\) \{ desk\.close\(\); canceling = nil \}/,
   'a link closed brings the next': /onDismiss: \{ if let shown \{ desk\.sent\(shown\) \}; show\(desk\.link\) \}/,
   'out of the right to make it, a link goes': /switch desk\.face \{\s+case \.form: form\s+case \.link\(let made\): InviteReady\(ready: made\)[\s\S]*onChange\(of: now, initial: true\) \{ _, rights in desk\.follow\(rights\) \}[\s\S]*onChange\(of: rights, initial: true\) \{ _, now in desk\.follow\(now\) \}/,
+  'a link copied leaves the clipboard on its own': /setItems\([^\n]*ready\.link[^\n]*\s+options: \[\.expirationDate: Date\(timeIntervalSinceNow: InviteLimits\.copied\)\]\)/,
   'a screen reader hears whose invite it is': /spoken\(String\(localized: "Gerar outro link"\), i\)[\s\S]*spoken\(String\(localized: "Cancelar convite"\), i\)/,
   'the link says what it gives': /said\(ready\.summary\)/,
 }
@@ -179,6 +180,7 @@ describe.each([
 it("inviting, the iPhone's screens do what the core decides", () => {
   const screen = readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')
   expect(Object.keys(WIRED).filter((what) => !WIRED[what]!.test(screen))).toEqual([])
+  expect(screen).not.toMatch(/UIPasteboard\.general\.(?:url|string) = /)
 })
 
 // What a person types there gives access to their account at the provider.
