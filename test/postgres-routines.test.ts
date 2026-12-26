@@ -19,7 +19,7 @@ const input: RoutineInput = {
 it.each(['1,3', '[1, 3]'])('reads weekdays saved as %s before full schedules', (days) => {
   const row = {
     id: 'old', name: 'Digest', prompt: 'Summarize', agentId: 'scribe', conversationId: general, scope: 'channel' as const,
-    owner, schedule: null, days, time: '13:00', enabled: false, nextAt: 123, lastAt: 0, createdAt: 0
+    owner, schedule: null, days, time: '13:00', enabled: false, nextAt: 123, lastAt: 0, createdAt: 0, revision: 0
   }
   expect(routineFromRow(row)).toMatchObject({ schedule: { days: [1, 3], time: '13:00' }, lastAt: 0 })
   expect(routineFromRow(row)).not.toHaveProperty('nextAt')
