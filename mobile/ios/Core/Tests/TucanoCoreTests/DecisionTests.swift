@@ -55,3 +55,27 @@ struct DecisionTests {
         #expect(!end.known && end.proposal == nil && reads == 30)
     }
 }
+
+@Suite("What a bar says of the decisions that ended")
+struct ToldTests {
+    @Test func theLastOneTakesThePlaceOfTheOneBefore() {
+        var told = Told()
+        let said = [told.next(nil, "One.", lost: false), told.next("One.", "Two.", lost: false)]
+        #expect(said == ["One.", "Two."])
+    }
+
+    @Test func oneWhoseAnswerWasLostSharesItWithWhateverComesWhileItShows() {
+        var told = Told()
+        let said = [
+            told.next(nil, "Lost.", lost: true), told.next("Lost.", "One.", lost: false), told.next("Lost. One.", "Two.", lost: false),
+            told.next(nil, "Three.", lost: false), told.next("Three.", "Lost.", lost: true),
+        ]
+        #expect(said == ["Lost.", "Lost. One.", "Lost. One. Two.", "Three.", "Three. Lost."])
+    }
+
+    @Test func theSameWordsAreSaidOnceAndOtherWordsInTheBarAreNotKept() {
+        var told = Told()
+        let said = [told.next(nil, "Lost.", lost: true), told.next("Lost.", "Lost.", lost: false), told.next("Something else", "One.", lost: false)]
+        #expect(said == ["Lost.", "Lost.", "One."])
+    }
+}

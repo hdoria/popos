@@ -40,7 +40,7 @@ import {
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import type { OwnTexts, ToolProposal } from '../core/Proposals'
-import { readBack, type Reading } from '../core/Decision'
+import { type Reading, Told, readBack } from '../core/Decision'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, lacksFirstAgent, lookOf, openingLeaves, partsOf } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
@@ -212,6 +212,8 @@ export class Store {
       this.s.artifacts = []
       this.s.revision++
       this.replyBook.left()
+      this.toldWell = new Told()
+      this.toldBadly = new Told()
       this.ownWords.clear()
       this.typedWords.clear()
       this.visit++
@@ -1030,8 +1032,16 @@ export class Store {
     for (const p of ended) this.ownWords.delete(p.id)
     const endings = [...new Set(ended.map((p) => p.ending ?? 'unseen'))]
     const [well, badly] = [true, false].map((asAsked) => endings.filter((e) => endsWell(e) === asAsked).map(endingWords).join(' '))
-    if (well) this.notice = well
-    if (badly) this.problem = badly
+    if (well) this.tell(well, true, true)
+    if (badly) this.tell(badly, false, true)
+  }
+
+  private toldWell = new Told()
+  private toldBadly = new Told()
+  /** Says how a decision ended, over what was said of another unless that one's answer was `lost`. */
+  tell(words: string, well: boolean, lost = false): void {
+    if (well) this.notice = this.toldWell.next(this.notice, words, lost)
+    else this.problem = this.toldBadly.next(this.problem, words, lost)
   }
 
   /** With the AI service out too: what waits for this person can still be decided. */

@@ -170,15 +170,14 @@ export function Proposal({ reply, wholeOf = null, among, staysToTell, onDecided 
         const well = ending !== null && endsWell(ending);
         if (well && approve) haptics.success();
         if (ending === null || staysToTell?.() !== true) {
-          if (well) store.notice = words;
-          else store.problem = words;
+          store.tell(words, well);
         }
         onDecided?.();
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
         // Said here too: the notice may be under this sheet.
         if (wholeOf !== null) setRefused(e.why);
-        store.problem = e.why;
+        store.tell(e.why, false);
       }
     });
   };

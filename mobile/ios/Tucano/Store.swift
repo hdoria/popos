@@ -53,6 +53,8 @@ final class Store: PreferenceKeeper {
                 openDrafts.removeAll()
                 history.clear()
                 replyBook.left()
+                toldWell = Told()
+                toldBadly = Told()
                 for shelf in shelves.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
@@ -762,11 +764,18 @@ final class Store: PreferenceKeeper {
         for p in ended { let e = p.ending ?? .unseen; if !endings.contains(e) { endings.append(e) } }
         let well = endings.filter(\.well).map(\.words).joined(separator: " ")
         let badly = endings.filter { !$0.well }.map(\.words).joined(separator: " ")
-        if !well.isEmpty {
-            notice = well
-            UIAccessibility.post(notification: .announcement, argument: well) // a problem is said by the bar that shows it
-        }
-        if !badly.isEmpty { problem = badly }
+        if !well.isEmpty { tell(well, well: true, lost: true) }
+        if !badly.isEmpty { tell(badly, well: false, lost: true) }
+    }
+
+    @ObservationIgnored private var toldWell = Told()
+    @ObservationIgnored private var toldBadly = Told()
+    /// Says how a decision ended, over what was said of another unless that one's answer was `lost`.
+    func tell(_ words: String, well: Bool, lost: Bool = false) {
+        guard well else { problem = toldBadly.next(problem, words, lost: lost); return } // said by the bar that shows it
+        let said = toldWell.next(notice, words, lost: lost)
+        notice = said
+        UIAccessibility.post(notification: .announcement, argument: said)
     }
 
     /// With the AI service out too: what waits for this person can still be decided.

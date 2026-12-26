@@ -286,20 +286,17 @@ struct ProposalView: View {
             do {
                 guard let ended = try await store.decide(reply, approve: approve, texts: texts) else { return }
                 guard case .ended(let p) = ended, let ending = p.ending else {
-                    store.problem = String(localized: "Sua decisão foi enviada, mas não consegui ver como terminou. Confira antes de pedir de novo.")
+                    store.tell(String(localized: "Sua decisão foi enviada, mas não consegui ver como terminou. Confira antes de pedir de novo."), well: false)
                     onDecided()
                     return
                 }
                 if ending.well, approve { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-                if staysToTell() || ending.well { say(ending.words) } // a problem is said by the bar that shows it
-                if !staysToTell() {
-                    if ending.well { store.notice = ending.words } else { store.problem = ending.words }
-                }
+                if staysToTell() { say(ending.words) } else { store.tell(ending.words, well: ending.well) }
                 onDecided()
             } catch {
                 // Said here too: the notice may be under this sheet.
                 if wholeOf != nil { refused = error.localizedDescription }
-                store.problem = error.localizedDescription
+                store.tell(error.localizedDescription, well: false)
             }
         }
     }

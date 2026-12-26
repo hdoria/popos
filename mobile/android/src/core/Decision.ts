@@ -24,3 +24,20 @@ export async function readBack(accepted: boolean, read: () => Promise<Reading>, 
   }
   return { known: false, proposal: now() }
 }
+
+/**
+ * What a bar says of the decisions that ended. The last one takes the place of the one before, but one whose answer
+ * was lost is told only once: while it shows, the others join it. (Decision.swift)
+ */
+export class Told {
+  private last: string | null = null
+  private lost = false
+
+  /** `shown`: what the bar has now, which may be of something else. */
+  next(shown: string | null, words: string, lost: boolean): string {
+    const joins = shown !== null && shown === this.last && (lost || this.lost)
+    this.lost = lost || joins
+    this.last = !joins ? words : shown.includes(words) ? shown : `${shown} ${words}`
+    return this.last
+  }
+}

@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest'
-import { readBack, type Reading } from '../Decision'
+import { describe, expect, test } from 'vitest'
+import { Told, readBack, type Reading } from '../Decision'
 import { ToolProposal } from '../Proposals'
 
 const at = (status: string | null): ToolProposal | null => (status === null ? null : ToolProposal.decode({ id: 'p', tool: 'remember', status, text: 'x' }))
@@ -42,4 +42,28 @@ test('overtaken every time, it stops all the same', async () => {
   let reads = 0
   expect(await readBack(true, async () => { reads++; return 'overtaken' }, () => null)).toEqual({ known: false, proposal: null })
   expect(reads).toBe(30)
+})
+
+describe('what a bar says of the decisions that ended', () => {
+  test('the last one takes the place of the one before', () => {
+    const told = new Told()
+    expect(told.next(null, 'One.', false)).toBe('One.')
+    expect(told.next('One.', 'Two.', false)).toBe('Two.')
+  })
+
+  test('one whose answer was lost shares it with whatever comes while it shows, before or after', () => {
+    const told = new Told()
+    told.next(null, 'Lost.', true)
+    expect(told.next('Lost.', 'One.', false)).toBe('Lost. One.')
+    expect(told.next('Lost. One.', 'Two.', false)).toBe('Lost. One. Two.')
+    expect(told.next(null, 'Three.', false)).toBe('Three.')
+    expect(told.next('Three.', 'Lost.', true)).toBe('Three. Lost.')
+  })
+
+  test('the same words are said once, and other words in the bar are not kept', () => {
+    const told = new Told()
+    told.next(null, 'Lost.', true)
+    expect(told.next('Lost.', 'Lost.', false)).toBe('Lost.')
+    expect(told.next('Something else', 'One.', false)).toBe('One.')
+  })
 })

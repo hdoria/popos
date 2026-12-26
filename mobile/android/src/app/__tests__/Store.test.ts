@@ -1187,6 +1187,30 @@ describe('what an agent proposes', () => {
       expect(store.notice).toBeNull()
     })
 
+    test('is still told when the next decision, which brought it, says its own', async () => {
+      const [p1, p2] = store.proposals()
+      const others = line.call
+      decide = () => {
+        server.replies = [proposing('p2'), proposing('p1', 'done')]
+        throw new Error('the line fell')
+      }
+      line.call = (method, params) => {
+        if (method === 'agentReplies') throw new Error('the line fell')
+        return others(method, params)
+      }
+      expect(await store.decideProposal(p1!, true)).toBe('unconfirmed')
+      line.call = others
+      decide = () => {
+        server.replies = [proposing('p2', 'refused'), proposing('p1', 'done')]
+        return null
+      }
+      expect(await store.decideProposal(p2!, false)).toMatchObject({ status: 'refused' })
+      const lost = store.notice
+      expect(lost).toMatch(/^Guardado/)
+      store.tell('Recusado.', true) // as the card does
+      expect(store.notice).toBe(`${lost} Recusado.`)
+    })
+
     test('is told to nobody else', async () => {
       await cutOff('done')
       await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
