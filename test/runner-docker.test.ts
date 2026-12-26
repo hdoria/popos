@@ -270,7 +270,7 @@ Promise.all(process.argv.slice(1).map(tried)).then((all) => console.log(JSON.str
 
 // Says who asked and for what, but for one place, that sends whoever asks to the
 // machine's own metadata, and some that never end what they say. On another port
-// it takes whatever comes.
+// it takes whatever comes, and on one more it reads nothing.
 const SITE_PROGRAM = `const forever = (to, first, again) => {
   const lot = again.repeat(20_000);
   const more = () => { while (to.write(lot)); };
@@ -285,14 +285,20 @@ require("node:http").createServer((req, res) => {
   let sent = 0;
   req.on("data", (d) => { sent += d.length; }).on("end", () => res.end(req.method + " " + req.headers.host + req.url + " " + sent));
 }).listen(80, "0.0.0.0");
-require("node:net").createServer((s) => s.on("error", () => {}).resume()).listen(81, "0.0.0.0");`;
+require("node:net").createServer((s) => s.on("error", () => {}).resume()).listen(81, "0.0.0.0");
+require("node:net").createServer({ pauseOnConnect: true }, (s) => s.on("error", () => {})).listen(82, "0.0.0.0");`;
 
 // What code may do with its way out to use up the link, on as many calls as it
 // can: ask for more than it waits for, say or be told something in the smallest
 // pieces there are, or be told for ever that an answer is on its way.
-const ATTACKS: [string, string][] = [
+// Megabytes the link may take meanwhile, of the 512 it has. What goes by as fast
+// as it can fills the system's own buffers for the second or two it lasts.
+const FAST = 350;
+const SLOW = 150;
+const ATTACKS: [string, number, string][] = [
   [
     "asking without waiting",
+    FAST,
     `
 host = ["${SITE_NAME}", "flooded.example", f"n{n}.invalid"][n % 3]
 call.sendall(f"GET http://{host}/ HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n".encode() * 5000)
@@ -300,27 +306,51 @@ call.recv(100)`,
   ],
   [
     "being answered in pieces",
+    FAST,
     `
 call.sendall(b"GET http://${SITE_NAME}/pieces HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
 while time.time() < until and call.recv(1000000): pass`,
   ],
   [
     "being told to wait",
+    FAST,
     `
 call.sendall(b"GET http://${SITE_NAME}/still-here HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
 while time.time() < until and call.recv(1000000): pass`,
   ],
   [
     "sending in pieces",
+    FAST,
     `
 call.sendall(b"POST http://${SITE_NAME}:81/ HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n")
 while time.time() < until: call.sendall(b"1\\r\\na\\r\\n" * 20000)`,
   ],
   [
     "opening lines",
+    FAST,
     `
 call.sendall(b"CONNECT ${SITE_NAME}:80 HTTP/1.1\\r\\nHost: x\\r\\n\\r\\nGET /pieces HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
 call.recv(1000000)`,
+  ],
+  [
+    "saying what they want slowly",
+    SLOW,
+    `
+call.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+call.sendall(b"GET http://${SITE_NAME}/ HTTP/1.1\\r\\nX: ")
+for _ in range(32000):
+    if time.time() > until - 1: break
+    call.send(b"a")
+    time.sleep(0.0003)
+call.sendall(b"\\r\\n\\r\\n")
+call.recv(100)`,
+  ],
+  [
+    "saying what nobody reads",
+    SLOW,
+    `
+call.sendall(b"CONNECT ${SITE_NAME}:82 HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
+while time.time() < until: call.sendall(b"a" * 100000)`,
   ],
 ];
 const attack = (does: string): string => `
@@ -1068,7 +1098,7 @@ GET ${SITE_NAME}/node 0
 
   it.each(ATTACKS)(
     "take nothing from the others by %s",
-    async (_what, does) => {
+    async (_what, most, does) => {
       await served(async (line) => {
         must(docker(["network", "connect", INTERNET, `${PROJECT}-link-1`]));
         let asked = 0;
@@ -1110,6 +1140,9 @@ GET ${SITE_NAME}/node 0
         expect(asked).toBeGreaterThan(0);
         // About twenty a second.
         expect(asked).toBeLessThan(600);
+        const peak = ["cat", "/sys/fs/cgroup/memory.peak"];
+        const took = must(docker(["exec", `${PROJECT}-link-1`, ...peak]));
+        expect(Number(took) / 1024 / 1024).toBeLessThan(most);
         const went = ["{{.RestartCount}}", "{{.State.OOMKilled}}"].join(" ");
         const link = ["inspect", "--format", went, `${PROJECT}-link-1`];
         expect(must(docker(link))).toBe("0 false");

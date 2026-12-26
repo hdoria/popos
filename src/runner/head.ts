@@ -14,10 +14,10 @@ const END = "\r\n\r\n";
 export async function headOf(from: Duplex): Promise<string> {
   // oxlint-disable-next-line promise/avoid-new -- one of several events
   return await new Promise((resolve, reject) => {
-    const parts: Buffer[] = [];
+    // One, and only once something comes: a part has a cost of its own, however
+    // short it is.
+    let held: Buffer | undefined;
     let size = 0;
-    // The end of what came, where the empty line may have begun.
-    let last = Buffer.alloc(0);
     const stop = (): void => {
       from.pause();
       from.off("data", more);
@@ -29,27 +29,26 @@ export async function headOf(from: Duplex): Promise<string> {
       reject(new Error("It ended in the middle of a head"));
     };
     const more = (part: Buffer): void => {
-      const near = Buffer.concat([last, part]);
-      const found = near.indexOf(END);
-      const end = size - last.length + found;
-      parts.push(part);
-      size += part.length;
-      if (found === -1 ? size > HEAD_BYTES : end > HEAD_BYTES) {
-        stop();
-        reject(new Error("The head is too long"));
-        return;
-      }
-      if (found === -1) {
-        last = near.subarray(-(END.length - 1));
+      held ??= Buffer.allocUnsafeSlow(HEAD_BYTES + END.length);
+      const before = size;
+      size += part.copy(held, size);
+      // The empty line may have begun in the parts before.
+      const near = Math.max(0, before - (END.length - 1));
+      const found = held.subarray(near, size).indexOf(END);
+      if (found === -1 && size < held.length) {
         return;
       }
       stop();
-      const all = Buffer.concat(parts);
-      const rest = all.subarray(end + END.length);
+      if (found === -1) {
+        reject(new Error("The head is too long"));
+        return;
+      }
+      const end = near + found;
+      const rest = part.subarray(end + END.length - before);
       if (rest.length > 0) {
         from.unshift(rest);
       }
-      resolve(all.toString("latin1", 0, end));
+      resolve(held.toString("latin1", 0, end));
     };
     from.on("data", more);
     from.on("end", over);
