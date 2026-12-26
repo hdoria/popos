@@ -373,6 +373,8 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func putOffFirstSetup\(\) async \{ await tell\(\.putOffFirstSetup\)/],
     ['Store.swift', /func endArrival\(\) async \{ await tell\(\.endArrival\)/],
     ['Store.swift', /await change\(write, has: \{ told\.kept\(setup: self\.firstSetup, arrival: self\.arrival\) \}\)/],
+    ['Store.swift', /case \.saved, \.left: return\s+case \.refused\(let why\): problem = "[^\n]*\\\(why\)"\s+case \.unsure: problem = unsureOfSetting\n/],
+    ['Store.swift', /var unsureOfSetting: String \{ String\(localized: "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva\./],
   ],
   'a state asked for again waits for the one on its way': [
     ['Store.swift', /func reload\(\) async -> Bool \{\s+await reread\(\)\s+return await catchUp\(\)\s+\}/],
@@ -393,6 +395,28 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['FirstAgent.swift', /TestFirst\([^\n]*set: \{ if !busy \{ testing = \$0 \} \}\)\)\.disabled\(busy\)/],
     ['FirstAgent.swift', /set: \{ if !busy \{ plan\.name = /],
     ['FirstAgent.swift', /guard !busy else \{ return \}\s+UISelectionFeedbackGenerator\(\)\.selectionChanged\(\)\s+withAnimation\([^\n]*plan\.color = /],
+    ['FirstAgent.swift', /Button\("Escolher outro"\) \{ if !busy \{ back\(\) \} \}[^\n]*\.disabled\(busy\)/],
+    // The sheet it is in doesn't close under a finger: the last thing said of the whole screen.
+    ['FirstAgent.swift', /\n {8}\.interactiveDismissDisabled\(busy\)\n {4}\}\n\n {4}private var card: /],
+  ],
+  'an agent made with the Tuca is sent once, and one refused lets everything move again': [
+    ['FirstAgent.swift', /guard !busy else \{ return \}\s+busy = true\s+defer \{ busy = false \}\s+do \{\s+_ = try await store\.createAgent\(/],
+  ],
+  'the pause is said over the routines, and by VoiceOver as it begins': [
+    ['Store.swift', /var saysPaused: Bool \{ agentAccess\.saysPaused\(paused\) \}/],
+    ['Screens.swift', /struct RoutinesScreen: View \{(?:(?!\n\}\n)[\s\S])*\n {8}List \{\n\s+if store\.saysPaused \{ PausedNow\(\)/],
+    ['Screens.swift', /struct RoutinesScreen: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(store\.saysPaused \? PausedNow\.words : nil\)/],
+    ['Paused.swift', /static var words: String \{ String\(localized: "Os agentes estão pausados agora\."\) \}/],
+    ['Paused.swift', /\.onChange\(of: words\) \{ if shown, let words \{ UIAccessibility\.post\(notification: \.announcement, argument: words\) \} \}/],
+  ],
+  'the arrival follows the pause': [
+    ['Onboarding.swift', /switch Arrival\.Team\(agents: team\.count, paused: store\.saysPaused\) \{/],
+    ['Onboarding.swift', /case \.paused: said\.append\(PausedNow\.words\)\n/],
+    ['Onboarding.swift', /struct TeamStep: View \{(?:(?!\n\}\n)[\s\S])*\n\s+Text\(words\)\n(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(words\)/],
+  ],
+  'what to ask an agent first waits for the pause to end, and the notice over the field is said': [
+    ['Chat.swift', /struct Hello: View \{(?:(?!\n\}\n)[\s\S])*let examples = [^\n]*\|\| store\.pausedOver\(conversationId, thread: nil\) \? \[\] : /],
+    ['Paused.swift', /struct PausedOver: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(paused \? words : nil\)/],
   ],
   'a text saved longer than its field stays whole': [
     ['Join.swift', /onChange\(of: name\) \{ before, now in name = limited\(before, now, max: 60, saved: store\.me\?\.name \?\? ""\) \}/],
