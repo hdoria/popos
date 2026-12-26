@@ -1057,6 +1057,10 @@ describe("the screens of a call", () => {
       "may have, and the app doesn't say",
       async () => await Promise.reject(new Error("No handler registered")),
     ],
+    [
+      "may have, and the app says neither yes nor no",
+      async () => await Promise.resolve("no"),
+    ],
   ])(
     "comes back with the camera off when the app's window %s",
     async (_what, closed) => {
