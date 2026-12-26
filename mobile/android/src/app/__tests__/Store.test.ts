@@ -1452,6 +1452,26 @@ describe('the first opening', () => {
     await store.createAgent({ ...newAgent, name: 'Bia' }, false)
     expect(asked('createAgent').map((p) => (p as { first?: boolean }).first)).toEqual([true, undefined])
   })
+
+  test.each([
+    ['taken', null, true],
+    ['taken, though a channel was not', { method: 'setChannelMembers', lost: false }, true],
+    ['whose answer never came', { method: 'updateAgent', lost: true }, true],
+    ['refused', { method: 'updateAgent', lost: false }, false],
+  ])('the change of an agent may be saved, or surely is not: one %s', async (_, fails, saved) => {
+    const { agentFields } = await import('../../core/AgentForm')
+    const others = line.call
+    line.call = (name, params) => {
+      if (name === fails?.method) throw fails.lost ? new Error('the line fell') : new Refused('no')
+      return others(name, params)
+    }
+    const a = store.agent('a')!
+    const was = agentFields(a, store.conversations)
+    const mayBeSaved = vi.fn()
+    const saving = store.updateAgent(a, was, { ...was, role: 'Meu', channels: new Set() }, mayBeSaved)
+    await (fails === null ? saving : expect(saving).rejects.toMatchObject({ offline: fails.lost }))
+    expect(mayBeSaved).toHaveBeenCalledTimes(saved ? 1 : 0)
+  })
 })
 
 describe('the memories a screen shows', () => {

@@ -1180,9 +1180,16 @@ final class Store: PreferenceKeeper {
     }
     /// Gives an agent in test to the team: true once it has it, false when there is nothing to say.
     func releaseAgent(_ id: String) async throws -> Bool { try await agentReleases.release(id) }
-    /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves.
-    func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields) async throws {
-        if let p = now.changes(id, since: was) { try await sendAgent(p) }
+    /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. `mayBeSaved`:
+    /// the server took the change, or its answer never came. Not called for one it refused.
+    func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields, mayBeSaved: () -> Void = {}) async throws {
+        if let p = now.changes(id, since: was) {
+            do { try await sendAgent(p) } catch let r as Refusal where r.offline {
+                mayBeSaved()
+                throw r
+            }
+            mayBeSaved()
+        }
         for c in now.channelChanges(id, since: was, in: conversations) { try await setMembers(c.id, c.agentIds) }
     }
     /// What an agent for this job would be told. Nothing is saved.

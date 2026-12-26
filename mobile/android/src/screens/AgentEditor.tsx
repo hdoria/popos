@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, Text, type TextInput, View, u
 import { Image } from 'expo-image';
 import { NameTaken, Refusal, useStore } from '../app/Store';
 import {
-  type AgentFields, AgentLimits, JobDraft, type SentField, agentFields, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, openForm, overwritten, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
+  type AgentFields, AgentLimits, JobDraft, type SentField, agentFields, agreed, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, openForm, overwritten, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
 } from '../core/AgentForm';
 import { type AiEntry, type AiNote, type AiOptions, choiceKey } from '../core/AiOptions';
 import { at, deepEqual, obj, plain, type Agent, type JSON } from '../core/Models';
@@ -117,7 +117,7 @@ export function AgentEditor({
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [replacing, setReplacing] = useState<{ fields: SentField[]; theirs: AgentFields } | null>(null); // what someone else changed too, as it is now
-  const known = useRef<AgentFields[]>([]); // what the person chose to replace, and what this form saved itself
+  const known = useRef<Partial<AgentFields>[]>([]); // what the person chose to replace, and what this form saved itself, or may have
   const [taken, setTaken] = useState<{ why: string; name: string; handle: string } | null>(null); // the server refused this name or handle
   const nameField = useRef<ComponentRef<typeof TextInput>>(null);
   const alive = useRef(true);
@@ -202,7 +202,6 @@ export function AgentEditor({
         setReplacing({ fields, theirs: agentFields(now, []) });
         return;
       }
-      known.current.push(f);
     }
     sending.current = true;
     setTaken(null);
@@ -211,7 +210,7 @@ export function AgentEditor({
       try {
         let made: string | null = null;
         if (existing === null) made = await store.createAgent(f, handleTyped, first);
-        else await store.updateAgent(existing, was, f);
+        else await store.updateAgent(existing, was, f, () => known.current.push(f));
         // Closed meanwhile: the person stays where they are.
         if (!alive.current) return;
         haptics.success();
@@ -409,7 +408,7 @@ export function AgentEditor({
           action={t('Salvar o meu')}
           destructive
           onDismiss={() => setReplacing(null)}
-          onConfirm={() => { known.current.push(replacing.theirs); save(); }}
+          onConfirm={() => { known.current.push(agreed(replacing.theirs, replacing.fields)); save(); }}
         />
       ) : null}
       {picking ? <CharacterPicker color={tint} selected={avatar} onSelect={(a) => set({ look: withAvatar(f.look, a) })} onDismiss={() => setPicking(false)} /> : null}

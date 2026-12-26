@@ -43,7 +43,7 @@ struct AgentEditor: View {
     @State private var error: String?
     @State private var archiving = false
     @State private var replacing: Overwrite? // what someone else changed too, as it is now
-    @State private var known: [AgentFields] = [] // what the person chose to replace, and what this form saved itself
+    @State private var known: [AgentFields.Known] = [] // what the person chose to replace, and what this form saved itself, or may have
     @State private var taken: Taken? // the server refused this name or handle
     @FocusState private var naming: Bool
 
@@ -147,7 +147,7 @@ struct AgentEditor: View {
             } message: { Text(error ?? "") }
             .alert("Este agente mudou", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), presenting: replacing) { other in
                 Button("Cancelar", role: .cancel) {}
-                Button("Salvar o meu", role: .destructive) { Task { known.append(other.theirs); await save() } }
+                Button("Salvar o meu", role: .destructive) { Task { known.append(.init(other.theirs, only: other.fields)); await save() } }
             } message: { other in
                 Text("Alguém mudou isto enquanto você editava: \(other.fields.map(Self.fieldName).joined(separator: ", ")). Salvar troca o da outra pessoa pelo seu.")
             }
@@ -370,14 +370,14 @@ struct AgentEditor: View {
         if let current {
             let fields = f.overwritten(current, since: was, known: known)
             if !fields.isEmpty { replacing = Overwrite(fields: fields, theirs: AgentFields(current, in: [])); return }
-            known.append(f)
         }
         taken = nil
+        let now = f
         busy = true
         defer { busy = false }
         do {
             var made: String?
-            if let a = existing { try await store.updateAgent(a.id, from: was, to: f) } else { made = try await store.createAgent(f, handleTyped: handleTyped, first: first) }
+            if let a = existing { try await store.updateAgent(a.id, from: was, to: now) { known.append(.init(now)) } } else { made = try await store.createAgent(now, handleTyped: handleTyped, first: first) }
             guard allowed else { return } // closed meanwhile: the person stays where they are
             if existing == nil { created(made) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)

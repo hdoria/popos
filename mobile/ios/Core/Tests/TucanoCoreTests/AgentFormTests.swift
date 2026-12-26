@@ -325,15 +325,26 @@ struct AgentFormTests {
         // Nor when it changes once more after that.
         var again = mine
         again.role = "Outro"
-        #expect(again.overwritten(saved, since: try opened(), known: [mine]) == [])
+        #expect(again.overwritten(saved, since: try opened(), known: [.init(mine)]) == [])
     }
 
     @Test func whatThePersonChoseToReplaceIsAskedNoMoreAndWhatChangedAfterTheyChoseIs() throws {
         let was = try opened(), mine = try now { $0.role = "Meu"; $0.instructions = "As minhas." }
-        let seen = try theirs(["role": .string("Dela")]), known = [AgentFields(seen, in: [])]
+        let seen = try theirs(["role": .string("Dela")]), known = [AgentFields.Known(AgentFields(seen, in: []), only: [.role])]
         #expect(mine.overwritten(seen, since: was, known: known) == [])
         #expect(mine.overwritten(try theirs(["role": .string("Dela"), "instructions": .string("As dela.")]), since: was, known: known) == [.instructions])
         #expect(mine.overwritten(try theirs(["role": .string("Outra vez")]), since: was, known: known) == [.role])
+    }
+
+    @Test func whatTheQuestionDidNotNameIsStillAskedAboutWhenThePersonChangesItLater() throws {
+        let was = try opened(), other = try theirs(["role": .string("Dela"), "instructions": .string("As dela.")])
+        var mine = try now { $0.instructions = "As minhas." }
+        let shown = mine.overwritten(other, since: was)
+        #expect(shown == [.instructions])
+        // Saving failed, and then the role is changed too.
+        let known = [AgentFields.Known(AgentFields(other, in: []), only: shown), .init(mine)]
+        mine.role = "Meu"
+        #expect(mine.overwritten(other, since: was, known: known) == [.role])
     }
 
     @Test func aNameInUseMayBeOfTheAgentWhoseAnswerNeverCameOnlyWhileThisPersonCouldNotSeeIt() throws {

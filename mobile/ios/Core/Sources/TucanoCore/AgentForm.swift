@@ -183,11 +183,21 @@ public struct AgentFields: Equatable, Sendable {
         }
     }
 
+    /// An agent this form needs no question about: one it saved itself, whole, or of the other person's only the fields
+    /// a question named, which the person chose to replace.
+    public struct Known: Sendable {
+        let fields: AgentFields
+        let named: [Sent]
+        public init(_ fields: AgentFields, only named: [Sent] = Sent.allCases) { self.fields = fields; self.named = named }
+    }
+
     /// What saving would replace that someone else changed since the form opened. `known`: what the person already chose
     /// to replace, and what this form saved itself. The server keeps the last it gets.
-    public func overwritten(_ current: Agent, since was: AgentFields, known: [AgentFields] = []) -> [Sent] {
+    public func overwritten(_ current: Agent, since was: AgentFields, known: [Known] = []) -> [Sent] {
         let sent = changes(current.id, since: was) ?? [:], theirs = AgentFields(current, in: [])
-        return Sent.allCases.filter { field in sent[field.rawValue] != nil && !([was, self] + known).contains { $0.same(field, as: theirs) } }
+        return Sent.allCases.filter { field in
+            sent[field.rawValue] != nil && !([Known(was), Known(self)] + known).contains { $0.named.contains(field) && $0.fields.same(field, as: theirs) }
+        }
     }
 
     /// How the server refuses a name or a handle in use, in each of its languages: its answer brings no code to this app.

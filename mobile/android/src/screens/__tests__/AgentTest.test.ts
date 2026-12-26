@@ -72,7 +72,7 @@ beforeEach(() => {
   }
 })
 
-interface Shown { title?: string; checked?: boolean; enabled?: boolean; onChange?: (on: boolean) => void; onClick?: () => void; onConfirm?: () => void; onValueChange?: (text: string) => void; onSelect?: (id: string) => void; options?: [string, string][]; footer?: string | null; message?: string; confirmEnabled?: boolean }
+interface Shown { title?: string; checked?: boolean; enabled?: boolean; onChange?: (on: boolean) => void; onClick?: () => void; onConfirm?: () => void; onDismiss?: () => void; onValueChange?: (text: string) => void; onSelect?: (id: string) => void; options?: [string, string][]; footer?: string | null; message?: string; confirmEnabled?: boolean }
 const find = (all: Piece[], type: string, title?: string): Shown | undefined =>
   all.find((p) => p.type === type && (title === undefined || p.props.title === title))?.props as Shown | undefined
 const says = (all: Piece[], text: string): boolean => JSON.stringify(all.map((p) => ({ ...p.props, children: typeof p.props.children === 'string' ? p.props.children : null }))).includes(text)
@@ -187,12 +187,47 @@ describe('the form of an agent', () => {
   test('what this form saved itself is not someone else: a channel that failed can be asked for again', async () => {
     team = [agent({ role: 'Pesquisa' })]
     const place = (): ReactElement => changing(agent({ role: 'Pesquisa' }))
-    answer = async () => { team = [agent({ role: 'Redação' })]; throw new phone.Refusal('channel') }
+    answer = async () => {
+      team = [agent({ role: 'Redação' })]
+      ;(sent.at(-1)![4] as () => void)()
+      throw new phone.Refusal('channel')
+    }
     type(place(), 'Pesquisa', 'Redação')
     await save(place())
     type(place(), 'Redação', 'Revisão')
     expect(find(await save(place()), 'Confirm', 'Este agente mudou')).toBeUndefined()
     expect(sent.map((s) => (s[3] as AgentFields).role)).toEqual(['Redação', 'Revisão'])
+  })
+
+  test('what the server refused was never saved: the same from someone else is asked about', async () => {
+    team = [agent({ role: 'Pesquisa' })]
+    const place = (): ReactElement => changing(agent({ role: 'Pesquisa' }))
+    answer = async () => { throw new phone.Refusal('no') }
+    type(place(), 'Pesquisa', 'Redação')
+    await save(place())
+    team = [agent({ role: 'Redação' })]
+    type(place(), 'Redação', 'Revisão')
+    expect(find(await save(place()), 'Confirm', 'Este agente mudou')).toBeDefined()
+    expect(sent).toHaveLength(1)
+  })
+
+  test('only what the question named may be replaced: another field they changed is asked about too', async () => {
+    const theirs = agent({ role: 'Dela', instructions: 'As dela.' })
+    team = [agent({ role: 'Pesquisa', instructions: 'Pesquise.' })]
+    const place = (): ReactElement => changing(agent({ role: 'Pesquisa', instructions: 'Pesquise.' }))
+    type(place(), 'Pesquise.', 'As minhas.')
+    team = [theirs]
+    answer = async () => { throw new phone.Refusal('no') }
+    find(await save(place()), 'Confirm', 'Este agente mudou')!.onConfirm!()
+    find(onScreen(place()), 'Confirm', 'Este agente mudou')!.onDismiss!()
+    await Promise.all(working)
+    expect(sent).toHaveLength(1)
+    // The instructions were agreed to. The role never was.
+    await save(place())
+    expect(sent).toHaveLength(2)
+    type(place(), 'Pesquisa', 'Meu')
+    expect(find(await save(place()), 'Confirm', 'Este agente mudou')).toBeDefined()
+    expect(sent).toHaveLength(2)
   })
 
   describe('while a draft is written', () => {

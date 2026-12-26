@@ -163,14 +163,17 @@ const sameField = {
 } as const
 export type SentField = keyof typeof sameField
 
+/** What the person chose to replace: of the other person's agent, only the fields the question named. */
+export const agreed = (theirs: AgentFields, named: readonly SentField[]): Partial<AgentFields> => Object.fromEntries(named.map((field) => [field, theirs[field]]))
+
 /**
  * What saving would replace that someone else changed since the form opened. `known`: what the person already chose to
  * replace, and what this form saved itself. The server keeps the last it gets.
  */
-export function overwritten(was: AgentFields, now: AgentFields, current: Agent, ...known: readonly AgentFields[]): SentField[] {
+export function overwritten(was: AgentFields, now: AgentFields, current: Agent, ...known: readonly Partial<AgentFields>[]): SentField[] {
   const sent = changes(current.id, was, now) ?? {}
   const theirs = agentFields(current, [])
-  return (Object.keys(sameField) as SentField[]).filter((field) => field in sent && ![was, now, ...known].some((mine) => sameField[field](mine, theirs)))
+  return (Object.keys(sameField) as SentField[]).filter((field) => field in sent && ![was, now, ...known].some((mine) => sameField[field]({ ...was, ...mine }, theirs)))
 }
 
 /** Whether this person may change who is in a channel: its maker, and an administrator when it is open to everyone. */

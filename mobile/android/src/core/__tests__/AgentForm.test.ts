@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import {
-  type AgentFields, AgentLimits, JobDraft, agentFields, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
+  type AgentFields, AgentLimits, JobDraft, agentFields, agreed, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
   firstAsked, inTest, isReleased, madeAfterAll, mayBeMade, nameInUse, newAgent, openForm, overwritten, readsWiki, savesForm, shownInTest, takeDraft, unseen, wikiChoices, wikiKnown, wikiReading,
   withAvatar, withColor, withWiki,
 } from '../AgentForm'
@@ -245,9 +245,20 @@ test('saved already, and asked again because a channel did not take it, there is
 test('what the person chose to replace is asked no more, and what changed after they chose is', () => {
   const mine = now({ role: 'Meu', instructions: 'As minhas.' })
   const seen = theirs({ role: 'Dela' })
-  expect(overwritten(was, mine, seen, agentFields(seen, []))).toEqual([])
-  expect(overwritten(was, mine, theirs({ role: 'Dela', instructions: 'As dela.' }), agentFields(seen, []))).toEqual(['instructions'])
-  expect(overwritten(was, mine, theirs({ role: 'Outra vez' }), agentFields(seen, []))).toEqual(['role'])
+  const known = agreed(agentFields(seen, []), ['role'])
+  expect(overwritten(was, mine, seen, known)).toEqual([])
+  expect(overwritten(was, mine, theirs({ role: 'Dela', instructions: 'As dela.' }), known)).toEqual(['instructions'])
+  expect(overwritten(was, mine, theirs({ role: 'Outra vez' }), known)).toEqual(['role'])
+})
+
+test('what the question did not name is still asked about when the person changes it later', () => {
+  const current = theirs({ role: 'Dela', instructions: 'As dela.' })
+  const mine = now({ instructions: 'As minhas.' })
+  const shown = overwritten(was, mine, current)
+  expect(shown).toEqual(['instructions'])
+  // Saving failed, and then the role is changed too.
+  const known = agreed(agentFields(current, []), shown)
+  expect(overwritten(was, { ...mine, role: 'Meu' }, current, known, mine)).toEqual(['role'])
 })
 
 test('an agent made by a call whose answer never came is found again', () => {

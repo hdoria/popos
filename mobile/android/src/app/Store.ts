@@ -1536,10 +1536,21 @@ export class Store {
       throw e
     }
   }
-  /** Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. */
-  async updateAgent(a: Agent, was: AgentFields, now: AgentFields): Promise<void> {
+  /**
+   * Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. `mayBeSaved`:
+   * the server took the change, or its answer never came. Not called for one it refused.
+   */
+  async updateAgent(a: Agent, was: AgentFields, now: AgentFields, mayBeSaved: () => void = () => {}): Promise<void> {
     const p = changes(a.id, was, now)
-    if (p !== null) await this.naming(this.request('updateAgent', p))
+    if (p !== null) {
+      try {
+        await this.naming(this.request('updateAgent', p))
+      } catch (e) {
+        if (e instanceof Refusal && e.offline) mayBeSaved()
+        throw e
+      }
+      mayBeSaved()
+    }
     for (const c of channelChanges(a.id, was, now, this.conversations)) await this.setMembers(c.id, c.agentIds)
   }
   /** What an agent for this job would be told. Nothing is saved. */
