@@ -9,6 +9,7 @@ import { L, locale } from "../../../shared/lang";
 import type { ConfirmedEmail, MyEmail } from "../../../shared/sign-in-email";
 import { askedHere, dropAsked, keepAsked } from "../asked-email";
 import { call } from "../rpc";
+import { NoAnswer } from "../rpc-errors";
 import { navigate, toast, useStore } from "../store";
 import { useReadAgain } from "../use-read-again";
 import { LoadFailed } from "./AccessOrigins";
@@ -267,6 +268,54 @@ function Address({
   );
 }
 
+// The read that follows a code asked for, when the network lost it, and the code
+// that was left when that one was asked for.
+interface LostRead {
+  left: number | undefined;
+  nth: number;
+  words: string;
+}
+
+// What the last thing done in the form left to be said, and the code left in it.
+// `shown` is the number of the read shown (use-read-again.ts).
+function useDone(shown: number): {
+  error: string;
+  left: number | undefined;
+  // The network lost the read that follows a code asked for.
+  loses: (nth: number, words: string) => void;
+  say: (words: string) => void;
+  setLeft: (left: number | undefined) => void;
+} {
+  // The code that is over here, or left to type another address: a read that
+  // comes late may still have it.
+  const [left, setLeft] = useState<number>();
+  // What was answered: no read changes it.
+  const [answered, setAnswered] = useState("");
+  const [lostRead, setLostRead] = useState<LostRead>();
+  if (lostRead !== undefined && shown > lostRead.nth) {
+    // One that began later came, and says what the lost one would have, also of
+    // the same code asked for again. A code left since then stays left.
+    setLostRead(undefined);
+    setLeft((now) => (now === lostRead.left ? undefined : now));
+  }
+  return {
+    error: answered === "" ? (lostRead?.words ?? "") : answered,
+    left,
+    loses: (nth, words) => {
+      // One that began later and was lost first is still the one to wait for.
+      setLostRead((lost) =>
+        lost !== undefined && lost.nth > nth ? lost : { left, nth, words }
+      );
+    },
+    say: (words) => {
+      setAnswered(words);
+      // Said no more, and what a newer read brings of its code still to come.
+      setLostRead((lost) => lost && { ...lost, words: "" });
+    },
+    setLeft,
+  };
+}
+
 export function MyEmailRow({ personId }: { personId: string }): ReactNode {
   const rev = useStore((s) => s.myEmailRev);
   const {
@@ -275,13 +324,11 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
     reading,
     retry,
     said,
+    shown,
   } = useReadAgain(askMine, rev);
+  const { error, left, loses, say, setLeft } = useDone(shown);
   const [writing, setWriting] = useState(false);
-  // The code that is over here, or left to type another address: a read that
-  // comes late may still have it.
-  const [left, setLeft] = useState<number>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const failed = said ? retry : undefined;
   if (!mine) {
     return failed === undefined ? null : (
@@ -294,11 +341,11 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
   const pending = waiting?.resendAt === left ? undefined : waiting;
   const during = async (work: () => Promise<void>): Promise<void> => {
     setBusy(true);
-    setError("");
+    say("");
     try {
       await work();
     } catch (error_) {
-      setError(message(error_));
+      say(message(error_));
     }
     setBusy(false);
   };
@@ -307,7 +354,7 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
       const asked = await call("askMyEmail", { email });
       if ("retryAt" in asked) {
         const minutes = minutesTo(asked.retryAt);
-        setError(L("shared.signIn.limited", { minutes }));
+        say(L("shared.signIn.limited", { minutes }));
       } else {
         // Typed in its field, not sent again from a form that may show another's,
         // and not over a code for the same one that may have counted.
@@ -319,13 +366,20 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
         }
         // Read again, not kept from the answer: by now the message may have been
         // refused. Until it comes, the code left is still the one known here.
-        const keepRead = reading();
-        const now = await askMine();
-        // Asked for again at once, the code left is the one that counts.
-        setLeft(undefined);
-        // Refused while this was on its way, another read began for the news.
-        keepRead(now);
-        setWriting(false);
+        const { keepRead, nth } = reading();
+        try {
+          const now = await askMine();
+          // Asked for again at once, the code left is the one that counts.
+          setLeft(undefined);
+          // Refused while this was on its way, another read began for the news.
+          keepRead(now);
+          setWriting(false);
+        } catch (error_) {
+          if (!(error_ instanceof NoAnswer)) {
+            throw error_;
+          }
+          loses(nth, message(error_));
+        }
       }
     });
   };
@@ -345,7 +399,7 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
       if (done.status !== "gone") {
         codeMayCount(personId, to, 0);
       }
-      setError(wrongWords(done));
+      say(wrongWords(done));
       if (done.status !== "wrong" || done.left === 0) {
         // The code is over. How the address stands, only a read says.
         setLeft(waiting?.resendAt);
@@ -379,14 +433,16 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
             void confirm(code);
           }}
           onOther={() => {
-            setError("");
+            say("");
             setLeft(pending.resendAt);
             setWriting(true);
           }}
         />
       )}
+      {/* By code: a screen reader says it again when the next one can't go
+          either, and not at each read. */}
       {pending?.unsent === true && error === "" && (
-        <p className="note note--error" role="alert">
+        <p key={pending.resendAt} className="note note--error" role="alert">
           {L("ui.myEmail.unsent", { email: pending.email })}
         </p>
       )}

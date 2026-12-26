@@ -45,6 +45,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var conversationId: String
     public var requestId: String // the message that asked for it: each agent it called has a reply of its own
     public var threadId: String?
+    public var answerId: String? // the agent's message, once written
     public var status: String // pending | running | done | failed | refused | cancelled
     public var picked: String? // lead | auto | choosing: who answers a message that named no agent; "choosing" is the choice itself
     public var reason: String?
@@ -52,12 +53,13 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var leadOut: Bool // why the channel's lead stayed out, not a reply of its own
     public var draft: String? // its words so far, only while it is written
     public var searching: Bool // looking on the web right now
+    public internal(set) var proposal: ToolProposal? // what its answer proposed, for this person to decide
     var truncated: Bool
     var unavailable: Bool
     var now: [JSON?] // what it is reading or writing, and all the rest of it, as they came: only to tell news apart
     var rest: [String: JSON]
 
-    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, status, picked, reason, considering = "reading", leadOut, draft, step, truncated, unavailable = "attemptUnavailable" }
+    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, answerId, status, picked, reason, considering = "reading", leadOut, draft, step, proposal, truncated, unavailable = "attemptUnavailable" }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -65,6 +67,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         conversationId = c.value(.conversationId, "")
         requestId = c.value(.requestId, "")
         threadId = c.maybe(.threadId)
+        answerId = c.maybe(.answerId)
         status = c.value(.status, "")
         picked = c.maybe(.picked)
         reason = c.maybe(.reason)
@@ -72,6 +75,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         leadOut = c.value(.leadOut, false)
         draft = c.maybe(.draft)
         if case .object(let step)? = c.maybe(.step) as JSON? { searching = step["kind"] == .string("web") } else { searching = false }
+        proposal = c.maybe(.proposal)
         truncated = c.value(.truncated, false)
         unavailable = c.value(.unavailable, false)
         rest = try d.singleValueContainer().decode([String: JSON].self)
@@ -125,6 +129,8 @@ public struct ReplyBook: Sendable {
     private var atOpening: [AtWork] = []
     // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
     private var heardWords: [String: [String: String]] = [:]
+    private var watched: Set<String> = [] // the proposals seen waiting, until their end was read
+    private var places: [String: String] = [:] // where each proposal seen here was made
     public init() {}
 
     /// A new snapshot: what was here is from before it.
@@ -153,6 +159,10 @@ public struct ReplyBook: Sendable {
 
     private mutating func keep(_ conversationId: String, _ list: [AgentReply]) {
         let heard = heardWords[conversationId] ?? [:]
+        for p in list.compactMap(\.proposal) {
+            places[p.id] = conversationId
+            if p.waits { watched.insert(p.id) }
+        }
         lists[conversationId] = list.map { r in
             // One without words may be from after this person lost them: it is taken as it came.
             guard r.draft != nil, let words = heard[r.id] else { return r }
@@ -195,13 +205,19 @@ public struct ReplyBook: Sendable {
         return true
     }
 
-    public mutating func forget(_ conversationId: String) {
+    /// This person reads that conversation no more. Returns the proposals that went with it, for what was written over them to go too.
+    @discardableResult
+    public mutating func forget(_ conversationId: String) -> [String] {
+        let proposals = places.filter { $0.value == conversationId }.map(\.key)
+        for id in proposals { places[id] = nil }
+        watched.subtract(proposals)
         clock += 1
         told[conversationId] = clock
         lists[conversationId] = nil
         news[conversationId] = nil
         heardWords[conversationId] = nil
         atOpening.removeAll { $0.conversationId == conversationId }
+        return proposals
     }
 
     /// Taken when a read goes out; `read` gives it back with the answer.
@@ -227,6 +243,44 @@ public struct ReplyBook: Sendable {
         let own = shown(conversationId).filter { !$0.leadOut }
         let last = own.first { !$0.considering }
         return own.filter { $0.requestId == last?.requestId && $0.attempt != nil && ($0.choosing || !archived($0.agentId)) && (thread == nil || $0.threadId == thread) }
+    }
+
+    /// What agents propose and this person hasn't decided, the oldest first: of a conversation, of a thread, or everywhere.
+    /// Agents paused or not, each can still be refused.
+    public func proposed(_ conversationId: String? = nil, thread: String? = nil) -> [AgentReply] {
+        let all = conversationId.map { lists[$0] ?? [] } ?? lists.sorted { $0.key < $1.key }.flatMap(\.value)
+        return all.filter { $0.proposal?.waits == true && (thread == nil || $0.threadId == thread) }
+            .reversed()
+            .sorted { ($0.proposal?.createdAt ?? 0) < ($1.proposal?.createdAt ?? 0) }
+    }
+
+    /// Whether what an agent proposed with this message still waits for this person.
+    public func waitsOver(_ messageId: String) -> Bool { proposed().contains { $0.answerId == messageId } }
+
+    /// The latest one here that ended after this phone saw it wait, until it is closed: decided here or anywhere else, or out of time.
+    public func ended(_ conversationId: String, thread: String? = nil) -> AgentReply? {
+        guard let last = lists[conversationId]?.first(where: { $0.proposal != nil && (thread == nil || $0.threadId == thread) }), let p = last.proposal else { return nil }
+        return !p.waits && watched.contains(p.id) ? last : nil
+    }
+
+    public mutating func close(_ proposalId: String) { watched.remove(proposalId) }
+
+    /// Every one that ended, of the conversations read so far, the newest first.
+    public var allEnded: [AgentReply] {
+        lists.sorted { $0.key < $1.key }.flatMap(\.value).filter { $0.proposal?.waits == false }
+            .sorted { ($0.proposal?.createdAt ?? 0) > ($1.proposal?.createdAt ?? 0) }
+    }
+
+    /// The server took a decision, on this reply's proposal when it is given: a read already on its way is from before it.
+    public mutating func decided(_ conversationId: String, reply: String?) {
+        clock += 1
+        told[conversationId] = clock
+        if let i = lists[conversationId]?.firstIndex(where: { $0.id == reply }) { lists[conversationId]?[i].proposal = nil }
+    }
+
+    /// How a proposal is now, when it is here.
+    public func proposal(_ conversationId: String, _ id: String) -> ToolProposal? {
+        lists[conversationId]?.first { $0.proposal?.id == id }?.proposal
     }
 
     /// The latest one, when it ended badly and there is nothing to try: only said, by the page's rule (PostgresAgents.tsx ReplyLines).

@@ -16,6 +16,7 @@ import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { delay } from '../core/L';
 import { Author, at, obj, plain, type Agent, type Connector, type Routine } from '../core/Models';
+import { shownInTest } from '../core/AgentForm';
 import { decodeChoice, modelOf } from '../core/AiOptions';
 import aiCatalog from '../generated/ai-catalog.json';
 import { AgentFace } from '../ui/Components';
@@ -27,9 +28,13 @@ import { Confirm, Empty, Screen, TopBar } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AgentEditor } from './AgentEditor';
-import { BrowserCard, ComputerCard } from './AgentPanels';
+import { AgentMemoriesOf } from './AgentMemories';
+import { AgentInTest, TestBadge } from './AgentTest';
+import { AgentExport, AgentImport } from './AgentTransfer';
+import { computerWord } from './Computers';
 import { startsInvites } from './Invites';
 import { PeopleContent } from './People';
+import { OpenRoutine, opens } from './OpenRoutine';
 import { RoutineEditor } from './RoutineEditor';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
 import { TeamMeeting, TeamWikiAdd, TeamWikiPart } from './TeamPending';
@@ -46,6 +51,7 @@ export function TeamScreen() {
   const [part, setPart] = useState(0); // 0 Agentes, 1 Pessoas, 2 Wiki
   const [creating, setCreating] = useState(false);
   const [meeting, setMeeting] = useState(false); // the Tuca making a new agent with you
+  const [importing, setImporting] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [menu, setMenu] = useState(false);
 
@@ -71,6 +77,7 @@ export function TeamScreen() {
               <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} containerColor={T.panel}>
                 <MenuChoice title={t('Novo agente com a Tuca')} icon={Icons.AutoAwesome} onClick={() => { setMenu(false); setMeeting(true); }} />
                 <MenuChoice title={t('Criar do zero')} icon={Icons.EditNote} onClick={() => { setMenu(false); setCreating(true); }} />
+                {store.importsAgents ? <MenuChoice title={t('Importar de um arquivo')} icon={Icons.Upload} onClick={() => { setMenu(false); setImporting(true); }} /> : null}
               </DropdownMenu>
             </View>
           ) : null}
@@ -116,6 +123,7 @@ export function TeamScreen() {
         </Refreshable>
       )}
       {creating ? <AgentEditor existing={null} created={(id: string | null) => { if (id !== null) store.go(Route.Agent(id)); }} onDismiss={() => setCreating(false)} /> : null}
+      {importing ? <AgentImport onDismiss={() => setImporting(false)} /> : null}
       {meeting ? <TeamMeeting done={() => setMeeting(false)} /> : null}
     </View>
   );
@@ -134,7 +142,10 @@ function AgentCard({ store, a }: { store: Store; a: Agent }) {
       style={{ alignSelf: 'stretch', minHeight: 196, borderRadius: 28, overflow: 'hidden', backgroundColor: T.agentSoft(a.color, a.customColor), padding: 16, justifyContent: 'space-between' }}
     >
       <View>
-        <AgentFace agent={a} size={64} working={Presence.isWorking(presence)} />
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <AgentFace agent={a} size={64} working={Presence.isWorking(presence)} />
+          <TestBadge agent={a} />
+        </View>
         <Text numberOfLines={1} ellipsizeMode="tail" style={[display(22, 'black'), { color: T.text, marginTop: 14 }]}>{a.name}</Text>
         <Text numberOfLines={2} ellipsizeMode="tail" style={[body(13, 'semibold'), { color: T.agentText(a.color, a.customColor) }]}>{a.role}</Text>
         <View style={{ height: 8 }} />
@@ -210,7 +221,7 @@ export function usageTokens(n: number): string {
 
 /**
  * One agent: who it is and what it's doing, a conversation a tap away; what it did this month, what
- * it may use, what it does on its own; its computer and browser. (AgentScreen)
+ * it may use, what it does on its own. (AgentScreen)
  */
 export function AgentScreen({ agentId }: { agentId: string }) {
   const store = useStore();
@@ -219,6 +230,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
   const shown = useTabShown();
   const [editing, setEditing] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [routine, setRoutine] = useState<Routine | null>(null);
   const a = store.agent(agentId);
   const gone = a == null;
@@ -242,13 +254,12 @@ export function AgentScreen({ agentId }: { agentId: string }) {
   }
   const latest = Array.from(store.messages.values()).filter(m => Author.agentId(m.author) === a.id && m.isAnswer)
     .sort((u,v) => v.at - u.at)[0];
-  const computer = a.computer && store.serves('computerAction');
-  const browser = store.browsers[a.id] != null && store.serves('browserAction', 'browserInput');
   return (
     <View style={{ flex: 1, backgroundColor: T.bg }}>
       <ScrollView style={{ flex: 1 }}>
         <AgentHero store={store} a={a} />
         <View style={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 28, gap: 22 }}>
+          <AgentInTest agent={a} />
           {latest && <Pressable accessibilityRole="button" onPress={()=>store.openResult(latest)} style={{backgroundColor:T.panel,borderRadius:20,padding:16,gap:8}}>
             <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Última entrega')} · {When.ago(latest.at)}</Text>
             <Text numberOfLines={3} style={[body(15),{color:T.text2}]}>{latest.text}</Text>
@@ -258,14 +269,8 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           </Pressable>}
           <AgentMonth store={store} a={a} />
           <AgentTools store={store} a={a} />
-          <AgentRoutines store={store} a={a} edit={(r) => { if (store.canEdit(r)) setRoutine(r); }} />
-          {computer || browser ? (
-            <View style={{ gap: 10 }}>
-              <GroupLabel text={t('Computador e navegador')} />
-              {computer ? <ComputerCard agent={a} /> : null}
-              {browser ? <BrowserCard agent={a} /> : null}
-            </View>
-          ) : null}
+          <AgentRoutines store={store} a={a} edit={(r) => { if (opens(store, r)) setRoutine(r); }} />
+          <AgentMemoriesOf key={a.id} agent={a} />
           <AgentDetails store={store} a={a} />
         </View>
       </ScrollView>
@@ -275,14 +280,18 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           background="transparent"
           actions={
             // Archiving is in the editor.
-            store.offers(a) === 'edit' ? (
-              <HeroAction icon={Icons.Edit} label={t('Editar %@', a.name)} onClick={() => setEditing(true)} />
-            ) : store.offers(a) === 'restore' && store.serves('archiveAgent') ? (
-              <HeroAction icon={Icons.Undo} label={t('Trazer de volta pro time')} onClick={() => setRestoring(true)} />
-            ) : null
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {store.exportsAgents && !a.archived && !a.deleted ? <HeroAction icon={Icons.IosShare} label={t('Exportar')} onClick={() => setExporting(true)} /> : null}
+              {store.offers(a) === 'edit' ? (
+                <HeroAction icon={Icons.Edit} label={t('Editar %@', a.name)} onClick={() => setEditing(true)} />
+              ) : store.offers(a) === 'restore' && store.serves('archiveAgent') ? (
+                <HeroAction icon={Icons.Undo} label={t('Trazer de volta pro time')} onClick={() => setRestoring(true)} />
+              ) : null}
+            </View>
           }
         />
       </View>
+      {exporting ? <AgentExport agent={a} onDismiss={() => setExporting(false)} /> : null}
       {editing ? <AgentEditor existing={a} onDismiss={() => setEditing(false)} /> : null}
       {restoring ? (
         <Confirm
@@ -301,7 +310,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           }
         />
       ) : null}
-      {routine != null ? <RoutineEditor existing={routine} onDismiss={() => setRoutine(null)} /> : null}
+      {routine != null ? <OpenRoutine routine={routine} onDismiss={() => setRoutine(null)} /> : null}
     </View>
   );
 }
@@ -360,6 +369,7 @@ function AgentHero({ store, a }: { store: Store; a: Agent }) {
       {status.length > 0 ? (
         <Text style={[body(15, 'semibold'), { color: T.agentText(a.color, a.customColor), textAlign: 'center', marginTop: 2 }]}>{status}</Text>
       ) : null}
+      {shownInTest(a) ? <View style={{ marginTop: 8 }}><TestBadge agent={a} /></View> : null}
       <Pressable
         onPress={() => {
           haptics.impact();
@@ -440,7 +450,7 @@ function caseInsensitive(x: string, y: string): number {
   return x.length - y.length;
 }
 
-/** Pode usar: the web, its computer and browser, the connectors it was given and how. */
+/** Pode usar: the web, the computer, the connectors it was given and how. */
 function AgentTools({ store, a }: { store: Store; a: Agent }) {
   const T = useTheme();
   const w = at(a.raw, 'web');
@@ -455,6 +465,10 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
     grants.push([c, l]);
   }
   grants.sort((p, q) => caseInsensitive(p[0].name, q[0].name));
+  const { computers } = store;
+  // Archived or brought back, who may use one is another list.
+  useEffect(() => void computers.read(), [computers, a.archived]);
+  const computer = computers.standing(a);
   const teal = T.agentText('teal');
   const tealSoft = T.agentSoft('teal');
   return (
@@ -462,9 +476,8 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
       <GroupLabel text={t('Pode usar')} />
       <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 4 }}>
         {web ? <ToolRow icon={Icons.Language} tint={teal} fill={tealSoft} name={t('Web')} access={t('Liberado')} accessColor={teal} /> : null}
-        {a.browser ? <ToolRow icon={Icons.Explore} tint={teal} fill={tealSoft} name={t('Navegador próprio')} access={t('Liberado')} accessColor={teal} /> : null}
-        {a.computer ? (
-          <ToolRow icon={Icons.DesktopWindows} tint={teal} fill={tealSoft} name={t('Computador')} access={a.computerKind === 'mac' ? t('Este computador') : t('Linux isolado')} accessColor={teal} />
+        {computer !== null ? (
+          <ToolRow icon={Icons.DesktopWindows} tint={teal} fill={tealSoft} name={t('Computador')} access={computerWord(computer)} accessColor={computer === 'ready' ? teal : T.warn} />
         ) : null}
         {grants.map(([c, level]) => {
           const writes = level === 'read_write';
@@ -480,7 +493,7 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
             />
           );
         })}
-        {!web && !a.browser && !a.computer && grants.length === 0 ? (
+        {!web && computer === null && grants.length === 0 ? (
           <View style={{ alignSelf: 'stretch', minHeight: 54, justifyContent: 'center' }}>
             <Text style={[body(15), { color: T.text3 }]}>{t('Só conversa: não usa ferramentas.')}</Text>
           </View>
@@ -496,7 +509,7 @@ function ToolRow({ icon, tint, fill, name, access, accessColor }: { icon: IconNa
     <View accessible style={{ alignSelf: 'stretch', minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <IconTile icon={icon} tint={tint} fill={fill} size={32} />
       <Text numberOfLines={1} ellipsizeMode="tail" style={[body(15, 'semibold'), { color: T.text, flex: 1 }]}>{name}</Text>
-      <Text numberOfLines={1} style={[body(14, 'semibold'), { color: accessColor }]}>{access}</Text>
+      <Text style={[body(14, 'semibold'), { color: accessColor, maxWidth: '60%', textAlign: 'right' }]}>{access}</Text>
     </View>
   );
 }
@@ -601,7 +614,7 @@ export function RoutinesScreen() {
       >
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, gap: 10 }}>
           {sorted.map((r) => (
-            <RoutineCard key={r.id} store={store} r={r} tap={() => { if (store.canEdit(r)) setEditing(r); }} />
+            <RoutineCard key={r.id} store={store} r={r} tap={() => { if (opens(store, r)) setEditing(r); }} />
           ))}
           {store.routines.length === 0 ? (
             <Empty
@@ -613,7 +626,7 @@ export function RoutinesScreen() {
           ) : null}
         </ScrollView>
       </Screen>
-      {editing != null ? <RoutineEditor existing={editing} onDismiss={() => setEditing(null)} /> : null}
+      {editing != null ? <OpenRoutine routine={editing} onDismiss={() => setEditing(null)} /> : null}
       {adding ? <RoutineEditor existing={null} onDismiss={() => setAdding(false)} /> : null}
     </>
   );

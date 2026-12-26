@@ -34,6 +34,8 @@ struct ChatScreen: View {
                     Button("Parar leitura", systemImage: "stop.circle.fill") { ReplyReader.shared.stop() }
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
+                if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) { AgentInTest(agent: a).padding(.horizontal, 12).padding(.bottom, 8) }
+                ChatProposal(conversationId: conversationId, thread: threadRootId)
                 ReplyAttempts(conversationId: conversationId, thread: threadRootId)
                 Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId))
             }
@@ -60,7 +62,7 @@ struct ChatScreen: View {
                     .accessibilityLabel("Mais opções")
                 }
             }
-            if threadRootId != nil {
+            if let threadRootId, !store.hidesSummary(threadRootId) {
                 ToolbarItem(placement: .primaryAction) { Button("Resumo", systemImage: "text.alignleft") { summary = true } }
             }
         }
@@ -406,7 +408,6 @@ struct MessageRow: View, Equatable {
                 }
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
-                if text.contains("`/") { CitedFiles(message: message) }
                 threadChip
             }
             Spacer(minLength: 28)

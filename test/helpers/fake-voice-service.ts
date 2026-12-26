@@ -30,8 +30,13 @@ export const readBody = async (
 export class FakeVoiceService {
   readonly rooms = new Map<string, Set<string>>();
   readonly asked: Asked[] = [];
+  // The agents brought into each room, and what they were told to say there.
+  readonly agents = new Map<string, Set<string>>();
+  readonly said: { agentId: string; callId: string; text: string }[] = [];
   // Answers every request with this, when set.
   status: number | undefined;
+  // Brings no agent into a room.
+  agentless = false;
   // Says it took someone out, and didn't.
   deaf = false;
   // Waited for before it gives a credential.
@@ -63,15 +68,22 @@ export class FakeVoiceService {
     if (this.status !== undefined) {
       return [this.status, { error: "secret words of the service" }];
     }
-    const [callId = "", what, who = ""] = path.split("/").slice(3);
+    const [callId = "", what, who = "", then] = path.split("/").slice(3);
     if (req.method === "POST" && callId === "") {
       const id = String(body.callId);
       this.rooms.set(id, this.rooms.get(id) ?? new Set());
       return [204];
     }
+    if (then === "say") {
+      this.said.push({ agentId: who, callId, text: String(body.text) });
+      return [204];
+    }
     const room = this.rooms.get(callId);
     if (!room) {
       return [404, { code: "call_not_found" }];
+    }
+    if (what === "agents") {
+      return this.bring(callId, String(body.agentId));
     }
     if (what === "tokens") {
       await this.slow;
@@ -89,5 +101,14 @@ export class FakeVoiceService {
       this.rooms.delete(callId);
     }
     return [204];
+  }
+
+  private bring(callId: string, agentId: string): [number, unknown?] {
+    if (this.agentless) {
+      return [502];
+    }
+    const agents = this.agents.get(callId) ?? new Set();
+    this.agents.set(callId, agents.add(agentId));
+    return [200, { state: "joining", voice: "on", voiceId: "voice-1" }];
   }
 }

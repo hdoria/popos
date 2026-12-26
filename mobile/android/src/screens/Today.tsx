@@ -32,16 +32,19 @@ import { Notifications } from '../app/Notifications'
 import { Refusal, useStore, type Store } from '../app/Store'
 import { emphasized, markdownSafe } from '../app/TabBar'
 import { Agent, Approval, Question, Routine, WaitingDocument } from '../core/Models'
+import type { AgentReply } from '../core/Replies'
 import { DocumentReview } from './Documents'
 import { AgentFace } from '../ui/Components'
 import { card, Field, Icon, IconTile, Icons, Pill } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { Screen } from '../ui/Scaffolds'
+import { useStanding } from '../ui/Standing'
 import { alpha, body, display, softShadow, useTheme, type Color } from '../ui/Theme'
 import { When } from '../ui/When'
 import { ApprovalCard, ApprovalSheet } from './Approvals'
 import { AnswerSheet, AskedRow } from './Asked'
 import { StoreAskCard } from './Decisions'
+import { Proposal } from './Proposals'
 import { FirstSteps } from './StartFirstSteps'
 import { rememberDictation, type Dictation } from './TalkDictation'
 
@@ -54,6 +57,7 @@ type Need =
   | { readonly kind: 'ask'; readonly q: Question }
   | { readonly kind: 'approve'; readonly a: Approval }
   | { readonly kind: 'document'; readonly d: WaitingDocument }
+  | { readonly kind: 'proposal'; readonly r: AgentReply }
 
 function needId(n: Need): string {
   switch (n.kind) {
@@ -63,6 +67,8 @@ function needId(n: Need): string {
       return 'k' + n.q.id
     case 'document':
       return 'd' + n.d.id
+    case 'proposal':
+      return 'm' + n.r.id
   }
 }
 
@@ -92,6 +98,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
   const needs: Need[] = [
     ...store.asked.map((q): Need => ({ kind: 'ask', q })),
     ...store.pendingApprovals.map((a): Need => ({ kind: 'approve', a })),
+    ...store.proposals().map((r): Need => ({ kind: 'proposal', r })),
     ...store.waitingDocuments.map((d): Need => ({ kind: 'document', d })),
   ]
   const anyoneWorking = store.team.some((a) => store.isWorking(a.id))
@@ -147,7 +154,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
             }}
             answer={setAnswering}
           />
-        ) : !anyoneWorking && store.phase === 'live' ? (
+        ) : !anyoneWorking && store.phase === 'live' && store.inboxKnown ? (
           <AllClear style={{ marginHorizontal: 20 }} />
         ) : null}
         {store.phase === 'live' && <ActivityFeed />}
@@ -398,7 +405,7 @@ function AlertsCard({ style }: { style?: StyleProp<ViewStyle> }) {
 
 // MARK: what needs you, one card at a time
 
-function NeedsYou({
+export function NeedsYou({
   all,
   style,
   openConversation,
@@ -497,9 +504,16 @@ function NeedsYou({
               }}
             >
               {n.kind === 'ask' ? (
-                <QuestionCard q={n.q} openConversation={openConversation} answer={answer} />
+                <QuestionCard q={n.q} among={idsKey} openConversation={openConversation} answer={answer} />
               ) : n.kind === 'document' ? (
-                <DocumentReview document={n.d} big />
+                <DocumentReview document={n.d} among={idsKey} big />
+              ) : n.kind === 'proposal' ? (
+                <>
+                  <Proposal reply={n.r} among={idsKey} />
+                  <View style={{ paddingTop: 8 }}>
+                    <SoftChoice title={t('Abrir a conversa')} onClick={() => openConversation(n.r.conversationId)} />
+                  </View>
+                </>
               ) : (
                 <ApprovalNeedCard a={n.a} decide={decide} />
               )}
@@ -580,13 +594,15 @@ function confirmHaptic(): void {
   else void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
 }
 
-function QuestionCard({ q, openConversation, answer }: { q: Question; openConversation: (id: string) => void; answer: (q: Question) => void }) {
+function QuestionCard({ q, among, openConversation, answer }: { q: Question; among: string; openConversation: (id: string) => void; answer: (q: Question) => void }) {
   const store = useStore()
   const [busy, setBusy] = useState(false) // answered with one tap, on its way
+  const takes = useStanding(among)
   const name = agentName(store, q.agentId)
   const parts = QuickAnswers.split(q.text)
 
   const reply = (text: string) => {
+    if (!takes()) return
     setBusy(true)
     store.launch(async () => {
       try {
@@ -602,6 +618,7 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
   }
 
   const dismiss = () => {
+    if (!takes()) return
     setBusy(true)
     store.launch(async () => {
       try {
@@ -622,7 +639,7 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
       <>
         {who}
         <View style={{ paddingTop: 14 }}>
-          <StoreAskCard id={q.id} questions={q.decisions} saved={q.answers} />
+          <StoreAskCard id={q.id} questions={q.decisions} saved={q.answers} takes={takes} />
           <View style={{ paddingTop: 8 }}>
             <SoftChoice title={t('Dispensar')} disabled={busy} onClick={dismiss} />
           </View>
@@ -910,6 +927,7 @@ export function InboxScreen() {
   const nav = useNav()
   const T = useTheme()
   const [answering, setAnswering] = useState<Question | null>(null)
+  const among = [...store.asked, ...store.pendingApprovals, ...store.proposals(), ...store.waitingDocuments].map((x) => x.id).join()
   return (
     <Screen title={t('Precisa de você')} onBack={() => nav.back()}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, gap: 14 }}>
@@ -921,9 +939,14 @@ export function InboxScreen() {
         {store.pendingApprovals.map((a) => (
           <ApprovalCard key={'a' + a.id} approval={a} />
         ))}
+        {store.proposals().map((r) => (
+          <View key={'m' + r.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
+            <Proposal reply={r} among={among} />
+          </View>
+        ))}
         {store.waitingDocuments.map((d) => (
           <View key={'d' + d.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
-            <DocumentReview document={d} />
+            <DocumentReview document={d} among={among} />
           </View>
         ))}
         <View style={{ height: 12 }} />

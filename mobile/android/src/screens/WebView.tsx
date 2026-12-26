@@ -357,11 +357,3 @@ export function ShareSheet({ items, onDismiss }: { items: File[]; onDismiss: () 
   }, [items]);
   return null;
 }
-
-/** Text to share or save as a file in the shared cache (an exported team). */
-export function youSharedFile(name: string, text: string): File {
-  const file = new File(sharedFolder(), name);
-  file.create({ overwrite: true });
-  file.write(text);
-  return file;
-}

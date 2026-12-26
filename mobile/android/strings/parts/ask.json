@@ -3,6 +3,7 @@
   "Anterior": "Previous",
   "Confira antes de enviar": "Check before sending",
   "Escreva sua resposta…": "Write your answer…",
+  "Esperando outra pessoa decidir.": "Waiting for someone else to decide.",
   "Marque quantas quiser": "Tick as many as you like",
   "Mudar esta resposta": "Change this answer",
   "Não consegui enviar as respostas.": "I couldn't send the answers.",
@@ -11,6 +12,7 @@
   "Pergunta": "Question",
   "Próxima": "Next",
   "Respondendo no lugar de %@": "Answering for %@",
+  "Roda no computador de %@: só essa pessoa decide.": "It runs on %@'s computer: only they can decide.",
   "Toque numa opção": "Tap an option",
   "Toque numa resposta pra mudar": "Tap an answer to change it"
 }

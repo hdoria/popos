@@ -161,7 +161,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareAnyFile?: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareAnyFile?: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -380,7 +380,7 @@ export class PostgresChat {
       await refuseWhilePaused(c)
       const next = await takeRoutine(c, at.person, conversation, at.ownerId, id, now, due)
       if (!next) return
-      return { by: 'routine', shared: next.shared, conversation, person: at.person, agentId: next.agentId, id, run: next.run, text: next.prompt }
+      return { by: 'routine', shared: next.shared, conversation, person: at.person, agentId: next.agentId, id, run: next.run, revision: next.revision, text: next.prompt }
     })
   }
 
@@ -642,7 +642,7 @@ export class PostgresChat {
           message.asked = true
         }
         if (w.by === 'agent' && w.gate.notify) to.unread = to.unread.filter(id => w.gate.notify!.has(id))
-        await insertMessage(c, message, to.unread)
+        await insertMessage(c, message, to.unread, w.by === 'routine' ? w.revision : undefined)
         const told = w.by === 'agent' ? w.gate.notify : undefined
         const noticed = w.by === 'routine' ? [] : await insertNotices(c, message, conv, {
           everyone: at.everyone, shown: told === undefined ? to.shown : to.shown.filter((q) => told.has(q.id)), viewing: (id) => this.viewing.get(id) === conv.id

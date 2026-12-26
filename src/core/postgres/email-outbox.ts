@@ -35,7 +35,6 @@ export interface EmailSays {
 
 interface Row {
   attempts: number;
-  code_id: string | null;
   created_at: string;
   email: string;
   id: string;
@@ -221,7 +220,7 @@ export class EmailOutbox {
         WHERE id = (SELECT id FROM email_outbox WHERE next_at <= $1 AND expires_at > $1 AND attempts < $3
                        AND ($4 OR kind <> 'invite')
                      ORDER BY kind = 'invite', next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id, kind, email, person_id, code_id, invite_id, lang, sealed, attempts, created_at`,
+        RETURNING id, kind, email, person_id, invite_id, lang, sealed, attempts, created_at`,
       [now, now + TAKEN_MS, MOST_TRIES, sender === "any"]
     );
     return rows[0];
@@ -267,7 +266,9 @@ export class EmailOutbox {
   }
 
   // Only of an invite, or of a code someone signed in waits for: the page before
-  // signing in says the same whatever becomes of a message.
+  // signing in says the same whatever becomes of a message. Asking for another
+  // code in settings keeps the id (my-email.ts), so a code is found through the
+  // message that carries it: a replaced one's left the queue with it.
   private async mark(row: Row, unsent: boolean): Promise<void> {
     if (row.kind === "invite") {
       await this.pool.query("UPDATE invites SET emailed = $2 WHERE hash = $1", [
@@ -277,8 +278,9 @@ export class EmailOutbox {
       return;
     }
     const { rowCount } = await this.pool.query(
-      "UPDATE email_codes SET unsent = $2 WHERE id = $1 AND purpose = 'confirm' AND unsent <> $2",
-      [row.code_id, unsent]
+      `UPDATE email_codes c SET unsent = $2 FROM email_outbox o
+        WHERE o.id = $1 AND c.id = o.code_id AND c.purpose = 'confirm' AND c.unsent <> $2`,
+      [row.id, unsent]
     );
     if (rowCount === 1 && row.person_id !== null) {
       this.o.told?.(row.person_id);

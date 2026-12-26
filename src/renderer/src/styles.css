@@ -2992,19 +2992,15 @@ p.group-start__title {
 /* What the person lets this message share, in words that need the room. */
 .composer__consent {
   flex: 0 1 auto;
-  flex-wrap: wrap;
 }
-.composer__consent > .composer__hint {
-  flex: 1 1 0;
-}
-.composer__consent > .composer__hint[data-hint] {
-  flex-basis: 100%;
+.composer__consent > [data-hint] {
+  margin: 8px 0 0;
 }
 .composer__bar:has(.composer__consent) {
   flex-wrap: wrap;
 }
 /* With its explanation, a line of its own over the buttons. */
-.composer__consent:has([data-hint]) {
+.composer__consent:has([data-hint]:not([hidden])) {
   order: -1;
   flex-basis: 100%;
 }

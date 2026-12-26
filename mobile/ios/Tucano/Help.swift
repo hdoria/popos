@@ -7,7 +7,7 @@ import TucanoCore
 enum Help {
     static let email = "contato@tucano.sh"
 
-    private static var english: Bool { Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true }
+    private static var english: Bool { Spoken.shared.isEnglish }
     static var privacy: URL { URL(string: english ? "https://tucano.sh/en/privacy/" : "https://tucano.sh/privacidade/")! }
     static var support: URL { URL(string: english ? "https://tucano.sh/en/support/" : "https://tucano.sh/suporte/")! }
 

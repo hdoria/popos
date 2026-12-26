@@ -32,7 +32,8 @@ export async function takeRoutine(c: PoolClient, person: Person, conv: Conversat
   // A manual run never consumes a scheduled one. The queue insert and the new
   // deadline commit together, so a second clock looking at this slot sees it taken.
   if (due === undefined) {
-    await db.update(routines).set({ lastAt: now }).where(eq(routines.id, id))
+    // Nor does it move the last run back: a click from before the clock's run may get its turn after it.
+    await db.update(routines).set({ lastAt: Math.max(now, row.lastAt ?? 0) }).where(eq(routines.id, id))
   } else {
     const nextAt = !allowed || routine.schedule.once || routine.schedule.date ? null : scheduleNext(routine.schedule, now) ?? null
     // Consume a slot that failed its permission check. Regaining access later
@@ -41,5 +42,6 @@ export async function takeRoutine(c: PoolClient, person: Person, conv: Conversat
     await db.update(routines).set({ nextAt, enabled: nextAt !== null, ...(!missed ? { lastAt: now } : {}) }).where(eq(routines.id, id))
     if (missed) return
   }
-  return { agentId: row.agentId, prompt: row.prompt, shared: row.scope === 'channel', run }
+  // Taking its turn changes the routine's row but not its revision: a run ends no other, nor itself.
+  return { agentId: row.agentId, prompt: row.prompt, shared: row.scope === 'channel', run, revision: row.revision }
 }

@@ -25,6 +25,7 @@ const KNOWN = new Set([
   "/folders",
   "/index.html",
   "/join",
+  "/lost-app.js",
   "/manifest.webmanifest",
   "/pair",
   "/pair/new",

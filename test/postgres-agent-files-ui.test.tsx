@@ -15,16 +15,21 @@ import { L } from '../src/shared/lang'
 const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, matchMedia: () => ({ matches: false }) })
 // Which agents have a computer is all the server answers here.
-const computers = { asked: 0, ids: [''] }
+const computers: { asked: number; fails?: boolean; held?: (() => void)[]; ids: string[] } = { asked: 0, ids: [''] }
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
   postMessage: ({ id, method }: { id: number; method: string }): void => {
     const known = method === 'agentsWithComputer'
     computers.asked += known ? 1 : 0
-    const data = known ? { id, result: computers.ids } : { error: 'Not here', id }
-    queueMicrotask(() => {
+    const data = known && computers.fails !== true ? { id, result: computers.ids } : { error: 'Not here', id }
+    const answers = (): void => {
       port.onmessage({ data })
-    })
+    }
+    if (known && computers.held) {
+      computers.held.push(answers)
+      return
+    }
+    queueMicrotask(answers)
   }
 }
 const joins = (): void => {
@@ -51,6 +56,7 @@ const { createRoot } = await import('react-dom/client')
 const { connect } = await import('../src/renderer/src/rpc')
 await connect(() => {})
 const { Composer } = await import('../src/renderer/src/components/Conversation')
+const { stands } = await import('../src/renderer/src/files-choice')
 const base = (await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')).getState()
 
 const lia = { id: 'a1', name: 'Lia', handle: 'lia', role: '', color: 'sky', instructions: '', modelId: '', effort: 'low', limit: 1, used: 0, grants: {}, memory: 'auto', computer: false, archived: false } as Agent
@@ -68,7 +74,7 @@ let root: Root
 beforeEach(() => {
   fake = { ...base, ready: true, people: [ana], you: 'ana', agents: [lia, rex], conversations: [dm, channel, pair], messages: {}, settings: {} } as unknown as State
   sent.length = 0
-  Object.assign(computers, { asked: 0, ids: [] })
+  Object.assign(computers, { asked: 0, fails: false, held: undefined, ids: [] })
   setServed({ postgres: { methods: ['snapshot', 'sendMessage'] } } as never)
   setAgentAccess({ service: 'available', manage: false })
   root = createRoot(document.getElementById('root')!)
@@ -99,7 +105,8 @@ const type = async (text: string): Promise<void> => {
     draftFor('ch1').setText(text)
   })
 }
-const submit = async (id = dm.id): Promise<void> => {
+// Focus on the field, as someone has when they press Enter.
+const onField = async (): Promise<HTMLTextAreaElement> => {
   const field = document.querySelector('textarea')!
   const proto = window.HTMLTextAreaElement.prototype as unknown as { attachEvent?: () => void; detachEvent?: () => void }
   proto.attachEvent ??= () => {}
@@ -107,15 +114,39 @@ const submit = async (id = dm.id): Promise<void> => {
   await act(async () => {
     field.dispatchEvent(new window.Event('focusin', { bubbles: true }))
   })
+  return field
+}
+const enter = (field: HTMLTextAreaElement): void => {
   const e = new window.Event('keydown', { bubbles: true, cancelable: true })
   Object.assign(e, { key: 'Enter', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, preventDefault: () => {} })
+  field.dispatchEvent(e)
+}
+const submit = async (id = dm.id): Promise<void> => {
+  const field = await onField()
   await act(async () => {
-    field.dispatchEvent(e)
+    enter(field)
     // Enter starts the send without awaiting the attachment digest or the acknowledgement.
     await expect.poll(() => draftFor(id).read().sending).toBe(false)
   })
 }
 const shareOf = (): unknown => sent[0]?.[8]
+// What the option is called, and what it says of itself, as a screen reader hears them.
+const named = (): string | undefined => document.querySelector('.composer__bar label')?.textContent ?? undefined
+const described = (): HTMLElement | null => document.querySelector(`[id="${document.querySelector('.composer__bar input[type="checkbox"]')?.getAttribute('aria-describedby')}"]`)
+const spoken = (): Element | null => document.querySelector('.composer__bar .sr-only[role="status"]')
+const withComputers = (ids: string[]): void => {
+  setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentsWithComputer'] } })
+  computers.ids = ids
+}
+const showDm = async (): Promise<void> => {
+  await render('dm1', [lia])
+}
+// Someone else turned it on or off for an agent.
+const nowOn = async (ids: string[], show: () => Promise<void>): Promise<void> => {
+  computers.ids = ids
+  fake = { ...fake, computersRev: (fake.computersRev ?? 0) + 1 }
+  await show()
+}
 
 describe('sending pictures and PDFs to an agent', () => {
   it('is offered in an agent DM once a picture or PDF is attached, and starts off', async () => {
@@ -208,11 +239,10 @@ describe('sending pictures and PDFs to an agent', () => {
     expect(computers.asked).toBe(1)
     expect(choice()?.checked).toBeFalsy()
     expect(document.querySelector('.composer__bar')?.textContent).toContain(L('ui.postgresAgents.shareAllFiles', { name: 'Lia' }))
-    const hint = L('ui.postgresAgents.shareAllFilesHint')
-    expect(document.querySelector('.composer__bar')?.textContent).not.toContain(hint)
+    expect(described()?.hasAttribute('hidden')).toBeTruthy()
     await tick()
     // Said in full, where no pointer shows a title.
-    expect(document.querySelector('.composer__bar')?.textContent).toContain(hint)
+    expect(described()?.hasAttribute('hidden')).toBeFalsy()
     await submit()
     expect(shareOf()).toBe('any')
   })
@@ -250,6 +280,177 @@ describe('sending pictures and PDFs to an agent', () => {
     // The PDF alone may still go, which is another choice.
     expect(choice()?.checked).toBeFalsy()
     expect(document.querySelector('.composer__bar')?.textContent).toContain(L('ui.postgresAgents.shareFiles', { name: 'Lia' }))
+  })
+
+  it('is called by its own words, and says apart what it lets go, before it is ticked too', async () => {
+    withComputers(['a1'])
+    await render('dm1', [lia])
+    await act(async () => {
+      draftFor('dm1').setItems([notes])
+    })
+    const words = [L('ui.postgresAgents.shareAllFiles', { name: 'Lia' }), L('ui.postgresAgents.shareAllFilesHint')]
+    expect([named(), described()?.textContent]).toStrictEqual(words)
+    expect(described()?.closest('label')).toBeNull()
+    await tick()
+    expect(choice()?.checked).toBeTruthy()
+    expect([named(), described()?.textContent]).toStrictEqual(words)
+  })
+
+  it('says that one agent at a time runs code only when it calls more than one with a computer', async () => {
+    withComputers(['a1', 'a2'])
+    await act(async () => {
+      draftFor('ch1').setItems([notes, pdf])
+    })
+    await render('ch1', [lia])
+    await type('@lia look')
+    expect(named()).toBe(L('ui.postgresAgents.shareAllFiles', { name: 'Lia' }))
+    await type('@lia @rex look')
+    const names = new Intl.ListFormat('pt-BR', { type: 'conjunction' }).format(['Lia', 'Rex'])
+    expect(named()).toBe(L('ui.postgresAgents.shareAllFilesOneRuns', { name: names }))
+    expect(described()?.textContent).toBe(L('ui.postgresAgents.shareAllFilesOneRunsHint'))
+    // Pictures and PDFs go to no computer.
+    await nowOn(['a1'], async () => {
+      await render('ch1', [lia])
+    })
+    expect(named()).toBe(L('ui.postgresAgents.shareFiles', { name: names }))
+  })
+
+  it('tells a screen reader why the choice went when what the agent can open changed, and only then', async () => {
+    withComputers(['a1'])
+    await showDm()
+    await act(async () => {
+      draftFor('dm1').setItems([notes, pdf])
+    })
+    // There from before it speaks, or it would say nothing.
+    const region = spoken()
+    expect(region?.textContent).toBe('')
+    // Nothing was chosen: nothing went.
+    await nowOn([], showDm)
+    expect(region?.textContent).toBe('')
+    await tick()
+    await nowOn(['a1'], showDm)
+    expect(choice()?.checked).toBeFalsy()
+    expect(spoken()).toBe(region)
+    expect(region?.textContent).toBe(L('ui.postgresAgents.shareFilesCleared'))
+    // The same again: the choice doesn't come back by itself, nor does what was said go.
+    await nowOn([], showDm)
+    expect(choice()?.checked).toBeFalsy()
+    expect(region?.textContent).toBe(L('ui.postgresAgents.shareFilesCleared'))
+    await tick()
+    expect(region?.textContent).toBe('')
+    // Their own change says nothing.
+    await act(async () => {
+      draftFor('dm1').setItems([pdf])
+    })
+    expect(choice()?.checked).toBeFalsy()
+    expect(region?.textContent).toBe('')
+  })
+
+  it('says it also when the option goes with the choice, and stops once the files change', async () => {
+    withComputers(['a1'])
+    await showDm()
+    await act(async () => {
+      draftFor('dm1').setItems([notes])
+    })
+    await tick()
+    await nowOn([], showDm)
+    expect(choice()).toBeNull()
+    expect(spoken()?.textContent).toBe(L('ui.postgresAgents.shareFilesCleared'))
+    await act(async () => {
+      draftFor('dm1').setItems([pdf])
+    })
+    expect(spoken()?.textContent).toBe('')
+  })
+
+  it('takes the choice back, and says so, when the list can no longer be read', async () => {
+    withComputers(['a1'])
+    await showDm()
+    await act(async () => {
+      draftFor('dm1').setItems([notes, pdf])
+    })
+    await tick()
+    computers.fails = true
+    await nowOn(['a1'], showDm)
+    expect(choice()?.checked).toBeFalsy()
+    expect(named()).toBe(L('ui.postgresAgents.shareFiles', { name: 'Lia' }))
+    expect(spoken()?.textContent).toBe(L('ui.postgresAgents.shareFilesCleared'))
+  })
+
+  it('does not come back ticked once the agents answer again', async () => {
+    await showDm()
+    await act(async () => {
+      draftFor('dm1').setItems([picture])
+    })
+    await tick()
+    await act(async () => {
+      setAgentAccess({ service: 'unavailable', manage: false })
+    })
+    expect(choice()).toBeNull()
+    expect(spoken()?.textContent).toBe(L('ui.postgresAgents.shareFilesCleared'))
+    await act(async () => {
+      setAgentAccess({ service: 'available', manage: false })
+    })
+    expect(choice()?.checked).toBeFalsy()
+    await submit()
+    expect(shareOf()).toBeFalsy()
+  })
+
+  it('says nothing when the choice goes because the message calls someone else', async () => {
+    await act(async () => {
+      draftFor('ch1').setItems([picture])
+    })
+    await render('ch1', [lia])
+    await type('@lia look')
+    await tick()
+    await type('@lia @rex look')
+    expect(choice()?.checked).toBeFalsy()
+    expect(spoken()?.textContent).toBe('')
+    await type('@lia look')
+    expect(choice()?.checked).toBeFalsy()
+    expect(spoken()?.textContent).toBe('')
+  })
+
+  it.each([
+    ['gets a computer', [], ['a1']],
+    ['loses the computer', ['a1'], []]
+  ])('sends without the choice when the agent %s and the screen has yet to say so', async (_how, before, after) => {
+    withComputers(before)
+    await render('dm1', [lia])
+    await act(async () => {
+      draftFor('dm1').setText('look')
+      draftFor('dm1').setItems([notes, pdf])
+    })
+    await tick()
+    const field = await onField()
+    computers.held = []
+    await nowOn(after, showDm)
+    expect(computers.held).toHaveLength(1)
+    // Still being asked: what the screen says holds.
+    expect(choice()?.checked).toBeTruthy()
+    await act(async () => {
+      for (const answers of computers.held ?? []) {
+        answers()
+      }
+      // Heard, and not drawn yet.
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0)
+      })
+      expect(choice()?.checked).toBeTruthy()
+      enter(field)
+      await expect.poll(() => draftFor('dm1').read().sending).toBeFalsy()
+    })
+    expect(sent).toHaveLength(1)
+    expect(shareOf()).toBeFalsy()
+  })
+
+  it('holds for those files, those agents and what the option said, and for nothing else', () => {
+    const items = [pdf]
+    const chosen = { any: true, items, to: 'a1 a2' }
+    expect(stands(chosen, { any: true, items, to: 'a1 a2' })).toBeTruthy()
+    expect(stands(chosen, { ...chosen, any: false })).toBeFalsy()
+    expect(stands({ ...chosen, any: false }, chosen)).toBeFalsy()
+    expect(stands(chosen, { ...chosen, items: [pdf] })).toBeFalsy()
+    expect(stands(chosen, { ...chosen, to: 'a1' })).toBeFalsy()
   })
 
   it('is offered for any file in a channel only when all of those it calls have one', async () => {
