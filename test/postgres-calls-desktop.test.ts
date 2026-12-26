@@ -283,10 +283,14 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     // Sooner than anyone would do something in it.
     await setTimeout(700);
   };
-  // The page by itself, without the person.
+  // The page by itself, without the person. Chromium may never answer one that
+  // was busy with the camera as the window closed.
   const pageAsks = async (): Promise<string> =>
     await inApp(
-      "navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'given', (error) => error.name)"
+      `Promise.race([
+        navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'given', (error) => error.name),
+        new Promise((resolve) => { setTimeout(() => { resolve('no answer') }, 10000) }),
+      ])`
     );
 
   const tryCamera = async (): Promise<void> => {
