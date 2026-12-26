@@ -11,7 +11,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
 import { openAccounts } from "../src/core/postgres/ai-accounts";
@@ -29,6 +29,7 @@ import {
   unconfined,
 } from "./helpers/fake-claude";
 import type { FakeClaude } from "./helpers/fake-claude";
+import { phoneCore } from "./helpers/phone-core";
 import {
   cleanProof,
   FIXTURE,
@@ -38,8 +39,7 @@ import {
   startInstallation,
 } from "./helpers/postgres-proof";
 
-// What the test uses of the app's core. The app has its own type check, with
-// other rules, so its files are reached by their path.
+// What the test uses of the app's core, whose types don't reach the root.
 interface PhoneLink {
   call: (method: string, params?: unknown, type?: unknown) => Promise<unknown>;
   incoming: (hear: (incoming: unknown) => void) => () => void;
@@ -68,17 +68,19 @@ interface Phone {
   fetchHttp: unknown;
 }
 
-const CORE = path.join(import.meta.dirname, "../mobile/android/src/core");
+const isPhone = (core: object): core is Phone =>
+  ["AiHere", "Link", "SignInDesk", "fetchHttp"].every((name) => name in core);
 const fromPhone = async (): Promise<Phone> => {
-  const [accounts, link, desk, http] = await Promise.all([
-    vi.importActual<Pick<Phone, "AiHere">>(path.join(CORE, "AiAccounts.ts")),
-    vi.importActual<Pick<Phone, "Link">>(path.join(CORE, "Link.ts")),
-    vi.importActual<Pick<Phone, "SignInDesk">>(
-      path.join(CORE, "SignInDesk.ts")
-    ),
-    vi.importActual<Pick<Phone, "fetchHttp">>(path.join(CORE, "Http.ts")),
+  const core = await phoneCore([
+    "AiAccounts.ts",
+    "Http.ts",
+    "Link.ts",
+    "SignInDesk.ts",
   ]);
-  return { ...accounts, ...link, ...desk, ...http };
+  if (!isPhone(core)) {
+    throw new Error("The app's core has other names now");
+  }
+  return core;
 };
 
 const { member, owner } = FIXTURE;
