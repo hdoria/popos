@@ -50109,20 +50109,17 @@
     "unicorn/text-encoding-identifier-case": {
       "count": 1
     },
-    "vitest/no-conditional-expect": {
-      "count": 3
-    },
     "vitest/prefer-expect-resolves": {
       "count": 7
     },
     "vitest/prefer-strict-equal": {
-      "count": 29
+      "count": 25
     },
     "vitest/prefer-to-be-falsy": {
       "count": 2
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 9
+      "count": 5
     }
   },
   "test/postgres-suspension-ui.test.ts": {
@@ -55639,12 +55636,6 @@
     "no-plusplus": {
       "count": 1
     },
-    "no-promise-executor-return": {
-      "count": 5
-    },
-    "promise/param-names": {
-      "count": 5
-    },
     "typescript/consistent-return": {
       "count": 1
     },
@@ -55661,7 +55652,7 @@
       "count": 2
     },
     "typescript/strict-void-return": {
-      "count": 7
+      "count": 2
     },
     "unicorn/consistent-function-scoping": {
       "count": 3
