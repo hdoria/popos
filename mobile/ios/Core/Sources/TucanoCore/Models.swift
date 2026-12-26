@@ -126,6 +126,7 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public var answers: String? // who answers a message that names no agent: lead | auto
     public var lead: String?
     public var archived: Bool
+    public var people: JSON? // the only ones who read a closed channel, and since when, as they came: only to tell a change (audienceLike)
 
     enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, people, pair, answers, lead, archived }
     public init(from d: Decoder) throws {
@@ -144,6 +145,7 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
         answers = c.maybe(.answers)
         lead = c.maybe(.lead)
         archived = c.value(.archived, false)
+        people = c.maybe(.people)
     }
 
     public var isChannel: Bool { kind == "channel" }
@@ -151,6 +153,12 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     /// The same agents may answer here: a reply that could be asked again still can.
     public func answersLike(_ other: Conversation) -> Bool {
         members == other.members && answers == other.answers && lead == other.lead && archived == other.archived
+    }
+
+    /// The same people read it, by the page's rule (store.ts conversationAudienceChanged): what they see of it is the same.
+    public func audienceLike(_ other: Conversation) -> Bool {
+        kind == other.kind && name == other.name && owner == other.owner && archived == other.archived
+            && pair == other.pair && createdBy == other.createdBy && members == other.members && people == other.people
     }
 }
 

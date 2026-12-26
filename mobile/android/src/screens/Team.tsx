@@ -32,6 +32,7 @@ import { BrowserCard, ComputerCard } from './AgentPanels';
 import { startsInvites } from './Invites';
 import { PeopleContent } from './People';
 import { RoutineEditor } from './RoutineEditor';
+import { RoutineSourcesSheet } from './RoutineSources';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
 import { TeamMeeting, TeamWikiAdd, TeamWikiPart } from './TeamPending';
 
@@ -259,7 +260,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           </Pressable>}
           <AgentMonth store={store} a={a} />
           <AgentTools store={store} a={a} />
-          <AgentRoutines store={store} a={a} edit={(r) => { if (store.canEdit(r)) setRoutine(r); }} />
+          <AgentRoutines store={store} a={a} edit={(r) => { if (opens(store, r)) setRoutine(r); }} />
           <AgentMemoriesOf key={a.id} agent={a} />
           {computer || browser ? (
             <View style={{ gap: 10 }}>
@@ -303,7 +304,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           }
         />
       ) : null}
-      {routine != null ? <RoutineEditor existing={routine} onDismiss={() => setRoutine(null)} /> : null}
+      {routine != null ? <OpenRoutine routine={routine} onDismiss={() => setRoutine(null)} /> : null}
     </View>
   );
 }
@@ -603,7 +604,7 @@ export function RoutinesScreen() {
       >
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, gap: 10 }}>
           {sorted.map((r) => (
-            <RoutineCard key={r.id} store={store} r={r} tap={() => { if (store.canEdit(r)) setEditing(r); }} />
+            <RoutineCard key={r.id} store={store} r={r} tap={() => { if (opens(store, r)) setEditing(r); }} />
           ))}
           {store.routines.length === 0 ? (
             <Empty
@@ -615,10 +616,20 @@ export function RoutinesScreen() {
           ) : null}
         </ScrollView>
       </Screen>
-      {editing != null ? <RoutineEditor existing={editing} onDismiss={() => setEditing(null)} /> : null}
+      {editing != null ? <OpenRoutine routine={editing} onDismiss={() => setEditing(null)} /> : null}
       {adding ? <RoutineEditor existing={null} onDismiss={() => setAdding(false)} /> : null}
     </>
   );
+}
+
+/** A routine opens to be changed, or, for whoever can't, to say what it can look up. */
+const opens = (store: Store, r: Routine): boolean => store.canEdit(r) || store.serves('routineSources');
+
+function OpenRoutine({ routine, onDismiss }: { routine: Routine; onDismiss: () => void }) {
+  const store = useStore();
+  // As it opened: a form isn't swapped for another screen under whoever is writing in it.
+  const [edits] = useState(() => store.canEdit(routine));
+  return edits ? <RoutineEditor existing={routine} onDismiss={onDismiss} /> : <RoutineSourcesSheet routine={routine} onDismiss={onDismiss} />;
 }
 
 function RoutineCard({ store, r, tap }: { store: Store; r: Routine; tap: () => void }) {

@@ -130,6 +130,22 @@
         }
       }
     },
+    "a wiki": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the wiki"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a wiki"
+          }
+        }
+      }
+    },
     "Cancelar convite": {
       "localizations": {
         "en": {
@@ -306,6 +322,22 @@
         }
       }
     },
+    "documentos": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "documents"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "documentos"
+          }
+        }
+      }
+    },
     "E-mail (opcional)": {
       "localizations": {
         "en": {
@@ -334,6 +366,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "E-mail enviado"
+          }
+        }
+      }
+    },
+    "Ela não tem nenhuma fonte para consultar sozinha.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It has no source to look up by itself."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ela não tem nenhuma fonte para consultar sozinha."
           }
         }
       }
@@ -462,6 +510,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nenhum convite pendente."
+          }
+        }
+      }
+    },
+    "Não consegui carregar esta parte.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I couldn't load this part."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não consegui carregar esta parte."
           }
         }
       }
@@ -698,7 +762,39 @@
     "Não consegui remover o envio.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t remove the outgoing message."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui remover o envio."}}}},
     "Não enviado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Not sent"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não enviado"}}}},
     "O que precisa mudar?": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What needs to change?"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que precisa mudar?"}}}},
+    "o serviço %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the service %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o serviço %@"
+          }
+        }
+      }
+    },
     "O teste local verifica os avisos do aparelho. A entrega pelo servidor precisa de um teste remoto.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The local test checks alerts on this device. Server delivery needs a remote test."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O teste local verifica os avisos do aparelho. A entrega pelo servidor precisa de um teste remoto."}}}},
+    "outra fonte que este app ainda não conhece": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "another source this app doesn't know yet"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "outra fonte que este app ainda não conhece"
+          }
+        }
+      }
+    },
     "Ouvir mensagem": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Read message aloud"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ouvir mensagem"}}}},
     "Parar leitura": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Stop reading"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Parar leitura"}}}},
     "Pendências": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Pending"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Pendências"}}}},
@@ -711,10 +807,90 @@
     "Fixar conversa": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Pin chat"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Fixar conversa"}}}},
     "Desafixar conversa": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unpin chat"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desafixar conversa"}}}},
     "Conversa fixada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Pinned chat"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Conversa fixada"}}}},
+    "Quem salvou esta rotina por último não pode mais rodá-la. Um administrador precisa revisar e salvar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whoever last saved this routine can no longer run it. An administrator needs to review and save it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quem salvou esta rotina por último não pode mais rodá-la. Um administrador precisa revisar e salvar."
+          }
+        }
+      }
+    },
     "Silenciar conversa": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Mute conversation"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Silenciar conversa"}}}},
+    "skills": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "skills"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "skills"
+          }
+        }
+      }
+    },
+    "Sozinha, ela pode consultar %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By itself, it can look up %@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sozinha, ela pode consultar %@."
+          }
+        }
+      }
+    },
+    "Só lê, e o acesso é conferido a cada execução.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It only reads, and access is checked at every run."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só lê, e o acesso é conferido a cada execução."
+          }
+        }
+      }
+    },
     "Tentar novamente": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Try again"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Tentar novamente"}}}},
     "Teste local recebido. Este aviso foi criado no aparelho.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Local test received. This alert was created on your device."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Teste local recebido. Este aviso foi criado no aparelho."}}}},
     "Teste solicitado. Confira a central de notificações.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Test requested. Check your notification center."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Teste solicitado. Confira a central de notificações."}}}},
+    "threads anteriores daqui": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "earlier threads here"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "threads anteriores daqui"
+          }
+        }
+      }
+    },
     "Todos os agentes e canais abertos": {
       "localizations": {
         "en": {
@@ -727,6 +903,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Todos os agentes e canais abertos"
+          }
+        }
+      }
+    },
+    "um dos serviços %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "one of the services %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "um dos serviços %@"
+          }
+        }
+      }
+    },
+    "um serviço conectado": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a connected service"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "um serviço conectado"
           }
         }
       }
@@ -15947,6 +16155,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Você foi convidado pro time"
+          }
+        }
+      }
+    },
+    "Você não tem mais permissão para chamar este agente aqui, e a rotina não roda sem ela.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You no longer have permission to call this agent here, and the routine does not run without it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você não tem mais permissão para chamar este agente aqui, e a rotina não roda sem ela."
           }
         }
       }

@@ -49,6 +49,7 @@ final class Store {
                 // The same book: a new one starts its clock over, and a read from before would pass for a later one.
                 replyBook.open(ReplyAccess(available: false, paused: false))
                 for shelf in shelves.allObjects { shelf.forget() }
+                for shelf in sources.allObjects { shelf.forget() }
                 lives.removeAll()
                 replyNews += 1
                 conversations = []
@@ -83,6 +84,7 @@ final class Store {
     private var replyNews = 0 // goes up with every change to the replies but their words
     private let deciding = Turns() // proposals with a decision on its way
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
+    @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxReads = Reread()
     var inbox: Inbox? // nil: an older server
@@ -320,6 +322,7 @@ final class Store {
             loaded = true
             phase = .live
             loadOpenReplies(snap.proposedIn)
+            for shelf in sources.allObjects { Task { await shelf.load() } }
             try? offline.cache(snap)
             flushQueue()
             registerPush()
@@ -333,6 +336,7 @@ final class Store {
 
     private func apply(_ e: Event) {
         if case .agent(let a) = e { skillBook.heard(e, was: agent(a.id)) } else { skillBook.heard(e) }
+        for shelf in sources.allObjects { if case .conversation(let c) = e { shelf.heard(e, before: conversation(c.id)) } else { shelf.heard(e, before: nil) } }
         switch e {
         case .message(let m):
             index.put(m)
@@ -398,6 +402,7 @@ final class Store {
             replyBook.access.paused = paused
             replyNews += 1
         case .skillsChanged: break // the SkillBook heard it
+        case .routinesChanged, .connections, .docs: break // the open routine's sources heard it
         case .other: break
         }
     }
@@ -677,6 +682,14 @@ final class Store {
     func memoryShelf(agentId: String?) -> MemoryShelf {
         let shelf = MemoryShelf(self, agentId: agentId)
         shelves.add(shelf)
+        return shelf
+    }
+
+    /// What a routine on screen can look up: read now, or as soon as the line opens.
+    func sourcesShelf(_ routine: Routine) -> SourcesShelf {
+        let shelf = SourcesShelf(self, routine)
+        sources.add(shelf)
+        if phase == .live { Task { await shelf.load() } }
         return shelf
     }
 

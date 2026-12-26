@@ -61,6 +61,7 @@ public enum Event: Sendable {
     case approval(Approval)
     case routine(Routine)
     case routineRemoved(String)
+    case routinesChanged // the list has to be read again
     case memory(Memory)
     case memoryRemoved(String)
     case connector(Connector)
@@ -71,6 +72,7 @@ public enum Event: Sendable {
     case browser(BrowserView)
     case settings(Settings)
     case wiki
+    case docs // a document changed: what waits for a yes may have
     case people([Person], former: [Person]) // someone joined, left or changed their name
     case invites // an invite was made, taken back, renewed or used
     case inbox(Inbox?) // what waits on this person changed; nil: it only says so, and the inbox has to be read again
@@ -78,6 +80,7 @@ public enum Event: Sendable {
     case agentDraft(String, replyId: String, draft: String) // all the words so far of a reply being written, in place of the ones before
     case agentAccess(AgentAccess) // what this person may do with agents changed
     case ai // what is connected for agents to answer through changed (aiOptions)
+    case connections // the connected services, or what some agent may do with them, changed (connections)
     case agentsPaused(Bool)
     case other(String)
 
@@ -93,6 +96,7 @@ public enum Event: Sendable {
         case "approval": return field("approval", Approval.self).map(Event.approval)
         case "routine": return field("routine", Routine.self).map(Event.routine)
         case "routine_removed": return .routineRemoved(o["id"]?.plain ?? "")
+        case "routines_changed": return .routinesChanged
         case "memory": return field("memory", Memory.self).map(Event.memory)
         case "memory_removed": return .memoryRemoved(o["id"]?.plain ?? "")
         case "connector": return field("connector", Connector.self).map(Event.connector)
@@ -103,11 +107,13 @@ public enum Event: Sendable {
         case "browser": return field("view", BrowserView.self).map(Event.browser)
         case "settings": return field("settings", Settings.self).map(Event.settings)
         case "wiki": return .wiki
+        case "docs": return .docs
         case "people": return .people(field("people", [Person].self) ?? [], former: field("former", [Person].self) ?? [])
         case "invites": return .invites
         case "inbox": return .inbox(field("inbox", Inbox.self))
         case "agent_access": return .agentAccess(AgentAccess(o["access"]))
         case "ai": return .ai
+        case "connections": return .connections
         case "agent_replies": return field("replies", [AgentReply].self).map { .agentReplies(o["conversationId"]?.plain ?? "", $0) }
         case "agent_draft":
             guard case .string(let conversation)? = o["conversationId"], case .string(let reply)? = o["replyId"], case .string(let draft)? = o["draft"] else { return nil }

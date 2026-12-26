@@ -428,6 +428,8 @@ export class Conversation {
   readonly answers: string | null
   readonly lead: string | null
   readonly archived: boolean
+  /** The only ones who read a closed channel, and since when, as they came: only to tell a change (audienceLike). */
+  readonly people: JSON | null
 
   constructor(f: ConversationInit) {
     this.id = f.id
@@ -444,6 +446,7 @@ export class Conversation {
     this.answers = f.answers ?? null
     this.lead = f.lead ?? null
     this.archived = f.archived ?? false
+    this.people = f.people ?? null
   }
 
   get isChannel(): boolean {
@@ -453,6 +456,14 @@ export class Conversation {
   /** The same agents may answer here: a reply that could be asked again still can. */
   answersLike(other: Conversation): boolean {
     return deepEqual(this.members, other.members) && this.answers === other.answers && this.lead === other.lead && this.archived === other.archived
+  }
+
+  /** The same people read it, by the page's rule (store.ts conversationAudienceChanged): what they see of it is the same. */
+  audienceLike(other: Conversation): boolean {
+    return (
+      this.kind === other.kind && this.name === other.name && this.owner === other.owner && this.archived === other.archived &&
+      this.pair === other.pair && this.createdBy === other.createdBy && deepEqual(this.members, other.members) && deepEqual(this.people, other.people)
+    )
   }
 
   copy(p: Partial<ConversationInit> = {}): Conversation {
@@ -480,6 +491,7 @@ export class Conversation {
       answers: c.str('answers'),
       lead: c.str('lead'),
       archived: c.bool('archived', false),
+      people: c.maybe('people', Decodable.json),
     })
   }
 

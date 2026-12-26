@@ -41,6 +41,7 @@ import {
 import type { Answer } from '../core/Questions'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { Reread } from '../core/Reread'
+import type { SourcesShelf } from '../core/RoutineSources'
 import { Served } from '../core/Served'
 import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
 import { Turns } from '../core/Turns'
@@ -201,6 +202,7 @@ export class Store {
       this.s.revision++
       this.replyBook.open({ available: false, paused: false })
       for (const shelf of this.shelves) shelf.forget()
+      for (const shelf of this.sources) shelf.forget()
       this.loaded = false
       this.index=new MessageIndex()
       this.drafts.clear()
@@ -559,6 +561,7 @@ export class Store {
       this.s.phase = 'live'
       this.changed()
       this.loadOpenReplies(snap.proposedIn)
+      for (const shelf of this.sources) void shelf.load()
       try { this.offline.cache(snap) } catch { /* The connection remains usable without disk space. */ }
       void this.flushQueue()
       this.registerPush()
@@ -574,6 +577,7 @@ export class Store {
 
   private apply(e: Event): void {
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
+    for (const shelf of this.sources) shelf.heard(e, e.kind === 'conversation' ? this.conversation(e.conversation.id) : null)
     switch (e.kind) {
       case 'message': {
         const m = e.message
@@ -650,6 +654,7 @@ export class Store {
         break
       case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); break
       case 'skillsChanged': break // the SkillBook heard it
+      case 'routinesChanged': case 'connections': case 'docs': break // the open routine's sources heard it
       case 'other': break
     }
   }
@@ -924,6 +929,14 @@ export class Store {
   shows(shelf: MemoryShelf): () => void {
     this.shelves.add(shelf)
     return () => { this.shelves.delete(shelf) }
+  }
+
+  private readonly sources = new Set<SourcesShelf>()
+  /** The screen of a routine, with what it can look up: read now, or as soon as the line opens. Returns how to end it. */
+  showsSources(shelf: SourcesShelf): () => void {
+    this.sources.add(shelf)
+    if (this.phase === 'live') void shelf.load()
+    return () => { this.sources.delete(shelf) }
   }
 
   /** The memories agents propose to keep, waiting for this person: of a conversation, of a thread, or everywhere. */

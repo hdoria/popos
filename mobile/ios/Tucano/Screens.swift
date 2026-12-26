@@ -483,7 +483,7 @@ struct AgentScreen: View {
             .confirmationDialog("Trazer de volta pro time", isPresented: $restoring, titleVisibility: .visible) {
                 Button("Trazer de volta") { Task { do { try await store.archiveAgent(a.id, false) } catch { store.problem = error.localizedDescription } } }
             }
-            .sheet(item: $routine) { RoutineEditor(existing: $0) }
+            .sheet(item: $routine) { OpenRoutine(routine: $0) }
             #if DEBUG
             .onAppear { if ProcessInfo.processInfo.environment["TUCANO_EDIT"] != nil, store.offers(a) == .edit { editing = true } }
             #endif
@@ -662,7 +662,7 @@ struct AgentScreen: View {
                 GroupLabel(text: a.feminine ? String(localized: "Faz sozinha") : String(localized: "Faz sozinho"))
                 VStack(spacing: 8) {
                     ForEach(mine) { r in
-                        Button { if store.canEdit(r) { routine = r } } label: { routineRow(r, a) }
+                        Button { if store.opens(r) { routine = r } } label: { routineRow(r, a) }
                             .buttonStyle(.plain)
                     }
                 }
@@ -753,7 +753,7 @@ struct RoutinesScreen: View {
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
-                .onTapGesture { if store.canEdit(r) { editing = r } }
+                .onTapGesture { if store.opens(r) { editing = r } }
                 .listRowBackground(Theme.panel)
             }
             if store.routines.isEmpty {
@@ -763,7 +763,7 @@ struct RoutinesScreen: View {
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Rotinas")
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("Nova", systemImage: "plus") { adding = true } } }
-        .sheet(item: $editing) { RoutineEditor(existing: $0) }
+        .sheet(item: $editing) { OpenRoutine(routine: $0) }
         .sheet(isPresented: $adding) { RoutineEditor(existing: nil) }
     }
 }

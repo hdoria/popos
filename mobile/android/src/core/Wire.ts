@@ -141,6 +141,8 @@ export type Event =
   | { readonly kind: 'approval'; readonly approval: ApprovalModel }
   | { readonly kind: 'routine'; readonly routine: RoutineModel }
   | { readonly kind: 'routineRemoved'; readonly id: string }
+  /** They changed, and the list has to be read again. */
+  | { readonly kind: 'routinesChanged' }
   | { readonly kind: 'memory'; readonly memory: MemoryModel }
   | { readonly kind: 'memoryRemoved'; readonly id: string }
   | { readonly kind: 'connector'; readonly connector: ConnectorModel }
@@ -152,6 +154,8 @@ export type Event =
   | { readonly kind: 'browser'; readonly view: BrowserView }
   | { readonly kind: 'settings'; readonly settings: SettingsModel }
   | { readonly kind: 'wiki' }
+  /** A document changed: what waits for a yes may have. */
+  | { readonly kind: 'docs' }
   /** Someone joined, left or changed their name. */
   | { readonly kind: 'people'; readonly people: Person[]; readonly former: Person[] }
   /** An invite was made, taken back, renewed or used. */
@@ -164,6 +168,8 @@ export type Event =
   | { readonly kind: 'agentAccess'; readonly access: AgentAccess }
   /** What is connected for agents to answer through changed (`aiOptions`). */
   | { readonly kind: 'ai' }
+  /** The connected services, or what some agent may do with them, changed (`connections`). */
+  | { readonly kind: 'connections' }
   /** The replies this person asked for in a conversation, all of them again. */
   | { readonly kind: 'agentReplies'; readonly conversationId: string; readonly replies: AgentReply[] }
   /** All the words so far of a reply being written, in place of the ones before. */
@@ -218,6 +224,8 @@ export const Event = {
       }
       case 'routine_removed':
         return { kind: 'routineRemoved', id: id() }
+      case 'routines_changed':
+        return { kind: 'routinesChanged' }
       case 'memory': {
         const memory = field('memory', MemoryModel)
         return memory === null ? null : { kind: 'memory', memory }
@@ -250,6 +258,8 @@ export const Event = {
       }
       case 'wiki':
         return { kind: 'wiki' }
+      case 'docs':
+        return { kind: 'docs' }
       case 'invites':
         return { kind: 'invites' }
       case 'people':
@@ -260,6 +270,8 @@ export const Event = {
         return { kind: 'agentAccess', access: AgentAccess.decode(at(o, 'access') ?? null) }
       case 'ai':
         return { kind: 'ai' }
+      case 'connections':
+        return { kind: 'connections' }
       case 'agent_replies': {
         const replies = field('replies', AgentReply.list)
         return replies === null ? null : { kind: 'agentReplies', conversationId: plain(at(o, 'conversationId')) ?? '', replies }

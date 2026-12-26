@@ -52,6 +52,8 @@ A routine's card, and its page in the simple look (Leve), say what it can look u
 
 It is what holds when the page asks. Every run checks again.
 
+The phone apps say the same in a routine's screen, under **Sources**. A person who sees a routine and can't change it opens only that part. The apps read it again when the server says that a routine, the agent, its skills, a service, a folder or who has access changed, and when the connection comes back.
+
 ### Connected services
 
 "Sum up the open calls every Monday" reads the calls where they are. In a [connected service](postgres-connectors.md) a run finds tools and calls the ones that only read. It asks for no change, even when its agent may write there: the request isn't offered, the server refuses one that comes all the same, and nothing is left waiting for an approval.
