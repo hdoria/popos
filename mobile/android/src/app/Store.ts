@@ -344,6 +344,8 @@ export class Store {
   }
 
   draftsLoaded = false
+  /** Lost before the drafts were read, also one that came back. */
+  private readonly lostUnread = new Set<string>()
   private async loadDrafts(): Promise<void> {
     try {
       const text = await AsyncStorage.getItem(`${this.prefsKey}:drafts`)
@@ -353,7 +355,7 @@ export class Store {
       for (const [k, v] of Object.entries(saved)) {
         const id = conversationOf(k)
         // Lost while these were being read, or while the app was closed.
-        if (this.history.gone(id) || (this.loaded && this.conversation(id) === null)) lost = true
+        if (this.lostUnread.has(id) || (this.loaded && this.conversation(id) === null)) lost = true
         else if (!this.drafts.has(k)) this.drafts.set(k, v)
       }
       if (lost) this.saveDrafts()
@@ -746,6 +748,7 @@ export class Store {
       this.typedWords.delete(proposal)
     }
     if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(id)
+    if (!this.draftsLoaded) this.lostUnread.add(id)
     let had = false
     for (const key of [...this.drafts.keys()]) if (conversationOf(key) === id) had = this.drafts.delete(key)
     if (had) this.saveDrafts()

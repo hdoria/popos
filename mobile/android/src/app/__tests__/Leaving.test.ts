@@ -301,7 +301,7 @@ describe('a conversation this person lost', () => {
     expect([...notifications.values()].map((d) => d.conversation)).toEqual(['d'])
   })
 
-  test('takes a draft the phone was still reading when it went', async () => {
+  test.each([['', false], [', also when it came back meanwhile', true]])('takes a draft the phone was still reading when it went%s', async (_, back) => {
     store.close()
     storage.set('store-s:drafts', JSON.stringify({ 'c|': 'for c', 'd|': 'for d' }))
     let bring = (): void => {}
@@ -310,6 +310,7 @@ describe('a conversation this person lost', () => {
     store.start()
     await line.hear({ kind: 'hello', client: 'y' })
     await news({ type: 'conversation_removed', id: 'c' })
+    if (back) await news({ type: 'conversation', conversation: channel('c') })
     bring()
     await settled()
     slow.mockRestore()
