@@ -41,5 +41,6 @@ export async function takeRoutine(c: PoolClient, person: Person, conv: Conversat
     await db.update(routines).set({ nextAt, enabled: nextAt !== null, ...(!missed ? { lastAt: now } : {}) }).where(eq(routines.id, id))
     if (missed) return
   }
-  return { agentId: row.agentId, prompt: row.prompt, shared: row.scope === 'channel', run }
+  // Taking its turn changes the routine's row but not its revision: a run ends no other, nor itself.
+  return { agentId: row.agentId, prompt: row.prompt, shared: row.scope === 'channel', run, revision: row.revision }
 }

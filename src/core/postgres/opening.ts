@@ -112,10 +112,11 @@ export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$
     ) END)) END AS thread_summary`
 }
 
-// What an agent's message is when it is no answer: the note its failed reply left, or a question it asked. The reply and
-// the question know it; the message doesn't keep it.
+// What an agent's message is when it is no answer: the note its failed reply left, or a question it asked. And whether
+// a message was said in a call. The reply, the question and the call's line know it; the message doesn't keep it.
 export const KIND_COLUMNS = `(m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM agent_replies f WHERE f.answer_id = m.id AND f.status = 'failed')) AS failed,
-  (m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM agent_questions q WHERE q.message_id = m.id)) AS asked`
+  (m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM agent_questions q WHERE q.message_id = m.id)) AS asked,
+  EXISTS (SELECT 1 FROM spoken_lines s WHERE s.message_id = m.id) AS spoken`
 
 export interface MessageRow {
   thread_summary?: Message['threadSummary'] | null
@@ -134,6 +135,7 @@ export interface MessageRow {
   web_pages?: string[] | null
   failed?: boolean | null
   asked?: boolean | null
+  spoken?: boolean | null
 }
 
 // PostgreSQL compiles a statement it expects to be expensive (JIT), and on a large installation it compiled the
@@ -380,7 +382,8 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
             CASE WHEN hidden THEN NULL ELSE picked_why END AS picked_why,
             CASE WHEN hidden THEN NULL ELSE web_pages END AS web_pages,
             (failed AND NOT hidden) AS failed,
-            (asked AND NOT hidden) AS asked
+            (asked AND NOT hidden) AS asked,
+            (spoken AND NOT hidden) AS spoken
        FROM marked ORDER BY marked.at, marked.seq`,
     [pages.map((p) => p.id), pages.map((p) => p.edge), page, limited, limit, personId, Date.now()]
   )
@@ -460,5 +463,5 @@ export function toConversation(r: ConversationRow): Conversation {
 
 export function toMessage(r: MessageRow): Message {
   const author: Message['author'] = r.author_kind === 'system' ? { kind: 'system' } : { kind: r.author_kind, id: r.author_id ?? '' }
-  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}) }
+  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}), ...(r.spoken === true ? { spoken: true as const } : {}) }
 }

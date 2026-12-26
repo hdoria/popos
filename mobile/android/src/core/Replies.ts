@@ -1,4 +1,5 @@
 import { type JSON, Author, type Conversation, Decodable, type Message, arr, at, keyed, listOf, obj, str } from './Models'
+import { ToolProposal } from './Proposals'
 
 /** Whether agents answer on this server, and whether someone paused them. */
 export interface ReplyAccess {
@@ -68,16 +69,18 @@ export class AgentReply {
     readonly searching: boolean,
     private readonly truncated: boolean,
     private readonly unavailable: boolean,
+    /** What its answer proposed, for this person to decide. */
+    readonly proposal: ToolProposal | null,
     /** What it is reading or writing now, and all the rest of it, as they came: only to tell news apart. */
     readonly now: string,
     readonly rest: string,
   ) {}
 
-  with(p: { readonly draft?: string; readonly status?: string }): AgentReply {
+  with(p: { readonly draft?: string; readonly status?: string; readonly proposal?: null }): AgentReply {
     return new AgentReply(
       this.id, this.agentId, this.conversationId, this.requestId, this.threadId, p.status ?? this.status, this.picked, this.reason,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
-      this.now, this.rest,
+      p.proposal === undefined ? this.proposal : p.proposal, this.now, this.rest,
     )
   }
 
@@ -120,6 +123,7 @@ export class AgentReply {
       str(at(obj(c.maybe('step', Decodable.json)), 'kind')) === 'web',
       c.bool('truncated', false),
       c.bool('attemptUnavailable', false),
+      c.maybe('proposal', ToolProposal),
       JSON.stringify([step, draft]),
       JSON.stringify(rest),
     )
@@ -253,6 +257,31 @@ export class ReplyBook {
     const own = this.shown(conversationId).filter((r) => !r.leadOut)
     const last = own.find((r) => !r.considering)
     return own.filter((r) => r.requestId === last?.requestId && r.attempt !== null && (r.choosing || !archived(r.agentId)) && (threadId === null || r.threadId === threadId))
+  }
+
+  /**
+   * The memories agents propose to keep, the oldest first: of a conversation, of a thread, or everywhere. Agents paused
+   * or not, each can still be refused.
+   */
+  proposed(conversationId: string | null = null, threadId: string | null = null): AgentReply[] {
+    const lists = conversationId === null ? [...this.lists.values()] : [this.lists.get(conversationId) ?? []]
+    return lists
+      .flat()
+      .filter((r) => r.proposal?.remembers === true && (threadId === null || r.threadId === threadId))
+      .reverse()
+      .sort((a, b) => (a.proposal?.createdAt ?? 0) - (b.proposal?.createdAt ?? 0))
+  }
+
+  /** The server took a decision, on this reply's proposal when it is given: a read already on its way is from before it. */
+  decided(conversationId: string, replyId: string | null = null): void {
+    this.told.set(conversationId, ++this.clock)
+    const list = this.lists.get(conversationId)
+    if (list !== undefined) this.lists.set(conversationId, list.map((r) => (r.id === replyId ? r.with({ proposal: null }) : r)))
+  }
+
+  /** How a proposal is now, when it is here. */
+  proposal(conversationId: string, id: string): ToolProposal | null {
+    return this.lists.get(conversationId)?.find((r) => r.proposal?.id === id)?.proposal ?? null
   }
 
   /** The latest one, when it ended badly and there is nothing to try: only said, by the page's rule (PostgresAgents.tsx ReplyLines). */

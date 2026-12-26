@@ -3,9 +3,9 @@ import { Pressable, ScrollView, Share, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import QRCodeSvg from 'react-native-qrcode-svg'
 import { Refusal, type Store, useStore } from '../app/Store'
+import { InviteAccess } from '../core/InviteAccess'
 import { InviteDesk, type MadeInvite } from '../core/InviteDesk'
-import { INVITE_LIMITS, InviteDraft, InviteRights, type InviteRole, InviteTeam, type OpenInvite, pickable } from '../core/Invites'
-import { Reread } from '../core/Reread'
+import { INVITE_LIMITS, InviteDraft, InviteRights, type InviteRole, type InviteSummary, InviteTeam, type OpenInvite, pickable } from '../core/Invites'
 import { BigButton, GroupLabel, Icon, Icons, Pill, QuietButton, SoftButton, card } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { Confirm, Sheet } from '../ui/Scaffolds'
@@ -21,29 +21,17 @@ export function startsInvites(store: Store): boolean {
   return store.me?.isAdmin === true && store.serves('invitePerson')
 }
 
-/** What this person may do about invites, as the server last said it; null until it comes, or while their role changes. */
-export function useInviteRights(): { rights: InviteRights | null; lost: boolean; retry: () => void } {
+/** What this person may do about invites, asked again at each news of the people or the invites. */
+export function useInviteAccess(): InviteAccess {
   const store = useStore()
-  const { people, invitesRevision, me } = store
-  const [said, setSaid] = useState<InviteRights | null>(null)
-  const [lost, setLost] = useState(false)
-  const [tries, setTries] = useState(0)
-  const [reads] = useState(() => new Reread())
+  const { people, invitesRevision } = store
+  const [, redraw] = useState(0)
+  const [access] = useState(() => new InviteAccess(() => redraw((n) => n + 1)))
   useEffect(() => {
-    const read = async (): Promise<void> => {
-      if (!reads.ask()) return reads.told() // the answer on its way is from before this news
-      const r = await store.request('myAccess', {}, InviteRights).catch(() => null)
-      const { keep, again } = reads.ended()
-      if (keep) {
-        setLost(r === null) // what it said last stays
-        if (r !== null) setSaid(r)
-      }
-      if (again) void read()
-    }
-    void read()
-  }, [store, reads, people, invitesRevision, tries])
-  const rights = said !== null && me !== null && said.role === me.role ? said.within(me.limited) : null
-  return { rights, lost, retry: () => setTries((n) => n + 1) }
+    void access.read(store)
+  }, [store, access, people, invitesRevision])
+  useClosedOut(() => access.close())
+  return access
 }
 
 /** The desk where this screen's invites are made and handled, drawing it again when it changes. */
@@ -51,6 +39,7 @@ function useInviteDesk(): InviteDesk {
   const store = useStore()
   const [, redraw] = useState(0)
   const [desk] = useState(() => new InviteDesk(store, store.server.origin, () => redraw((n) => n + 1)))
+  useClosedOut(() => desk.close())
   return desk
 }
 
@@ -62,9 +51,18 @@ function useClosedOut(close: () => void): void {
   }, [phase]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-const words = (e: unknown): string => (e instanceof Refusal ? e.why : t('O servidor não devolveu o convite.'))
+/** The server's no in its words; anything else, an answer that can't be read. */
+const words = (e: unknown, unread = t('O servidor não devolveu o convite.')): string => (e instanceof Refusal ? e.why : unread)
 
 const roleName = (r: InviteRole): string => (r === 'admin' ? t('Admin') : t('Membro'))
+
+const said = ({ role, about, sees, teams }: InviteSummary): string =>
+  [
+    roleName(role),
+    about,
+    sees === null ? null : sees === 'all' ? t('Todos os agentes e canais abertos') : t('vê só o que você escolheu'),
+    teams.length > 0 ? t('Equipes: %@', teams.join(', ')) : null,
+  ].filter(Boolean).join(' · ')
 
 /**
  * Whom an invite is for, what they do and see; made, its link to send. The form waits for a live
@@ -74,22 +72,22 @@ const roleName = (r: InviteRole): string => (r === 'admin' ? t('Admin') : t('Mem
 export function InviteMaker({ onDismiss }: { onDismiss: () => void }) {
   const store = useStore()
   const T = useTheme()
-  const { rights, lost, retry } = useInviteRights()
+  const access = useInviteAccess()
   const [opened, setOpened] = useState<InviteRights | null>(null)
-  const known = store.loaded && rights !== null
+  const form = access.form(store.me, store.loaded)
   useEffect(() => {
-    if (known && opened === null && rights.issues) setOpened(rights)
-  }, [known, opened, rights])
+    if (opened === null && form instanceof InviteRights) setOpened(form)
+  }, [opened, form])
   useClosedOut(onDismiss)
 
-  if (opened !== null) return <InviteForm opened={opened} now={rights} onDismiss={onDismiss} />
+  if (opened !== null) return <InviteForm opened={opened} now={access.rights(store.me)} onDismiss={onDismiss} />
   return (
     <Sheet onDismiss={onDismiss} title={t('Convidar alguém')}>
       <View style={{ padding: 24 }}>
-        {known && !rights.issues ? (
+        {form === 'refused' ? (
           <Text style={[body(15), { color: T.text2, textAlign: 'center' }]}>{t('Você não pode convidar pessoas agora.')}</Text>
-        ) : lost ? (
-          <LoadFailed retry={retry} />
+        ) : form === 'lost' ? (
+          <LoadFailed retry={() => void access.read(store)} />
         ) : (
           <Text style={[body(15), { color: T.text3, textAlign: 'center' }]}>{t('Carregando…')}</Text>
         )}
@@ -108,7 +106,6 @@ function InviteForm({ opened, now, onDismiss }: { opened: InviteRights; now: Inv
   const [teams, setTeams] = useState<readonly InviteTeam[]>([])
   const [teamsLost, setTeamsLost] = useState(false)
   const [tries, setTries] = useState(0)
-  const [ready, setReady] = useState<MadeInvite | null>(null)
   const givesTeams = store.serves('teams')
   const edit = (p: Parameters<InviteDraft['copy']>[0]) => setDraft((d) => d.copy(p))
 
@@ -129,11 +126,12 @@ function InviteForm({ opened, now, onDismiss }: { opened: InviteRights; now: Inv
     }
   }, [store, givesTeams, tries])
 
-  if (ready !== null) return <InviteReady ready={ready} onDismiss={onDismiss} />
+  const [ready] = desk.ready
+  if (ready !== undefined) return <InviteReady ready={ready} onDismiss={onDismiss} />
 
   const member = draft.role === 'member'
   const scoped = draft.asksAccess(opened)
-  const here = pickable(store.agents, store.conversations)
+  const here = pickable(store.agents, store.conversations, teams)
   const blocked = desk.blocked(draft, opened, now, here)
   const busy = desk.sending
   const teamGives = teams.some((x) => x.gives && draft.teams.includes(x.id))
@@ -142,9 +140,7 @@ function InviteForm({ opened, now, onDismiss }: { opened: InviteRights; now: Inv
   const make = () => {
     void desk.make(draft, opened, now, here).then(
       (made) => {
-        if (made === null) return
-        haptics.success()
-        setReady(made)
+        if (made !== null) haptics.success()
       },
       (e) => {
         store.problem = words(e)
@@ -287,6 +283,7 @@ function InviteReady({ ready, onDismiss }: { ready: MadeInvite; onDismiss: () =>
     <Sheet onDismiss={onDismiss} cancel={null} confirm={t('Fechar')} onConfirm={onDismiss}>
       <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 4, paddingBottom: 16 }}>
         <Text style={[display(30, 'black'), { color: T.text }]}>{ready.name.length > 0 ? t('Convite pra %@ pronto', ready.name) : t('Convite pronto')}</Text>
+        <Text style={[body(15), { color: T.text2, paddingTop: 6 }]}>{said(ready.summary)}</Text>
         {ready.mail !== null ? (
           <Text accessibilityLiveRegion="polite" style={[body(15), { color: ready.mail === 'failed' ? T.danger : T.text2, paddingTop: 8 }]}>
             {ready.mail === 'failed'
@@ -331,29 +328,26 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
   const desk = useInviteDesk()
   const { list, lost } = desk
   const [canceling, setCanceling] = useState<OpenInvite | null>(null)
-  const [ready, setReady] = useState<MadeInvite | null>(null)
+  const [ready] = desk.ready
 
   useEffect(() => {
     void desk.read()
   }, [desk, invitesRevision])
-  useClosedOut(() => {
-    setReady(null)
-    setCanceling(null)
-  })
+  useClosedOut(() => setCanceling(null))
 
   const renew = (i: OpenInvite) =>
-    void desk.renew(i).then(
-      (made) => {
-        if (made !== null) setReady(made)
-      },
-      (e) => {
-        store.problem = words(e)
-      },
-    )
-  const cancel = (i: OpenInvite) =>
-    void desk.revoke(i).catch((e) => {
+    void desk.renew(i).catch((e) => {
       store.problem = words(e)
     })
+  const cancel = (i: OpenInvite) =>
+    void desk.revoke(i).then(
+      (end) => {
+        if (end === 'gone') store.problem = t('Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.')
+      },
+      (e) => {
+        store.problem = words(e, t('Não deu pra carregar agora.'))
+      },
+    )
   const day = (ms: number) => new Date(ms).toLocaleDateString(L10n.locale, { day: 'numeric', month: 'short' })
   const line = (i: OpenInvite): string => {
     const by = store.people.find((p) => p.id === i.createdBy)?.name
@@ -386,11 +380,12 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
                 {rights.renews(i) && store.serves('renewInvite') ? (
                   <SoftButton
                     title={t('Gerar outro link')}
+                    label={spoken(t('Gerar outro link'), i)}
                     enabled={!desk.holds(i.id)}
                     onClick={() => renew(i)}
                   />
                 ) : null}
-                {store.serves('revokeInvite') ? <SoftButton title={t('Cancelar convite')} text={T.danger} enabled={!desk.holds(i.id)} onClick={() => setCanceling(i)} /> : null}
+                {store.serves('revokeInvite') ? <SoftButton title={t('Cancelar convite')} label={spoken(t('Cancelar convite'), i)} text={T.danger} enabled={!desk.holds(i.id)} onClick={() => setCanceling(i)} /> : null}
               </View>
             ) : null}
           </View>
@@ -399,7 +394,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
       </View>
       {canceling !== null ? (
         <Confirm
-          title={named(canceling) !== null ? t('Cancelar o convite pra %@?', named(canceling)) : t('Cancelar este convite?')}
+          title={canceling.whom !== null ? t('Cancelar o convite pra %@?', canceling.whom) : t('Cancelar este convite?')}
           message={t('O link para de funcionar. Dá pra convidar de novo quando quiser.')}
           action={t('Cancelar convite')}
           cancel={t('Voltar')}
@@ -408,16 +403,17 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
           onConfirm={() => cancel(canceling)}
         />
       ) : null}
-      {ready !== null ? <InviteReady ready={ready} onDismiss={() => setReady(null)} /> : null}
+      {ready !== undefined ? <InviteReady key={ready.id} ready={ready} onDismiss={() => desk.sent()} /> : null}
     </>
   )
 }
 
 const moment = (ms: number) => new Date(ms).toLocaleString(L10n.locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-const named = (i: OpenInvite): string | null => i.name?.trim() || i.about.trim() || null
-
 const title = (i: OpenInvite): string => i.name?.trim() || (i.role === 'admin' ? t('Convite de admin') : t('Convite de membro'))
+
+/** A button of a row, for a screen reader: every row has the same ones. */
+const spoken = (action: string, i: OpenInvite): string => `${action}: ${i.whom ?? `${title(i)}, ${t('criado em %@', moment(i.createdAt))}`}`
 
 /** A QR code, drawn sharp: ink modules on the paper, so a camera reads it in dark mode too. (QRCode) */
 const QRCode = {

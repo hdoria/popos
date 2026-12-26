@@ -449,6 +449,7 @@ struct AgentScreen: View {
                         month(a)
                         tools(a)
                         routines(a)
+                        AgentMemoriesOf(agent: a).id(a.id)
                         let computer = a.computer && store.serves("computerAction")
                         let browser = store.browsers[a.id] != nil && store.serves("browserAction", "browserInput")
                         if computer || browser {
@@ -767,11 +768,14 @@ struct RoutinesScreen: View {
     }
 }
 
-/// Every approval, decided or not.
+/// The memories waiting for a yes, then every approval, decided or not.
 struct ApprovalsScreen: View {
     @Environment(Store.self) private var store
     var body: some View {
         List {
+            ForEach(store.proposedMemories()) { r in
+                Section { MemoryProposal(reply: r).padding(.vertical, 6).listRowBackground(Theme.panel) }
+            }
             ForEach(store.approvals.sorted { $0.createdAt > $1.createdAt }) { a in
                 HStack(spacing: 12) {
                     AgentFace(agent: store.agent(a.agentId), size: 30)

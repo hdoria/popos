@@ -109,6 +109,7 @@ export const asksWhy = (req: IncomingMessage): boolean =>
   callAt(req)?.validate === true;
 
 export class CallDoor implements CallRooms {
+  readonly bring?: CallRooms["bring"];
   private readonly voice: VoiceService;
   private readonly livekit: URL;
   private readonly keeper: Doorkeeper;
@@ -118,10 +119,21 @@ export class CallDoor implements CallRooms {
   private readonly leaving = new Map<string, Promise<void>>();
   private stopped = false;
 
-  constructor(voice: VoiceService, livekit: URL, keeper: Doorkeeper) {
+  // `agents`: whether agents have a voice, and come into a call.
+  constructor(
+    voice: VoiceService,
+    livekit: URL,
+    keeper: Doorkeeper,
+    agents = false
+  ) {
     this.voice = voice;
     this.livekit = livekit;
     this.keeper = keeper;
+    if (agents) {
+      this.bring = async (callId, agent) => {
+        await voice.bring(callId, agent);
+      };
+    }
   }
 
   async open(callId: string): Promise<void> {

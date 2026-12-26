@@ -588,14 +588,27 @@ describe("the screens of a call", () => {
     expect(named("Leave the call")).toBeDefined();
   });
 
-  it("offers no camera in the desktop app, and says where there is one", async () => {
+  it("offers no camera in an app from before it, and says where there is one", async () => {
     Object.assign(window, { tucanoDesktop: {} });
     kept.set("tucano.call", '{"camera":true,"microphone":true}');
     try {
       await show(SALES);
       await click("Meet");
-      expect(words()).toContain("The desktop app has no camera yet.");
+      expect(words()).toContain("This version of the app has no camera.");
       expect(named("Turn the camera on")?.disabled).toBeTruthy();
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("offers the camera in an app that gives it, and says who refused it there", async () => {
+    Object.assign(window, { tucanoDesktop: { camera: true } });
+    try {
+      await enter(SALES);
+      refuses = "NotAllowedError";
+      await click("Turn the camera on");
+      expect(words()).toContain("The app has no permission to use the camera.");
+      expect(words()).not.toContain("The browser blocked");
     } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }
