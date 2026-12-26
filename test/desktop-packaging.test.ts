@@ -6,7 +6,7 @@ import { getConfig } from 'app-builder-lib/out/util/config/config.js'
 import { expect, it, test } from 'vitest'
 
 const root = join(import.meta.dirname, '..')
-const targets = [['mac', 'arm64'], ['mac', 'x64'], ['linux', 'arm64'], ['linux', 'x64'], ['win', 'x64']] as const
+const targets = [['mac', 'arm64'], ['linux', 'arm64'], ['linux', 'x64'], ['win', 'x64']] as const
 
 it.each(targets)('excludes the local WhatsApp helper from %s-%s', async (os, arch) => {
   const config = await getConfig(root, null, null)

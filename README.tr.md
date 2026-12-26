@@ -14,7 +14,7 @@ Grok Bot'a ücretsiz, açık kaynaklı bir alternatif: [nasıl karşılaştırı
 
 [![Release](https://img.shields.io/github/v/release/eduwxyz/tucano?color=FF8A1F&label=release)](https://github.com/eduwxyz/tucano/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-141210)](LICENSE) [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/uQp4x7wUgT)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20silicon%20%7C%20Intel-141210?logo=apple)](#kurulum) [![Linux](https://img.shields.io/badge/Linux-x64%20%7C%20ARM64-141210?logo=linux&logoColor=white)](#kurulum) [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-141210)](#kurulum)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-141210?logo=apple)](#kurulum) [![Linux](https://img.shields.io/badge/Linux-x64%20%7C%20ARM64-141210?logo=linux&logoColor=white)](#kurulum) [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-141210)](#kurulum)
 [![Runs on](https://img.shields.io/badge/runs%20on-Claude%20Code%20·%20Codex%20·%20Cursor%20·%20Grok%20·%20Cline%20·%20Hermes%20·%20OpenCode%20·%20Pi-E2541B)](#halihazırda-sahip-olduklarınızla-çalışır)
 
 [English](README.md) · [Português](README.pt-BR.md) · **Türkçe** · [tucano.sh](https://tucano.sh) · [@tucanosh](https://x.com/tucanosh) · [Discord](https://discord.gg/uQp4x7wUgT) · [Değişiklik Günlüğü](CHANGELOG.md)
@@ -103,7 +103,7 @@ Her ajan kendi harness'ını ve modelini seçer, böylece bir ekip bunları kar�
 
 ## Kurulum
 
-**Gereksinimler:** Apple silicon veya Intel işlemcili bir Mac (Apple silicon üzerinde macOS 26'da test edildi), bir Linux PC (x64 veya ARM64; KDE ve Xfce ile Ubuntu'da test edildi) veya bir Windows 10 ya da 11 PC (x64) ve kurulu ve oturum açılmış en az bir harness. Windows'ta ayrıca [Git for Windows](https://git-scm.com/download/win): Git Bash'i bilgisayarınızda ajanların komutlarını çalıştırır ve Claude Code'un da orada buna ihtiyacı vardır. İsteğe bağlı: ajanlara bir Linux bilgisayarı vermek için Docker (Mac veya Windows'ta [Docker Desktop](https://www.docker.com/products/docker-desktop/); Linux'ta Docker Engine veya Docker Desktop) ve tarayıcıları için Google Chrome (veya Linux'ta Chromium; bu olmadan yerleşik tarayıcı kullanılır).
+**Gereksinimler:** Apple silicon işlemcili bir Mac (macOS 26'da test edildi), bir Linux PC (x64 veya ARM64; KDE ve Xfce ile Ubuntu'da test edildi) veya bir Windows 10 ya da 11 PC (x64) ve kurulu ve oturum açılmış en az bir harness. Windows'ta ayrıca [Git for Windows](https://git-scm.com/download/win): Git Bash'i bilgisayarınızda ajanların komutlarını çalıştırır ve Claude Code'un da orada buna ihtiyacı vardır. İsteğe bağlı: ajanlara bir Linux bilgisayarı vermek için Docker (Mac veya Windows'ta [Docker Desktop](https://www.docker.com/products/docker-desktop/); Linux'ta Docker Engine veya Docker Desktop) ve tarayıcıları için Google Chrome (veya Linux'ta Chromium; bu olmadan yerleşik tarayıcı kullanılır).
 
 **1. Bir harness kurun.** Claude Code en hızlısıdır:
 
