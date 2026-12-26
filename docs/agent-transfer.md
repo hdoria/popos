@@ -42,7 +42,7 @@ In the phone apps, it is in the **+** of the team. If the answer to an import ge
 - A skill comes in for the imported agents alone, never for every agent. Only the owner and administrators [add skills](postgres-skills.md). For anyone else who manages agents, the skills stay out and the page says so.
 - A name that an agent, a person or a skill already has here gets a number: "Faro 2", `@faro-2`. Nothing here is replaced.
 - An import is one transaction. If any part fails, nothing comes in. The server reads and checks the file again, whatever the preview said.
-- An import asked for twice comes in once. The page and the apps name each import with an id of their own, and send the same one when they ask again. The second request waits for the first, answers with the agents that one brought, and tells nobody again. The id belongs to the person who used it, and is refused with another file. The server keeps it for 7 days, with the ids of what came in and a digest of the file, and never the file. Choosing the file again on the page, or opening the import again, starts another import.
+- An import asked for twice comes in once. The page and the apps name each import with an id of their own, and send the same one when they ask again. The second request waits for the first, answers with the agents that one brought and that are still here, and tells nobody again. The id belongs to the person who used it, and is refused with another file. The server keeps it for 7 days, with the ids of what came in and a digest of the file, and never the file. Choosing the file again on the page, or opening the import again, starts another import.
 
 The file is text from anywhere, and nothing in it is trusted:
 

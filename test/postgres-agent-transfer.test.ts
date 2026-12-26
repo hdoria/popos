@@ -1151,6 +1151,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
       });
 
+      it("leaves out the agents that were removed since", async () => {
+        const boss = await pageOf(owner);
+        const text = file(["Faro", "Lia"]);
+        const first = await ask(boss, text, "removed");
+        const [faro = "", lia = ""] = first.agents.map(({ id }) => id);
+        const remove = async (id: string): Promise<void> => {
+          await boss.call("archiveAgent", { archived: true, id });
+          await boss.call("deleteAgent", { id });
+        };
+        await remove(faro);
+        await expect(ask(boss, text, "removed")).resolves.toStrictEqual({
+          ...first,
+          agents: [{ id: lia, name: "Lia" }],
+        });
+        await remove(lia);
+        await expect(ask(boss, text, "removed")).resolves.toStrictEqual({
+          ...first,
+          agents: [],
+        });
+      });
+
       it("is each person's own: the same id from someone else is another import", async () => {
         const boss = await pageOf(owner);
         const mine = await ask(boss, file(["Faro"]), "shared");

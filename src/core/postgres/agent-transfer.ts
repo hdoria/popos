@@ -182,8 +182,8 @@ async function grant(
   );
 }
 
-// What an earlier import made, as it is now: its agents by their names of today,
-// and how many of its skills are still here.
+// What an earlier import made, as it is now: the agents that are still here, by
+// their names of today, and how many of its skills are.
 async function importedBefore(
   c: PoolClient,
   made: readonly string[]
@@ -192,7 +192,7 @@ async function importedBefore(
   const rows = await db
     .select({ id: agents.id, name: agents.name })
     .from(agents)
-    .where(inArray(agents.id, [...made]));
+    .where(and(inArray(agents.id, [...made]), isNull(agents.deletedAt)));
   const names = new Map(rows.map(({ id, name }) => [id, name]));
   const found = made.flatMap((id) => {
     const name = names.get(id);
