@@ -224,11 +224,11 @@ export const Decisions = {
 }
 
 /** How a question stands for whoever has it open. */
-export type Standing = 'open' | 'unknown' | 'over'
+export type AskedState = 'open' | 'unknown' | 'over'
 
 /**
  * 'unknown': an access changed and the inbox is still to be read again (`known`), so nothing can be answered or closed
  * yet, and nothing typed is lost. 'over': answered elsewhere, or no longer this person's.
  */
-export const standing = (asked: readonly { readonly id: string }[], id: string, known: boolean): Standing =>
+export const askedState = (asked: readonly { readonly id: string }[], id: string, known: boolean): AskedState =>
   asked.some((q) => q.id === id) ? 'open' : known ? 'over' : 'unknown'

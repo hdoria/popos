@@ -133,7 +133,7 @@ public enum Decisions {
 }
 
 /// How a question stands for whoever has it open.
-public enum Standing: Sendable {
+public enum AskedState: Sendable {
     case open
     case unknown // an access changed and the inbox is still to be read again: nothing can be answered or closed yet, and nothing typed is lost
     case over // answered elsewhere, or no longer this person's

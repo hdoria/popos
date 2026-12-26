@@ -69,10 +69,10 @@ struct QuestionsTests {
     }
 
     @Test("an open question waits while the inbox is unknown, and is over only once it is known to be gone")
-    func standing() throws {
+    func askedState() throws {
         let asked = try JSONDecoder().decode([Question].self, from: Data(#"[{"id":"q1"}]"#.utf8))
-        #expect(Standing(of: "q1", asked: asked, known: true) == .open)
-        #expect(Standing(of: "q1", asked: [], known: false) == .unknown)
-        #expect(Standing(of: "q1", asked: [], known: true) == .over)
+        #expect(AskedState(of: "q1", asked: asked, known: true) == .open)
+        #expect(AskedState(of: "q1", asked: [], known: false) == .unknown)
+        #expect(AskedState(of: "q1", asked: [], known: true) == .over)
     }
 }

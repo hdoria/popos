@@ -1249,6 +1249,8 @@ export class Snapshot {
   readonly proposedIn: string[]
   /** When people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did. */
   readonly summaryFloor: number
+  /** The time zone the server's clock is in, which routines run by. */
+  readonly serverZone: string | null
 
   constructor(f: SnapshotInit = {}) {
     this.since = f.since ?? null
@@ -1276,6 +1278,7 @@ export class Snapshot {
     this.agentAccess = f.agentAccess ?? new AgentAccess()
     this.proposedIn = f.proposedIn ?? []
     this.summaryFloor = f.summaryFloor ?? 0
+    this.serverZone = f.serverZone ?? null
   }
 
   copy(p: Partial<SnapshotInit> = {}): Snapshot {
@@ -1319,6 +1322,7 @@ export class Snapshot {
       agentAccess,
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
       summaryFloor: num(at(obj(postgres), 'summaryFloor')) ?? 0,
+      serverZone: str(at(obj(postgres), 'timeZone')) ?? null,
     })
   }
 

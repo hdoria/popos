@@ -531,6 +531,7 @@ public struct Snapshot: Decodable, Sendable {
     public var agentAccess: AgentAccess // what this person may do with agents
     public var proposedIn: [String] // the conversations with a proposal waiting for this person
     public var summaryFloor: Double // when people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did
+    public var serverZone: String? // the time zone the server's clock is in, which routines run by
 
     enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres }
     public init(from d: Decoder) throws {
@@ -561,6 +562,7 @@ public struct Snapshot: Decodable, Sendable {
         atWork = atWorkAtOpening(postgres, conversations)
         proposedIn = proposedAtOpening(postgres)
         if case .number(let floor)? = postgres?["summaryFloor"] { summaryFloor = floor } else { summaryFloor = 0 }
+        if case .object(let o)? = postgres { serverZone = o["timeZone"]?.string }
     }
 }
 

@@ -132,11 +132,11 @@ struct AnswerSheet: View {
         .onAppear { focused = question.decisions.isEmpty }
         // Answered elsewhere (another phone, the page, someone covering): nothing left to do here. After an access
         // that changed, only what was typed stays until the inbox is read again and says whether the question does.
-        .onChange(of: standing == .over) { if $1 { dismiss() } }
+        .onChange(of: state == .over) { if $1 { dismiss() } }
     }
 
-    private var standing: Standing { Standing(of: question.id, asked: store.asked, known: store.inboxKnown) }
-    private var open: Bool { standing == .open }
+    private var state: AskedState { AskedState(of: question.id, asked: store.asked, known: store.inboxKnown) }
+    private var open: Bool { state == .open }
 
     private var context: String {
         let requester = question.requestedBy.isEmpty || question.requestedBy == store.you ? nil : String(localized: "a pedido de \(store.name(ofPerson: question.requestedBy))")

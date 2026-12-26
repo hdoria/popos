@@ -45,6 +45,11 @@ export interface PhoneSummary {
   text: string;
 }
 
+export interface PhoneProposal {
+  decidable: boolean;
+  id: string;
+}
+
 export interface PhoneShelf {
   failed: boolean;
   list: { memories: { text: string }[] } | null;
@@ -70,9 +75,11 @@ export interface PhoneStore {
 }
 
 export interface PhoneApp {
+  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
   ChannelSummary: PhoneDecoder<object>;
   Inbox: PhoneDecoder<object> & (new () => object);
   Link: {
+    Failure: { Refused: new (why: string) => Error };
     new (
       origin: string,
       token: string,
@@ -80,7 +87,6 @@ export interface PhoneApp {
       opening: undefined,
       http: PhoneHttp
     ): PhoneLink;
-    Failure: { Refused: new () => Error };
   };
   MemoryShelf: new (
     server: { request: PhoneLink["call"]; you: string },
@@ -107,6 +113,7 @@ const FROM = {
   "app/Store.ts": ["Store"],
   "app/__tests__/phone.ts": ["disk", "storage"],
   "core/index.ts": [
+    "AgentReply",
     "ChannelSummary",
     "Inbox",
     "Link",

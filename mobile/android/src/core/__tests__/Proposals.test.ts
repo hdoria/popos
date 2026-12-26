@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest'
 import type { JSON } from '../Models'
-import { allInView } from '../Proposals'
 import { AgentReply, ReplyBook } from '../Replies'
 
 const proposing = (id: string, status = 'pending', more: Record<string, JSON> = {}, proposal: Record<string, JSON> = {}): Record<string, JSON> => ({
@@ -9,7 +8,7 @@ const proposing = (id: string, status = 'pending', more: Record<string, JSON> = 
 })
 const ids = (list: readonly AgentReply[]) => list.map((r) => r.proposal?.id)
 
-describe('a memory an agent proposes', () => {
+describe('a proposal waiting', () => {
   const book = (...list: Record<string, JSON>[]) => {
     const b = new ReplyBook()
     b.open({ available: true, paused: false })
@@ -20,11 +19,7 @@ describe('a memory an agent proposes', () => {
   test('waits with its words, the oldest first, until it is decided', () => {
     const b = book(proposing('p3', 'pending', {}, { createdAt: 3 }), proposing('p2', 'done'), proposing('p1'), proposing('p0', 'expired'))
     expect(ids(b.proposed())).toEqual(['p1', 'p3'])
-    expect(b.proposed()[0].proposal?.text).toBe('words of p1')
-  })
-
-  test('only a memory: this phone has no card for the other tools', () => {
-    expect(book(proposing('p', 'pending', {}, { tool: 'create_task' })).proposed()).toEqual([])
+    expect(b.proposed()[0].proposal?.what).toEqual({ tool: 'remember', text: 'words of p1' })
   })
 
   test('shows in its conversation, and in a thread only when it is from there', () => {
@@ -32,6 +27,14 @@ describe('a memory an agent proposes', () => {
     expect(ids(b.proposed('c'))).toEqual(['p1', 'p2'])
     expect(ids(b.proposed('c', 't'))).toEqual(['p2'])
     expect(b.proposed('other')).toEqual([])
+  })
+
+  test('that ended is told in its own conversation and thread, and in no other', () => {
+    const b = book(proposing('p', 'pending', { threadId: 't' }))
+    b.heard('d', [AgentReply.decode(proposing('q', 'pending', { conversationId: 'd' }))])
+    b.heard('c', [AgentReply.decode(proposing('p', 'done', { threadId: 't' }))])
+    expect([b.ended('c'), b.ended('c', 't')].map((r) => r?.proposal?.id)).toEqual(['p', 'p'])
+    expect([b.ended('d'), b.ended('other'), b.ended('c', 'u')]).toEqual([null, null, null])
   })
 
   test('can still be refused while agents are paused', () => {
@@ -49,8 +52,11 @@ describe('a memory an agent proposes', () => {
     expect(b.proposed()).toEqual([])
   })
 
-  test('may be approved only once all its words were in view', () => {
-    expect([allInView(null, 150), allInView(151, 150)]).toEqual([false, false])
-    expect([allInView(150, 150), allInView(null, undefined)]).toEqual([true, true])
+  test('the message it came with waits as long as its card does, and no other', () => {
+    const b = book(proposing('p', 'pending', { answerId: 'm2' }), proposing('q', 'pending'))
+    expect([b.waitsOver('m2'), b.waitsOver('m1'), b.waitsOver('rp')]).toEqual([true, false, false])
+    for (const status of ['done', 'refused', 'expired']) expect(book(proposing('p', status, { answerId: 'm2' })).waitsOver('m2')).toBe(false)
+    b.decided('c', 'rp')
+    expect(b.waitsOver('m2')).toBe(false)
   })
 })

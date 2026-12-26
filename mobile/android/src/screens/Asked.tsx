@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { Question } from '../core/Models';
-import { standing } from '../core/Questions';
+import { askedState } from '../core/Questions';
 import { Refusal, useStore } from '../app/Store';
 import { AgentFace, MarkdownView } from '../ui/Components';
 import { BigButton, Field, Icon, Icons, SoftButton } from '../ui/Design';
@@ -51,7 +51,7 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
 
   // Answered elsewhere (another phone, the page, someone covering): nothing left to do here. After an access
   // that changed, only what was typed stays until the inbox is read again and says whether the question does.
-  const now = standing(store.asked, question.id, store.inboxKnown);
+  const now = askedState(store.asked, question.id, store.inboxKnown);
   const open = now === 'open';
   useEffect(() => {
     if (now === 'over') onDismiss();
