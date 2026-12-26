@@ -17,8 +17,8 @@ export const READER_LIMITS = {
   // (deploy/compose.yaml).
   memoryMb: 384,
   // The same while it downloads a page and until it is told to open it: on a server it is then beside the one whose turn
-  // it is. The largest page takes some 145 MB at most, however it comes, and a site can make it more: one that sent a
-  // byte at a time, with 16 KB of nothing around each, took 171 MB.
+  // it is. The largest page takes some 145 MB in pieces of 100 bytes or more. One of over 10 MB in smaller pieces may
+  // take 170, as a site did that sent a byte at a time with 16 KB of nothing around each, and is then ended.
   downloadMb: 160,
   // Longer than whoever asked ever waits, for a server that ended without a word.
   ms: 60_000,
