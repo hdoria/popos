@@ -1,7 +1,7 @@
 // What an open page may be refused while a browser test of the PostgreSQL proof
 // restarts its server (src/server/postgres-chat.ts). Both are about /rpc, each
 // for its own time. Any other refusal, or one of these at another moment, is a
-// failure of the page.
+// failure of the page. Only the icon a browser asks for by itself never counts.
 
 export interface Answer {
   status: () => number;

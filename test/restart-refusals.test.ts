@@ -22,7 +22,7 @@ const openPage = (): OpenPage => {
       url: () => `http://127.0.0.1:4000${path}`,
     });
   };
-  const page = {
+  return {
     ...refusals,
     answered: (status: number, path = "/rpc?c=line") => {
       hears("response", status, path);
@@ -31,8 +31,6 @@ const openPage = (): OpenPage => {
       hears("load", 200, "/");
     },
   };
-  page.loads();
-  return page;
 };
 
 describe("what a page is refused around a restart of the server", () => {
@@ -56,10 +54,12 @@ describe("what a page is refused around a restart of the server", () => {
     expect(page.failed).toStrictEqual(["410 /rpc", "410 /rpc"]);
   });
 
-  it("doesn't wait for the server to be said back once the page has loaded", () => {
+  it("ends the 410 with the page and the 503 with the server, whichever is first", () => {
     const page = openPage();
     page.serverStops();
     page.loads();
+    page.answered(503);
+    expect(page.failed).toStrictEqual([]);
     page.answered(410);
     expect(page.failed).toStrictEqual(["410 /rpc"]);
   });
