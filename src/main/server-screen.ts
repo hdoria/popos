@@ -139,11 +139,9 @@ export async function chooseScreen(
     thumbnailSize: { height: 200, width: 320 },
     types: ["screen", "window"],
   });
-  // There the system's own window asked already, and this is its answer.
-  return process.platform === "linux" &&
-    process.env.XDG_SESSION_TYPE === "wayland"
-    ? sources[0]
-    : await pick(window, server, sources);
+  // Also on Wayland, where the system's own window asked already: whether it did
+  // can't be told, and the first of a list nobody saw may be the whole screen.
+  return await pick(window, server, sources);
 }
 
 // Answers a page's request for the screen, once it may ask. Electron asks the

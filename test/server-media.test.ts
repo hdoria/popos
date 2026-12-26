@@ -689,6 +689,16 @@ describe("the screen a server's page shows", () => {
     expect(fake.choices).toStrictEqual([]);
   });
 
+  it("is never the first there is, whatever a Linux session says of itself", async () => {
+    vi.stubEnv("XDG_SESSION_TYPE", "wayland");
+    fake.follows = "https://pick.invalid/cancel";
+    await expect(
+      askForScreen("ana", { sender: page("ana") })
+    ).resolves.toBeNull();
+    expect(fake.choices).toHaveLength(1);
+    vi.unstubAllEnvs();
+  });
+
   it("closes a page that goes for it by itself, and only that one", async () => {
     const complaint = vi.spyOn(console, "error").mockReturnValue();
     const sender = page("ana");

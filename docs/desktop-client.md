@@ -131,8 +131,8 @@ the server kept when the sign-in started. An app from before this link says that
   The app shows the screens and windows in a window of its own, without a script (`src/main/screen-picker.ts`). The page
   gets what was picked, never the list, a window's title or its picture, and never the computer's sound. A server out of
   sight can't bring that window up, there is only one, and once they cancel it a page has to be clicked or typed in to
-  bring it up again. On Linux with Wayland the system's own window asks instead. A Mac that doesn't let the app see the
-  screen gets a message with a way to the system's settings, and the app has to open again after it is allowed.
+  bring it up again. On Linux with Wayland the system's own window asks first, and the app's then shows what was picked
+  there. A Mac that doesn't let the app see the screen gets a message with a way to the system's settings, and the app has to open again after it is allowed.
 - What was picked doesn't go to the page itself (`src/main/screen-share.ts`). The app shows it in a window of its own
   that nobody sees, and the page gets that window. While the page takes it, or any copy of it, a small window over all
   others says at which server it is shared and has a button that stops it. That button, the system's own, the shared
