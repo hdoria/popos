@@ -20,6 +20,13 @@ struct ServerCallTests {
         try goes(.searchMessages("price"), "searchMessages", #"{"q":"price"}"#)
     }
 
+    @MainActor @Test func oneThatWaitedGoesWithItsOwnIdAndItsFiles() throws {
+        let draft = ChatDraft(text: "Read this") { _ in }
+        draft.docs = [("d.pdf", Data([2]))]
+        let item = PendingSend(draft, to: "c", thread: "m1")
+        try goes(.sendMessage(item), "sendMessage", #"{"conversationId":"c","text":"Read this","threadId":"m1","clientId":"\#(item.id.uuidString)","files":[{"name":"d.pdf","data":"Ag=="}]}"#)
+    }
+
     @Test func aChannelIsMadeRenamedGivenATopicAndAgentsAndDeleted() throws {
         try goes(.createChannel("sales"), "createChannel", #"{"name":"sales"}"#)
         try goes(.renameChannel("c", "deals"), "renameChannel", #"{"id":"c","name":"deals"}"#)
