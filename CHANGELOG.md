@@ -36,6 +36,10 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 - **On PostgreSQL, an agent knows a message came with files.** It is told how many of each kind, so it can ask what they say. Their names and contents still stay in the chat.
 - **A server can answer in a folder of an address already in use.** With `TUCANO_URL=https://example.com/os`, and a proxy that takes the folder off, the sign-in, the web app and the links stay in the folder. Only a browser gets there: the desktop and phone apps need an address of its own. A folder's name may only have letters, numbers, `-` and `_`. If your `TUCANO_URL` has a path with anything else, such as `/v1.2`, or a path and no `https://` in front, the server no longer starts until you change it. A server already in use can move into a folder: each browser gets a new key as it opens the page there, and the one it had at the root ends. See [Reaching it](docs/server.md#reaching-it).
 
+### Fixed
+
+- **Two people changing a channel's agents no longer undo each other.** Someone who had the channel's agents open while another person put one in took it out again on saving, with no word to either. Now only what each person turned is saved, from the channel's window, Leve's group sheet and an agent's page, and the window shows who came in or left meanwhile. The phone apps still send the whole list.
+
 ## [0.9.0] - 2026-12-24
 
 > **Em português:**

@@ -91,11 +91,13 @@ The [revocation registry](postgres-restore.md#the-revocation-registry) records t
 
 ## Fixed agents
 
-`setChannelMembers({ id, agentIds })` sets the agents fixed in a channel (`conversations.agent_ids`, migration `0016_channel_archive.sql`). The opening and each `conversation` event list only the agents visible to the reader in `members`.
+`setChannelMembers({ id, add, remove })` puts agents in a channel and takes others out (`conversations.agent_ids`, migration `0016_channel_archive.sql`). `setChannelMembers({ id, agentIds })` leaves only those instead, for a caller that knows the whole list, such as the phone apps and the MCP server. The opening and each `conversation` event list only the agents visible to the reader in `members`.
 
 - The same people edit them as rename the channel (`mayEditChannel`). A pair and a DM have no fixed agents; the database refuses them too.
 - Only agents not set aside and that the caller sees (`seesAgent`) are added. Agents the caller doesn't see stay as they were, so a person shown only some agents never removes one they don't know of. This is `membersFor` in `src/core/access-policy.ts`.
-- Saving the same list sends no event.
+- **Two people at once both get what they asked.** The server applies `add` and `remove` to the list as it is once the channel's row is locked, and reads again who may edit the channel, which agents they see and who leads it. So a change to one agent never undoes a change to another. Over the same agent, the last one stands, and every page that reads the channel hears what is left. The channel's window, Leve's sheet of a group and an agent's page all send only what the person turned. Of two whole lists sent from the same start, the last one stands.
+- A call brings the list or the change. Both together, or neither, are refused. An agent both in `add` and `remove` stays.
+- Putting in an agent who is there, taking out one who isn't, or saving the same list sends no event.
 - Taking an agent out ends at once what it was answering there without being mentioned, waiting or under way, and aborts its call, as archiving does (`src/core/postgres/agent-leaving.ts`). The run of a routine it does there ends too. What someone called it for with an @ goes on, since an @ calls an agent from outside the channel too, and so does what it is answering in other channels.
 - What it proposed there and still waits for a decision ends in the same transaction, when the change is what takes the approval away: `revoked`, or `expired` past its time, as when the agent is archived. Whoever asked sees the card close, and nobody else hears of it. The rule is the one the approval checks (`stillProposed` in `src/core/postgres/proposal-standing.ts`), asked before and after the change. So what someone called the agent for with an @ still waits, and so does what a person can't approve only because their role may not call agents for now.
 - Storing an agent here doesn't make it answer by itself. That is the next choice.

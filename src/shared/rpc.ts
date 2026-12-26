@@ -164,7 +164,9 @@ export interface Api {
   setSpecialtyWeekly(p: { id: string; weekly: boolean }): void // out of the sidebar, its replies stopped and routines off; back with archived: false
   deleteAgent(p: { id: string }): void // an archived agent, for good: its messages stay under its name, struck out; the rest goes
   setTopic(p: { id: string; topic: string }): void
-  setChannelMembers(p: { id: string; agentIds: string[] }): void
+  // The agents fixed there: who comes in (`add`) and who goes out (`remove`), over whoever is there by then, or the
+  // whole list (`agentIds`). One way or the other, never both.
+  setChannelMembers(p: { id: string; agentIds?: string[]; add?: string[]; remove?: string[] }): void
   // PostgreSQL: who answers there when a message mentions no one; agentId: the lead, one of its agents.
   setChannelAnswers: (p: { id: string; answers: ChannelAnswers; agentId?: string }) => void
   deleteConversation(p: { id: string }): void // a channel or a DM, with its messages and routines

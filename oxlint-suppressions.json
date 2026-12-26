@@ -17531,7 +17531,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 52
+      "count": 51
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -24992,7 +24992,7 @@
       "count": 1
     },
     "unicorn/no-array-sort": {
-      "count": 4
+      "count": 2
     }
   },
   "src/renderer/src/components/leve/team/InviteSheets.tsx": {
