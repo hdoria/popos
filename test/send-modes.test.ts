@@ -64,7 +64,7 @@ const running = async (n: number): Promise<void> => {
 }
 const mine = (): Message[] => db.messages().filter((m) => m.author.kind === 'person')
 // Who answered, and which of the person's messages.
-const answered = (m: Message): unknown[] => [m.author.id, m.run?.replyTo]
+const answered = (m: Message): unknown[] => [m.author.kind === 'agent' ? m.author.id : m.author.kind, m.run?.replyTo]
 // The steers in a reply's own chain: what the person wrote, and whether the agent took it (done) or not (error).
 const steers = (m: Message): unknown[] => (m.run?.steps ?? []).filter((s) => s.kind === 'steer').map((s) => [s.input, s.status])
 
