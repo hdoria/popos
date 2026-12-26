@@ -147,7 +147,10 @@ export interface Api {
   // read only by them and by whoever makes it; agentIds: the agents it starts with.
   createChannel(p: { name: string; threads?: boolean; label?: string; topic?: string; people?: string[]; agentIds?: string[] }): string
   renameChannel(p: { id: string; name: string; label?: string; topic?: string; threads?: boolean }): void // throws a message when the name is taken
-  setChannelPeople(p: { id: string; people: string[] | null }): void // exactly these people (its keeper always stays), which closes it; null opens it to everyone, while no one else was ever in it
+  // Who reads a channel. `people`: exactly these (its keeper always stays), which closes it; null opens it to everyone,
+  // while no one else was ever in it. Or who comes in (`add`) and who goes out (`remove`) of a closed one, over whoever
+  // is in it by then. One way or the other, never both.
+  setChannelPeople(p: { id: string; people?: string[] | null; add?: string[]; remove?: string[] }): void
   leaveChannel(p: { id: string; to?: string }): void // out of a closed channel; its keeper names who looks after it next (`to`); its only person sets it aside instead
   passChannel(p: { id: string; to: string }): void // a closed channel's keeper hands it to another of its people
   restoreChannel(p: { id: string }): void // a channel set aside comes back, with its routines as they were
@@ -183,7 +186,9 @@ export interface Api {
   // saves nothing, and bringing it: every agent in test, with no access.
   exportAgents: (p: { agentIds: string[] }) => Promise<AgentFileExport>
   previewAgentFile: (p: { text: string }) => Promise<AgentFilePreview>
-  importAgentFile: (p: { text: string }) => Promise<AgentFileImport>
+  // clientId: the page's own id for this import, as in sendMessage. Asked again with the same id and the same text, it
+  // answers with what the first one made and makes nothing (src/core/postgres/made-once.ts).
+  importAgentFile: (p: { text: string; clientId?: string }) => Promise<AgentFileImport>
   updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   // PostgreSQL: stop every agent at once, or let them work again.
@@ -756,6 +761,8 @@ type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> 
 export const _allEventsListed: _AllListed = true
 
 export type Request = { id: number; method: Method; params: unknown }
-// code: with some refusals, which one it is. passing: with a snapshot the server failed to read, not one it refused, so asking again may work.
+// code: with some refusals, which one it is, and FAILED when it isn't one. passing: with a snapshot the server failed to read, not one it refused, so asking again may work.
+// The server failed at it and nobody knows how far it went: what was asked may be done. A refusal says that nothing was.
+export const FAILED = 'failed'
 export type Response = { id: number; result?: unknown; error?: string; code?: string; passing?: true }
 export type Wire = Response | { event: CoreEvent }

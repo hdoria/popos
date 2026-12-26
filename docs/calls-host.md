@@ -116,7 +116,7 @@ A person can call an agent in their private conversation with it ([ADR 0019](adr
 
 **What leaves this host.** What the person says goes to Deepgram, with their name and the agent's. What the agent says goes to ElevenLabs. Both charge by use, on your accounts. The ADR says what each keeps.
 
-1. Use an image of the voice service with commit `6934867`, which came in its pull request 5. An older one can leave the person waiting for good when an answer fails. Before `cdccf4a`, it also lets Deepgram use the audio to improve its models, and keeps the whole of an answer that was interrupted.
+1. Use an image of the voice service with commit `cc07b32`, which came in its pull request 6. The command doesn't check this. An older one can go on talking for many seconds after the person asks it to stop. Before `074d702`, it can also leave the person waiting for good when an answer fails. Before `cdccf4a`, it also lets Deepgram use the audio to improve its models, and keeps the whole of an answer that was interrupted.
 2. Write the two keys on this host. The command reads them from this file alone and never prints them:
 
 ```bash

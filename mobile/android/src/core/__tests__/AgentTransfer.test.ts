@@ -4,7 +4,7 @@ import { AGENT_FILE, ExportDesk, type FileSource, ImportDesk, excerpt, exportNam
 import { Agent, type JSON } from '../Models'
 
 /** What the Store throws (Refusal): the server's no, or no answer at all. */
-const no = (offline: boolean) => Object.assign(new Error('não'), { offline })
+const no = (offline: boolean, code: string | null = null) => Object.assign(new Error('não'), { offline, code })
 const agent = (id: string, name: string, archived = false) => new Agent({ id, name, handle: name.toLowerCase(), archived })
 
 /** A server whose answers wait until the test gives them. */
@@ -33,16 +33,17 @@ class Server {
 const settled = () => new Promise((r) => setTimeout(r, 0))
 const source = (text: string, size = text.length): FileSource => ({ size, bytes: async () => new TextEncoder().encode(text) })
 const written = { agents: ['Ana'], findings: [{ kind: 'secret', text: 'senha: ••••', where: 'Ana' }], more: true, skills: ['contas'], text: '{"segredo":1}' }
-const preview = (name: string, was?: string): JSON => ({
+const preview = (name: string, was?: string, once = false): JSON => ({
+  ...(once && { once }),
   agents: [{ effort: 'low', handle: name.toLowerCase(), instructions: 'Responda.', look: { color: 'teal' }, name, role: 'Suporte', skills: ['contas'], ...(was !== undefined && { was }) }],
   left: ['models', 'skills'],
   skills: [{ body: '1. Some.', description: 'Quando pedirem.', name: 'contas' }],
 })
-async function previewed(server = new Server()) {
+async function previewed(server = new Server(), once = false) {
   const desk = new ImportDesk(server)
   const reading = desk.pick(source('{"a":1}'))
   await settled()
-  server.last.ok(preview('Faro', 'Fado'))
+  server.last.ok(preview('Faro', 'Fado', once))
   await reading
   return { server, desk }
 }
@@ -135,7 +136,7 @@ describe('AgentImportTests', () => {
     const { server, desk } = await previewed()
     const first = desk.confirm()
     await desk.confirm()
-    expect(server.asked.slice(1).map((a) => [a.method, a.params])).toEqual([['importAgentFile', { text: '{"a":1}' }]])
+    expect(server.asked.slice(1).map((a) => [a.method, a.params])).toEqual([['importAgentFile', { clientId: expect.stringMatching(/^[\x21-\x7e]{1,100}$/), text: '{"a":1}' }]])
     server.last.ok({ agents: [{ id: 'n1', name: 'Faro' }], skills: 1 })
     await first
     expect(desk.done).toEqual([{ id: 'n1', name: 'Faro' }])
@@ -159,7 +160,7 @@ describe('AgentImportTests', () => {
     await second
     expect([desk.preview?.agents[0].name, desk.reading]).toEqual(['Terceiro', false])
     void desk.confirm()
-    expect(server.last.params).toEqual({ text: 'terceiro' })
+    expect(server.last.params).toMatchObject({ text: 'terceiro' })
   })
 
   test('an older preview that comes well after the newer one changes nothing', async () => {
@@ -267,6 +268,104 @@ describe('AgentImportTests', () => {
     server.last.ok(preview('Faro 2', 'Faro'))
     await again
     expect([desk.unsure, desk.preview?.agents[0].was]).toEqual([false, 'Faro'])
+  })
+
+  test('an import asked again carries the same id, until it is answered', async () => {
+    const { server, desk } = await previewed(new Server(), true)
+    const first = desk.confirm()
+    const { clientId } = server.last.params
+    server.last.fail(no(true))
+    await first
+    expect([desk.unsure, desk.repeats, desk.done]).toEqual([true, true, null])
+    const second = desk.confirm()
+    await desk.confirm()
+    expect([server.asked.length, desk.sending]).toEqual([3, true])
+    expect(server.last.params).toEqual({ clientId, text: '{"a":1}' })
+    server.last.ok({ agents: [{ id: 'n1', name: 'Faro' }], skills: 1 })
+    await second
+    expect([desk.unsure, desk.done]).toEqual([false, [{ id: 'n1', name: 'Faro' }]])
+  })
+
+  test('asked again and refused, it still may have come in the first time', async () => {
+    const { server, desk } = await previewed(new Server(), true)
+    const first = desk.confirm()
+    server.last.fail(no(true))
+    await first
+    const second = desk.confirm()
+    server.last.fail(no(false))
+    await expect(second).rejects.toThrow('não')
+    expect([desk.unsure, desk.sending, desk.done]).toEqual([true, false, null])
+    // What the team shows settles it, and who was there before the first try still does not.
+    server.agents = [...server.agents, agent('n1', 'Faro')]
+    desk.look()
+    expect(desk.done).toEqual([{ id: 'n1', name: 'Faro' }])
+  })
+
+  test('the team that came between two tries settles it too', async () => {
+    const { server, desk } = await previewed(new Server(), true)
+    const first = desk.confirm()
+    server.last.fail(no(true))
+    await first
+    server.agents = [...server.agents, agent('n1', 'Faro')]
+    const second = desk.confirm()
+    server.last.fail(no(true))
+    await second
+    expect(desk.done).toEqual([{ id: 'n1', name: 'Faro' }])
+  })
+
+  test('a server that fails leaves it in doubt, and one that explains is a no', async () => {
+    const { server, desk } = await previewed(new Server(), true)
+    const failed = desk.confirm()
+    server.last.fail(no(false, 'failed'))
+    await failed
+    expect([desk.unsure, desk.sending, server.reloads]).toEqual([true, false, 1])
+    const other = await previewed()
+    const explained = other.desk.confirm()
+    other.server.last.fail(no(false, 'limit'))
+    await expect(explained).rejects.toThrow('não')
+    expect(other.desk.unsure).toBe(false)
+  })
+
+  test('the same file picked again in the doubt is the same import, unless its names are taken by now', async () => {
+    for (const [text, name, same] of [['{"a":1}', 'Faro', true], ['{"a":1}', 'Faro 2', false], ['{"b":1}', 'Faro', false]] as const) {
+      const { server, desk } = await previewed(new Server(), true)
+      const first = desk.confirm()
+      const { clientId } = server.last.params
+      server.last.fail(no(true))
+      await first
+      const picking = desk.pick(source(text))
+      await settled()
+      server.last.ok(preview(name, undefined, true))
+      await picking
+      expect(desk.unsure).toBe(false)
+      void desk.confirm()
+      expect([text, name, server.last.params.clientId === clientId]).toEqual([text, name, same])
+    }
+  })
+
+  test('a no after the same file was picked again does not let it in twice', async () => {
+    const { server, desk } = await previewed(new Server(), true)
+    const first = desk.confirm()
+    const { clientId } = server.last.params
+    server.last.fail(no(true))
+    await first
+    const picking = desk.pick(source('{"a":1}'))
+    await settled()
+    server.last.ok(preview('Faro', undefined, true))
+    await picking
+    // The server was too busy to even look at it.
+    const second = desk.confirm()
+    server.last.fail(no(false))
+    await expect(second).rejects.toThrow('não')
+    void desk.confirm()
+    expect(server.last.params.clientId).toBe(clientId)
+  })
+
+  test('two imports have two ids', async () => {
+    const [one, two] = [await previewed(), await previewed()]
+    void one.desk.confirm()
+    void two.desk.confirm()
+    expect(one.server.last.params.clientId).not.toBe(two.server.last.params.clientId)
   })
 
   test('the team arrives later and settles the doubt; one who was there before does not', async () => {

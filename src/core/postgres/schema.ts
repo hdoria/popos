@@ -574,6 +574,25 @@ export const replyReceipts = pgTable(
   ]
 )
 
+// 0101: what a person asked to have made with an id of the page's own, by the ids of what was made (made-once.ts).
+export const madeReceipts = pgTable(
+  'made_receipts',
+  {
+    personId: text('person_id').notNull().references(() => people.id, { onDelete: 'cascade' }),
+    method: text('method').notNull(),
+    clientId: text('client_id').notNull(),
+    contentHash: text('content_hash').notNull(),
+    made: text('made').array().notNull().default(sql.raw("'{}'::text[]")),
+    at: int8('at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.personId, t.method, t.clientId] }),
+    check('made_receipts_method_check', sql.raw('((length(method) >= 1) AND (length(method) <= 100))')),
+    check('made_receipts_client_id_check', sql.raw('((length(client_id) >= 1) AND (length(client_id) <= 100))')),
+    check('made_receipts_content_hash_check', sql.raw('(length(content_hash) = 64)'))
+  ]
+)
+
 // 0007: a person's message sent with an id of the page's own, by person, conversation and that id: which message it
 // wrote and a digest of what was sent (message-receipts.ts), never the text or the bytes.
 export const messageReceipts = pgTable(

@@ -174,7 +174,7 @@ struct ChatsScreen: View {
                         preview(last, author).font(.system(size: 15)).foregroundStyle(c.unread > 0 ? Theme.text : Theme.text2).lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    if store.muted.contains(c.id) {
+                    if store.silenced(c.id) {
                         Image(systemName: "bell.slash.fill").font(.caption).foregroundStyle(Theme.text2)
                             .accessibilityLabel("Conversa silenciada")
                     }

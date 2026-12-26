@@ -152,8 +152,8 @@ test('says what may have run or been read before what an agent asked of a servic
   expect(said[0]).toContain(what)
   expect(said[0]).not.toContain(`${what} (`)
   expect(said[1]).toContain(`${what} (um agente pode ter rodado código antes do pedido)`)
-  expect(said[2]).toContain(`${what} (um agente pode ter lido uma imagem, um PDF ou uma página da web antes do pedido)`)
-  const both = '(um agente pode ter rodado código e lido arquivos ou páginas da web antes do pedido)'
+  expect(said[2]).toContain(`${what} (um agente pode ter lido um arquivo, um documento, uma página da web ou um serviço conectado antes do pedido)`)
+  const both = '(um agente pode ter rodado código e lido arquivos, documentos, páginas da web ou um serviço conectado antes do pedido)'
   expect(said[3]).toContain(`${what} ${both}`)
   expect(said[4]).toContain(`${L('ui.teamHistory.withOwnWords', { what })} ${both}`)
 })

@@ -40,6 +40,14 @@ describe('Served', () => {
     },
   )
 
+  it('silences what the person silenced, only where there are notices to silence', () => {
+    const push = served('{"postgres":{"methods":["setPush"]}}')
+    expect(push.silences('a', ['a'])).toBe(true)
+    expect(push.silences('b', ['a'])).toBe(false)
+    expect(new Served().silences('a', ['a'])).toBe(true)
+    expect(served('{"postgres":{"methods":["sendMessage"]}}').silences('a', ['a'])).toBe(false)
+  })
+
   it('takes a null list as no list', () => {
     expect(served('{"postgres":null}').all('send')).toBe(true)
   })

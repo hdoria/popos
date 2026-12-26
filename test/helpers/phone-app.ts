@@ -97,6 +97,11 @@ export interface PhoneReply {
   refusal: "access" | "routine" | "unknown" | null;
 }
 
+export interface PhoneQuestion {
+  id: string;
+  text: string;
+}
+
 export interface PhoneMessage {
   at: number;
   author: { kind: string };
@@ -152,6 +157,9 @@ export interface PhoneImport {
     agents: { instructions: string; name: string; was: string | null }[];
     left: string[];
   } | null;
+  /** Asked again, the same import makes nothing twice. */
+  repeats: boolean;
+  unsure: boolean;
 }
 
 export interface PhoneAgent {
@@ -241,6 +249,8 @@ export interface PhoneStore {
   agents: PhoneAgent[];
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
   arrival: { agentIds: string[]; byId: string | null } | null;
+  /** The questions in Today that wait for this person. */
+  asked: PhoneQuestion[];
   close: () => void;
   computers: {
     allows: (agentId: string) => boolean;
@@ -262,6 +272,7 @@ export interface PhoneStore {
     reply: PhoneReply,
     approve: boolean
   ) => Promise<PhoneProposal | "unconfirmed" | null>;
+  dismissQuestion: (question: PhoneQuestion) => Promise<void>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
   enqueue: (
@@ -358,6 +369,35 @@ export interface PhoneSignInDesk {
   step: { kind: string; url?: string; why?: string };
 }
 
+/** An invite no one used yet, as the phone lists it. */
+export interface PhoneInvite {
+  id: string;
+  name: string | null;
+  teams: readonly string[];
+}
+
+/** The link of an invite, ready to send. */
+export interface PhoneMadeInvite {
+  link: string;
+  name: string;
+  summary: { teams: readonly string[] };
+}
+
+/** Where a phone makes and takes back invites. */
+export interface PhoneInviteDesk {
+  link: PhoneMadeInvite | null;
+  list: readonly PhoneInvite[] | null;
+  lost: boolean;
+  make: (
+    draft: object,
+    opened: object,
+    now: object,
+    here: { agents: never[]; channels: never[]; teams: readonly object[] }
+  ) => Promise<PhoneMadeInvite | null>;
+  read: () => Promise<void>;
+  revoke: (invite: PhoneInvite) => Promise<string | null>;
+}
+
 export interface PhoneApp {
   Agent: { decode: (json: unknown) => PhoneAgent };
   AgentReply: { list: (json: unknown) => PhoneReply[] };
@@ -374,7 +414,16 @@ export interface PhoneApp {
   Connections: PhoneDecoder<PhoneConnections>;
   ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
   ImportDesk: new (team: PhoneTeam) => PhoneImport;
-  Inbox: PhoneDecoder<object> & (new () => object);
+  Inbox: {
+    decode: (json: unknown) => { serverNow: number | null };
+  } & (new () => object);
+  InviteDesk: new (
+    line: Pick<PhoneStore, "request">,
+    origin: string
+  ) => PhoneInviteDesk;
+  InviteDraft: new (fields: { name?: string; teams?: string[] }) => object;
+  InviteRights: { decode: (json: unknown) => object };
+  InviteTeam: { list: (json: unknown) => readonly object[] };
   Link: {
     Failure: { Refused: new (why: string) => Error };
     new (
@@ -476,6 +525,8 @@ const FROM = {
   ],
   "core/AgentRelease.ts": ["AgentReleases"],
   "core/AiAccounts.ts": ["AiHere"],
+  "core/InviteDesk.ts": ["InviteDesk"],
+  "core/Invites.ts": ["InviteDraft", "InviteRights", "InviteTeam"],
   "core/SignInDesk.ts": ["SignInDesk"],
   "core/index.ts": [
     "Agent",

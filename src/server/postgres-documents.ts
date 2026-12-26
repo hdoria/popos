@@ -34,8 +34,8 @@ export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell
   pages.register('docs', async ({ person, now }) => docs.tree(person.id, now))
   pages.register('docFolderSave', async ({ person, params, now }) => (await docs.saveFolder(person.id, checked('docFolderSave', params), now)).value)
   pages.register('docFolderRemove', async ({ person, params }) => void (await docs.removeFolder(person.id, checked('docFolderRemove', params).id)))
-  pages.register('docAdd', async ({ person, params, now }) => docs.add(person.id, checked('docAdd', params), now))
-  pages.register('docInboxAdd', async ({ person, params, now }) => docs.arrive(person.id, checked('docInboxAdd', params), now))
+  pages.register('docAdd', async ({ person, params, now, stopped }) => docs.add(person.id, checked('docAdd', params), now, stopped))
+  pages.register('docInboxAdd', async ({ person, params, now, stopped }) => docs.arrive(person.id, checked('docInboxAdd', params), now, stopped))
   pages.register('docUnfile', async ({ person, params, now }) => (await docs.unfile(person.id, checked('docUnfile', params), now)).value)
   pages.register('docDateDismiss', async ({ person, params }) => docs.dismissDate(person.id, checked('docDateDismiss', params).id))
   pages.register('docRemind', async ({ person, params, now }) => {
@@ -43,12 +43,12 @@ export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell
     pages.tell({ type: 'routines_changed' }, person.id)
     return result
   })
-  pages.register('docSaveArtifact', async ({ person, params, now }) => docs.saveFromArtifact(person.id, checked('docSaveArtifact', params), now))
+  pages.register('docSaveArtifact', async ({ person, params, now, stopped }) => docs.saveFromArtifact(person.id, checked('docSaveArtifact', params), now, stopped))
   pages.register('docByArtifact', async ({ person, params }) => {
     checked('docByArtifact', params)
     return docs.docByArtifact(person.id)
   })
-  pages.register('docAddVersion', async ({ person, params, now }) => docs.addVersion(person.id, checked('docAddVersion', params), now))
+  pages.register('docAddVersion', async ({ person, params, now, stopped }) => docs.addVersion(person.id, checked('docAddVersion', params), now, stopped))
   pages.register('docRestoreVersion', async ({ person, params, now }) => {
     return docs.restoreVersion(person.id, checked('docRestoreVersion', params), now)
   })

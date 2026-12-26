@@ -9,8 +9,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NoAnswer } from "../src/renderer/src/rpc-errors";
 import { setServed } from "../src/renderer/src/served";
 import { toAgent } from "../src/shared/agents";
-import { agentsAfter } from "../src/shared/channel-agents";
-import type { AgentsChange } from "../src/shared/channel-agents";
+import { afterChange } from "../src/shared/channel-change";
+import type { AddRemove } from "../src/shared/channel-change";
 import { L, setLang } from "../src/shared/lang";
 import type { CoreEvent, Method } from "../src/shared/rpc";
 import { lastFollowerError } from "../src/shared/types";
@@ -210,10 +210,10 @@ const saveSkill = (p: { expectedAt?: number; skill: Skill }): Skill => {
   heard(saved.id);
   return structuredClone(saved);
 };
-const setMembers = (p: AgentsChange & { id: string }): void => {
+const setMembers = (p: AddRemove & { id: string }): void => {
   takes(p.id);
   db.channels = db.channels.map((c) =>
-    c.id === p.id ? { ...c, members: agentsAfter(c.members, p, () => true) } : c
+    c.id === p.id ? { ...c, members: afterChange(c.members, p, () => true) } : c
   );
   heard(p.id);
   const now = db.channels.find((c) => c.id === p.id);

@@ -49,7 +49,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   saveAgent: { agent: 'o', channelIds: 'S' },
   createChannel: { name: 's', threads: 'b?', label: 's?', topic: 's?', people: 'S?', agentIds: 'S?' },
   renameChannel: { id: 's', name: 's', label: 's?', topic: 's?', threads: 'b?' },
-  setChannelPeople: { id: 's', people: 'S|null' },
+  setChannelPeople: { id: 's', people: 'S|null?', add: 'S?', remove: 'S?' },
   leaveChannel: { id: 's', to: 's?' },
   passChannel: { id: 's', to: 's' },
   restoreChannel: { id: 's' },
@@ -74,7 +74,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   draftAgent: { job: 's', ai: 'o|null?' },
   exportAgents: { agentIds: 'S' },
   previewAgentFile: { text: 's' },
-  importAgentFile: { text: 's' },
+  importAgentFile: { text: 's', clientId: 's?' },
   updateAgent: { id: 's', name: 's?', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', web: 'b?', webSearch: 'b?', ai: 'o|null?' },
   cancelAgentReply: { id: 's' },
   pauseAgents: { paused: 'b' },
@@ -467,9 +467,11 @@ const fits = (v: unknown, t: string): boolean => {
   return false
 }
 
-// The two ways of asking the same of a method, by field: a call brings one of them, and only one.
+// The two ways of asking the same of a method, by field: a call brings one of them, and only one. In a field that takes
+// null (`people`), null is an answer; in any other it is the same as leaving it out.
 const EITHER: Partial<Record<Method, [string[], string[]]>> = {
-  setChannelMembers: [['agentIds'], ['add', 'remove']]
+  setChannelMembers: [['agentIds'], ['add', 'remove']],
+  setChannelPeople: [['people'], ['add', 'remove']]
 }
 
 // Why these params don't fit the method (undefined: they do). No params at all is `{}`.
@@ -487,7 +489,7 @@ export function paramsError(method: Method, params: unknown): string | undefined
     } else if (!fits(v, optional ? spec.slice(0, -1) : spec)) return invalid(key)
   }
   const [one, other] = EITHER[method] ?? []
-  const brings = (field: string): boolean => (given[field] ?? null) !== null
+  const brings = (field: string): boolean => given[field] !== undefined && (given[field] !== null || shape[field]?.includes('|null') === true)
   return one && other && one.some(brings) === other.some(brings) ? invalid(one.join(', ')) : undefined
 }
 
@@ -505,7 +507,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   draftAgentFromJob: { job: 2_000 },
   draftAgent: { job: DRAFT_JOB.max },
   previewAgentFile: { text: AGENT_FILE.text },
-  importAgentFile: { text: AGENT_FILE.text },
+  importAgentFile: { text: AGENT_FILE.text, clientId: 100 },
   addToSpecialty: { text: 2_000 },
   addFileToSpecialty: { name: 300, data: MAX_WIKI_FILE_B64 },
   specializeAgent: { area: 200 },

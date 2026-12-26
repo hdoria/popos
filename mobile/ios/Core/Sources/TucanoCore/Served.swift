@@ -21,6 +21,10 @@ public struct Served: Equatable, Sendable {
     /// Every one of them is answered.
     public func all(_ need: [String]) -> Bool { methods?.isSuperset(of: need) ?? Self.listedOnly.isDisjoint(with: need) }
 
+    /// The person silenced this conversation, and that does something here. Where the server takes no push, it sends no
+    /// notice to silence, and the way to undo it isn't there: nothing shows it. The choice is kept for one that does.
+    public func silences(_ conversationId: String, muted: [String]) -> Bool { all(["setPush"]) && muted.contains(conversationId) }
+
     /// The areas that go whole when the server lacks them, each by the method the web page asks about (stillThere, in store.ts).
     public enum Area: String, Sendable { case memory = "addMemory", routines = "listRoutines", skills = "saveSkill", wiki }
 

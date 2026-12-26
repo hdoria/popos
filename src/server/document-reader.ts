@@ -402,8 +402,9 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
 
 export function documentReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
-  return async (name: string, data: Buffer): Promise<string> => {
-    const text = await read({ name, data })
+  // `signal`: aborted when nobody waits for the file any more. It leaves the line, or its reader ends, and it has no words.
+  return async (name: string, data: Buffer, signal?: AbortSignal): Promise<string> => {
+    const text = await read({ name, data }, signal)
     return typeof text === 'string' ? text.slice(0, MOST.text) : ''
   }
 }

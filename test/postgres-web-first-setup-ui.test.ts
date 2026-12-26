@@ -57,19 +57,27 @@ const press = async (page: Page, name: string): Promise<void> => {
 };
 const notice = (page: Page, text: string): Locator =>
   page.locator(".email-banner", { hasText: text });
-// The network loses what the page asks for, as many times as said.
+// The network loses what the page asks for, as many times as said or until the
+// returned function brings the file back. The route stays on: taking it off makes
+// Playwright let go of a request on its way, which then gets to the context's
+// route as well and fails there with "Route is already handled!".
 const lose = async (
   page: Page,
   file: RegExp,
-  times?: number
-): Promise<void> => {
-  await page.route(
-    file,
-    async (route) => {
+  times = Number.POSITIVE_INFINITY
+): Promise<() => void> => {
+  let left = times;
+  await page.route(file, async (route) => {
+    if (left > 0) {
+      left -= 1;
       await route.abort("internetdisconnected");
-    },
-    times === undefined ? {} : { times }
-  );
+    } else {
+      await route.fallback();
+    }
+  });
+  return () => {
+    left = 0;
+  };
 };
 const lost = (page: Page): Locator =>
   page.getByRole("alert").filter({ hasText: "Não deu pra abrir esta tela." });
@@ -605,11 +613,11 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       opened += r.isNavigationRequest() ? 1 : 0;
     });
     // One that the app's script imports: without it, none of the app runs.
-    await lose(page, APP_PART);
+    const bringBack = await lose(page, APP_PART);
     await page.reload();
     await expect.poll(() => opened).toBeGreaterThanOrEqual(3);
     await expect(page.locator(".sidebar").count()).resolves.toBe(0);
-    await page.unroute(APP_PART);
+    bringBack();
     await page.locator(".sidebar").waitFor();
     await expect(
       page.evaluate((key) => sessionStorage.getItem(key), OPENING_TRIES)
@@ -620,7 +628,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
   it("says that it didn't open when a file of the app never comes", async () => {
     const page = await signIn(DESKTOP);
     await page.locator(".sidebar").waitFor();
-    await lose(page, APP_PART);
+    const bringBack = await lose(page, APP_PART);
     // It has already tried as many times as it does.
     await page.evaluate((key) => {
       sessionStorage.setItem(key, "5");
@@ -631,7 +639,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       .filter({ hasText: "Não deu pra abrir a página." });
     await message.waitFor();
     await shots(page, "15-lost-app");
-    await page.unroute(APP_PART);
+    bringBack();
     await page.keyboard.press("Tab");
     await expect(
       message
@@ -652,7 +660,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     async (kind, file) => {
       const page = await signIn(DESKTOP);
       const people = page.getByRole("button", { name: "Pessoas e papéis" });
-      await lose(page, file);
+      const bringBack = await lose(page, file);
       await people.click();
       await lost(page).waitFor();
       await shots(page, `13-lost-${kind}`);
@@ -679,7 +687,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       // The file is still lost, and it says so again instead of a blank page.
       await waiting.waitFor({ state: "detached" });
       await lost(page).waitFor();
-      await page.unroute(file);
+      bringBack();
       // Behind a sign-in that sends elsewhere, asking alone never gets through.
       await page.route("**/", async (route) => {
         await (route.request().method() === "HEAD"
