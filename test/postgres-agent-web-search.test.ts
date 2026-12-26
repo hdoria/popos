@@ -199,6 +199,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         takes: { images: true, pdfs: true },
       };
       server = agentChat(pool, {
+        // One at a time: a message sent meanwhile waits.
+        limits: { running: 1 },
         // Only what the person wrote is asked of a site.
         readPage: async (url) => {
           await Promise.resolve();
@@ -537,6 +539,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       d.next([search("team plans"), says("I can't.")]);
       await d.ask("What do team plans cost?");
       expect(came(d.sent.at(-1))).toContain("destination_not_allowed");
+
+      // Taken off the list while the service was still answering.
+      await allow(["example.com", "api.exa.ai"]);
+      service.before = async () => {
+        await allow(["api.exa.ai"]);
+      };
+      d.next([search("team plans"), says("I can't.")]);
+      await d.ask("What do team plans cost?");
+      expect(came(d.sent.at(-1))).toContain("destination_not_allowed");
+    }, 60_000);
+
+    it("searches nothing with a key that a restored copy left to check", async () => {
+      const d = await setup([search("team plans"), says("I can't.")]);
+      await pool.query("UPDATE web_search SET status = 'review'");
+      const { said } = await d.ask("What do team plans cost?");
+      expect(tools(d.sent[0])).not.toContain("web_search");
+      expect(said?.searches).toBeNull();
+      expect(service.asked).toStrictEqual([]);
     }, 60_000);
 
     it("says why a search failed, without the service's words, and shows what went out", async () => {
@@ -654,6 +674,48 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
       await d.ask("What do team plans cost?");
       expect(searches(service)).toStrictEqual([]);
+      // Nor in a later round, which still has the words of before.
+      d.next([
+        during(async () => {
+          const { messageId } = await now();
+          await edits.edit(
+            d.actor,
+            { messageId, text: "What do plans cost?" },
+            Date.now()
+          );
+        }, search("see https://example.com/4417")),
+        search("team plans for 4417 people"),
+        says("I didn't."),
+      ]);
+      await d.ask("What do team plans cost for 4417 people?");
+      expect(came(d.sent.at(-1))).toContain("changed or deleted");
+      expect(searches(service)).toStrictEqual([]);
+      // Changed before the agent read it, it searches with what the message says now.
+      d.next([
+        during(async () => {
+          await answerRpc(d.chat, { id: d.actor }, "sendMessage", {
+            conversationId: d.dm.id,
+            searchWeb: true,
+            text: "What do team plans cost?",
+          });
+          const { rows: waiting } = await pool.query<{ id: string }>(
+            "SELECT id FROM messages WHERE conversation_id = $1 ORDER BY seq DESC LIMIT 1",
+            [d.dm.id]
+          );
+          await edits.edit(
+            d.actor,
+            { messageId: waiting[0]?.id ?? "", text: "What do plans cost?" },
+            Date.now()
+          );
+        }, says("Hello.")),
+        search("plans"),
+        says("Ten a month."),
+      ]);
+      const read = await d.ask("Hello");
+      expect(read.said).toMatchObject({
+        searches: ["plans"],
+        text: "Ten a month.",
+      });
 
       // Stopped once it went: no message to show it, and it isn't lost.
       service.before = async () => {

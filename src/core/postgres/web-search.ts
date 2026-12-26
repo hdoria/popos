@@ -7,7 +7,7 @@
 //
 // The words of a search are the model's, so this is the one place where what an agent writes leaves for another company
 // with nobody reading it first. Only the answer to a message sent with the search turned on makes one, and what it may
-// have seen by then is decided before (agent-replies.ts): nothing of the team's, and nothing from outside. Here, once the
+// have seen by then is decided before (agent-replies.ts): nothing it looked up, and nothing from outside. Here, once the
 // connection is open, whoever asked, their message, the agent, its search, the key and the allowed destinations are read
 // again under the lock that a change of any of them waits for. The words are kept with the reply and the history gets its
 // line in the transaction that hands the request over, so what went out is known whatever becomes of the answer.
@@ -250,18 +250,15 @@ export class PostgresWebSearch {
     return row?.status === "ready" && this.keyOf(row) !== undefined;
   }
 
-  // Whether an answer has a search left, and when the message that asked for it was last changed.
+  // Whether an answer has a search left, for a message that still asks for it.
   // oxlint-disable-next-line class-methods-use-this -- it is asked beside the others
-  async left(
-    c: PoolClient,
-    replyId: string
-  ): Promise<{ editedAt: number | null } | undefined> {
+  async left(c: PoolClient, replyId: string): Promise<boolean> {
     const asked = await askedOf(drizzleOn(c), replyId);
-    return asked?.searchesWeb === true &&
+    return (
+      asked?.searchesWeb === true &&
       asked.deletedAt === null &&
       (asked.searches?.length ?? 0) < WEB_LIMITS.searches
-      ? { editedAt: asked.editedAt }
-      : undefined;
+    );
   }
 
   // One search of an answer. Null: the answer may no longer go on.
@@ -294,20 +291,22 @@ export class PostgresWebSearch {
       results: WEB_LIMITS.results,
       signal: o.signal,
     });
-    return left === undefined
-      ? this.told(call, answer, { ...o, ...start })
-      : left;
+    if (left !== undefined) {
+      return left;
+    }
+    // As the list is now: it may have changed while the service answered.
+    const rules = await transaction(
+      this.pool,
+      async (c) => await destinationRules(drizzleOn(c))
+    );
+    return this.told(call, answer, { before: o.before, key: start.key, rules });
   }
 
   // Everything that lets this search go, read now. Null: the answer may no longer go on.
   private async allowed(
     c: PoolClient,
     o: Searching
-  ): Promise<
-    | Searched
-    | { asked: Asked; id: string; key: string; rules: DestinationRules }
-    | null
-  > {
+  ): Promise<Searched | { asked: Asked; id: string; key: string } | null> {
     const db = drizzleOn(c);
     const asked = await o.permit(c);
     if (asked === undefined) {
@@ -342,7 +341,7 @@ export class PostgresWebSearch {
         failure("destination_not_allowed", { destination: place, fix: BLOCKED })
       );
     }
-    return { asked, id: row.id, key, rules: await destinationRules(db) };
+    return { asked, id: row.id, key };
   }
 
   // The last look before it goes, with the connection open: it is handed over here or not at all. Undefined: it went.

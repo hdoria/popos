@@ -389,6 +389,8 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
         expect((await back.query('SELECT id, wiki, web, web_search FROM agents ORDER BY id')).rows).toEqual([
           { id: 'active', wiki: 'none', web: false, web_search: false }, { id: 'archived', wiki: 'none', web: false, web_search: false }
         ])
+        const { rows: searchKeys } = await back.query('SELECT last4, status FROM web_search')
+        expect(searchKeys).toStrictEqual([{ last4: '4417', status: 'review' }])
         expect((await back.query('SELECT * FROM document_folder_agent_access')).rows).toEqual([])
         expect((await back.query('SELECT id, own_access, everyone, all_agents FROM document_folders ORDER BY id')).rows).toEqual([
           { id: 'child', own_access: true, everyone: null, all_agents: null },

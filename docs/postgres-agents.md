@@ -579,11 +579,13 @@ With its search on too, an agent looks for pages itself, in the answer to a mess
 
 - **Off by default, twice.** The owner or an administrator puts the installation's own key at the search service, [Exa](https://exa.ai) (`setWebSearchKey`), and turns the search on for an agent that already reads web pages (`updateAgent` with `webSearch`). Without a key it can't be turned on. With the key taken away no agent searches, and the switches stay for when there is one again. Turning `web` off turns the search off.
 - **Only when the person asks**, message by message: `sendMessage` with `searchWeb`. In any other answer the agent has its notes as always, and says how to ask for a search.
-- **`web_search` takes up to 200 characters**, up to three times and all in one round. Once anything was looked up, opened or found, no search goes. Nor does one go in the answer to a message that brings the agent files. A search with an address in it is refused, and what can't be seen is taken out.
+- **`web_search` takes up to 200 characters**, up to three times and all in one round. Once anything was looked up, opened or found, no search goes. Nor does one go in the answer to a message that brings the agent files. A search with a link in it (`://` or `www.`) is refused, and what can't be seen is taken out.
 - **`web_open` takes the number of a result** of that same answer, up to five, and returns the text that came with the search. Nothing is asked of the site. The page may have changed since the service read it.
-- **What went out is shown** with the message (`messages.web_searches`, `Message.webSearches`), word for word, also when the reply fails. It is written with the reply before it goes (`agent_replies.web_searches`). It goes from here when the message that asked is deleted. The results the answer read are among its `webPages`.
+- **What went out is shown** with the message (`messages.web_searches`, `Message.webSearches`), word for word, also when the reply fails. It is written with the reply in the transaction that hands it over (`agent_replies.web_searches`), so a stopped reply keeps it there. It goes from here when the message that asked is deleted. The results the answer read are among its `webPages`.
 - **The key** is sealed under the server's own key, goes in a header, and is never in a page, the history or the log. Pages get its last four characters (`webSearch`). `checkWebSearchKey` asks the service about it without searching, and `removeWebSearchKey` forgets it. A [restored copy](postgres-restore.md) waits for a check.
 - **The [allowed destinations](postgres-destinations.md)** hold for the service, checked again as each search is handed over, and for every result.
+
+No page offers the search or shows its words yet: the screens come in the next change.
 
 The [team history](postgres-team-history.md) gets `web.search` with who asked, the agent and the service, never the words. A search that fails says why to the agent: `search_key_refused`, `search_out_of_credit`, `search_limit` or `search_unavailable`. No word of the service's own is passed on.
 

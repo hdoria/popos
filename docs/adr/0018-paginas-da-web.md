@@ -106,7 +106,7 @@ Numa busca, quem escreve o que sai é o modelo. Não há endereço da pessoa com
 | Sem as anotações, o resumo da conversa e os nomes das pastas | Que o que o agente sabe em particular vá nas palavras |
 | O resultado se pede por número, e só os da própria resposta | Um endereço montado pelo modelo |
 | O texto vem com a busca, e nada é buscado depois | Que a escolha do que ler diga algo a quem publicou as páginas |
-| Sem endereço nem caractere invisível na busca | Que saia algo que a pessoa não lê ao ver o texto |
+| Sem link (`://` ou `www.`) nem caractere invisível na busca | Que saia algo que a pessoa não lê ao ver o texto |
 
 Visitar o site do resultado foi descartado. Com mil páginas publicadas, cada uma aberta diria três dígitos a quem cuida delas: em cinco, quinze dígitos por resposta, sem que a pessoa colasse nada. A busca seria a tabela de quem ataca. O preço de não visitar é ler a cópia do serviço, que pode ser antiga. O agente é avisado disso.
 
@@ -120,15 +120,17 @@ O endereço do serviço (`api.exa.ai`) entra nos [destinos permitidos](../postgr
 
 ### O que fica à mostra
 
-Embaixo da resposta vai **o texto de cada busca, como saiu**, posto pelo servidor, mesmo quando a resposta falha. Ele é guardado antes de sair, na mesma transação da permissão: se a pessoa parar a resposta, ou o servidor cair, o registro fica com a resposta. As páginas lidas entram nas páginas consultadas.
+Embaixo da resposta vai **o texto de cada busca, como saiu**, posto pelo servidor, mesmo quando a resposta falha. Ele é escrito na transação que confere a permissão e entrega o pedido: se não dá para escrever, a busca não sai. Resposta parada não deixa mensagem, e o registro fica com ela no banco (`agent_replies.web_searches`). Só um servidor que cai no instante entre a entrega e o fim da transação deixa uma busca sem registro. As páginas lidas entram nas páginas consultadas.
 
 Mudar a mensagem depois que o agente a leu impede a busca. Mudar depois que ela saiu não apaga o registro, porque numa busca não há como saber o que ainda está no texto. Apagar a mensagem apaga o registro aqui, não no serviço.
 
 O histórico da equipe guarda quem pediu, o agente e o serviço (`web.search`), sem o texto. Pôr, trocar, conferir e tirar a chave também ficam lá.
 
+A página ainda não mostra o texto nem oferece a busca: quem fala com o servidor recebe em `Message.webSearches`. As telas vêm na mudança seguinte.
+
 ### O que sobra
 
-- **Até 600 caracteres por resposta**, para o serviço de busca e só para ele, do que está à vista: a mensagem, as mensagens recentes da conversa e as instruções do agente. Quem convence o modelo pode ser um texto colado ali por outra pessoa, ou uma resposta anterior que leu uma página. Tudo fica à mostra, e só acontece numa mensagem com a busca ligada.
+- **Até 600 caracteres por resposta**, para o serviço de busca e só para ele, do que está à vista: a mensagem, as mensagens recentes da conversa, as instruções do agente, o que ele propôs ali e no que deu, e os nomes dos serviços ligados a ele. Quem convence o modelo pode ser um texto colado ali por outra pessoa, ou uma resposta anterior que leu uma página. Tudo fica à mostra, e só acontece numa mensagem com a busca ligada.
 - **Um link na resposta**, como em [qualquer outra](#o-que-o-texto-da-resposta-carrega-sozinho). Só sai algo se a pessoa clicar.
 - O popos não conta quanto a conta do serviço gastou. O limite é o da própria conta. Sem crédito, o agente diz isso.
 - Conta da Exa com os dados na União Europeia usa outro endereço, e a chave dela é recusada aqui.

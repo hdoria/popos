@@ -53,7 +53,7 @@
 // the message. Never in a routine, in a new attempt, or for what nobody said to this agent.
 //
 // One that may search too (web-search.ts) writes what goes out, so it does it only for a message sent with the search
-// turned on, in the first round that looks anything up, with nothing of the team's, nothing from outside and no file of
+// turned on, in the first round that looks anything up, with nothing it looked up, nothing from outside and no file of
 // the message in what it was sent: whatever comes back can't put the next words in its mouth. After that it only reads
 // what came with the search, by number. What it searched for goes under whatever message the reply leaves, an answer or
 // not, since it went out.
@@ -295,7 +295,7 @@ interface Reading {
   hits: Hit[]
   opened: Set<number>
   hitsRead: string[]
-  // When the message was last changed, as it was for the round that may search.
+  // When the message that called it was last changed, read with the words it goes on with.
   editedAt?: number | null
   // The person's notes, the summary or the names of folders went in a round: from there on it opens no page.
   told?: boolean
@@ -1461,9 +1461,7 @@ export class AgentReplies implements ChatAgents {
   // while it looked nothing up; and read what its searches found.
   private async webToolsFor(c: PoolClient, row: ReplyRow, a: Asked, state: Reading, noSearch: NoSearch | 'none' | undefined): Promise<WebTool[]> {
     const tools: WebTool[] = await offersWeb(c, a, row.request_id) ? [WEB_TOOL] : []
-    const left = noSearch === undefined && state.looked.length === 0 ? await this.options.search?.left(c, row.id) : undefined
-    if (left) {
-      state.editedAt = left.editedAt
+    if (noSearch === undefined && state.looked.length === 0 && await this.options.search?.left(c, row.id) === true) {
       tools.push(SEARCH_TOOL)
     }
     if (state.hits.length > 0 && state.opened.size < WEB_LIMITS.opened) {
@@ -2048,8 +2046,8 @@ export class AgentReplies implements ChatAgents {
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
     const floor = channel ? await historyLimit(c) : 0
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
-    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; named: boolean; files: AttachmentKind[]; got: boolean; task: boolean }>(
-      `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted,
+    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; named: boolean; files: AttachmentKind[]; got: boolean; task: boolean }>(
+      `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted, edited_at,
               (edited_at IS NOT NULL AND sent_with_handles IS TRUE) AS named,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id ORDER BY f.ordinal) AS files,
               EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = messages.id AND r.agent_id = $10 AND (r.id = $11 OR r.status = 'done') AND ${FILES_WENT}) AS got,
@@ -2079,6 +2077,7 @@ export class AgentReplies implements ChatAgents {
         return undefined
       }
       state.words = new Map(found.map((r) => [r.id, r.text]))
+      state.editedAt = typeof asked?.edited_at === 'string' ? Number(asked.edited_at) : null
       state.files = new Map(found.map(({ id, files, got }) => [id, { files, got }]))
       state.summary = conv.summary
     }
