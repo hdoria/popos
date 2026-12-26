@@ -57,6 +57,10 @@ export function onCameraOff(off: () => void): () => void {
   };
 }
 
+// The app answers at once. The person waits outside the call meanwhile, so one
+// that never does isn't waited for.
+const ANSWER_MS = 3000;
+
 // Whether the desktop app's window closed since this server last got the
 // camera, which nobody told a page that was opening again just then. Not known,
 // it did: nobody is seen without having asked to be.
@@ -72,7 +76,13 @@ export async function closedSinceCamera(): Promise<boolean> {
       "windowClosed" in app &&
       typeof app.windowClosed === "function"
     ) {
-      const closed: unknown = await Reflect.apply(app.windowClosed, app, []);
+      const closed: unknown = await Promise.race([
+        Reflect.apply(app.windowClosed, app, []),
+        // oxlint-disable-next-line promise/avoid-new -- a timer has a callback, not a promise
+        new Promise((resolve) => {
+          setTimeout(resolve, ANSWER_MS);
+        }),
+      ]);
       return closed !== false;
     }
   } catch {

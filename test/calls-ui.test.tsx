@@ -1072,6 +1072,32 @@ describe("the screens of a call", () => {
     }
   );
 
+  it("comes back, with the camera off, when the app never says whether its window closed", async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ["setTimeout", "clearTimeout"],
+    });
+    const never = latch();
+    inAppWindow(async () => {
+      await never.opened;
+    });
+    try {
+      await reloaded();
+      expect(methods()).toStrictEqual([]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await settle();
+      expect(methods()).toStrictEqual(["joinCall"]);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+      expect(kept.get("tucano.inCall")).toContain('"camera":false');
+    } finally {
+      vi.useRealTimers();
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
   it("comes back with the camera off in an app that can't say whether its window closed", async () => {
     Object.assign(window, { tucanoDesktop: { camera: true } });
     try {
