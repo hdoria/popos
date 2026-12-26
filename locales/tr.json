@@ -814,6 +814,7 @@
   "core.runs.iStoppedMyComputerIsntWorking": "Durdum: bilgisayarım çalışmıyor. {computerDown} Sonra yeniden gönder.",
   "core.runs.iStoppedWhy": "Durdum: {why}.",
   "core.runs.iWentRoundMinutesWithout": "{round} dakika boyunca hiçbir hareket olmadan takılı kaldım",
+  "core.runs.ifTheresNothingNewToReport": "Bildirecek yeni bir şey yoksa (hiçbir şey değişmediyse, yapılacak bir şey yoksa) yalnızca \"{noNewsPhrase}\" yaz, başka hiçbir şey ekleme.",
   "core.runs.inInsteadSPlace": " · {instead} yerine",
   "core.runs.inTheMenuARightClickOpens": ", sağ tıkla açılan menüde (app_click ile right_click)",
   "core.runs.inTheMenuBarAppMenu": ", menü çubuğunda (app_menu)",

@@ -29,6 +29,10 @@ export interface Lookup {
   // The same thing asked earlier in this round: looked up once, for both.
   same?: Lookup;
   output?: string;
+  // Not made, though its arguments made sense: what it would have looked up.
+  wanted?: Ask;
+  // Nobody could tell what it would have looked up, or it wasn't offered: with which tool.
+  tool?: string;
   // An action its service can't take: why, for whoever asked. `output` tells the model.
   refused?: ProposalRefusal["why"];
 }
@@ -93,6 +97,8 @@ const looksUp = (name: string): boolean =>
   name === WEB_TOOL ||
   Object.hasOwn(READ_TOOLS, name) ||
   (Object.hasOwn(SERVICE_TOOLS, name) && name !== "service_propose");
+const toolOf = ({ name }: ToolCall): Pick<Lookup, "tool"> =>
+  looksUp(name) ? { tool: name } : {};
 const isRead = (ask: Ask | undefined): ask is ReadCall =>
   ask !== undefined && Object.hasOwn(READ_TOOLS, ask.name);
 
@@ -149,7 +155,10 @@ export function roundOf(
     }
     if (ask === undefined) {
       return looksUp(call.name) || unreadAlone(call, offered) === "unclear"
-        ? { items, lookups: [{ callId, output: NOT_MADE.invalid }] }
+        ? {
+            items,
+            lookups: [{ callId, output: NOT_MADE.invalid, ...toolOf(call) }],
+          }
         : undefined;
     }
     return { items, lookups: [{ ask, callId }] };
@@ -199,7 +208,11 @@ export function roundOf(
     }
     const output = against(call, ask);
     if (output !== undefined || ask === undefined) {
-      return { callId, output: output ?? NOT_MADE.invalid };
+      return {
+        callId,
+        output: output ?? NOT_MADE.invalid,
+        ...(ask === undefined ? toolOf(call) : { wanted: ask }),
+      };
     }
     source ??= sourceOf(ask);
     const lookup = { ask, callId };

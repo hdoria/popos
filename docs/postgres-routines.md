@@ -68,6 +68,25 @@ Nobody looks at what a run reads or sends, and it repeats, so give an agent that
 
 The [decision](adr/0011-conectores-remotos.md#rotinas) says why a routine may read by itself all the same.
 
+## A run with nothing new
+
+A routine that looks at something every hour mostly finds nothing. Each run is told to answer only "Nothing new." then, in the server's language, and an answer that is only that ends the run without a message. Nobody who follows the routine gets a notice or an unread marker. The request says "Nothing new." under it, for everyone who reads it, at once and when they open the conversation later. The routines page shows the same for that run.
+
+The mark says that the run ended with nothing new, and not what it read, where, or for whom.
+
+Anything more than the phrase is an answer and is posted as any other. These never end quietly:
+
+- **A run that failed**, ran out of time or came back empty leaves its [note](#dispatch-and-recovery).
+- **A run that didn't get something it looked up**, in a connected service or in the team's own knowledge: the service was down or refused, the team doesn't allow it, the page isn't there, or the answer had no room or time left for it. The agent is told to say what it could not check. If it answers only the phrase all the same, the phrase is posted. Asking for the same again and getting it makes up for it. So does the reading it was after, when the first try only had a wrong name or wrong arguments. Another kind of source never does.
+- **A run that couldn't reach something its agent was given** (`outOfReach` in `src/core/postgres/routine-reach.ts`): a connected service that isn't ready, as when it waits for a new sign-in, or that the channel can't have because someone there doesn't see the agent. Nor does a run whose writer [can no longer run it](#what-a-run-looks-up): it looks nothing up. It holds for every run while it lasts, whether the request was about that service or not, since the server can't tell. The agent is told to say that a source could not be checked, and never which one: not everyone in a channel may know. For the writer, it is told that the routine needs a review. If it answers only the phrase all the same, the phrase is posted.
+- **A new attempt or a continuation** at a routine's answer. Whoever asked for it waits for an answer.
+
+A quiet run passes the same checks as an answer about to be posted. If someone lost access, a source went or the agent left the channel meanwhile, the run ends without the mark. If a wiki page it read was edited meanwhile, it [reads the page again](postgres-agents.md#a-page-edited-meanwhile) first. It counts in the agent's usage, and Usage and limits lists it as any other run, for whoever reads the request there, and opens that request.
+
+What the server doesn't tell apart from nothing new: a source taken from the agent, a document in a folder that not everyone in the channel reads, a service that is ready and has no tool that only reads, and one that the run was offered and never asked for. [The routine's page](#what-its-page-says) says what it can look up by itself now.
+
+The phrase is recognized in Portuguese, English and Turkish, whatever the case, accents or punctuation (`isNoNews` in `src/shared/routine-news.ts`). An agent whose instructions ask it to always report something still does.
+
 ## Its place among the answers
 
 A run that looks things up can take 5 minutes, and more when it waits for its turn at a [subscription](postgres-agents.md#subscriptions). Meanwhile, runs never keep a message to an agent from being taken:
