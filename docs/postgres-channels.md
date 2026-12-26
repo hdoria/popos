@@ -91,7 +91,7 @@ The [revocation registry](postgres-restore.md#the-revocation-registry) records t
 
 ## Fixed agents
 
-`setChannelMembers({ id, add, remove })` puts agents in a channel and takes others out (`conversations.agent_ids`, migration `0016_channel_archive.sql`). `setChannelMembers({ id, agentIds })` leaves only those instead, for a caller that knows the whole list, such as the phone apps and the MCP server. The opening and each `conversation` event list only the agents visible to the reader in `members`.
+`setChannelMembers({ id, add, remove })` puts agents in a channel and takes others out (`conversations.agent_ids`, migration `0016_channel_archive.sql`). `setChannelMembers({ id, agentIds })` leaves only those instead, for a caller that knows the whole list, such as the phone apps. The opening and each `conversation` event list only the agents visible to the reader in `members`.
 
 - The same people edit them as rename the channel (`mayEditChannel`). A pair and a DM have no fixed agents; the database refuses them too.
 - Only agents not set aside and that the caller sees (`seesAgent`) are added. Agents the caller doesn't see stay as they were, so a person shown only some agents never removes one they don't know of. This is `membersFor` in `src/core/access-policy.ts`.

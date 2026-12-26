@@ -74,12 +74,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const pool = await startInstallation(alpha);
       pools.push(pool);
       const heard = new Map<string, Conversation[]>();
+      // The kind of everything said, to anyone.
+      const said: string[] = [];
       const deliver = (out: ChatDelivery[]): void => {
         for (const { event, to } of out) {
-          if (event.type !== "conversation") {
-            throw new Error(`Said besides the channel: ${event.type}`);
+          said.push(event.type);
+          if (event.type === "conversation") {
+            heard.set(to, [...(heard.get(to) ?? []), event.conversation]);
           }
-          heard.set(to, [...(heard.get(to) ?? []), event.conversation]);
         }
       };
       const chat = new PostgresChat(pool, {
@@ -108,6 +110,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         chat,
         heard,
         members,
+        said,
       };
     };
     let one: Awaited<ReturnType<typeof server>>;
@@ -122,6 +125,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await one.chat.idle();
       one.heard.clear();
+      one.said.length = 0;
       return id;
     };
     const stored = async (id: string) => {
@@ -171,7 +175,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             const { rowCount } = await sql.query(
               "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
             );
-            return rowCount === changes.length;
+            return (rowCount ?? 0) >= changes.length;
           },
           3000
         );
@@ -278,6 +282,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const shown = async () => {
         await one.chat.idle();
         const row = await stored(id);
+        expect(new Set(one.said)).toStrictEqual(new Set(["conversation"]));
         for (const who of [OWNER, ADMIN]) {
           expect(one.heard.get(who.id)?.at(-1)?.members).toStrictEqual(
             row?.agent_ids
@@ -303,7 +308,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await one.members(OWNER, { add: [], id });
       await one.chat.idle();
-      expect(one.heard.size).toBe(0);
+      expect(one.said).toStrictEqual([]);
       await expect(stored(id)).resolves.toMatchObject({
         agent_ids: ["agent-lia", "agent-rafa"],
       });
@@ -326,6 +331,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(stored(id)).resolves.toMatchObject({
         agent_ids: ["agent-lia", "agent-rafa", "agent-old"],
       });
+      // Not a word either, so nothing tells an agent they don't see from one that isn't.
+      await one.chat.idle();
+      expect(one.said).toStrictEqual([]);
       // What they do see goes, and the others keep their place.
       await one.members(MEMBER, { id, remove: ["agent-lia", "agent-rafa"] });
       await expect(stored(id)).resolves.toMatchObject({
@@ -417,7 +425,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
       }
       await one.chat.idle();
-      expect(one.heard.size).toBe(0);
+      expect(one.said).toStrictEqual([]);
       await expect(agentsIn(id)).resolves.toStrictEqual(["agent-lia"]);
     });
   }

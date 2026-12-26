@@ -141,7 +141,9 @@ const sent = (): unknown[] =>
 
 // Each of the two places, and how it is opened, read and saved.
 const inWindow = {
+  button: () => button(L("ui.dialogs.save")),
   name: "the channel's window",
+  offWhenIdle: true,
   on: (id: string) => button(`Agent ${id}`).classList.contains("is-on"),
   open: async () => {
     await settle(() => {
@@ -154,7 +156,10 @@ const inWindow = {
   },
 };
 const inGroup = {
+  button: () => button(L("ui.leve.team.group.done")),
   name: "Leve's sheet of the group",
+  // It says Done, and closes the sheet.
+  offWhenIdle: false,
   on: (id: string) =>
     button(`Agent ${id}`).getAttribute("aria-pressed") === "true",
   open: async () => {
@@ -249,7 +254,9 @@ describe.each([inWindow, inGroup])("the agents picked in $name", (place) => {
 
   it("sends nothing of an agent turned back", async () => {
     await click("Agent nina");
+    expect(place.button().disabled).toBeFalsy();
     await click("Agent nina");
+    expect(place.button().disabled).toBe(place.offWhenIdle);
     await place.save();
     expect(sent()).toStrictEqual([]);
   });

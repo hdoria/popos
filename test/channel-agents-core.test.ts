@@ -15,11 +15,22 @@ let caio = "";
 let old = "";
 let id = "";
 
-const members = async (): Promise<string[] | undefined> => {
+const members = async (channel = id): Promise<string[] | undefined> => {
   const { conversations } = await ana.call<{ conversations: Conversation[] }>(
     "snapshot"
   );
-  return conversations.find((c) => c.id === id)?.members;
+  return conversations.find((c) => c.id === channel)?.members;
+};
+const join = async (name: string, role: Person["role"]): Promise<string> => {
+  const { code } = await ana.call<{ code: string }>("createInvite", { role });
+  const { data } = await core.ask<{ data: { person?: Person } }>(
+    { code, name, type: "join" },
+    "join-result"
+  );
+  if (data.person === undefined) {
+    throw new Error(`${name} didn't come in`);
+  }
+  return data.person.id;
 };
 
 describe("two people changing the agents of a channel on SQLite", () => {
@@ -35,14 +46,7 @@ describe("two people changing the agents of a channel on SQLite", () => {
     id = await ana.call<string>("createChannel", { name: "both" });
     await ana.call("setChannelMembers", { agentIds: [lia, old], id });
     await ana.call("archiveAgent", { archived: true, id: old });
-    const { code } = await ana.call<{ code: string }>("createInvite", {
-      role: "admin",
-    });
-    const { data } = await core.ask<{ data: { person?: Person } }>(
-      { code, name: "Bruno", type: "join" },
-      "join-result"
-    );
-    bruno = core.connect(data.person?.id);
+    bruno = core.connect(await join("Bruno", "admin"));
     await bruno.call("snapshot");
   }, 60_000);
 
@@ -53,6 +57,23 @@ describe("two people changing the agents of a channel on SQLite", () => {
     await expect(members()).resolves.toStrictEqual([old, caio]);
     await bruno.call("setChannelMembers", { add: [lia, caio, "gone"], id });
     await expect(members()).resolves.toStrictEqual([old, caio, lia]);
+  });
+
+  it("neither puts nor takes out an agent the person doesn't see", async () => {
+    const carla = await join("Carla", "member");
+    const page = core.connect(carla);
+    const hers = await page.call<string>("createChannel", { name: "hers" });
+    await page.call("setChannelMembers", { agentIds: [lia], id: hers });
+    await ana.call("setPersonAccess", {
+      access: { agents: [caio], channels: [hers], mode: "picked", sectors: [] },
+      id: carla,
+    });
+    await page.call("setChannelMembers", { add: [caio], id: hers });
+    await page.call("setChannelMembers", { id: hers, remove: [lia, caio] });
+    await expect(members(hers)).resolves.toStrictEqual([lia]);
+    await ana.call("setChannelMembers", { id: hers, remove: [lia] });
+    await page.call("setChannelMembers", { add: [lia, caio], id: hers });
+    await expect(members(hers)).resolves.toStrictEqual([caio]);
   });
 
   it("refuses the list and the change together, or neither", async () => {
