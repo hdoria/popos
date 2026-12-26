@@ -10003,6 +10003,7 @@
   "ui.routines.quietHours": "{n, plural, one {# hora} other {# horas}}",
   "ui.routines.quietRunsWhereItPosts": "Ela olha a conversa onde posta. O horário de silêncio e a pausa seguram ela, como qualquer rotina.",
   "ui.routines.ran": "Rodou",
+  "ui.routines.ranAndIsOff": "Ela já rodou e está desligada. Depois de salvar, ligue-a para rodar de novo.",
   "ui.routines.ranHistorycountTimes": "rodou {historyCount} vezes",
   "ui.routines.ranOnce": "rodou 1 vez",
   "ui.routines.ranWhen": "rodou {when}",

@@ -111,6 +111,8 @@ The clock turns off a routine that runs only once as its run starts, and a page 
 
 A call without `wasEnabled` turns the routine on or off as `enabled` says. The phone apps and the pages from before it send none, and so do the buttons that only turn a routine on or off. Turning on one whose date already passed is refused.
 
+A routine that ran its only time can be turned on again where it is, in the list and on its card, once it has a date still to come by the server's clock. Another date doesn't turn it on by itself: its form says that it is off. One with no date can be turned on at any time, and runs once more on its next day. One whose only date is over has no such button, and its form asks for a day and time still to come (`finished` and `canTurnOn` in `src/renderer/src/components/routines-view.ts`).
+
 `nextTime` in `src/core/postgres/routines.ts` decides the next time, from the row that the save has locked.
 
 ## Dispatch and recovery
