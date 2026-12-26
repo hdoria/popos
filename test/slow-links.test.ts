@@ -57,7 +57,11 @@ afterEach(() => {
 
 // A server as postgres-chat.ts has it, with how many hold a turn or a place.
 const server = (
-  o: { downloads?: number; room?: () => boolean; waitMs?: number } = {}
+  o: {
+    downloads?: number;
+    room?: (alone: boolean) => boolean;
+    waitMs?: number;
+  } = {}
 ) => {
   const seen = { downloads: 0, most: 0, turns: 0 };
   const counting = (all: Turns, name: "downloads" | "turns"): Turns => ({
@@ -407,6 +411,78 @@ test(
   },
   LONG
 );
+
+// Room for one reader's process only.
+const alone = (is: boolean): boolean => is;
+
+describe("a server with room for one reader's process only", () => {
+  it(
+    "reads no file beside a page that is downloaded, and reads it once that ended",
+    async () => {
+      const { seen } = server({ room: alone, waitMs: 700 });
+      const asker = new AbortController();
+      const slow = linkReader(entry)(
+        page({ site: LONG }),
+        ANY_DESTINATION,
+        asker.signal
+      );
+      await until(() => seen.downloads === 1);
+      const reader = documentReader(entry);
+      await expect(reader("a.txt", file)).rejects.toBeInstanceOf(ReadersBusy);
+      asker.abort();
+      await expect(slow).resolves.toBeUndefined();
+      await expect(reader("b.txt", file)).resolves.toBe("read b.txt");
+      expect(seen).toMatchObject(NOBODY);
+    },
+    LONG
+  );
+
+  it(
+    "asks no site beside a file that is read",
+    async () => {
+      const { seen } = server({ room: alone, waitMs: 700 });
+      const one = told();
+      const reading = documentReader(entry)("a-2500", file);
+      await until(() => seen.turns === 1);
+      await expect(
+        linkReader(entry)(page({ log: one.log }), ANY_DESTINATION)
+      ).rejects.toBeInstanceOf(ReadersBusy);
+      expect(one.steps()).toStrictEqual([]);
+      await expect(reading).resolves.toBe("read a-2500");
+    },
+    LONG
+  );
+
+  it(
+    "downloads a page and opens it, which is one process",
+    async () => {
+      const { seen } = server({ room: alone, waitMs: 700 });
+      const link = linkReader(entry);
+      await expect(link(page(), ANY_DESTINATION)).resolves.toStrictEqual(
+        OPENED
+      );
+      await expect(link(page(), ANY_DESTINATION)).resolves.toStrictEqual(
+        OPENED
+      );
+      expect(seen).toMatchObject(NOBODY);
+    },
+    LONG
+  );
+
+  it(
+    "lets in one of two that ask at the same moment, and the other after it",
+    async () => {
+      server({ room: alone });
+      const one = told();
+      const both = await Promise.all([
+        documentReader(entry)("a-600", file),
+        linkReader(entry)(page({ log: one.log }), ANY_DESTINATION),
+      ]);
+      expect(both).toStrictEqual(["read a-600", OPENED]);
+    },
+    LONG
+  );
+});
 
 interface Moment {
   // How many turns others have meanwhile.
