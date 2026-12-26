@@ -8905,6 +8905,7 @@
   "ui.agentPage.channelsOnly": "só em canais",
   "ui.agentPage.conversations": "{count, plural, one {# conversa} other {# conversas}}",
   "ui.agentPage.couldntLoad": "Não consegui carregar esta parte.",
+  "ui.agentPage.loaded": "Carregado: {names}.",
   "ui.agentPage.documentsLead": "Pastas que ele pode ler, para quem também as vê. As subpastas vão junto, menos as que têm acesso próprio.",
   "ui.agentPage.edit": "Editar agente",
   "ui.agentPage.gone": "Agente indisponível",

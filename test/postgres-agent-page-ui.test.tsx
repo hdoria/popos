@@ -18,10 +18,12 @@ import type {
   Skill,
 } from "../src/shared/types";
 import { ALL_CHATS } from "../src/shared/whatsapp";
+import { keepFocus } from "./helpers/keep-focus";
 
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
 );
+keepFocus(window);
 Object.assign(globalThis, {
   document,
   Element: window.Element,
@@ -198,6 +200,9 @@ const METHODS = [
 let asked: string[] = [];
 let released: unknown[] = [];
 let broken = new Set<string>();
+// What the server is still working on, until the test lets each one go.
+let slow = new Set<string>();
+let held: { go: () => void; method: string }[] = [];
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
   postMessage: (request: {
@@ -209,12 +214,20 @@ const port = {
     if (request.method === "releaseAgent") {
       released.push(request.params);
     }
-    const answer = broken.has(request.method)
-      ? { error: "no" }
-      : { result: answers[request.method] ?? {} };
-    queueMicrotask(() => {
-      port.onmessage({ data: { id: request.id, ...answer } });
-    });
+    // Each answer is a new one, as over a socket.
+    const go = (): void => {
+      const answer = broken.has(request.method)
+        ? { error: "no" }
+        : { result: structuredClone(answers[request.method] ?? {}) };
+      queueMicrotask(() => {
+        port.onmessage({ data: { id: request.id, ...answer } });
+      });
+    };
+    if (slow.has(request.method)) {
+      held.push({ go, method: request.method });
+    } else {
+      go();
+    }
   },
 };
 const arrive = (): void => {
@@ -355,6 +368,50 @@ const over = async (
   });
 };
 
+const came = (names: string): string => L("ui.agentPage.loaded", { names });
+const pass = async (ms = 0): Promise<void> => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+};
+const letGo = async (method: string): Promise<void> => {
+  const going = held.filter((h) => h.method === method);
+  held = held.filter((h) => h.method !== method);
+  expect(going).not.toHaveLength(0);
+  for (const { go } of going) {
+    go();
+  }
+  await pass();
+};
+const again = (): HTMLButtonElement => {
+  const button = document.querySelector<HTMLButtonElement>(
+    '[role="alert"] button'
+  );
+  if (button === null) {
+    throw new Error("Nothing asks again");
+  }
+  return button;
+};
+// What a screen reader says as the page changes: the whole text of the one region that was there before, each time
+// it changes. A text that comes in with a region of its own may go unheard.
+const listen = (): string[] => {
+  const [region, ...others] = document.querySelectorAll('[role="status"]');
+  if (region === undefined || others.length > 0) {
+    throw new Error("The page has not one voice");
+  }
+  const heard: string[] = [];
+  new window.MutationObserver(() => {
+    if (region.isConnected && region.textContent !== "") {
+      heard.push(region.textContent);
+    }
+  }).observe(region, {
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+  return heard;
+};
+
 describe("an agent's page", () => {
   let root: Root;
   const open = async (tab = "perfil", id = "a1"): Promise<void> => {
@@ -367,10 +424,21 @@ describe("an agent's page", () => {
     });
   };
 
+  // The page without waiting for the time that goes by, which the test holds.
+  const show = async (tab = "ferramentas"): Promise<void> => {
+    setTab("agent", tab);
+    await act(async () => {
+      root.render(<PostgresAgentPage id="a1" />);
+      await Promise.resolve();
+    });
+    await pass();
+  };
   beforeEach(async () => {
     asked = [];
     released = [];
     broken = new Set();
+    slow = new Set();
+    held = [];
     you = "owner";
     desk = {};
     keyIs("ready");
@@ -670,6 +738,157 @@ describe("an agent's page", () => {
 
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(rowsOf(L("ui.connections.title"))).toHaveLength(2);
+  });
+
+  describe("to a screen reader and a keyboard", () => {
+    const SERVICES = L("ui.connections.title");
+    const DOCUMENTS = L("ui.hubs.documents");
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("says once that it is loading, and in one sentence which lists came", async () => {
+      slow = new Set(["connections", "docs", "whatsappState"]);
+      await show("perfil");
+      const heard = listen();
+      await show();
+      expect(heard).toStrictEqual([L("ui.workspaceManager.loading")]);
+
+      await letGo("connections");
+      await pass(400);
+      await letGo("whatsappState");
+      expect(rowsOf(SERVICES)).toHaveLength(2);
+      await pass(1000);
+      expect(heard.slice(1)).toStrictEqual([came(`${SERVICES} e WhatsApp`)]);
+
+      // A slow one holds none of the others back, and comes alone.
+      await letGo("docs");
+      await pass(1000);
+      expect(heard.slice(2)).toStrictEqual([came(DOCUMENTS)]);
+    });
+
+    it("says that it is loading no more than once, whatever fails meanwhile", async () => {
+      slow = new Set(["docs"]);
+      await show();
+      const heard = listen();
+      await pass(1000);
+      expect(heard).toStrictEqual([came(`${SERVICES} e WhatsApp`)]);
+
+      broken = new Set(["connections"]);
+      connectionsRev += 1;
+      await show();
+      expect(again().isConnected).toBeTruthy();
+      await letGo("docs");
+      await pass(1000);
+      expect(heard.slice(1)).toStrictEqual([came(DOCUMENTS)]);
+    });
+
+    it("says nothing when a new read brings the same", async () => {
+      await show();
+      await pass(1000);
+      const heard = listen();
+      asked = [];
+      connectionsRev += 1;
+      docsRev += 1;
+      await show();
+      await pass(1000);
+
+      expect(asked).toStrictEqual(
+        expect.arrayContaining(["connections", "docs"])
+      );
+      expect(heard).toStrictEqual([]);
+    });
+
+    it("says a failure at once, and the list when it comes after all", async () => {
+      await show();
+      await pass(1000);
+      const heard = listen();
+      broken = new Set(["connections"]);
+      connectionsRev += 1;
+      await show();
+      expect(again().parentElement?.textContent).toBe(
+        `${L("ui.agentPage.couldntLoad")} ${L("ui.peopleRoles.tryAgain")}`
+      );
+      await pass(1000);
+      expect(heard).toStrictEqual([]);
+
+      broken = new Set();
+      await click(L("ui.peopleRoles.tryAgain"));
+      await pass(1000);
+      expect(heard).toStrictEqual([came(SERVICES)]);
+
+      // The same words, for a list that left and came once more.
+      broken = new Set(["connections"]);
+      connectionsRev += 1;
+      await show();
+      broken = new Set();
+      await click(L("ui.peopleRoles.tryAgain"));
+      await pass(1000);
+      expect(heard).toStrictEqual([came(SERVICES), came(SERVICES)]);
+    });
+
+    it("keeps the keyboard at the list that came in place of the button", async () => {
+      broken = new Set(["connections"]);
+      await show();
+      again().focus();
+      slow = new Set(["connections"]);
+      const button = again();
+      await click(L("ui.peopleRoles.tryAgain"));
+      expect(document.activeElement).toBe(button);
+
+      // It failed again.
+      await letGo("connections");
+      expect(document.activeElement).toBe(button);
+
+      await click(L("ui.peopleRoles.tryAgain"));
+      broken = new Set();
+      await letGo("connections");
+      const list = document.activeElement;
+      expect(list?.getAttribute("aria-label")).toBe(SERVICES);
+      expect(list?.getAttribute("tabindex")).toBe("-1");
+      expect(list?.querySelectorAll(".table__row")).toHaveLength(2);
+    });
+
+    it("leaves the keyboard where it went meanwhile", async () => {
+      broken = new Set(["connections"]);
+      await show();
+      again().focus();
+      slow = new Set(["connections"]);
+      await click(L("ui.peopleRoles.tryAgain"));
+      const other = document.querySelector<HTMLElement>('[role="tab"]');
+      other?.focus();
+      broken = new Set();
+      await letGo("connections");
+
+      expect(rowsOf(SERVICES)).toHaveLength(2);
+      expect(document.activeElement).toBe(other);
+    });
+
+    it("keeps the keyboard at the search when its key is read after all", async () => {
+      desk = { web: true };
+      broken = new Set(["webSearch"]);
+      await show();
+      again().focus();
+      broken = new Set();
+      await click(L("ui.peopleRoles.tryAgain"));
+      await pass();
+
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        L("ui.agentPage.searchWeb")
+      );
+      expect(document.activeElement?.textContent).toBe(why());
+      // A name on what describes the switch would be read in place of the text.
+      const described = search()?.getAttribute("aria-describedby");
+      expect(
+        document
+          .querySelector(`[id="${described}"]`)
+          ?.getAttribute("aria-label")
+      ).toBeNull();
+    });
   });
 
   it("closes when its reader no longer manages agents, or it is gone", async () => {

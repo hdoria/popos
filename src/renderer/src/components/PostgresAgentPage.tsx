@@ -32,7 +32,13 @@ import { useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
 import { serves } from "../served";
 import { agentById, initials, navigate, useStore, youPerson } from "../store";
-import { useAnswer, Waiting } from "./agent-answer";
+import {
+  Answered,
+  NoAnswerCame,
+  OneVoice,
+  Place,
+  useAnswer,
+} from "./agent-answer";
 import { AgentMemories } from "./AgentMemories";
 import { OpenRow, PickList, usePickRows } from "./AgentPicks";
 import type { AgentPickRows } from "./AgentPicks";
@@ -145,24 +151,24 @@ const PeopleOfAgent = ({
       lead={L(testing ? "ui.agentTest.peopleLead" : "ui.agentPage.peopleLead")}
       title={L("ui.peopleRoles.people")}
     >
-      {answer.value === undefined || answer.failed ? (
-        <Waiting answer={answer} />
-      ) : (
-        <ul className="agent-page__people">
-          {reach.map((p) => (
-            <li key={p.id}>
-              <PersonAvatar id={p.id} initials={initials(p.name)} size={22} />
-              <span>{p.name}</span>
-              {!testing &&
-                missingFor("dm", held.get(p.id) ?? []).length > 0 && (
-                  <span className="muted small">
-                    {L("ui.agentPage.channelsOnly")}
-                  </span>
-                )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <Answered answer={answer} name={L("ui.peopleRoles.people")}>
+        {() => (
+          <ul className="agent-page__people">
+            {reach.map((p) => (
+              <li key={p.id}>
+                <PersonAvatar id={p.id} initials={initials(p.name)} size={22} />
+                <span>{p.name}</span>
+                {!testing &&
+                  missingFor("dm", held.get(p.id) ?? []).length > 0 && (
+                    <span className="muted small">
+                      {L("ui.agentPage.channelsOnly")}
+                    </span>
+                  )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Answered>
     </Card>
   );
 };
@@ -219,11 +225,9 @@ const ServicesOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
       }
       title={L("ui.connections.title")}
     >
-      {answer.value === undefined || answer.failed ? (
-        <Waiting answer={answer} />
-      ) : (
-        <Rows empty={L("ui.agentPage.noServices")} rows={rows} />
-      )}
+      <Answered answer={answer} name={L("ui.connections.title")}>
+        {() => <Rows empty={L("ui.agentPage.noServices")} rows={rows} />}
+      </Answered>
     </Card>
   );
 };
@@ -260,11 +264,9 @@ const NumbersOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
       }
       title="WhatsApp"
     >
-      {answer.value === undefined || answer.failed ? (
-        <Waiting answer={answer} />
-      ) : (
-        <Rows empty={L("ui.agentPage.noNumbers")} rows={rows} />
-      )}
+      <Answered answer={answer} name="WhatsApp">
+        {() => <Rows empty={L("ui.agentPage.noNumbers")} rows={rows} />}
+      </Answered>
     </Card>
   );
 };
@@ -343,14 +345,14 @@ const SearchOfAgent = ({
   web: boolean;
 }): ReactNode => {
   const why = useId();
-  const answer = useAnswer(
+  const { failed, onRetry, value } = useAnswer(
     readSearch,
     useStore((s) => s.connectionsRev)
   );
   const on = web
     ? (edits.webSearch ?? fieldsOf(agent).webSearch)
     : edits.webSearch === true;
-  const trouble = searchTrouble(web, answer.value);
+  const trouble = searchTrouble(web, value);
   return (
     <>
       <div className="agent-page__reads">
@@ -365,19 +367,22 @@ const SearchOfAgent = ({
           }}
         />
       </div>
-      <div className="agent-page__reads-why small" id={why}>
-        {web && answer.failed ? (
-          <Waiting answer={answer} />
-        ) : (
-          trouble !== undefined && <p>{trouble}</p>
-        )}
-        <p className="muted">
-          {L("ui.agentPage.searchLead", {
-            option: L("ui.postgresAgents.searchWeb"),
-            service: SEARCH_SERVICE,
-          })}
-        </p>
-      </div>
+      <Place name={L("ui.agentPage.searchWeb")}>
+        {/* Apart from the place: its name would be read as what the switch does. */}
+        <div className="agent-page__reads-why small" id={why}>
+          {web && failed ? (
+            <NoAnswerCame onRetry={onRetry} />
+          ) : (
+            trouble !== undefined && <p>{trouble}</p>
+          )}
+          <p className="muted">
+            {L("ui.agentPage.searchLead", {
+              option: L("ui.postgresAgents.searchWeb"),
+              service: SEARCH_SERVICE,
+            })}
+          </p>
+        </div>
+      </Place>
     </>
   );
 };
@@ -433,7 +438,7 @@ const DocumentsOfAgent = ({
   edits: AgentEdits;
 }): ReactNode => {
   const agents = useStore((s) => s.agents);
-  const docs = useDocs();
+  const { error, retry, tree } = useDocs();
   return (
     <Card
       action={
@@ -448,16 +453,21 @@ const DocumentsOfAgent = ({
       title={L("ui.hubs.documents")}
     >
       {serves("wiki") && <ReadsWiki agent={agent} edits={edits} />}
-      {docs.tree === null || docs.error !== null ? (
-        <Waiting
-          answer={{ failed: docs.error !== null, onRetry: docs.retry }}
-        />
-      ) : (
-        <Rows
-          empty={L("ui.agentPage.noFolders")}
-          rows={foldersOf(agent, agents, docs.tree)}
-        />
-      )}
+      <Answered
+        answer={{
+          failed: error !== null,
+          onRetry: retry,
+          ...(tree === null ? {} : { value: tree }),
+        }}
+        name={L("ui.hubs.documents")}
+      >
+        {(found) => (
+          <Rows
+            empty={L("ui.agentPage.noFolders")}
+            rows={foldersOf(agent, agents, found)}
+          />
+        )}
+      </Answered>
     </Card>
   );
 };
@@ -618,9 +628,11 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
     <Page head={<AgentHead agent={agent} edits={edits} />}>
       <Tabs page="agent" tabs={tabs} />
       {agent.archived && <ArchivedNote agent={agent} />}
-      <div className="agent-page">
-        <Pane agent={agent} edits={edits} rows={rows} runs={runs} tab={tab} />
-      </div>
+      <OneVoice>
+        <div className="agent-page">
+          <Pane agent={agent} edits={edits} rows={rows} runs={runs} tab={tab} />
+        </div>
+      </OneVoice>
       {/* Outside the tab's box, or it stays under an open look panel. */}
       {!agent.archived && <SaveEdits agent={agent} edits={edits} rows={all} />}
     </Page>

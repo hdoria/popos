@@ -190,8 +190,9 @@ const DOOR_OF: [string, Door][] = [
   ['.sidebar, .lv-side', 'sidebar']
 ]
 const doorOf = (el: Element): Door => DOOR_OF.find(([where]) => el.closest(where))?.[1] ?? 'link'
-// What answers a press. Anything else pressed again and again was taken for something it isn't.
-const ANSWERS = 'button, a, input, textarea, select, label, summary, [role], [tabindex], [contenteditable], [draggable="true"], video, audio, canvas, svg, img'
+// What answers a press. Anything else pressed again and again was taken for something it isn't. The place of a list
+// (components/agent-answer.tsx) has a role and a tabindex, and only takes the focus.
+const ANSWERS = 'button, a, input, textarea, select, label, summary, [role]:not(.answer-place), [tabindex]:not(.answer-place), [contenteditable], [draggable="true"], video, audio, canvas, svg, img'
 
 let pokes: { x: number; y: number; at: number }[] = []
 export function onPress(e: Pick<MouseEvent, 'target' | 'clientX' | 'clientY'>): void {

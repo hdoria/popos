@@ -12,7 +12,7 @@ import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { serves } from "../served";
 import { agentById, navigate, personName, toast, useStore } from "../store";
-import { useAnswer, Waiting } from "./agent-answer";
+import { Answered, OneVoice, useAnswer } from "./agent-answer";
 import { message } from "./Invite";
 import { ago } from "./ui";
 
@@ -283,38 +283,46 @@ export const AgentMemories = ({
     [agentId]
   );
   const answer = useAnswer(read, rev);
-  if (answer.value === undefined || answer.failed) {
-    return (
-      <>
-        {head}
-        <Waiting answer={answer} />
-      </>
-    );
-  }
-  const { memories, more } = answer.value;
-  const found = memories.filter((m) => hit?.(m) ?? true);
-  if (found.length === 0 && none !== undefined) {
-    return none;
-  }
+  const { failed, value } = answer;
+  const found = value?.memories.filter((m) => hit?.(m) ?? true) ?? [];
+  const lacks =
+    value !== undefined && !failed && found.length === 0 && none !== undefined;
   return (
     <>
-      {head}
-      {found.length === 0 && (
-        <p className="muted small">{L("ui.agentMemories.none")}</p>
-      )}
-      <ul className="agent-memories">
-        {found.map((m) => (
-          <OneMemory
-            key={m.id}
-            memory={m}
-            named={agentId === undefined}
-            onChanged={() => {
-              setRev((n) => n + 1);
-            }}
-          />
-        ))}
-      </ul>
-      {more && <p className="muted small">{L("ui.agentMemories.more")}</p>}
+      {!lacks && head}
+      <Answered
+        answer={answer}
+        bare={lacks}
+        name={L(
+          agentId === undefined ? "ui.agentMemories.title" : "ui.memory.memory"
+        )}
+      >
+        {({ more }) => (
+          <>
+            {lacks && none}
+            {!lacks && found.length === 0 && (
+              <p className="muted small">{L("ui.agentMemories.none")}</p>
+            )}
+            {!lacks && (
+              <ul className="agent-memories">
+                {found.map((m) => (
+                  <OneMemory
+                    key={m.id}
+                    memory={m}
+                    named={agentId === undefined}
+                    onChanged={() => {
+                      setRev((n) => n + 1);
+                    }}
+                  />
+                ))}
+              </ul>
+            )}
+            {!lacks && more && (
+              <p className="muted small">{L("ui.agentMemories.more")}</p>
+            )}
+          </>
+        )}
+      </Answered>
     </>
   );
 };
@@ -341,17 +349,19 @@ export const MemoriesOfAgents = ({
     return nowhere;
   }
   return (
-    <section className="read-group">
-      <AgentMemories
-        head={
-          <h2>
-            {L("ui.agentMemories.title")}
-            <span>{L("ui.agentMemories.lead")}</span>
-          </h2>
-        }
-        hit={hit}
-        {...(words === "" ? {} : { none: nowhere })}
-      />
-    </section>
+    <OneVoice>
+      <section className="read-group">
+        <AgentMemories
+          head={
+            <h2>
+              {L("ui.agentMemories.title")}
+              <span>{L("ui.agentMemories.lead")}</span>
+            </h2>
+          }
+          hit={hit}
+          {...(words === "" ? {} : { none: nowhere })}
+        />
+      </section>
+    </OneVoice>
   );
 };

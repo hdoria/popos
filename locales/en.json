@@ -8905,6 +8905,7 @@
   "ui.agentPage.channelsOnly": "in channels only",
   "ui.agentPage.conversations": "{count, plural, one {# conversation} other {# conversations}}",
   "ui.agentPage.couldntLoad": "I couldn't load this part.",
+  "ui.agentPage.loaded": "Loaded: {names}.",
   "ui.agentPage.documentsLead": "Folders it can read, for whoever sees them too. Subfolders come along, except those with their own access.",
   "ui.agentPage.edit": "Edit agent",
   "ui.agentPage.gone": "Agent unavailable",

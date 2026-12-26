@@ -9,10 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentMemoryView } from "../src/shared/agent-memories";
 import { L } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
+import { keepFocus } from "./helpers/keep-focus";
 
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
+keepFocus(window);
 Object.assign(window, { tucano: { onNavigate() {}, viewing() {} } });
 Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
@@ -148,6 +150,7 @@ describe("what agents keep, on the Memory page", () => {
     // Only in the person's own notes: this section goes, and says nothing of them.
     await show("colors", true);
     expect(text()).toBe("");
+    expect(document.querySelector(`[aria-label="${TITLE}"]`)).toBeNull();
 
     await show();
     expect(text()).toContain(TITLE);
@@ -165,6 +168,44 @@ describe("what agents keep, on the Memory page", () => {
     expect(text()).toBe(`${NOWHERE} “colors”.`);
     await show();
     expect(text()).toBe("");
+  });
+
+  it("keeps the keyboard at what came in place of the button, and has a screen reader say so", async () => {
+    // Time also goes by on its own: `settle` waits for it.
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ["setTimeout", "clearTimeout"],
+    });
+    try {
+      const { agentMemories } = answers;
+      answers.agentMemories = () => {
+        throw new Error("no");
+      };
+      await show();
+      const again = document.querySelector<HTMLElement>(
+        '[role="alert"] button'
+      );
+      const region = document.querySelector('[role="status"]');
+      expect(region?.textContent).toBe("");
+      again?.focus();
+      expect(document.activeElement).toBe(again);
+
+      if (agentMemories !== undefined) {
+        answers.agentMemories = agentMemories;
+      }
+      await press(L("ui.peopleRoles.tryAgain"));
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(TITLE);
+      expect(document.activeElement?.textContent).toContain("Invoices");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(document.querySelector('[role="status"]')).toBe(region);
+      expect(region?.textContent).toBe(
+        L("ui.agentPage.loaded", { names: TITLE })
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asks before it deletes one, and offers no change to who may not", async () => {
