@@ -104,7 +104,7 @@ export class MemoryShelf {
   private async read(): Promise<void> {
     let list: AgentMemoryList | null
     try {
-      list = decodeList(await this.server.request('agentMemories', this.agentId === null ? {} : { agentId: this.agentId }))
+      list = decodeList(await this.server.request('agentMemories', { agentId: this.agentId }))
     } catch {
       list = null
     }

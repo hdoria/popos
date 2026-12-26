@@ -44,7 +44,7 @@ describe('what agents keep of the conversations', () => {
     const all = new MemoryShelf(server)
     const reading = all.load()
     void new MemoryShelf(server, 'vera').load()
-    expect(server.calls.map((c) => [c.method, c.params])).toEqual([['agentMemories', {}], ['agentMemories', { agentId: 'vera' }]])
+    expect(server.calls.map((c) => [c.method, c.params])).toEqual([['agentMemories', { agentId: null }], ['agentMemories', { agentId: 'vera' }]])
     expect(all.list).toBeNull()
     server.calls[0].answer({ more: true, memories: [memory('m2', { editedBy: 'bia', editedAt: 9, used: false, canEdit: false }), memory('m1')] })
     await reading

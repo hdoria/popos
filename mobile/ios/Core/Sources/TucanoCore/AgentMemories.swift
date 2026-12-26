@@ -90,7 +90,7 @@ public final class MemoryShelf {
     }
 
     private func read() async {
-        let answer = try? await server.request("agentMemories", agentId.map { ["agentId": .string($0)] } ?? [:])
+        let answer = try? await server.request("agentMemories", ["agentId": agentId.map(JSON.string) ?? .null])
         let read = try? answer?.decode(AgentMemoryList.self)
         let (keep, again) = reads.ended()
         if keep, let read { list = read }

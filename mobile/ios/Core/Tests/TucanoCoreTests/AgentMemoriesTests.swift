@@ -64,7 +64,7 @@ struct AgentMemoriesTests {
         let other = Task { await vera.load() }
         await server.sent(1)
         #expect(server.names == ["agentMemories", "agentMemories"])
-        #expect(server.calls.map(\.params) == [[:], ["agentId": .string("vera")]])
+        #expect(server.calls.map(\.params) == [["agentId": .null], ["agentId": .string("vera")]])
         try await server.answer(0, #"{"more":true,"memories":[\#(memory("m2", #""editedBy":"bia","editedAt":9,"used":false,"canEdit":false"#)),\#(memory("m1"))]}"#)
         await reading.value
         let list = try #require(all.list)
