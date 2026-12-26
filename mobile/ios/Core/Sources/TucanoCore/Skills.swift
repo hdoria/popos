@@ -155,6 +155,8 @@ public final class SkillBook {
     public private(set) var skills: [Skill] = []
     /// Whether `skills` is the server's list.
     public private(set) var standing = SkillsStanding.reading
+    /// `skills` came from the server, though maybe before a read that failed: one saved has its place in it.
+    @ObservationIgnored private var known = false
     @ObservationIgnored private var open = true
     /// Goes up when what this person may see is another: what was asked before has no place here.
     @ObservationIgnored private var view = 0
@@ -181,6 +183,7 @@ public final class SkillBook {
         view += 1
         reads.told()
         self.skills = skills
+        known = standing == .here
         self.standing = standing
     }
 
@@ -225,7 +228,7 @@ public final class SkillBook {
             let (keep, again) = reads.ended()
             guard open else { return false }
             let came = keep && list != nil
-            if came, let list { skills = list; standing = .here }
+            if came, let list { skills = list; known = true; standing = .here }
             guard again, reads.ask() else {
                 if !came { standing = .failed }
                 return came
@@ -239,7 +242,7 @@ public final class SkillBook {
         let asked = view
         let answer = try await request("saveSkill", form.params)
         // Without a skill in the answer, the list that follows has it.
-        if view == asked, standing == .here, let saved = try? answer?.decode(Skill.self) { keep(saved) }
+        if view == asked, known, let saved = try? answer?.decode(Skill.self) { keep(saved) }
         _ = again()
     }
 
@@ -293,7 +296,7 @@ public enum SkillNotice: Sendable {
     case gone
     /// The server's no.
     case refused(any Error)
-    /// The answer was lost, and the skill isn't on the server.
+    /// It isn't on the server: the answer was lost, or a new one wasn't sent because the list didn't come.
     case lost
     /// The answer was lost, and so was the look at the server: it may be there.
     case unsure
@@ -340,7 +343,11 @@ public final class SkillDesk {
     }
 
     private func send() async -> SkillNotice? {
-        if before == nil { before = Set(book.skills.map(\.id)) }
+        if form.opened == nil, before == nil {
+            // From an older list, or none, someone else's equal one would pass for this one: nothing is sent before it is known.
+            if book.standing != .here { guard await look() else { return .lost } }
+            before = Set(book.skills.map(\.id))
+        }
         if !unanswered.isEmpty {
             // Sending first would make a new skill twice, or read this person's own change as someone else's.
             guard await look() else { return .unsure }

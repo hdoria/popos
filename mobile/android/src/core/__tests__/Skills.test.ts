@@ -515,6 +515,53 @@ describe('the store', () => {
       expect(desk.notice).toEqual({ kind: 'lost' })
     })
 
+    it.each(['that failed', 'on its way again'])('puts the saved skill in a list from before a read %s', async (reading) => {
+      const read = store.readSkills()
+      ;(await next(1)).fail(LOST)
+      await read
+      if (reading === 'on its way again') void store.readSkills()
+      const sentAt = asked.length + 1
+      const done = store.skillDesk(skill()).save()
+      ;(await next(sentAt)).bring(raw(skill({ updatedAt: 12 })))
+      expect(await done).toBe(true)
+      expect(store.library.find('s')?.updatedAt).toBe(12)
+      expect(names()).toEqual(['core-tests', 'other'])
+    })
+
+    it('a saved skill alone does not pass for the list that did not come', async () => {
+      apply({ type: 'people', people: [person('owner')] })
+      ;(await next(1)).fail(LOST)
+      await vi.waitFor(() => expect(store.library.standing).toBe('failed'))
+      const done = store.skillDesk(skill()).save()
+      ;(await next(2)).bring(raw(skill({ updatedAt: 12 })))
+      expect(await done).toBe(true)
+      expect(names()).toEqual([])
+    })
+
+    it('knows which skills were there before it makes one: an equal one is never gone over', async () => {
+      apply({ type: 'people', people: [person('owner')] })
+      ;(await next(1)).fail(LOST)
+      await vi.waitFor(() => expect(store.library.standing).toBe('failed'))
+      const desk = creating()
+      const blind = desk.save()
+      ;(await next(2)).fail(LOST)
+      expect(await blind).toBe(false)
+      expect([desk.notice, sent()]).toEqual([{ kind: 'lost' }, []])
+
+      const done = desk.save()
+      ;(await next(3)).bring([...two, made].map(raw)) // someone else's, just as this one is written
+      ;(await next(4)).fail(LOST)
+      ;(await next(5)).bring([...two, made].map(raw))
+      expect(await done).toBe(false)
+      desk.edit((f) => f.with({ name: 'another-name' }))
+      const again = desk.save()
+      ;(await next(6)).bring([...two, made].map(raw))
+      const create = await next(7)
+      expect(create.params).toEqual({ skill: { name: 'another-name', description: 'When testing ', body: '\n# New', agents: [] } })
+      create.bring(raw(skill({ id: 'm', name: 'another-name', updatedAt: 40 })))
+      expect(await again).toBe(true)
+    })
+
     it('says it wasn’t saved when the answer was lost and it isn’t there', async () => {
       const desk = store.skillDesk(skill())
       desk.edit(typed('# Mine'))

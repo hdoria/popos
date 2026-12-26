@@ -611,6 +611,60 @@ struct SkillDeskTests {
         #expect(told(desk) == "lost")
     }
 
+    @Test("puts the saved skill in a list from before a read that failed, or on its way again", arguments: [false, true])
+    func afterFailure(_ again: Bool) async throws {
+        book.heard(.skillsChanged, before: [])
+        try await look(1, nil)
+        await server.settle()
+        #expect(book.standing == .failed)
+        if again { book.heard(.skillsChanged, before: []); _ = try await server.next(2) }
+        let desk = editing()
+        let done = Task { await desk.save() }
+        try await server.next(again ? 3 : 2).answer.resume(returning: try first(Self.mine))
+        #expect(await done.value)
+        #expect(book.skills.first { $0.id == "s" }?.updatedAt == 12)
+        #expect(book.skills.count == 2)
+        if again { server.asked[1].answer.resume(throwing: FakeServer.No()) }
+    }
+
+    @Test("a saved skill alone does not pass for the list that did not come")
+    func alone() async throws {
+        let desk = editing()
+        book.heard(.people([], former: []), before: [])
+        try await look(1, nil)
+        await server.settle()
+        let done = Task { await desk.save() }
+        try await server.next(2).answer.resume(returning: try first(Self.mine))
+        #expect(await done.value)
+        #expect(book.skills.isEmpty)
+    }
+
+    @Test("knows which skills were there before it makes one: an equal one is never gone over")
+    func reliable() async throws {
+        book.heard(.people([], former: []), before: [])
+        try await look(1, nil)
+        await server.settle()
+        let desk = creating()
+        let blind = Task { await desk.save() }
+        try await look(2, nil)
+        #expect(await blind.value == false)
+        #expect(told(desk) == "lost")
+        #expect(saves == 0)
+
+        let done = Task { await desk.save() }
+        try await look(3, Self.made) // someone else's, just as this one is written
+        try await fail(4, then: Self.made)
+        #expect(await done.value == false)
+        desk.form.name = "another-name"
+        let again = Task { await desk.save() }
+        try await look(6, Self.made)
+        let create = try await server.next(7)
+        #expect(create.params == desk.form.params)
+        #expect(create.params["expectedAt"] == nil)
+        create.answer.resume(returning: try first(Self.made))
+        #expect(await again.value)
+    }
+
     @Test("not knowing, it says so, and looks at the server before sending again: nothing is made twice")
     func unsure() async throws {
         let desk = creating()

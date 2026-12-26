@@ -174,6 +174,8 @@ export class SkillBook {
   /** Whether `skills` is the server's list. */
   standing: SkillsStanding = 'reading'
   private list: readonly Skill[] = []
+  /** `skills` came from the server, though maybe before a read that failed: one saved has its place in it. */
+  private known = false
   private open = true
   /** Goes up when what this person may see is another: what was asked before has no place here. */
   private view = 0
@@ -206,6 +208,7 @@ export class SkillBook {
     this.view++
     this.reads.told()
     this.list = skills
+    this.known = standing === 'here'
     this.standing = standing
   }
 
@@ -258,8 +261,10 @@ export class SkillBook {
       const came = keep && list !== null
       if (came && list !== null) this.list = list
       const more = again && this.reads.ask()
-      if (came) this.standing = 'here'
-      else if (!more) this.standing = 'failed'
+      if (came) {
+        this.known = true
+        this.standing = 'here'
+      } else if (!more) this.standing = 'failed'
       if (came || !more) this.changed()
       if (!more) return came
     }
@@ -272,7 +277,7 @@ export class SkillBook {
   async save(form: SkillForm): Promise<void> {
     const { view } = this
     const answer = await this.request('saveSkill', form.params)
-    if (this.view === view && this.standing === 'here') this.keep(answer)
+    if (this.view === view && this.known) this.keep(answer)
     void this.read()
   }
 
@@ -339,7 +344,7 @@ export type SkillNotice =
   | { readonly kind: 'gone' }
   /** The server's no. */
   | { readonly kind: 'refused'; readonly error: unknown }
-  /** The answer was lost, and the skill isn't on the server. */
+  /** It isn't on the server: the answer was lost, or a new one wasn't sent because the list didn't come. */
   | { readonly kind: 'lost' }
   /** The answer was lost, and so was the look at the server: it may be there. */
   | { readonly kind: 'unsure' }
@@ -400,7 +405,11 @@ export class SkillDesk {
   }
 
   private async send(): Promise<SkillNotice | null> {
-    this.before ??= new Set(this.book.skills.map((s) => s.id))
+    if (this.form.opened === null && this.before === null) {
+      // From an older list, or none, someone else's equal one would pass for this one: nothing is sent before it is known.
+      if (this.book.standing !== 'here' && !(await this.look())) return { kind: 'lost' }
+      this.before = new Set(this.book.skills.map((s) => s.id))
+    }
     if (this.unanswered.length > 0) {
       // Sending first would make a new skill twice, or read this person's own change as someone else's.
       if (!(await this.look())) return { kind: 'unsure' }
