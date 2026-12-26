@@ -48,6 +48,9 @@ export class ComputersView {
   }
 }
 
+/** The agents a switch is shown for. Not the Store's `team`: the page leaves out only the archived ones. */
+export const mayBeGiven = (agents: readonly Agent[]): Agent[] => agents.filter((a) => !a.archived)
+
 /** The computer of an agent that was given one: ready, or why it isn't (none connected, none isolated, none that answers). */
 export type ComputerStanding = 'ready' | 'off' | 'refused' | 'empty'
 

@@ -28,6 +28,9 @@ public struct Runner: Decodable, Identifiable, Hashable, Sendable {
 public struct ComputersView: Decodable, Hashable, Sendable {
     public let runners: [Runner]
     public fileprivate(set) var agents: [String]
+
+    /// The agents a switch is shown for. Not the Store's `team`: the page leaves out only the archived ones.
+    public static func mayBeGiven(_ agents: [Agent]) -> [Agent] { agents.filter { !$0.archived } }
 }
 
 /// The computer of an agent that was given one: ready, or why it isn't (none connected, none isolated, none that answers).

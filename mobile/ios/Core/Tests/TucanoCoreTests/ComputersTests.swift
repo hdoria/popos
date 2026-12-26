@@ -64,6 +64,12 @@ struct RunnerTests {
     func unread(_ json: String) { #expect(throws: (any Error).self) { try read(json) } }
 }
 
+@Test("any agent at work may be given a computer, the one that builds the others too, as on the page")
+func givenComputers() {
+    let all = [Agent(id: "vera", name: "Vera"), Agent(id: "tuca", name: "Tuca", kind: "tuca"), Agent(id: "old", name: "Old", archived: true)]
+    #expect(ComputersView.mayBeGiven(all).map(\.id) == ["vera", "tuca"])
+}
+
 @MainActor @Suite("The agents' computers, kept as the server has them", .timeLimit(.minutes(1)))
 struct ComputerBookTests {
     private let server = ComputerServer()

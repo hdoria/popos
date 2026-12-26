@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'vitest'
-import { ComputerBook, ComputersView } from '../Computers'
+import { ComputerBook, ComputersView, mayBeGiven } from '../Computers'
 import { Agent, type JSON } from '../Models'
 
 /** A no in the server's own words, and an answer that never came: what the Store throws. */
@@ -179,6 +179,11 @@ describe('how it stands for one agent', () => {
     line.isAdmin = true
     expect([book.view, book.standing(vera)]).toEqual([null, null])
   })
+})
+
+test('any agent at work may be given one, the one that builds the others too, as on the page', () => {
+  const all = [vera, new Agent({ id: 'tuca', name: 'Tuca', kind: 'tuca' }), new Agent({ id: 'old', name: 'Old', archived: true })]
+  expect(mayBeGiven(all).map((a) => a.id)).toEqual(['vera', 'tuca'])
 })
 
 describe('changing who may use it', () => {

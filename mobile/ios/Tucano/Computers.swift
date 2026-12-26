@@ -41,6 +41,7 @@ struct ComputersScreen: View {
 
     var body: some View {
         let computers = store.computers
+        let agents = ComputersView.mayBeGiven(store.agents)
         List {
             if computers.lost { LoadFailed { Task { await computers.read() } }.listRowBackground(Color.clear) }
             if let view = computers.view {
@@ -56,8 +57,8 @@ struct ComputersScreen: View {
                     Section("Agentes que podem usar") {
                         // Before the switches: whoever turns one on reads it first.
                         note("Nenhum agente pode até você ligar. Quem pede também precisa da permissão “Usar o computador dos agentes”.")
-                        if store.team.isEmpty { Text("Ainda não há agentes.").foregroundStyle(Theme.text2) }
-                        ForEach(store.team) { access($0) }
+                        if agents.isEmpty { Text("Ainda não há agentes.").foregroundStyle(Theme.text2) }
+                        ForEach(agents) { access($0) }
                     }
                 }
             } else if !computers.lost {

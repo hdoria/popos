@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { Text, View } from 'react-native'
 import { Route, useNav } from '../app/Nav'
 import { useStore } from '../app/Store'
-import type { ComputerStanding, Runner } from '../core/Computers'
+import { type ComputerStanding, mayBeGiven, type Runner } from '../core/Computers'
 import { Pill } from '../ui/Design'
 import { t, tp } from '../ui/L10n'
 import { Screen } from '../ui/Scaffolds'
@@ -42,6 +42,7 @@ export function ComputersScreen() {
   const T = useTheme()
   const { computers, managesComputers } = store
   const { view } = computers
+  const agents = mayBeGiven(store.agents)
 
   useEffect(() => {
     if (managesComputers) void computers.read()
@@ -76,9 +77,9 @@ export function ComputersScreen() {
               <YouSection header={t('Agentes que podem usar')}>
                 {/* Before the switches: whoever turns one on reads it first. */}
                 <YouText text={t('Nenhum agente pode até você ligar. Quem pede também precisa da permissão “Usar o computador dos agentes”.')} color={T.text2} />
-                {store.team.length === 0 ? <YouText text={t('Ainda não há agentes.')} /> : null}
+                {agents.length === 0 ? <YouText text={t('Ainda não há agentes.')} /> : null}
                 <YouRows
-                  items={store.team}
+                  items={agents}
                   keyOf={(a) => a.id}
                   row={(a) => {
                     const standing = computers.standing(a)
