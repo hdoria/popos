@@ -4,6 +4,7 @@ import { InviteDraft, InviteRights } from '../../core/Invites'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
+import { ImportDesk } from '../../core/AgentTransfer'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
@@ -563,5 +564,53 @@ describe('the memories a screen shows', () => {
     await news({ type: 'conversation_removed', id: 'closed' })
     await settled()
     expect(asked('agentMemories')).toEqual([])
+  })
+})
+
+describe('agents in a file', () => {
+  const allowed = async (manage: boolean, methods: string[]): Promise<boolean[]> => {
+    server.methods = methods
+    const { call } = line
+    line.call = async (method, params) => {
+      const answer = await call(method, params)
+      return method === 'snapshot' ? { ...(answer as object), postgres: { methods, agents: { service: 'available', manage } } } : answer
+    }
+    await store.reload()
+    line.call = call
+    return [store.exportsAgents, store.importsAgents]
+  }
+
+  test('go out and come in for who manages agents, on a server that answers it', async () => {
+    const all = ['exportAgents', 'previewAgentFile', 'importAgentFile']
+    expect(await allowed(true, all)).toEqual([true, true])
+    expect(await allowed(false, all)).toEqual([false, false])
+    expect(await allowed(true, ['exportAgents', 'previewAgentFile'])).toEqual([true, false])
+    await allowed(true, all)
+    await news({ type: 'agent_access', access: { service: 'available', manage: false } })
+    expect([store.exportsAgents, store.importsAgents]).toEqual([false, false])
+  })
+
+  test("an import whose answer never came looks for them in the team, and the server's no is a no", async () => {
+    const base = line.call
+    const file = { size: null, bytes: async () => new TextEncoder().encode('{}') }
+    let lost: Error | InstanceType<typeof Refused> = new Refused('nome repetido')
+    let team: Json[] = [{ id: 'a', name: 'Ana' }]
+    line.call = async (method, params) => {
+      if (method === 'previewAgentFile') return { agents: [{ effort: 'low', handle: 'faro', instructions: '', look: {}, name: 'Faro', role: '', skills: [] }], left: [], skills: [] }
+      if (method === 'importAgentFile') throw lost
+      const answer = await base(method, params)
+      return method === 'snapshot' ? { ...(answer as object), agents: team } : answer
+    }
+    const desk = new ImportDesk(store)
+    await desk.pick(file)
+    await expect(desk.confirm()).rejects.toMatchObject({ why: 'nome repetido', offline: false })
+    expect(desk.unsure).toBe(false)
+    lost = new Error('timeout')
+    await desk.confirm()
+    expect([desk.unsure, desk.done]).toEqual([true, null])
+    team = [...team, { id: 'n1', name: 'Faro', handle: 'faro' }]
+    await store.reload()
+    desk.look()
+    expect(desk.done).toEqual([{ id: 'n1', name: 'Faro' }])
   })
 })

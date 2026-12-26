@@ -211,6 +211,49 @@ describe.each([
   })
 })
 
+const FILING = ['exportAgents', 'importAgentFile', 'previewAgentFile']
+
+/** What each screen of agents in a file asks of the core, or must not lose. */
+const FILED: Record<string, Record<string, RegExp>> = {
+  iPhone: {
+    'out of the right or signed out, both sheets go with what they held':
+      /phase == \.signedOut \|\| !allowed, initial: true\)[\s\S]*\.leaves\(store, allowed: store\.exportsAgents\) \{\s+desk\.close\(\)[\s\S]*ExportFile\.erase\(\)\s+dismiss\(\)[\s\S]*\.leaves\(store, allowed: store\.importsAgents\) \{\s+desk\.close\(\)[\s\S]*?dismiss\(\)/,
+    'the file shared is taken out when that ends': /onDismiss: \{ ExportFile\.erase\(\) \}\) \{ ShareSheet/,
+    'nothing is saved but by the button': /^(?:(?!desk\.confirm\(\))[\s\S])*Button \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'the news of the team settles a doubt': /onChange\(of: store\.agents\) \{ desk\.look\(\) \}/,
+    'a cut text says so, and opens whole': /if start\.more \{ Button\("Continua: abrir o texto inteiro"\) \{ open = true \}[\s\S]*Whole\(text: text/,
+    'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|AttributedString|\bLink\())[\s\S]*Text\(verbatim: oneLine\(text\)\)/,
+  },
+  Android: {
+    'out of the right or signed out, both sheets go with what they held':
+      /const out = !allowed \|\| phase === 'signedOut'[\s\S]*desk\.close\(\)\s+onDismiss\(\)[\s\S]*if \(useLeaving\(store\.exportsAgents, desk, onDismiss\)\) return null[\s\S]*if \(useLeaving\(store\.importsAgents, desk, onDismiss\)\) return null/,
+    'the file shared is taken out when that ends': /await shareFiles\(\[out\.file\]\)\s+\} finally \{\s+setTimeout\(\(\) => out\.erase\(\), GRACE\)/,
+    'nothing is saved but by the button': /^(?:(?!desk\.confirm\(\))[\s\S])*onClick=\{\(\) => run\(desk\.confirm\(\)\)\}(?:(?!desk\.confirm\(\))[\s\S])*$/,
+    'the news of the team settles a doubt': /useEffect\(\(\) => desk\.look\(\), \[desk, agents\]\)/,
+    'a cut text says so, and opens whole': /start\.more \? <SmallButton title=\{t\('Continua: abrir o texto inteiro'\)\}[\s\S]*<Whole text=\{text\}/,
+    'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|TalkText|Linking|dataDetectorType))[\s\S]*\{oneLine\(text\)\}/,
+  },
+}
+
+describe.each([
+  ['iPhone', 'ios/Tucano/AgentTransfer.swift', 'ios/Core/Sources/TucanoCore/AgentTransfer.swift', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
+  ['Android', 'android/src/screens/AgentTransfer.tsx', 'android/src/core/AgentTransfer.ts', /\bconsole\s*\./],
+] as const)('agents in a file, in the %s app', (app, screen, core, log) => {
+  const [drawn, ruled] = [screen, core].map((path) => readFileSync(join(mobile, path), 'utf8'))
+
+  it('asks about each method it leads to', () => {
+    expect(FILING.filter((name) => !apps[app].gates.has(name))).toEqual([])
+  })
+
+  it('writes to no log', () => {
+    expect([log.test(drawn), log.test(ruled)]).toEqual([false, false])
+  })
+
+  it('does what the core decides', () => {
+    expect(Object.keys(FILED[app]).filter((what) => !FILED[app][what].test(drawn))).toEqual([])
+  })
+})
+
 it('no app asks for what only a program on the server could give', () => {
   const gone = ['exportTeam', 'harnessMcps', 'importAgents', 'importHarnessMcp', 'importTeam', 'localPath']
   for (const { called, gates } of Object.values(apps)) expect(gone.filter((name) => called.has(name) || gates.has(name))).toEqual([])

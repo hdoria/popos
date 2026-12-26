@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { writeExport } from '../../app/ExportFile'
 import { Offline, eraseOffline } from '../../app/Offline'
 import { Snapshot } from '../Models'
 
@@ -35,6 +36,10 @@ vi.mock('expo-file-system', () => {
     get exists() {
       return disk.has(this.path)
     }
+    create() {}
+    write(value: string) {
+      this.writeSync(value)
+    }
     writeSync(value: string) {
       disk.set(this.path, value)
     }
@@ -50,7 +55,7 @@ vi.mock('expo-file-system', () => {
       disk.delete(this.path)
     }
   }
-  return { File, Directory, Paths: { document: 'doc' } }
+  return { File, Directory, Paths: { document: 'doc', cache: 'cache' } }
 })
 
 const media = { images: [], docs: [{ size: 3, mime: 'text/plain', name: 'nota.txt', data: 'YWJj', thumbnail: null }] }
@@ -132,4 +137,20 @@ test('what agents keep, and what they propose to keep, never goes to the disk', 
   )
   expect(box.recent()?.messages).toHaveLength(1)
   expect([...disk.values()].join('')).not.toContain('memory-secret')
+})
+
+test('a file of agents stays only while it is shared: gone when that ends, at the next one, and signed out', () => {
+  const files = () => [...disk.keys()].filter((p) => p.startsWith('cache/'))
+  const first = writeExport('agent-ana.json', 'um')
+  expect(files()).toEqual([expect.stringMatching(/^cache\/agent-export\/.+\/agent-ana\.json$/)])
+  const second = writeExport('agents.json', 'dois')
+  expect(files()).toEqual([expect.stringMatching(/\/agents\.json$/)])
+  // The first one's sharing ends late: it takes only its own.
+  first.erase()
+  expect(files()).toHaveLength(1)
+  second.erase()
+  expect(files()).toEqual([])
+  writeExport('agents.json', 'três')
+  eraseOffline('server')
+  expect(files()).toEqual([])
 })

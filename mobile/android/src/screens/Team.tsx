@@ -28,6 +28,7 @@ import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AgentEditor } from './AgentEditor';
 import { AgentMemoriesOf } from './AgentMemories';
+import { AgentExport, AgentImport } from './AgentTransfer';
 import { BrowserCard, ComputerCard } from './AgentPanels';
 import { startsInvites } from './Invites';
 import { PeopleContent } from './People';
@@ -47,6 +48,7 @@ export function TeamScreen() {
   const [part, setPart] = useState(0); // 0 Agentes, 1 Pessoas, 2 Wiki
   const [creating, setCreating] = useState(false);
   const [meeting, setMeeting] = useState(false); // the Tuca making a new agent with you
+  const [importing, setImporting] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [menu, setMenu] = useState(false);
 
@@ -72,6 +74,7 @@ export function TeamScreen() {
               <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} containerColor={T.panel}>
                 <MenuChoice title={t('Novo agente com a Tuca')} icon={Icons.AutoAwesome} onClick={() => { setMenu(false); setMeeting(true); }} />
                 <MenuChoice title={t('Criar do zero')} icon={Icons.EditNote} onClick={() => { setMenu(false); setCreating(true); }} />
+                {store.importsAgents ? <MenuChoice title={t('Importar de um arquivo')} icon={Icons.Upload} onClick={() => { setMenu(false); setImporting(true); }} /> : null}
               </DropdownMenu>
             </View>
           ) : null}
@@ -117,6 +120,7 @@ export function TeamScreen() {
         </Refreshable>
       )}
       {creating ? <AgentEditor existing={null} created={(id: string | null) => { if (id !== null) store.go(Route.Agent(id)); }} onDismiss={() => setCreating(false)} /> : null}
+      {importing ? <AgentImport onDismiss={() => setImporting(false)} /> : null}
       {meeting ? <TeamMeeting done={() => setMeeting(false)} /> : null}
     </View>
   );
@@ -220,6 +224,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
   const shown = useTabShown();
   const [editing, setEditing] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [routine, setRoutine] = useState<Routine | null>(null);
   const a = store.agent(agentId);
   const gone = a == null;
@@ -277,14 +282,18 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           background="transparent"
           actions={
             // Archiving is in the editor.
-            store.offers(a) === 'edit' ? (
-              <HeroAction icon={Icons.Edit} label={t('Editar %@', a.name)} onClick={() => setEditing(true)} />
-            ) : store.offers(a) === 'restore' && store.serves('archiveAgent') ? (
-              <HeroAction icon={Icons.Undo} label={t('Trazer de volta pro time')} onClick={() => setRestoring(true)} />
-            ) : null
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {store.exportsAgents && !a.archived && !a.deleted ? <HeroAction icon={Icons.IosShare} label={t('Exportar')} onClick={() => setExporting(true)} /> : null}
+              {store.offers(a) === 'edit' ? (
+                <HeroAction icon={Icons.Edit} label={t('Editar %@', a.name)} onClick={() => setEditing(true)} />
+              ) : store.offers(a) === 'restore' && store.serves('archiveAgent') ? (
+                <HeroAction icon={Icons.Undo} label={t('Trazer de volta pro time')} onClick={() => setRestoring(true)} />
+              ) : null}
+            </View>
           }
         />
       </View>
+      {exporting ? <AgentExport agent={a} onDismiss={() => setExporting(false)} /> : null}
       {editing ? <AgentEditor existing={a} onDismiss={() => setEditing(false)} /> : null}
       {restoring ? (
         <Confirm

@@ -645,6 +645,57 @@
     "Semana": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Week"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Semana"}}}},
     "Renova em": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Resets on"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Renova em"}}}},
     "Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This advanced schedule will be preserved. To change its timing, open the full Tucano app."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo."}}}},
+    "Um arquivo leva até %lld agentes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "A file takes up to %lld agents."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Um arquivo leva até %lld agentes."}}}},
+    "Exportar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Export"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Exportar"}}}},
+    "Exportar agentes": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Export agents"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Exportar agentes"}}}},
+    "Gere um arquivo para usar em outra instalação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Make a file to use in another installation."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Gere um arquivo para usar em outra instalação."}}}},
+    "Vai no arquivo: nome, identificador, papel, aparência, esforço, instruções e as skills que cada um usa.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In the file: name, handle, role, look, effort, instructions and the skills each one uses."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Vai no arquivo: nome, identificador, papel, aparência, esforço, instruções e as skills que cada um usa."}}}},
+    "Nunca vai: conversas, memórias, documentos, acessos, conexões, canais, rotinas e modelos de IA.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Never in the file: conversations, memories, documents, accesses, connections, channels, routines and AI models."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nunca vai: conversas, memórias, documentos, acessos, conexões, canais, rotinas e modelos de IA."}}}},
+    "Agentes para exportar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents to export"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Agentes para exportar"}}}},
+    "Preparar o arquivo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Prepare the file"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Preparar o arquivo"}}}},
+    "Preparando o arquivo…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Preparing the file…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Preparando o arquivo…"}}}},
+    "O arquivo tem %@ e %@.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The file has %@ and %@."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O arquivo tem %@ e %@."}}}},
+    "nenhuma skill": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "no skills"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "nenhuma skill"}}}},
+    "Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Read the instructions and skills again before you share the file. People wrote them, and they may hold names, prices or contacts."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos."}}}},
+    "Veja estes pontos primeiro": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Look at these first"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Veja estes pontos primeiro"}}}},
+    "Senha ou chave": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Password or key"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Senha ou chave"}}}},
+    "E-mail": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Email"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "E-mail"}}}},
+    "Telefone ou documento": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Phone or document number"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Telefone ou documento"}}}},
+    "Nome de pessoa": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Someone's name"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nome de pessoa"}}}},
+    "A lista para em %lld e pode haver mais: leia abaixo tudo o que está no arquivo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The list stops at %lld, and there may be more: read all of the file below."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A lista para em %lld e pode haver mais: leia abaixo tudo o que está no arquivo."}}}},
+    "Tudo o que está no arquivo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Everything in the file"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Tudo o que está no arquivo"}}}},
+    "Continua: abrir o texto inteiro": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There is more: open the whole text"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Continua: abrir o texto inteiro"}}}},
+    "Não consegui gerar o arquivo neste aparelho.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't make the file on this device."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui gerar o arquivo neste aparelho."}}}},
+    "Importar de um arquivo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Import from a file"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Importar de um arquivo"}}}},
+    "Lendo o arquivo…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Reading the file…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Lendo o arquivo…"}}}},
+    "Importar agentes": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Import agents"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Importar agentes"}}}},
+    "Escolher um arquivo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Choose a file"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Escolher um arquivo"}}}},
+    "Escolher outro arquivo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Choose another file"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Escolher outro arquivo"}}}},
+    "Nada foi salvo ainda. Um arquivo pode vir de qualquer pessoa: leia o que cada agente recebe como instrução antes de importar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was saved yet. A file can come from anyone, so read what each agent is told to do before you import it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi salvo ainda. Um arquivo pode vir de qualquer pessoa: leia o que cada agente recebe como instrução antes de importar."}}}},
+    "Os agentes entram em teste e sem nenhum acesso. Até você liberar, só quem gerencia agentes os vê, e eles não leem as pastas e skills abertas a todos os agentes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents come in as tests, with no access. Until you release them, only people who manage agents see them, and they can't read the folders and skills open to every agent."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os agentes entram em teste e sem nenhum acesso. Até você liberar, só quem gerencia agentes os vê, e eles não leem as pastas e skills abertas a todos os agentes."}}}},
+    "\"%@\" já está em uso aqui, então entra com este nome.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "\"%@\" is already in use here, so it comes in with this name."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "\"%@\" já está em uso aqui, então entra com este nome."}}}},
+    "\"%@\" ou o identificador dele já está em uso aqui, então entra com este nome e identificador.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "\"%@\" or its handle is already in use here, so it comes in with this name and handle."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "\"%@\" ou o identificador dele já está em uso aqui, então entra com este nome e identificador."}}}},
+    "Sem instruções.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No instructions."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Sem instruções."}}}},
+    "Identificador": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Handle"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Identificador"}}}},
+    "Papel": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Role"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Papel"}}}},
+    "Instruções": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Instructions"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Instruções"}}}},
+    "Descrição": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Description"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Descrição"}}}},
+    "Conteúdo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Text"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Conteúdo"}}}},
+    "Esforço de raciocínio": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Reasoning effort"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esforço de raciocínio"}}}},
+    "Está no arquivo e não entra": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In the file, and not coming in"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Está no arquivo e não entra"}}}},
+    "Acessos": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Accesses"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Acessos"}}}},
+    "Modelos de IA": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "AI models"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Modelos de IA"}}}},
+    "Áreas e a quem cada agente responde": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Areas and who each agent reports to"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Áreas e a quem cada agente responde"}}}},
+    "Skills, que só o proprietário ou um administrador adiciona": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Skills, which only the owner or an administrator adds"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Skills, que só o proprietário ou um administrador adiciona"}}}},
+    "Importando…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Importing…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Importando…"}}}},
+    "É texto demais para um arquivo só. Use menos agentes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "That is too much text for one file. Use fewer agents."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "É texto demais para um arquivo só. Use menos agentes."}}}},
+    "Resposta inesperada do servidor.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unexpected answer from the server."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Resposta inesperada do servidor."}}}},
+    "A resposta não chegou, e os agentes podem ter entrado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The answer didn't arrive, and the agents may have come in."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A resposta não chegou, e os agentes podem ter entrado."}}}},
+    "Confira a prévia de novo antes de importar: se eles já entraram, os nomes aparecem como já em uso aqui.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Check the preview again before you import: if they already came in, their names show as already in use here."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Confira a prévia de novo antes de importar: se eles já entraram, os nomes aparecem como já em uso aqui."}}}},
+    "Conferir de novo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Check again"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Conferir de novo"}}}},
+    "%lld skills": {"localizations": {"en": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "%lld skill"}}, "other": {"stringUnit": {"state": "translated", "value": "%lld skills"}}}}}, "pt-BR": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "%lld skill"}}, "other": {"stringUnit": {"state": "translated", "value": "%lld skills"}}}}}}},
+    "Importar %lld agentes": {"localizations": {"en": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "Import %lld agent"}}, "other": {"stringUnit": {"state": "translated", "value": "Import %lld agents"}}}}}, "pt-BR": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "Importar %lld agente"}}, "other": {"stringUnit": {"state": "translated", "value": "Importar %lld agentes"}}}}}}},
+    "%lld agentes entraram em teste.": {"localizations": {"en": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "%lld agent is here, in test."}}, "other": {"stringUnit": {"state": "translated", "value": "%lld agents are here, in test."}}}}}, "pt-BR": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "%lld agente entrou em teste."}}, "other": {"stringUnit": {"state": "translated", "value": "%lld agentes entraram em teste."}}}}}}},
     "Conversas recentes": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Recent conversations"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Conversas recentes"}}}},
     "Dados salvos no aparelho. As pendências serão atualizadas quando a conexão voltar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved on this device. Pending items will refresh when the connection returns."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Dados salvos no aparelho. As pendências serão atualizadas quando a conexão voltar."}}}},
     "Abrir documento": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open document"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abrir documento"}}}},
@@ -2061,34 +2112,7 @@
       },
       "shouldTranslate": false
     },
-    "%lld agentes": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld agent"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld agents"
-                }
-              }
-            }
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld agentes"
-          }
-        }
-      }
-    },
+    "%lld agentes": {"localizations": {"en": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "%lld agent"}}, "other": {"stringUnit": {"state": "translated", "value": "%lld agents"}}}}}, "pt-BR": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "%lld agente"}}, "other": {"stringUnit": {"state": "translated", "value": "%lld agentes"}}}}}}},
     "%lld agentes no time": {
       "localizations": {
         "en": {

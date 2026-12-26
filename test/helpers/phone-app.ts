@@ -1,4 +1,4 @@
-// The Android app's own Link and memory list (mobile/android/src), for a test against a real server. It is bundled
+// The Android app's own Link, memory list and agents in a file (mobile/android/src), for a test against a real server. It is bundled
 // apart, because the root's checks run without the phone's packages.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,7 +21,34 @@ export interface PhoneShelf {
   load: () => Promise<void>;
 }
 
+/** Who asks for the desks of agents in a file: the Store, in the app. */
+export interface PhoneTeam {
+  agents: readonly { handle: string; id: string; name: string }[];
+  reload: () => Promise<void>;
+  request: PhoneLink["call"];
+}
+
+export interface PhoneExport {
+  file: { agents: string[]; name: string; text: string } | null;
+  prepare: () => Promise<void>;
+}
+
+export interface PhoneImport {
+  confirm: () => Promise<void>;
+  done: { id: string; name: string }[] | null;
+  pick: (source: {
+    bytes: () => Promise<Uint8Array>;
+    size: number | null;
+  }) => Promise<void>;
+  preview: {
+    agents: { instructions: string; name: string; was: string | null }[];
+    left: string[];
+  } | null;
+}
+
 export interface PhoneApp {
+  ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
+  ImportDesk: new (team: PhoneTeam) => PhoneImport;
   Link: new (
     origin: string,
     token: string,
@@ -36,10 +63,12 @@ export interface PhoneApp {
   fetchHttp: unknown;
 }
 
-const ENTRY = `export { Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}`;
+const ENTRY = `export { ExportDesk, ImportDesk, Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}`;
 
 const isApp = (made: object): made is PhoneApp =>
-  "Link" in made && "MemoryShelf" in made && "fetchHttp" in made;
+  ["ExportDesk", "ImportDesk", "Link", "MemoryShelf", "fetchHttp"].every(
+    (name) => name in made
+  );
 
 export const phoneApp = async (): Promise<PhoneApp> => {
   const outDir = mkdtempSync(path.join(tmpdir(), "phone-app-"));
