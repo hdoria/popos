@@ -528,6 +528,33 @@ describe('a proposal over the field on PostgreSQL', () => {
     expect(cards()).toStrictEqual(['p1'])
   })
 
+  it('lets them close one only once it has ended, so its result is always told', async () => {
+    await opened()
+    const cross = (): Element | null => document.querySelector('.tool-proposals__close')
+    hear('dm', asked('p1', 'running', 1))
+    expect(cards()).toStrictEqual(['p1'])
+    expect(cross()).toBeNull()
+    hear('dm', asked('p1', 'unknown', 1))
+    expect(cards()).toStrictEqual(['p1'])
+    expect(document.querySelector('.approval__decided')?.textContent).toBe(L('ui.toolApprovals.badgeUnknown'))
+    expect(cross()).not.toBeNull()
+    close('p1')
+  })
+
+  it('remembers only what is still on the list', async () => {
+    await opened()
+    const talk = { ...reply(), createdAt: 2, id: 'r-talk', requestId: 'm-talk' }
+    const ended = asked('p1', 'refused', 1)
+    hear('dm', ended)
+    close('p1')
+    hear('dm', talk, ended)
+    expect(cards()).toStrictEqual([])
+    // Off the list, it is forgotten: back on it, it is news.
+    hear('dm', talk)
+    hear('dm', talk, ended)
+    expect(cards()).toStrictEqual(['p1'])
+  })
+
   it('keeps it closed when the page reads everything again, and shows the one they did not close', async () => {
     const again = (): void => {
       act(() => {

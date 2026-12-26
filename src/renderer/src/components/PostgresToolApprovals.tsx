@@ -508,7 +508,7 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
       {shown.map((r) => (
         <div key={r.proposal!.id} className="tool-proposals__item">
           <ToolProposalCard proposal={r.proposal!} agentId={r.agentId} />
-          {r.proposal!.status !== 'pending' && (
+          {hasEnded(r) && (
             <button
               className="icon-btn icon-btn--sm tool-proposals__close"
               aria-label={L('ui.postgresAgents.dismiss')}
