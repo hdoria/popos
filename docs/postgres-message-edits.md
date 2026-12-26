@@ -31,6 +31,7 @@ Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca exi
 | Pergunta aberta do agente | Continua | Fecha, e o texto e as opções saem do cartão no banco |
 | Orientação dada numa nova tentativa da resposta | Fica | Sai do banco |
 | Motivo que a IA deu ao [escolher quem responde](postgres-agents.md#when-the-ai-chooses) | Fica, como a resposta | Sai do banco e das páginas abertas. A resposta passa a dizer só que foi por escolha automática |
+| [Buscas e páginas da web](adr/0018-paginas-da-web.md#o-que-fica-à-mostra) à mostra embaixo da resposta a ela | As buscas ficam. Some a página cujo endereço só estava no texto antigo | Somem do banco e das páginas abertas |
 
 Editar com o mesmo texto não muda nada, e a página não recebe aviso. Apagar de novo também não. Uma mensagem sem texto só pode existir se tiver foto ou arquivo: sem eles, o servidor pede para apagar.
 
@@ -52,6 +53,7 @@ Uma resposta em andamento segue estas regras:
 - **Edição que deixa só os arquivos, antes de ele começar:** ele não é mais chamado, porque arquivo sem texto não chama ninguém.
 - **Remoção do pedido:** a resposta é cancelada, e a chamada ao serviço de IA, interrompida.
 - **Remoção de outra mensagem que ele leu:** ela fica fora das próximas rodadas da mesma resposta, com o aviso dos arquivos que tinha, e o resumo privado que saiu com ela também. Se a chamada ainda esperava a vez na assinatura, é montada de novo sem ela. O que já saiu para o serviço de IA não volta.
+- **Edição ou remoção de uma mensagem que ele leu, antes de uma [busca na web](adr/0018-paginas-da-web.md#pesquisar) sair:** a busca não sai, seja de quem for a mensagem, e o agente é avisado.
 - **Edição ou remoção numa conversa lateral que ele pesquisou:** a resposta para sem ser publicada, porque o que ele achou mudou.
 
 ## Resumos
@@ -75,6 +77,7 @@ Quem quiser pede um resumo novo, que já nasce sem o texto antigo.
 
 - O que alguém copiou de propósito: página da wiki, documento, lembrança ou tarefa.
 - A resposta de um agente ou de uma pessoa que repete o texto. Cada um apaga só o que escreveu.
+- A busca na web que já tinha saído na resposta a outra mensagem, mesmo que repita o texto desta. O que foi ao serviço de busca não volta.
 - O motivo que a IA deu ao escolher quem respondia a outra mensagem. Ela lê também as anteriores, e o motivo sai com a pergunta que ele acompanha.
 - A mensagem em que o agente perguntou ou propôs algo. Ela pode repetir o texto da pergunta e, na conversa privada, o nome do que foi proposto: o canal, a tarefa, a rotina, a página da wiki ou o documento. Vale também quando o que foi proposto não chegou a ser feito.
 - A ação aprovada e feita, com os dados dela, e a pergunta que já tinha sido fechada. São o registro do que foi decidido, e só quem pediu os lê.

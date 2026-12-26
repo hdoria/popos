@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { Client } from "pg";
 import type { Pool } from "pg";
 import {
   afterAll,
@@ -35,6 +36,7 @@ import { PostgresWebSearch } from "../src/core/postgres/web-search";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { FILE_TOOL } from "../src/shared/agent-made-files";
 import { WEB_LIMITS } from "../src/shared/agent-web-tools";
+import type { AgentLimits } from "../src/shared/agents";
 import { fakeSearch, result, searches } from "./helpers/fake-search-service";
 import type { FakeSearch } from "./helpers/fake-search-service";
 import {
@@ -51,8 +53,9 @@ import type { ProofInstallation } from "./helpers/postgres-proof";
 
 type Step = (request: ReplyRequest) => Promise<ReplyOutcome> | ReplyOutcome;
 
-const { owner } = FIXTURE;
+const { closed, owner } = FIXTURE;
 const KEY = "exa-key-0123456789abcdef";
+const OTHER = "exa-key-fedcba9876543210";
 const PLANS = "https://example.com/plans";
 const PRICES = "https://example.org/prices";
 const SECRET = "The safe opens with 4417";
@@ -183,7 +186,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     };
 
     // Someone, their DM with an agent that reads the wiki and searches the web, and all that the provider got.
-    const setup = async (steps: Step[], o: { searches?: boolean } = {}) => {
+    const setup = async (
+      steps: Step[],
+      o: { limits?: Partial<AgentLimits>; searches?: boolean } = {}
+    ) => {
       const sent: ReplyRequest[] = [];
       const opened: string[] = [];
       const provider: AgentService = {
@@ -200,7 +206,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       server = agentChat(pool, {
         // One at a time: a message sent meanwhile waits.
-        limits: { running: 1 },
+        limits: { running: 1, ...o.limits },
         // Only what the person wrote is asked of a site.
         readPage: async (url) => {
           await Promise.resolve();
@@ -225,7 +231,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         webSearch: o.searches !== false,
       });
       const dm = await agents.openDm(actor, agent.id);
-      const last = async () => {
+      const last = async (conversationId = dm.id) => {
         const { rows: said } = await pool.query<{
           id: string;
           pages: string[] | null;
@@ -233,7 +239,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           text: string;
         }>(
           "SELECT id, text, web_pages AS pages, web_searches AS searches FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
-          [dm.id]
+          [conversationId]
         );
         const { rows: ended } = await pool.query<{
           id: string;
@@ -246,16 +252,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         return { reply: ended[0], said: said[0] };
       };
-      const ask = async (text: string, more: Record<string, unknown> = {}) => {
+      const ask = async (
+        text: string,
+        more: Record<string, unknown> = {},
+        conversationId = dm.id
+      ) => {
         await answerRpc(chat, { id: actor }, "sendMessage", {
-          conversationId: dm.id,
+          conversationId,
           searchWeb: true,
           text,
           ...more,
         });
         await replies.idle();
         await chat.idle();
-        return await last();
+        return await last(conversationId);
       };
       return {
         actor,
@@ -272,6 +282,54 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         opened,
         replies,
         sent,
+      };
+    };
+
+    type Desk = Awaited<ReturnType<typeof setup>>;
+
+    const allow = async (domains: string[]): Promise<void> => {
+      await pool.query(
+        "INSERT INTO allowed_destinations (restricted, domains, revision) VALUES (true, $1, 1) ON CONFLICT (singleton) DO UPDATE SET domains = $1",
+        [JSON.stringify(domains)]
+      );
+    };
+    const editsOf = (d: Desk) =>
+      new PostgresMessageEdits(pool, d.chat, vi.fn<() => void>());
+    // The message being answered, changed by whoever wrote it, or gone.
+    const changes = async (d: Desk, text?: string): Promise<void> => {
+      const { reply } = await d.last();
+      const messageId = reply?.request ?? "";
+      await (text === undefined
+        ? editsOf(d).delete(d.actor, { messageId }, Date.now())
+        : editsOf(d).edit(d.actor, { messageId, text }, Date.now()));
+    };
+
+    // The channel they are both in, with somebody else who writes there.
+    const withColleague = async (d: Desk) => {
+      const other = await joins();
+      await d.chat.setChannelPeople(
+        { id: owner },
+        { id: closed, people: [owner, d.actor, other] }
+      );
+      return {
+        edit: async (messageId: string): Promise<void> => {
+          const text = "Never mind that";
+          await editsOf(d).edit(other, { messageId, text }, Date.now());
+        },
+        remove: async (messageId: string): Promise<void> => {
+          await editsOf(d).delete(other, { messageId }, Date.now());
+        },
+        write: async (text: string): Promise<string> => {
+          await d.chat.sendMessage(
+            { id: other },
+            { conversationId: closed, text }
+          );
+          const { rows } = await pool.query<{ id: string }>(
+            "SELECT id FROM messages WHERE author_id = $1 ORDER BY seq DESC LIMIT 1",
+            [other]
+          );
+          return rows[0]?.id ?? "";
+        },
       };
     };
 
@@ -508,12 +566,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 90_000);
 
     it("reaches the service and each result only where the team lets it", async () => {
-      const allow = async (domains: string[]): Promise<void> => {
-        await pool.query(
-          "INSERT INTO allowed_destinations (restricted, domains, revision) VALUES (true, $1, 1) ON CONFLICT (singleton) DO UPDATE SET domains = $1",
-          [JSON.stringify(domains)]
-        );
-      };
       const d = await setup([search("team plans"), says("I can't.")]);
       await allow(["example.org"]);
       const { said } = await d.ask("What do team plans cost?");
@@ -732,6 +784,207 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(rows[0]?.web_searches).toStrictEqual(["team plans"]);
     }, 60_000);
 
+    it.each<{
+      change: (d: Desk) => Promise<unknown>;
+      ends?: string;
+      told?: string;
+      what: string;
+    }>([
+      {
+        change: async (d) =>
+          await d.agents.update(owner, d.agent.id, { webSearch: false }),
+        told: "not_available",
+        what: "the agent's search is turned off",
+      },
+      {
+        change: async () => {
+          await web.remove(owner);
+        },
+        told: "not_available",
+        what: "the key is taken away",
+      },
+      {
+        change: async () => {
+          await web.connect(owner, OTHER);
+        },
+        told: "not_available",
+        what: "another key takes its place",
+      },
+      {
+        change: async () =>
+          await pool.query("UPDATE web_search SET status = 'review'"),
+        told: "not_available",
+        what: "the key waits for a check",
+      },
+      {
+        change: async (d) => {
+          await changes(d, "Never mind the plans");
+        },
+        told: "changed or deleted",
+        what: "the message is edited",
+      },
+      {
+        change: async () => {
+          await allow(["example.org"]);
+        },
+        told: "destination_not_allowed",
+        what: "the team leaves the service out",
+      },
+      {
+        change: async (d) => {
+          await changes(d);
+        },
+        ends: "cancelled",
+        what: "the message is deleted",
+      },
+      {
+        change: async (d) => {
+          const { reply } = await d.last();
+          await d.replies.cancel(d.actor, reply?.id ?? "");
+        },
+        ends: "cancelled",
+        what: "the answer is stopped",
+      },
+    ])(
+      "sends nothing once $what, with the connection open already",
+      async ({ change, ends = "done", told }) => {
+        const d = await setup([search("team plans"), says("I didn't.")]);
+        let opened = 0;
+        service.opened = async () => {
+          opened += 1;
+          await change(d);
+        };
+        const { reply, said } = await d.ask("What do team plans cost?");
+        // It was on its way: only the last look held it.
+        expect(opened).toBe(1);
+        expect(searches(service)).toStrictEqual([]);
+        expect(reply?.status).toBe(ends);
+        expect(d.sent).toHaveLength(told === undefined ? 1 : 2);
+        expect(came(d.sent.at(-1))).toContain(told ?? "");
+        expect(said?.searches ?? null).toBeNull();
+        const { rows } = await pool.query(
+          `SELECT 1 FROM activity WHERE target = $1 AND kind = 'web.search'
+           UNION ALL SELECT 1 FROM agent_replies WHERE agent_id = $1 AND web_searches IS NOT NULL`,
+          [d.agent.id]
+        );
+        expect(rows).toStrictEqual([]);
+      },
+      60_000
+    );
+
+    it.each([
+      { how: "edit", late: false },
+      { how: "remove", late: false },
+      { how: "edit", late: true },
+      { how: "remove", late: true },
+    ] as const)(
+      "searches nothing once somebody's message it read is changed ($how, connection open: $late)",
+      async ({ how, late }) => {
+        const d = await setup([]);
+        const colleague = await withColleague(d);
+        const messageId = await colleague.write("The launch costs 4417");
+        const change = async (): Promise<void> => {
+          await colleague[how](messageId);
+        };
+        const asks = search("launch for 4417");
+        d.next([late ? asks : during(change, asks), says("I didn't.")]);
+        service.opened = late ? change : undefined;
+        const { said } = await d.ask(
+          `@${d.handle} what do they cost?`,
+          {},
+          closed
+        );
+        expect(JSON.stringify(d.sent[0]?.input)).toContain("4417");
+        expect(came(d.sent.at(-1))).toContain("changed or deleted");
+        expect(searches(service)).toStrictEqual([]);
+        expect(said).toMatchObject({ searches: null, text: "I didn't." });
+      },
+      60_000
+    );
+
+    it("searches when what changed is not what it read", async () => {
+      const d = await setup([], { limits: { contextMessages: 2 } });
+      const colleague = await withColleague(d);
+      const [far, near] = [
+        await colleague.write("The launch costs 4417"),
+        await colleague.write("The plans cost 4417"),
+      ];
+      // Changed before it read them, too far back for it to read, or written after the question.
+      await colleague.edit(near);
+      d.next([
+        during(async () => {
+          await colleague.edit(far);
+          await colleague.remove(await colleague.write("Something else"));
+        }, search("team plans")),
+        says("Ten a month."),
+      ]);
+      const { said } = await d.ask(
+        `@${d.handle} what do team plans cost?`,
+        {},
+        closed
+      );
+      expect(JSON.stringify(d.sent[0]?.input)).toContain("Never mind that");
+      expect(JSON.stringify(d.sent)).not.toContain("4417");
+      expect(said?.searches).toStrictEqual(["team plans"]);
+    }, 60_000);
+
+    it("takes the key out of what comes back, and leaves out an address with it", async () => {
+      service.results = () => [
+        result(`https://example.com/plans?key=${KEY}`),
+        {
+          highlights: [`Asked with ${KEY}`],
+          text: `Ten a month, says ${KEY}`,
+          title: `Plans ${KEY}`,
+          url: PRICES,
+        },
+      ];
+      const d = await setup([
+        search("team plans"),
+        open(1, 2),
+        says("Ten a month."),
+      ]);
+      const { said } = await d.ask("What do team plans cost?");
+      expect(came(d.sent[1])).toContain("Asked with [removed]");
+      expect(came(d.sent[1])).toContain("Plans [removed]");
+      expect(came(d.sent[2])).toContain("Ten a month, says [removed]");
+      expect(came(d.sent[2])).toContain("no_such_result");
+      expect(said?.pages).toStrictEqual([PRICES]);
+      expect(JSON.stringify(d.sent)).not.toContain(KEY);
+    }, 60_000);
+
+    it("leaves no search from before the history limit in what a page opens with", async () => {
+      const d = await setup([search("cheapest 4417"), says("Ten a month.")]);
+      await withColleague(d);
+      const { said } = await d.ask(
+        `@${d.handle} what do they cost?`,
+        {},
+        closed
+      );
+      expect(said?.searches).toStrictEqual(["cheapest 4417"]);
+      // All the database answers while the page of one of them opens.
+      const opens = async (id: string): Promise<string> => {
+        const asks = vi.spyOn(Client.prototype, "query");
+        try {
+          await openingFor(pool, { id });
+          const got = await Promise.all(
+            asks.mock.results.map((r) => r.value as unknown)
+          );
+          return JSON.stringify(
+            got.map((r) =>
+              typeof r === "object" && r !== null && "rows" in r ? r.rows : []
+            )
+          );
+        } finally {
+          asks.mockRestore();
+        }
+      };
+      await expect(opens(d.actor)).resolves.toContain("cheapest 4417");
+      await pool.query("UPDATE messages SET at = 1 WHERE id = $1", [said?.id]);
+      await expect(opens(d.actor)).resolves.not.toContain("cheapest 4417");
+      // Before it, a channel is the owner's.
+      await expect(opens(owner)).resolves.toContain("cheapest 4417");
+    }, 60_000);
+
     it("forgets the search with the message it was for, and an edit takes no result away", async () => {
       const d = await setup([
         calls(
@@ -764,6 +1017,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         pages: null,
         searches: null,
       });
+      // Nor does the answer keep what the message no longer shows.
+      const { rows } = await pool.query(
+        "SELECT web_searches FROM agent_replies WHERE id = $1",
+        [reply?.id]
+      );
+      expect(rows).toStrictEqual([{ web_searches: null }]);
     }, 60_000);
   }
 );

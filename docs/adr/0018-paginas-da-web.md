@@ -103,10 +103,13 @@ Numa busca, quem escreve o que sai é o modelo. Não há endereço da pessoa com
 | Só na resposta a uma mensagem enviada com a busca ligada | Um texto antigo da conversa que dispare buscas em qualquer mensagem |
 | Nenhuma busca depois de uma consulta, de uma página ou de outra busca | Que a wiki, um documento ou uma página ditem as palavras da próxima busca |
 | Nenhuma busca se a mensagem leva arquivos ao agente | O mesmo, com um texto escondido no arquivo que a pessoa não viu |
+| Nenhuma busca se uma mensagem que o agente leu para essa resposta foi mudada ou apagada depois | Que saia o que alguém, não só quem pediu, acabou de tirar da conversa |
 | Sem as anotações, o resumo da conversa e os nomes das pastas | Que o que o agente sabe em particular vá nas palavras |
 | O resultado se pede por número, e só os da própria resposta | Um endereço montado pelo modelo |
 | O texto vem com a busca, e nada é buscado depois | Que a escolha do que ler diga algo a quem publicou as páginas |
 | Sem link (`://` ou `www.`) nem caractere invisível na busca | Que saia algo que a pessoa não lê ao ver o texto |
+
+Conta como invisível o que o Unicode chama de controle, formato, espaço ou ignorável, e mais oito caracteres que ele põe entre as letras, marcas e símbolos e que se desenham vazios ou sem forma própria, como o U+2800. A lista está em `src/shared/agent-web-tools.ts`, e o título, o trecho e o texto de cada resultado passam por ela também.
 
 Visitar o site do resultado foi descartado. Com mil páginas publicadas, cada uma aberta diria três dígitos a quem cuida delas: em cinco, quinze dígitos por resposta, sem que a pessoa colasse nada. A busca seria a tabela de quem ataca. O preço de não visitar é ler a cópia do serviço, que pode ser antiga. O agente é avisado disso.
 
@@ -120,9 +123,9 @@ O endereço do serviço (`api.exa.ai`) entra nos [destinos permitidos](../postgr
 
 ### O que fica à mostra
 
-Embaixo da resposta vai **o texto de cada busca, como saiu**, posto pelo servidor, mesmo quando a resposta falha. Ele é escrito na transação que confere a permissão e entrega o pedido: se não dá para escrever, a busca não sai. Resposta parada não deixa mensagem, e o registro fica com ela no banco (`agent_replies.web_searches`). Só um servidor que cai no instante entre a entrega e o fim da transação deixa uma busca sem registro. As páginas lidas entram nas páginas consultadas.
+Embaixo da resposta vai **o texto de cada busca, como saiu**, posto pelo servidor, mesmo quando a resposta falha. Ele é escrito na transação que confere a permissão e entrega o pedido: se não dá para escrever, a busca não sai. Quando não há mensagem, o registro fica só com a resposta no banco (`agent_replies.web_searches`): se a pessoa a parou, ou se ela terminou recusada porque a pesquisa foi desligada, ou a pessoa perdeu o acesso, depois que a busca saiu. Só um servidor que cai no instante entre a entrega e o fim da transação deixa uma busca sem registro. As páginas lidas entram nas páginas consultadas.
 
-Mudar a mensagem depois que o agente a leu impede a busca. Mudar depois que ela saiu não apaga o registro, porque numa busca não há como saber o que ainda está no texto. Apagar a mensagem apaga o registro aqui, não no serviço.
+Mudar ou apagar uma mensagem que o agente leu impede a busca, até com a conexão já aberta. Mudar depois que ela saiu não apaga o registro, porque numa busca não há como saber o que ainda está no texto. Apagar a mensagem que pediu apaga o registro aqui, não no serviço. Apagar outra não apaga, como não apaga a resposta que a repete.
 
 O histórico da equipe guarda quem pediu, o agente e o serviço (`web.search`), sem o texto. Pôr, trocar, conferir e tirar a chave também ficam lá.
 

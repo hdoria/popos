@@ -1126,7 +1126,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           searchWeb: true,
           text: "Find me plans",
         });
-        expect(s.sent.at(-1)).toContain("Ten a month");
+        const [first, second] = s.sent.slice(-2);
+        expect(second).toContain("Ten a month");
+        // What came of it goes to no connected service, nor asks for a change in one.
+        for (const tool of Object.values(SERVICE_TOOLS)) {
+          expect(offers(first, tool)).toBeTruthy();
+          expect(offers(second, tool)).toBeFalsy();
+        }
+        const both = await d.ask(
+          [calling("web_search", { query: "plans" }), d.propose],
+          { searchWeb: true, text: "Find me plans" }
+        );
+        expect(both).not.toHaveProperty("proposal");
         const yes = await d.ask([d.propose], { text: "Yes" });
         expect(cameBefore(yes)).toStrictEqual(READ_ONE);
       } finally {

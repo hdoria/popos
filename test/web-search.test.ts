@@ -36,6 +36,13 @@ describe("the words of a search", () => {
     expect(searchText("a\u200Bb\u{E0041}c\uFE0Fd\u202Ee")).toBe("a b c d e");
     expect(searchText("acentuação e türkçe")).toBe("acentuação e türkçe");
     expect(searchText("\u200B \u{E0041}")).toBeUndefined();
+    // Drawn as nothing too, though Unicode counts them as a letter, a mark or a symbol.
+    expect(
+      searchText(
+        "a\u2800b\uFFFCc\u{1D159}d\u{13441}e\u{13442}f\u{16FE4}g\u2D7Fh\u{1107F}i"
+      )
+    ).toBe("a b c d e f g h i");
+    expect(searchText("\u2800")).toBeUndefined();
   });
 
   it("are short, and have no address in them", () => {
@@ -192,6 +199,34 @@ describe("a request to the search service", () => {
     });
     expect(found).toStrictEqual({ problem: "unavailable" });
     expect(searches(service)).toStrictEqual([]);
+  });
+
+  it("has the page without what can't be seen, line by line", () => {
+    const [found] =
+      hitsIn({
+        results: [
+          {
+            text: " Ten\u200B\u{E0041} a month\u2800 \r\nfor\ta team\n\nTwenty\u2028more\u202E ",
+            url: "https://a.example/",
+          },
+        ],
+      }) ?? [];
+    expect(found?.text).toBe("Ten a month\nfor a team\n\nTwenty\nmore");
+  });
+
+  it("says that a page goes on, also once what can't be seen is out of it", async () => {
+    service = await fakeSearch();
+    const url = "https://a.example/";
+    service.results = () => [
+      { text: `${"a".repeat(90)}${"\u200B".repeat(10)}`, url },
+      { text: "a".repeat(99), url },
+    ];
+    const found = await search();
+    const hits = "hits" in found ? found.hits : [];
+    expect(hits.map((h) => h.text.length)).toStrictEqual([90, 99]);
+    const [first, second] = [read(1, hits), read(2, hits)];
+    expect(JSON.parse(first.output)).toMatchObject({ cut: true });
+    expect(JSON.parse(second.output)).not.toHaveProperty("cut");
   });
 
   it("reads only what is an answer", () => {

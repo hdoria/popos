@@ -8,9 +8,10 @@
 // The words of a search are the model's, so this is the one place where what an agent writes leaves for another company
 // with nobody reading it first. Only the answer to a message sent with the search turned on makes one, and what it may
 // have seen by then is decided before (agent-replies.ts): nothing it looked up, and nothing from outside. Here, once the
-// connection is open, whoever asked, their message, the agent, its search, the key and the allowed destinations are read
-// again under the lock that a change of any of them waits for. The words are kept with the reply and the history gets its
-// line in the transaction that hands the request over, so what went out is known whatever becomes of the answer.
+// connection is open, whoever asked, every message the answer read, the agent, its search, the key and the allowed
+// destinations are read again under the locks that a change of any of them waits for: words somebody took back since don't
+// go. What goes is kept with the reply and the history gets its line in the transaction that hands the request over, so
+// what went out is known whatever becomes of the answer.
 //
 // What a search finds comes with the text of each page, and an answer reads it here, by number: no site is asked for
 // anything, so which one it reads, and in what order, tells nobody a thing.
@@ -99,8 +100,8 @@ const NO_TEXT = failure("page_unreadable", {
 const TOO_MANY_SEARCHES = failure("too_many_searches", {
   fix: `Nothing was sent. An answer makes up to ${WEB_LIMITS.searches} searches. Use what came.`,
 });
-const UNASKED = failure("not_available", {
-  fix: "Nothing was sent. The person changed or deleted the message that asked for it.",
+const CHANGED = failure("not_available", {
+  fix: "Nothing was sent. A message you read for this answer was changed or deleted since. Say that you could not search, and that they can ask again.",
 });
 const BLOCKED =
   "This team does not let its agents reach the search service. Nothing was sent. Tell the person that whoever manages connections can allow it.";
@@ -121,21 +122,34 @@ interface Searching {
   signal: AbortSignal;
   // How many results this answer has already: the numbers go on from there.
   before: number;
-  // When the message that asked was last changed, as it was for the round that wrote the search.
-  editedAt: number | null;
+  // The messages that went to the model, the one that asked among them, and when each was last changed, as it read them.
+  read: ReadonlyMap<string, string | null>;
 }
 
 const only = (output: string): Searched => ({ found: [], output });
 const UNAVAILABLE = only(failure("not_available", { tool: SEARCH_TOOL }));
 
-// What the message that called the agent is now, and what its answer searched for already.
+// Whether a message is no longer as it was read: changed since, or gone. The permit holds the conversation's row by then,
+// and a change of any message of it waits for that.
+async function changedSince(
+  c: PoolClient,
+  read: ReadonlyMap<string, string | null>
+): Promise<boolean> {
+  const { rowCount } = await c.query(
+    `SELECT 1 FROM unnest($1::text[], $2::bigint[]) AS r(id, edited_at) LEFT JOIN messages m ON m.id = r.id
+      WHERE m.id IS NULL OR m.deleted_at IS NOT NULL OR m.edited_at IS DISTINCT FROM r.edited_at LIMIT 1`,
+    [[...read.keys()], [...read.values()]]
+  );
+  return rowCount !== 0;
+}
+
+// Whether the message that called the agent still asks for a search, and what its answer searched for already.
 async function askedOf(
   db: Tx,
   replyId: string
 ): Promise<
   | {
       deletedAt: number | null;
-      editedAt: number | null;
       searches: string[] | null;
       searchesWeb: boolean;
     }
@@ -144,7 +158,6 @@ async function askedOf(
   const [asked] = await db
     .select({
       deletedAt: messages.deletedAt,
-      editedAt: messages.editedAt,
       searches: agentReplies.webSearches,
       searchesWeb: agentReplies.searchesWeb,
     })
@@ -185,7 +198,7 @@ export function openResult(
       address,
       title,
       ...(published === undefined ? {} : { published }),
-      ...(text.cut ? { cut: true } : {}),
+      ...(text.cut || hit.cut === true ? { cut: true } : {}),
       said: text.text,
     }),
     page: address,
@@ -318,12 +331,8 @@ export class PostgresWebSearch {
       return UNAVAILABLE;
     }
     const message = await askedOf(db, o.replyId);
-    if (
-      message?.searchesWeb !== true ||
-      message.deletedAt !== null ||
-      message.editedAt !== o.editedAt
-    ) {
-      return only(UNASKED);
+    if (message?.searchesWeb !== true || (await changedSince(c, o.read))) {
+      return only(CHANGED);
     }
     if ((message.searches?.length ?? 0) >= WEB_LIMITS.searches) {
       return only(TOO_MANY_SEARCHES);

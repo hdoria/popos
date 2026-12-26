@@ -295,8 +295,8 @@ interface Reading {
   hits: Hit[]
   opened: Set<number>
   hitsRead: string[]
-  // When the message that called it was last changed, read with the words it goes on with.
-  editedAt?: number | null
+  // When each message was last changed, read with its words.
+  changed?: Map<string, string | null>
   // The person's notes, the summary or the names of folders went in a round: from there on it opens no page.
   told?: boolean
   startedAt?: number
@@ -1437,7 +1437,9 @@ export class AgentReplies implements ChatAgents {
 
   // One search of an answer. What it found joins what it may read by number.
   private async searchFor(row: ReplyRow, state: Reading, ask: SearchCall, { permit, signal }: { permit: Permit; signal: AbortSignal }): Promise<{ output: string } | undefined> {
-    const searched = await this.options.search?.search(ask, { before: state.hits.length, editedAt: state.editedAt ?? null, permit, replyId: row.id, signal })
+    // Whoever wrote any of them, and also in a round after the one that sent its words.
+    const read = new Map([row.request_id, ...(state.taken ?? [])].map((id) => [id, state.changed?.get(id) ?? null]))
+    const searched = await this.options.search?.search(ask, { before: state.hits.length, permit, read, replyId: row.id, signal })
     if (!searched) {
       return undefined
     }
@@ -2077,7 +2079,7 @@ export class AgentReplies implements ChatAgents {
         return undefined
       }
       state.words = new Map(found.map((r) => [r.id, r.text]))
-      state.editedAt = typeof asked?.edited_at === 'string' ? Number(asked.edited_at) : null
+      state.changed = new Map(found.map((r) => [r.id, r.edited_at]))
       state.files = new Map(found.map(({ id, files, got }) => [id, { files, got }]))
       state.summary = conv.summary
     }

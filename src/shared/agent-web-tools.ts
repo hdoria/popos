@@ -115,14 +115,20 @@ const argumentsIn = (text: string): unknown => {
   }
 };
 
-// What a search takes the place of: what is drawn as nothing, or as any space. Whoever reads the search under the answer
-// reads all that went.
-const UNSEEN = /[\p{C}\p{Default_Ignorable_Code_Point}\p{Z}\s]+/gu;
+// What is drawn as nothing, or as any space. Unicode has no class for the ones by number: it counts them as letters, marks
+// or symbols, and they are blank (U+2800, U+13441, U+13442, U+1D159, and U+FFFC in some fonts) or only tell how to draw
+// the ones beside them (U+2D7F, U+1107F, U+16FE4).
+const UNSEEN =
+  /[\p{C}\u2D7F\u{1107F}\u{16FE4}\p{Default_Ignorable_Code_Point}\u2800\uFFFC\u{13441}\u{13442}\u{1D159}\p{Z}\s]+/gu;
 const ADDRESS = /:\/\/|\bwww\./iu;
+
+// A line with a space where any of that was: whoever reads it reads all there is.
+export const seenIn = (text: string): string =>
+  text.replaceAll(UNSEEN, " ").trim();
 
 // A search as it goes out and as it is shown. Undefined: it is not one, or it has an address in it.
 export function searchText(typed: string): string | undefined {
-  const text = typed.replaceAll(UNSEEN, " ").trim();
+  const text = seenIn(typed);
   return text !== "" && text.length <= WEB_LIMITS.query && !ADDRESS.test(text)
     ? text
     : undefined;

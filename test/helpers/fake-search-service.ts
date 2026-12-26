@@ -19,6 +19,8 @@ export interface FakeSearch {
   asked: SearchAsked[];
   // Done while a request waits for its answer.
   before?: () => Promise<unknown>;
+  // Done once a connection is open, before the last look at whether the search may go.
+  opened?: () => Promise<unknown>;
   close: () => Promise<void>;
   // The way there, for whoever means to reach the real one.
   fetch: RemoteFetch;
@@ -68,7 +70,19 @@ export async function fakeSearch(): Promise<FakeSearch> {
         headers: {},
         method: "",
       });
-      return await reach(new URL(meant.pathname + meant.search, origin), init);
+      const leave = init?.leave;
+      return await reach(
+        new URL(meant.pathname + meant.search, origin),
+        leave === undefined
+          ? init
+          : {
+              ...init,
+              leave: async (go) => {
+                await fake.opened?.();
+                await leave(go);
+              },
+            }
+      );
     },
     results: () => [result("https://example.com/plans")],
     status: 200,

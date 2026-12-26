@@ -5,6 +5,7 @@
 // conversation. The key goes in a header, never in the address, which logs keep. `lite` answers from the service's own
 // index and visits no page then, so no site hears that somebody searched for it. The text of each page comes with it:
 // reading a result afterwards asks nobody anything, not even the service.
+import { seenIn } from "../shared/agent-web-tools";
 import type { Leave, RemoteFetch } from "./remote-mcp/reach";
 
 const ORIGIN = "https://api.exa.ai";
@@ -15,6 +16,8 @@ const CALL_MS = 20_000;
 
 export interface Hit {
   address: string;
+  // The page goes on past what came of it.
+  cut?: true;
   excerpt: string;
   published?: string;
   // What the service kept of the page.
@@ -38,34 +41,37 @@ const PROBLEMS: Record<number, SearchProblem> = {
   429: "limit",
 };
 
-// What it says of each page, without what is drawn as nothing or as any space. None of it is checked further here.
-const tidy = (text: string): string =>
-  text
-    .replaceAll(/[\p{C}\p{Default_Ignorable_Code_Point}\p{Z}\s]+/gu, " ")
-    .trim();
+// What it says of each page goes without what can't be seen, and the page itself line by line. None of it is checked
+// further here.
+const LINE_END = /\r\n?|[\n\u0085\u2028\u2029]/u;
+const linesOf = (text: string): string =>
+  text.split(LINE_END).map(seenIn).join("\n").trim();
 
-function hitOf(v: unknown): Hit | undefined {
+// `most`: the characters of the page that were asked for. As many came, and it may have more.
+function hitOf(v: unknown, most: number): Hit | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
   const parts = Array.isArray(v.highlights) ? (v.highlights as unknown[]) : [];
   const published = /^\d{4}-\d{2}-\d{2}/u.exec(textOf(v.publishedDate))?.[0];
   const address = textOf(v.url);
+  const text = textOf(v.text);
   return address === ""
     ? undefined
     : {
         address,
-        excerpt: tidy(parts.map(textOf).join(" … ")),
+        ...(text.length >= most ? { cut: true } : {}),
+        excerpt: seenIn(parts.map(textOf).join(" … ")),
         ...(published === undefined ? {} : { published }),
-        text: textOf(v.text).trim(),
-        title: tidy(textOf(v.title)),
+        text: linesOf(text),
+        title: seenIn(textOf(v.title)),
       };
 }
 
 // Nothing: it is not an answer to a search.
-export function hitsIn(body: unknown): Hit[] | undefined {
+export function hitsIn(body: unknown, most = Infinity): Hit[] | undefined {
   return isRecord(body) && Array.isArray(body.results)
-    ? (body.results as unknown[]).flatMap((r) => hitOf(r) ?? [])
+    ? (body.results as unknown[]).flatMap((r) => hitOf(r, most) ?? [])
     : undefined;
 }
 
@@ -115,7 +121,7 @@ export async function searchExa(
       await drop(res);
       return { problem: PROBLEMS[res.status] ?? "unavailable" };
     }
-    const hits = hitsIn((await res.json()) as unknown);
+    const hits = hitsIn((await res.json()) as unknown, o.characters);
     return hits === undefined
       ? { problem: "unavailable" }
       : { hits: hits.slice(0, o.results) };
