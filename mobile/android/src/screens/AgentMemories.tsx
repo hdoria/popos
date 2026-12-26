@@ -78,8 +78,8 @@ export function AgentMemories({ shelf, named }: { shelf: MemoryShelf; named: boo
             <Line store={store} m={m} named={named} />
             {m.canEdit ? (
               <View style={{ flexDirection: 'row', gap: 8, paddingTop: 2 }}>
-                <SmallButton title={t('Editar')} enabled={!shelf.busy(m.id)} onClick={() => { shelf.editing = m; }} />
-                <SmallButton title={t('Apagar')} destructive enabled={!shelf.busy(m.id)} onClick={() => { shelf.removing = m; }} />
+                <SmallButton title={t('Editar')} label={`${t('Editar')}. ${m.brief}`} enabled={!shelf.busy(m.id)} onClick={() => { shelf.editing = m; }} />
+                <SmallButton title={t('Apagar')} label={`${t('Apagar')}. ${m.brief}`} destructive enabled={!shelf.busy(m.id)} onClick={() => { shelf.removing = m; }} />
               </View>
             ) : null}
           </View>

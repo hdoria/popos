@@ -4,6 +4,7 @@ import {
   type AgentFields, AgentLimits, JobDraft, agentFields, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
   inTest, madeAfterAll, newAgent, openForm, overwrites, savesForm, takeDraft, withAvatar, withColor,
 } from '../AgentForm'
+import { AGENT_MEMORY_LIMIT } from '../AgentMemories'
 import { Agent, Conversation, Person, parseJSON } from '../Models'
 
 const lia = Agent.decode(parseJSON(`{
@@ -94,7 +95,7 @@ test('a draft fills the form, and what can not be read is left out', () => {
 
 test('a field takes as much as the server does', () => {
   // test/mobile-agent-limits.test.ts, at the root, holds the file to the server.
-  expect(AgentLimits).toEqual(JSON.parse(readFileSync(new URL('../../../../../test/fixtures/agent-limits.json', import.meta.url), 'utf8')))
+  expect({ ...AgentLimits, memory: AGENT_MEMORY_LIMIT }).toEqual(JSON.parse(readFileSync(new URL('../../../../../test/fixtures/agent-limits.json', import.meta.url), 'utf8')))
 })
 
 test('an agent in test says so', () => {
