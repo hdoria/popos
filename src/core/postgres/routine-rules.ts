@@ -43,20 +43,28 @@ function cleanSchedule(s: Schedule): Schedule {
   return { days: days.sort(), time, ...many, ...(once ? { once: true } : {}) }
 }
 
+// What a routine that is on says when its date has no time left.
+export function datePassed(schedule: Schedule): Refusal {
+  const when = describeSchedule(schedule)
+  return new Refusal(L('core.routines.thatDateHasAlreadyPassed', { describeSchedule: when.replace(/^Uma vez, /, ''), describeSchedule2: when.replace(/^Once, /, '') }))
+}
+
 // A page may send the whole saved routine when turning it off. Keep only fields a person can set.
 export function cleanRoutine(input: RoutineInput, now: number): RoutineInput {
   if (!input || typeof input.enabled !== 'boolean') return invalid()
   const { id, agentId, conversationId, enabled, scope } = input
   if ((id !== undefined && !validId(id)) || !validId(agentId) || !validId(conversationId)) return invalid()
   if (scope !== undefined && scope !== 'me' && scope !== 'channel') return invalid()
+  if (input.wasEnabled !== undefined && typeof input.wasEnabled !== 'boolean') {
+    return invalid()
+  }
   if (input.trigger !== undefined) throw new Refusal(L('core.postgresTasks.unsupported'))
   const name = text(input.name, 80, 'core.routines.giveTheRoutineAName')
   const prompt = text(input.prompt, AGENT_LIMITS.input, 'core.routines.writeWhatTheAgentShouldDo')
   const schedule = cleanSchedule(input.schedule)
   // A date that ran can still be edited with the routine off.
   if (enabled && schedule.date && nextRun(schedule, now) === undefined) {
-    const when = describeSchedule(schedule)
-    throw new Refusal(L('core.routines.thatDateHasAlreadyPassed', { describeSchedule: when.replace(/^Uma vez, /, ''), describeSchedule2: when.replace(/^Once, /, '') }))
+    throw datePassed(schedule)
   }
   return { ...(id ? { id } : {}), name, agentId, conversationId, prompt, schedule, enabled, ...(scope ? { scope } : {}) }
 }

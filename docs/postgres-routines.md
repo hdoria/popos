@@ -97,6 +97,20 @@ A run that was waiting or under way then posts nothing, looks nothing else up an
 
 `outdatesRuns` in `src/core/postgres/routine-runs.ts` decides it for `saveRoutine`. A save that ends the runs adds one to `routines.revision` ([migration 0099](../db/migrations/0099_routine_revisions.sql)) and ends those answers in its own transaction (`endRuns`, in the same file). The request of a run keeps the revision it began with, in `messages.routine_revision`, which no page gets. `stillAsked` compares the two before each call to the provider, each reading and the post, and for a new attempt. A request from before that migration has no revision and counts as 0, which every routine had until its next such save.
 
+## Saved as its time comes
+
+A save and the clock wait for each other, and each time still runs once:
+
+- **A time the clock took while the save waited** doesn't come back. The next one counts from that run.
+- **A time that came, and that the clock didn't take yet,** still runs, if the routine as it is saved has that time. Run now doesn't use it up either.
+- **Any other time** counts from the save.
+
+The clock turns off a routine that runs only once as its run starts, and a page opened before that still shows it on. So the form says whether the routine was on as it opened (`wasEnabled` in `saveRoutine`). When the person changed neither that nor its times, the save leaves the routine on or off as it is by then, and a new name is only a new name. Giving it another time turns it on for that time. Turning it on where it shows as off turns it on, as always.
+
+A call without `wasEnabled` turns the routine on or off as `enabled` says. The phone apps and the pages from before it send none, and so do the buttons that only turn a routine on or off. A date that already passed is refused in a routine marked on: open it again and it shows as off.
+
+`nextTime` in `src/core/postgres/routines.ts` decides the next time, from the row that the save has locked.
+
 ## Dispatch and recovery
 
 The server starts the clock only when an agent service is configured. It checks for due work at startup and every 15 seconds, up to 32 rows at a time. The clock advances through batches even if a busy queue keeps some rows due. It drains a dispatch already in progress at shutdown. The server's [instance lock](server.md) keeps another server off the database during normal operation.

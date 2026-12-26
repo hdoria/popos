@@ -235,6 +235,26 @@ describe('routines on PostgreSQL', () => {
     expect(call).not.toHaveBeenCalled()
   })
 
+  // It ran the only time with the form open, and the list already shows it off.
+  it.each([true, false])('says on saving whether the routine was on as the form opened (%s)', async (enabled) => {
+    const once = { ...personal, enabled, schedule: { ...personal.schedule, once: true } }
+    await render({ conversations: [dm], routines: [once] })
+    await click(find('.cal__ev'))
+    await click(icon('edit'))
+    await type(document.querySelector('.routine-form input')!, 'Watering')
+    await render({ routines: [{ ...once, enabled: false, lastAt: Date.now() }] })
+    await click(button('save')!)
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: once.id, name: 'Watering', enabled, wasEnabled: enabled } }]])
+  })
+
+  it('turns a routine on or off as whoever clicks asks, with nothing of what was seen before', async () => {
+    await render({ conversations: [dm], routines: [personal] })
+    await click(find('.cal__ev'))
+    await click(find('.cal-pop [role=switch]'))
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: personal.id, enabled: false } }]])
+    expect(call.mock.calls[0]).not.toHaveProperty('1.routine.wasEnabled')
+  })
+
   it('makes and changes routines while agents are paused, and runs none', async () => {
     await render({ people: as('admin'), routines: [shared], settings: { ...state.settings, paused: true } })
     expect(document.body.textContent).toContain(L('ui.postgresAgents.paused'))

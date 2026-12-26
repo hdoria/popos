@@ -173,11 +173,14 @@ export function duplicateDraft(r: Routine): Draft {
   }
 }
 
+// One to change in the form, with whether it was on as the form opened: by the time it is saved, it may have run.
+const editing = (r: Routine): Draft => ({ ...r, wasEnabled: r.enabled })
+
 // PostgreSQL accepts the clock and editable fields only. Ownership, watchers and run times come from the server.
 function inputOf(draft: Draft): RoutineInput {
   if (!onPostgres()) return draft
-  const { id, name, prompt, agentId, conversationId, schedule, enabled, scope = 'me' } = draft
-  return { ...(id ? { id } : {}), name, prompt, agentId, conversationId, schedule, enabled, scope }
+  const { id, name, prompt, agentId, conversationId, schedule, enabled, scope = 'me', wasEnabled } = draft
+  return { ...(id ? { id } : {}), name, prompt, agentId, conversationId, schedule, enabled, scope, ...(wasEnabled === undefined ? {} : { wasEnabled }) }
 }
 
 const takesRoutine = (c: Conversation, agentId: string): boolean =>
@@ -437,7 +440,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
                     <strong className="truncate">{r.name}</strong>
                     <span className="muted small truncate">{describeRoutine(r)}</span>
                     <span className="grow" />
-                    {access.mayChange(r) && serves('saveRoutine') && <button className="text-btn" onClick={() => setDraft({ ...r })}>
+                    {access.mayChange(r) && serves('saveRoutine') && <button className="text-btn" onClick={() => setDraft(editing(r))}>
                       {L('ui.routines.edit')}
                     </button>}
                     <RoutineToggle r={r} access={access} />
@@ -448,7 +451,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
           )}
         </>
       ) : (
-        <RoutineList access={access} routines={routines.filter((r) => mine(r.agentId))} runs={runs} now={now} empty={routines.length === 0} onPick={pick} onEdit={(r) => (setOpen(null), setDraft({ ...r }))} onExample={fromExample} />
+        <RoutineList access={access} routines={routines.filter((r) => mine(r.agentId))} runs={runs} now={now} empty={routines.length === 0} onPick={pick} onEdit={(r) => (setOpen(null), setDraft(editing(r)))} onExample={fromExample} />
       )}
 
       {open && (
@@ -458,7 +461,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
           occ={runs.find((o) => o.key === open.occ.key) ?? open.occ}
           rect={open.rect}
           onClose={() => setOpen(null)}
-          onEdit={(r) => (setOpen(null), setDraft({ ...r }))}
+          onEdit={(r) => (setOpen(null), setDraft(editing(r)))}
           onDuplicate={(r) => (setOpen(null), setDraft({ ...duplicateDraft(r), ...(pg ? { copiedFrom: r.id } : {}) }))}
         />
       )}
