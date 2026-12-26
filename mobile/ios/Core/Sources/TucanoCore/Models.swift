@@ -849,33 +849,3 @@ public struct HarnessMcp: Decodable, Identifiable, Hashable, Sendable {
     public var added: Bool?
     public var id: String { key }
 }
-
-public struct Account: Decodable, Identifiable, Hashable, Sendable {
-    public let id: String
-    public var engine: String
-    public var name: String
-    public var loggedIn: Bool?
-    public var detail: String?
-}
-
-/// A harness's sign-in running in the server's own terminal (loginEngine with screen): its screen as
-/// text, the page to open and the code to type there.
-public struct LoginScreen: Decodable, Hashable, Sendable, Identifiable {
-    public let id: String
-    public var engine: String
-    public var account: String?
-    public var lines: [String]
-    public var url: String?
-    public var code: String?
-    public var hint: String?
-    public var state: String // running, done, failed, cancelled
-    public var error: String?
-}
-
-public struct EngineStatus: Decodable, Hashable, Sendable {
-    public var installed: Bool?
-    public var loggedIn: Bool?
-    public var version: String?
-    public var account: String?
-    public var warning: String?
-}

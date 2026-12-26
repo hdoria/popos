@@ -174,7 +174,7 @@ struct RootView: View {
                 }
             }
             if let title = env["TUCANO_WIKI"] { paths[tab].append(Route.wiki(title)) }
-            let routes: [String: Route] = ["skills": .skills, "settings": .settings, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "wikiSources": .wikiSources, "people": .people]
+            let routes: [String: Route] = ["skills": .skills, "settings": .settings, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "aiAccounts": .aiAccounts, "wikiSources": .wikiSources, "people": .people]
             if let r = env["TUCANO_ROUTE"].flatMap({ routes[$0] }) { paths[tab].append(r) }
             // A problem to show (the banner over sheets), and a notification tapped, after a few seconds.
             if let p = env["TUCANO_PROBLEM"] { Task { try? await Task.sleep(nanoseconds: 4_000_000_000); store.problem = p } }
@@ -275,6 +275,8 @@ struct RootView: View {
         case .usage: UsageScreen()
         case .wikiReview: WikiReviewScreen()
         case .advanced: AdvancedScreen()
+        case .aiAccounts: AiAccountsScreen()
+        case .aiAccount(let id): AiAccountScreen(id: id)
         case .people: PeopleScreen()
         case .wikiSources: WikiSourcesScreen()
         case .wikiSchema: WikiSchemaScreen()
@@ -331,6 +333,8 @@ struct MoreScreen: View {
                     link(.routines, String(localized: "Rotinas"), "clock.arrow.circlepath", String(localized: "\(store.routines.filter(\.enabled).count) ligadas"))
                     link(.memory, String(localized: "Memória"), "brain.head.profile", store.serves("decideMemory") && store.memories.contains { $0.state == "pending" } ? String(localized: "\(store.memories.filter { $0.state == "pending" }.count) esperando") : "\(store.memories.filter { $0.state == "active" }.count)")
                     link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", store.pendingApprovals.isEmpty ? "" : String(localized: "\(store.pendingApprovals.count) esperando"))
+                    // From when they ran the installation: only there does anyone connect one.
+                    if store.aiReach == .own, let mine = store.ai?.accounts, !mine.isEmpty { link(.aiAccounts, String(localized: "Suas assinaturas"), "sparkles", "\(mine.count)") }
                 }
                 // The Tucano itself (its connectors, skills, settings, the wiki's decisions) is the admins'.
                 if store.isAdmin {
@@ -340,11 +344,14 @@ struct MoreScreen: View {
                             if store.managesConnections {
                                 link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
                             }
+                            if store.aiReach == .installation {
+                                link(.aiAccounts, String(localized: "Contas de IA"), "sparkles", store.ai.map { "\($0.accounts.count + $0.keys.count)" } ?? "")
+                            }
                             link(.skills, String(localized: "Skills"), "wand.and.stars", store.serves("decideSkill") && store.skills.contains { $0.state == "pending" } ? String(localized: "\(store.skills.filter { $0.state == "pending" }.count) esperando") : "\(store.skills.filter { $0.state == "active" }.count)")
                             link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
                             if store.serves("updateSettings") { link(.settings, String(localized: "Configurações"), "gearshape.fill", "") }
-                            if AdvancedSections(store).any { link(.advanced, String(localized: "Contas e integrações"), "key.fill", "") }
+                            if AdvancedSections(store).any { link(.advanced, String(localized: "Integrações"), "key.fill", "") }
                         }
                     }
                 }

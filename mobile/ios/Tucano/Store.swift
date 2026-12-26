@@ -8,7 +8,8 @@ import UserNotifications
 struct Refusal: LocalizedError {
     let why: String
     var offline = false // the server wasn't reached: nothing was refused
-    init(_ why: String, offline: Bool = false) { self.why = why; self.offline = offline }
+    var code: String? // which refusal it is, when the app does something about it
+    init(_ why: String, offline: Bool = false, code: String? = nil) { self.why = why; self.offline = offline; self.code = code }
     var errorDescription: String? { why }
 }
 
@@ -43,6 +44,7 @@ final class Store {
                 artifacts = []
                 connectors = []
                 forgetConnections()
+                forgetAi()
                 skills = []
                 drafts.removeAll()
                 openDrafts.removeAll()
@@ -69,6 +71,8 @@ final class Store {
     private(set) var connections: Connections? // the services connected here, for who manages them; nil until read
     private(set) var connectionsUnread = false // the last read of them failed
     private var changingConnections: Set<String> = [] // what is being done to them now
+    private(set) var ai: AiHere? // the accounts agents answer through that this person reaches; nil until read
+    private(set) var aiUnread = false // the last read of them failed
     var skills: [Skill] = []
     var artifacts: [Artifact] = []
     var computers: [String: ComputerInfo] = [:] // by agent
@@ -88,6 +92,9 @@ final class Store {
     @ObservationIgnored private var inboxReads = Reread()
     @ObservationIgnored private var connectionReads = Reread()
     @ObservationIgnored private var connectionSession = 0 // goes up with each session, and each time the right to them is lost
+    @ObservationIgnored private var aiReads = Reread()
+    @ObservationIgnored private var aiSession = 0 // goes up with each session, and each time what this person reaches changes
+    @ObservationIgnored private var aiFor: AiReach?
     var inbox: Inbox? // nil: an older server
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
     // The messages, read only through `revision`: their changes come together at most ten times
@@ -324,6 +331,7 @@ final class Store {
             phase = .live
             loadOpenReplies()
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
+            followAi(again: true)
             try? offline.cache(snap)
             flushQueue()
             registerPush()
@@ -350,6 +358,8 @@ final class Store {
             let before = agent(a.id)
             upsert(&agents, a)
             if let before, before.archived != a.archived { loadOpenReplies() }
+            // How many agents chose each account is in the list too.
+            if chosenAi(before) != chosenAi(a) { Task { await readAi() } }
         case .conversation(let c):
             let before = conversation(c.id)
             upsert(&conversations, c)
@@ -384,11 +394,14 @@ final class Store {
             if let me, !me.name.isEmpty { needsName = false }
             // A role that changed says so only here.
             if !managesConnections { forgetConnections() } else if connections == nil { Task { await readConnections() } }
+            followAi(again: false)
         case .inbox(let i?):
             inboxReads.told()
             inbox = i
         case .inbox(nil): Task { await readInbox() }
-        case .ai: aiRevision += 1
+        case .ai:
+            aiRevision += 1
+            Task { await readAi() }
         case .connections: Task { await readConnections() }
         case .agentReplies(let id, let list):
             // A question asked, answered or closed says so only here: the server sends no inbox with it.
@@ -552,7 +565,7 @@ final class Store {
         do {
             try await link.call("sendMessage", p)
             return true
-        } catch Link.Failure.refused(let why) {
+        } catch Link.Failure.refused(let why, _) {
             problem = String(localized: "Não consegui enviar a mensagem.") + " " + why
             return false
         } catch {
@@ -754,7 +767,7 @@ final class Store {
     }
 
     func upload(_ file: URL) async throws -> String {
-        do { return try await link.upload(file: file, forMessage: true) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch { throw Refusal(String(localized: "Não consegui enviar o arquivo.")) }
+        do { return try await link.upload(file: file, forMessage: true) } catch Link.Failure.refused(let why, _) { throw Refusal(why) } catch { throw Refusal(String(localized: "Não consegui enviar o arquivo.")) }
     }
 
     /// A page an agent serves on the server (http://127.0.0.1:<port>/…), at the address the phone reaches it by.
@@ -774,7 +787,7 @@ final class Store {
     /// the answer takes too long, for a call that may.
     @discardableResult
     func request(_ method: String, _ params: [String: JSON] = [:], late: String? = nil) async throws -> JSON? {
-        do { return try await link.call(method, params) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
+        do { return try await link.call(method, params) } catch Link.Failure.refused(let why, let code) { throw Refusal(why, code: code) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
     }
 
     /// As the invites ask (InviteLine): a protocol takes no default.
@@ -962,6 +975,104 @@ final class Store {
         await readConnections()
     }
 
+    // the AI accounts
+    /// What this person reaches of them, once the app knows who this is: all, for who runs the installation, or only their own.
+    var aiReach: AiReach? {
+        guard you != nil else { return nil }
+        if isAdmin { return serves("aiSettings") ? .installation : nil }
+        return serves("myAiAccounts") ? .own : nil
+    }
+
+    /// Nothing read before this counts any more: an answer to it is let go.
+    private func forgetAi() {
+        aiSession += 1
+        aiReads = Reread()
+        aiFor = nil
+        ai = nil
+        aiUnread = false
+    }
+
+    /// What was read belongs to who could read it: a role that changed starts over.
+    private func followAi(again: Bool) {
+        let reach = aiReach, changed = reach != aiFor
+        if changed { forgetAi() }
+        aiFor = reach
+        if again || changed { Task { await readAi() } }
+    }
+
+    /// The accounts as they are now. The news of them says nothing else.
+    func readAi() async {
+        guard phase == .live, let reach = aiReach, reach == aiFor, aiReads.ask() else { return }
+        let session = aiSession
+        var read: AiHere?, refused = false
+        do {
+            read = reach == .installation ? try AiHere(installation: await link.call("aiSettings") ?? .null) : try AiHere(own: await link.call("myAiAccounts") ?? .null)
+        } catch { if case Link.Failure.refused = error { refused = true } }
+        guard !stopped, session == aiSession else { return }
+        // Refused, it isn't this person's to see. With no answer, what's here stays, and the screen says that it may be old.
+        if refused { ai = nil }
+        let (_, again) = aiReads.ended()
+        aiUnread = read == nil
+        if let read { ai = read }
+        if again { await readAi() }
+    }
+
+    /// What an agent answers through, as the count of who chose each account sees it.
+    private func chosenAi(_ a: Agent?) -> AiChoice? { a.flatMap { $0.archived ? nil : AiChoice($0.raw["ai"]) } }
+
+    /// Being changed now: an account, a provider's key, or the default model (`default`).
+    func changingAi(_ id: String) -> Bool { changingConnections.contains("ai \(id)") }
+    /// False: one is on its way already, or how it ended is no longer this person's to know: they signed out, or lost the right.
+    private func changeAi(_ id: String, _ change: () async throws -> Void) async throws -> Bool {
+        let session = aiSession
+        do {
+            let done = try await changeConnection("ai \(id)", change) != nil
+            return done && session == aiSession
+        } catch {
+            guard session == aiSession else { return false }
+            throw error
+        }
+    }
+    /// The same, with a banner when it fails: whether it went through.
+    private func tryAi(_ id: String, failed: String, _ change: () async throws -> Void) async -> Bool {
+        do { return try await changeAi(id, change) } catch {
+            problem = (error as? Refusal).map { "\(failed) \($0.why)" } ?? failed
+            return false
+        }
+    }
+
+    func renameAiAccount(_ a: Subscription, _ name: String) async {
+        _ = await tryAi(a.id, failed: String(localized: "Não consegui mudar o nome.")) {
+            try await request("renameAiAccount", ["id": .string(a.id), "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines))])
+        }
+    }
+    func removeAiAccount(_ a: Subscription) async -> Bool {
+        await tryAi(a.id, failed: String(localized: "Não consegui remover.")) { try await request("removeAiAccount", ["id": .string(a.id)]) }
+    }
+    func setAiAudience(_ a: Subscription, _ audience: Subscription.Audience) async {
+        _ = await tryAi(a.id, failed: String(localized: "Não consegui mudar para quem ela responde.")) {
+            try await request("setAiAccountAudience", ["id": .string(a.id), "audience": .string(audience.rawValue)])
+        }
+    }
+    /// The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left.
+    func connectAiKey(_ provider: String, _ key: String) async throws -> Bool {
+        let late = String(localized: "O provedor está demorando demais. Confira a lista antes de tentar de novo.")
+        return try await changeAi(provider) {
+            try await request("connectAiProvider", ["provider": .string(provider), "key": .string(key.trimmingCharacters(in: .whitespacesAndNewlines))], late: late)
+        }
+    }
+    func checkAiKey(_ provider: String, name: String) async {
+        if await tryAi(provider, failed: String(localized: "Não consegui conferir."), { try await request("checkAiProvider", ["provider": .string(provider)]) }) {
+            notice = String(localized: "\(name) aceitou a chave.")
+        }
+    }
+    func removeAiKey(_ provider: String) async {
+        _ = await tryAi(provider, failed: String(localized: "Não consegui remover.")) { try await request("removeAiProvider", ["provider": .string(provider)]) }
+    }
+    func setAiDefault(_ choice: AiChoice?) async {
+        _ = await tryAi("default", failed: String(localized: "Não consegui mudar o modelo padrão.")) { try await request("setAiDefault", ["choice": choice?.json ?? .null]) }
+    }
+
     // skills
     func saveSkill(_ skill: [String: JSON]) async throws { try await request("saveSkill", ["skill": .object(skill)]) }
     func skillVersions(_ id: String) async throws -> [SkillVersion] { try await request("skillVersions", ["skillId": .string(id)], as: [SkillVersion].self) }
@@ -971,7 +1082,7 @@ final class Store {
 
     private func act(_ method: String, _ params: [String: JSON], failed: String) async {
         do { try await link.call(method, params) } catch {
-            if case Link.Failure.refused(let why) = error { problem = "\(failed) \(why)" } else { problem = failed }
+            if case Link.Failure.refused(let why, _) = error { problem = "\(failed) \(why)" } else { problem = failed }
         }
     }
 

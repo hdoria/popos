@@ -78,6 +78,10 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
             onClick={() => nav.open(Route.Memory)}
           />
           <Link title={t('Aprovações')} icon={Icons.VerifiedUser} detail={approvals === 0 ? '' : t('%lld esperando', approvals)} onClick={() => nav.open(Route.Approvals)} />
+          {/* From when they ran the installation: only there does anyone connect one. */}
+          {store.aiReach === 'own' && store.ai !== null && store.ai.accounts.length > 0 ? (
+            <Link title={t('Suas assinaturas')} icon={Icons.AutoAwesome} detail={`${store.ai.accounts.length}`} onClick={() => nav.open(Route.AiAccounts)} />
+          ) : null}
         </Group>
         {/* The Tucano itself (its connectors, skills, settings, the wiki's decisions) is the admins'. */}
         {store.isAdmin ? (
@@ -92,6 +96,14 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
                   onClick={() => nav.open(Route.Connectors)}
                 />
               ) : null}
+              {store.aiReach === 'installation' ? (
+                <Link
+                  title={t('Contas de IA')}
+                  icon={Icons.AutoAwesome}
+                  detail={store.ai === null ? '' : `${store.ai.accounts.length + store.ai.keys.length}`}
+                  onClick={() => nav.open(Route.AiAccounts)}
+                />
+              ) : null}
               <Link
                 title={t('Skills')}
                 icon={Icons.AutoFixHigh}
@@ -101,7 +113,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
               <Link title={t('Mudanças na wiki')} icon={Icons.Inbox} detail="" onClick={() => nav.open(Route.WikiChanges)} />
               <Link title={t('Uso')} icon={Icons.BarChart} detail="" onClick={() => nav.open(Route.Usage)} />
               {store.serves('updateSettings') ? <Link title={t('Configurações')} icon={Icons.Settings} detail="" onClick={() => nav.open(Route.Settings)} /> : null}
-              {advancedSections(store).any ? <Link title={t('Contas e integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}
+              {advancedSections(store).any ? <Link title={t('Integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}
             </Group>
           </View>
         ) : null}

@@ -18,10 +18,6 @@ const EXCEPTIONS: Record<string, string[]> = {
   '#488 memories': ['decideMemory'],
   '#489 skills': ['decideSkill', 'linkSkill', 'localSkills'],
   '#491 settings': ['updateSettings'],
-  '#492 AI accounts': [
-    'addAccount', 'installEngine', 'loginAccount', 'loginEngine', 'loginInput', 'loginScreen', 'refreshEngines',
-    'removeAccount', 'stopLogin', 'testEngine',
-  ],
   '#493 computers and browsers': ['browserAction', 'browserInput', 'computerAction', 'stopService'],
   '#494 import and export': ['exportTeam', 'harnessMcps', 'importAgents', 'importHarnessMcp', 'importTeam', 'localPath'],
   '#495 integrations': ['checkTrigger', 'setGithubToken', 'setJevKey', 'setTelegramToken', 'unpairTelegram'],
@@ -29,9 +25,7 @@ const EXCEPTIONS: Record<string, string[]> = {
 }
 
 /** The exceptions that no `serves` names, by why. Any other has to be asked about in both apps. */
-const UNGATED: Record<string, string[]> = {
-  'in the sign-in sheet, which loginEngine and loginAccount open': ['loginInput', 'loginScreen', 'stopLogin'],
-}
+const UNGATED: Record<string, string[]> = {}
 
 /** The exceptions with a way in from more than one file: each of these files has to ask. */
 const WAYS_IN: Record<string, Record<string, string[]>> = {
@@ -50,18 +44,16 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
 }
 
 /**
- * The calls whose method isn't written there: the wrappers of the Store and the Link, and the
- * sign-ins, which choose between two. A new one hides its names from this test: write the name in
+ * The calls whose method isn't written there: the wrappers of the Store and the Link. A new one hides its names from this test: write the name in
  * the call, or add the place here once you know what goes through it.
  */
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
-    'Advanced.swift: request(method)', 'Link.swift: call(method)', 'LoginSheet.swift: request(method)', 'Store.swift: act(method)',
+    'Link.swift: call(method)', 'Store.swift: act(method)',
     'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
   ],
   Android: [
-    'Advanced.tsx: request(method)', 'Advanced.tsx: request(method)', 'Store.ts: act(method)', 'Store.ts: call(method)',
-    'Store.ts: call(method)',
+    'Store.ts: act(method)', 'Store.ts: call(method)', 'Store.ts: call(method)',
   ],
 }
 
@@ -113,7 +105,7 @@ function read(files: string[]) {
       if (written) called.add(written[2])
       else passedOn.push(`${file}: ${call[1]}(${after.trimStart().split(/[,)\n]/, 1)[0]})`)
     }
-    // The name may reach the call through a variable (`method = … ? "loginEngine" : "loginAccount"`).
+    // The name may reach the call through a variable (`method = … ? "one" : "another"`).
     for (const name of names(code)) if (inherited.has(name)) called.add(name)
   }
   return { called, gates, passedOn: passedOn.sort() }
@@ -172,6 +164,14 @@ describe.each([
   it('writes to no log', () => {
     expect(files.filter((text) => log.test(text))).toEqual([])
   })
+})
+
+// What a person types there gives access to their account at the provider.
+it.each([
+  ['iPhone', ['ios/Tucano/AiAccountScreens.swift', 'ios/Core/Sources/TucanoCore/AiAccounts.swift', 'ios/Core/Sources/TucanoCore/SignInDesk.swift'], /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(|UserDefaults|AppStorage|SceneStorage/],
+  ['Android', ['android/src/screens/AiAccounts.tsx', 'android/src/core/AiAccounts.ts', 'android/src/core/SignInDesk.ts'], /\bconsole\s*\.|AsyncStorage|SecureStore/],
+] as const)('the AI accounts, in the %s app, write to no log and keep nothing on the phone', (_, paths, kept) => {
+  expect(paths.filter((path) => kept.test(readFileSync(join(mobile, path), 'utf8')))).toEqual([])
 })
 
 it('the iPhone reads the invites and the rights again when the server says so', () => {

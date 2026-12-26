@@ -38,9 +38,6 @@ struct LiveMoreTests {
         print("server's own skills: \(skills.count)")
         let mcps = try await link.call("harnessMcps", as: [HarnessMcp].self)
         print("server's MCPs: \(mcps.count)")
-        if case .object(let e)? = snap.settings.raw["engines"] {
-            print("engines: " + e.compactMap { k, v in (try? v.decode(EngineStatus.self)).map { "\(k)=\($0.installed == true ? ($0.loggedIn == true ? "ok" : "no login") : "missing")" } }.sorted().joined(separator: " "))
-        }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("teste-app-ios-\(UUID().uuidString).txt")
         try Data("teste do app iOS\n".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }

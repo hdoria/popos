@@ -4,6 +4,7 @@ import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Pressable, 
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ActionRulesScreen, AutonomyScreen } from '../screens/Autonomy'
 import { AdvancedScreen } from '../screens/Advanced'
+import { AiAccountScreen, AiAccountsScreen } from '../screens/AiAccounts'
 import { BrowserScreen } from '../screens/AgentPanels'
 import { ApprovalsScreen } from '../screens/Approvals'
 import { ServerPage } from '../screens/Artifacts'
@@ -348,6 +349,8 @@ function Destination({ entry }: { entry: Entry }) {
     case 'usage': return <UsageScreen />
     case 'wikiReview': return <WikiReviewScreen />
     case 'advanced': return <AdvancedScreen />
+    case 'aiAccounts': return <AiAccountsScreen />
+    case 'aiAccount': return <AiAccountScreen id={route.id} />
     case 'people': return <PeopleScreen />
     case 'wikiSources': return <WikiSourcesScreen />
     case 'wikiSchema': return <WikiSchemaScreen />
