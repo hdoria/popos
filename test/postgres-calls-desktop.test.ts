@@ -157,6 +157,26 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await page.locator(`a[href="${link}"]`).click();
     await noPicker();
   };
+  const seesTheScreen = async (): Promise<boolean> =>
+    await app.evaluate(
+      ({ systemPreferences }) =>
+        process.platform !== "darwin" ||
+        systemPreferences.getMediaAccessStatus("screen") === "granted"
+    );
+  const openSheet = async (): Promise<void> => {
+    await app.evaluate(async ({ BrowserWindow }) => {
+      const shown = new BrowserWindow({
+        height: 300,
+        show: false,
+        title: "Planilha de teste",
+        width: 400,
+      });
+      await shown.loadURL(
+        "data:text/html,<title>Planilha de teste</title><h1>42"
+      );
+      shown.showInactive();
+    });
+  };
   const figures = async (): Promise<number> =>
     await bia.locator("figure video").count();
   const seesIt = async (): Promise<boolean> =>
@@ -164,6 +184,56 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     (await bia
       .locator("figure video")
       .evaluate((video: HTMLVideoElement) => video.videoWidth)) > 0;
+
+  // The app's sign that something is shared, and whether it is in sight.
+  const SIGN = "Compartilhando na reunião de ";
+  const signs = async (): Promise<boolean[]> =>
+    await app.evaluate(
+      ({ BrowserWindow }, title) =>
+        BrowserWindow.getAllWindows()
+          .filter((one) => one.getTitle().startsWith(title))
+          .map((one) => one.isVisible() && one.isAlwaysOnTop()),
+      SIGN
+    );
+  const stopAtTheSign = async (): Promise<void> => {
+    for (const one of app.windows()) {
+      // oxlint-disable-next-line no-await-in-loop -- until the one it is
+      const title = await one.title();
+      if (title.startsWith(SIGN)) {
+        // oxlint-disable-next-line no-await-in-loop -- and no other
+        await one.getByText("Parar de compartilhar").click();
+        return;
+      }
+    }
+    throw new Error("There is no sign");
+  };
+  // The app's own window, that the server's page is in.
+  const inWindow = async (does: "close" | "hide" | "show"): Promise<void> => {
+    await app.evaluate(({ BrowserWindow }, what) => {
+      const main = BrowserWindow.getAllWindows().find((one) =>
+        one.webContents.getURL().startsWith("popos://desktop/")
+      );
+      main?.[what]();
+    }, does);
+  };
+  // For Bia, and for the page itself.
+  const stopped = async (): Promise<void> => {
+    await waitFor("it stopped", async () => (await figures()) === 0);
+    await seen(
+      "the page knowing it",
+      "!document.body.textContent.includes('Você está compartilhando a tela.')"
+    );
+  };
+  // For the app too. Not after a stop on the page: Playwright makes every page
+  // look taken by someone, and that is what the app goes by then
+  // (screen-share-desktop.test.ts).
+  const ended = async (): Promise<void> => {
+    await stopped();
+    await waitFor("the sign to go", async () => {
+      const left = await signs();
+      return left.length === 0;
+    });
+  };
 
   const tryCamera = async (): Promise<void> => {
     await press("Desligar a câmera");
@@ -326,26 +396,10 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
   it("shows the window the person picks, each time, and stops with it", async ({
     skip,
   }) => {
-    const lets = await app.evaluate(
-      ({ systemPreferences }) =>
-        process.platform !== "darwin" ||
-        systemPreferences.getMediaAccessStatus("screen") === "granted"
-    );
-    if (!lets) {
+    if (!(await seesTheScreen())) {
       skip("This Mac doesn't let this program see the screen");
     }
-    await app.evaluate(async ({ BrowserWindow }) => {
-      const shown = new BrowserWindow({
-        height: 300,
-        show: false,
-        title: "Planilha de teste",
-        width: 400,
-      });
-      await shown.loadURL(
-        "data:text/html,<title>Planilha de teste</title><h1>42"
-      );
-      shown.showInactive();
-    });
+    await openSheet();
     await press("Compartilhar a tela");
     await picker();
     // As the keyboard sends it: Playwright's own keys don't pass by the window.
@@ -375,8 +429,9 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await press("Compartilhar a tela");
     await pickWindow("Planilha de teste");
     await waitFor("the window, in the browser", seesIt);
+    await expect(signs()).resolves.toStrictEqual([true]);
     await press("Parar");
-    await waitFor("it stopped", async () => (await figures()) === 0);
+    await stopped();
 
     // Picked again: a yes is for that time alone. And its window closes.
     await press("Compartilhar a tela");
@@ -391,12 +446,75 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     // picture stays until the person stops (docs/postgres-calls.md).
     if (process.platform === "darwin") {
       await press("Parar");
+      await stopped();
+    } else {
+      await ended();
     }
-    await waitFor("it closed", async () => (await figures()) === 0);
-    await seen(
-      "the page knowing it",
-      "!document.body.textContent.includes('Você está compartilhando a tela.')"
-    );
+  }, 180_000);
+
+  it("says so over everything while the page takes it, and ends it whatever the page does", async ({
+    skip,
+  }) => {
+    if (!(await seesTheScreen())) {
+      skip("This Mac doesn't let this program see the screen");
+    }
+    await openSheet();
+    // A page that keeps a copy of what it was given.
+    await inApp(`(() => {
+      const media = navigator.mediaDevices;
+      const ask = media.getDisplayMedia.bind(media);
+      media.getDisplayMedia = async (asks) => {
+        const stream = await ask(asks);
+        window.kept = stream.getVideoTracks()[0].clone();
+        return stream;
+      };
+    })()`);
+    await touch();
+    await press("Compartilhar a tela");
+    await pickWindow("Planilha de teste");
+    await waitFor("the window, in the browser", seesIt);
+
+    // Out of sight, the app's window goes on sharing, and the sign says so.
+    await inWindow("hide");
+    await setTimeout(2000);
+    await expect(seesIt()).resolves.toBeTruthy();
+    await expect(signs()).resolves.toStrictEqual([true]);
+    await inWindow("show");
+
+    // The page says it stopped, and kept a copy, which ends with the rest.
+    await press("Parar");
+    await stopped();
+    await expect(inApp("window.kept.readyState")).resolves.toBe("live");
+    await stopAtTheSign();
+    await seen("the copy over", "window.kept.readyState === 'ended'");
+    await ended();
+
+    await press("Compartilhar a tela");
+    await pickWindow("Planilha de teste");
+    await waitFor("the window again", seesIt);
+    await stopAtTheSign();
+    await ended();
+
+    // Closing the app's window ends it, and she stays in the call, heard.
+    await press("Compartilhar a tela");
+    await pickWindow("Planilha de teste");
+    await waitFor("the window once more", seesIt);
+    await inWindow("close");
+    await ended();
+    await expect(inApp("window.kept.readyState")).resolves.toBe("ended");
+    await expect(
+      bia.evaluate(
+        "document.querySelector('[aria-label=\"A reunião em que você está\"]').textContent.includes('Ana Prado')"
+      )
+    ).resolves.toBeTruthy();
+    await app.evaluate(({ app: self }) => {
+      if (process.platform === "darwin") {
+        self.emit("activate");
+      } else {
+        self.emit("second-instance", {}, ["popos"]);
+      }
+    });
+    await seen("the page again", button("Compartilhar a tela"));
   }, 180_000);
 
   it("gives a page that goes for the screen by itself nothing", async () => {

@@ -14,6 +14,7 @@ import type { DesktopCapturerSource, Session, WebContents } from "electron";
 import { L } from "../shared/lang";
 import { PRODUCT } from "../shared/product";
 import { pickerPage, pickOf } from "./screen-picker";
+import type { SharedFrame } from "./screen-share";
 
 // The screen or window to show.
 export type Shown = DesktopCapturerSource;
@@ -152,7 +153,7 @@ export async function chooseScreen(
 // before it gets anything.
 export function screenGate(
   ses: Session,
-  choose: () => Promise<Shown | undefined>
+  choose: () => Promise<SharedFrame | undefined>
 ): (sender: WebContents, answer: (given: boolean) => void) => void {
   // The page whose request is being answered, until the choice comes up.
   const waiting = new Set<WebContents>();
@@ -160,15 +161,15 @@ export function screenGate(
     const asked = waiting.size > 0;
     waiting.clear();
     void (async () => {
-      let source: Shown | undefined;
+      let frame: SharedFrame | undefined;
       try {
-        source = asked ? await choose() : undefined;
+        frame = asked ? await choose() : undefined;
       } catch {
         // Not chosen is not given.
       }
       try {
         // Never the computer's sound, even if the page asks for it.
-        give(source === undefined ? null : { video: source });
+        give(frame === undefined ? null : { video: frame });
       } catch {
         // The page is gone.
       }

@@ -133,6 +133,11 @@ the server kept when the sign-in started. An app from before this link says that
   sight can't bring that window up, there is only one, and once they cancel it a page has to be clicked or typed in to
   bring it up again. On Linux with Wayland the system's own window asks instead. A Mac that doesn't let the app see the
   screen gets a message with a way to the system's settings, and the app has to open again after it is allowed.
+- What was picked doesn't go to the page itself (`src/main/screen-share.ts`). The app shows it in a window of its own
+  that nobody sees, and the page gets that window. While the page takes it, or any copy of it, a small window over all
+  others says at which server it is shared and has a button that stops it. That button, the system's own, the shared
+  window closing and the app's window closing all end every copy. Hiding or minimizing the app's window doesn't: it
+  covers what the person wants to show. There is one share at a time over all servers.
 - Chromium has an older way to capture the screen that brings up no choice, and Electron asks for it in the same words.
   A page that uses it is closed before it gets anything, and the log says so.
 - The app draws a 40 px bar over a server's page, with the server's address and the way back. On a Mac, a page whose

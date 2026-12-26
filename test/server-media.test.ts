@@ -65,6 +65,8 @@ const fake = vi.hoisted(() => ({
   picking: undefined as Promise<void> | undefined,
   screens: [] as unknown[],
   sees: "granted",
+  // The servers of the calls it was shown in.
+  sharedAt: [] as string[],
   system: true,
   systemAnswering: Promise.resolve(),
   systemAsked: [] as string[],
@@ -172,6 +174,27 @@ vi.mock(import("electron"), () => {
   };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a stand-in for what servers.ts uses
   return electron as typeof import("electron");
+});
+
+// Where what was picked goes, instead of to the page: screen-share.test.ts.
+vi.mock(import("../src/main/screen-share"), () => {
+  const module: unknown = {
+    // oxlint-disable-next-line eslint/prefer-arrow-callback -- made with `new`, which an arrow refuses
+    ScreenShare: vi.fn<() => object>(function share() {
+      return {
+        start: async (picked: unknown, at: string): Promise<unknown> => {
+          await Promise.resolve();
+          fake.sharedAt.push(at);
+          return { shows: picked };
+        },
+        stop: (): void => {
+          fake.sharedAt.length = 0;
+        },
+      };
+    }),
+  };
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a stand-in for what servers.ts uses
+  return module as typeof import("../src/main/screen-share");
 });
 
 const { BrowserWindow } = await import("electron");
@@ -302,6 +325,7 @@ beforeEach(async () => {
   fake.opened.length = 0;
   fake.picking = undefined;
   fake.sees = "granted";
+  fake.sharedAt.length = 0;
   fake.screens = [
     source("screen:1:0", "Entire screen"),
     source("window:7:0", "Payroll & <b>pay</b>"),
@@ -566,14 +590,23 @@ describe("the screen a server's page shows", () => {
   it("is the one the person picks, each time, and never comes with sound", async () => {
     const sender = page("ana");
     await expect(askForScreen("ana", { sender })).resolves.toStrictEqual({
-      video: fake.screens[1],
+      video: { shows: fake.screens[1] },
     });
     fake.follows = "https://pick.invalid/0";
     await expect(askForScreen("ana", { sender })).resolves.toStrictEqual({
-      video: fake.screens[0],
+      video: { shows: fake.screens[0] },
     });
     expect(fake.choices).toHaveLength(2);
     expect(fake.choices[0]).toContain("ana.example.com");
+    expect(fake.sharedAt).toStrictEqual(["ana.example.com", "ana.example.com"]);
+  });
+
+  it("ends when the app's window closes, not when another server is on screen", async () => {
+    await askForScreen("ana", { sender: page("ana") });
+    await servers.show("bia");
+    expect(fake.sharedAt).toHaveLength(1);
+    servers.windowClosed();
+    expect(fake.sharedAt).toStrictEqual([]);
   });
 
   it.each([
@@ -624,6 +657,7 @@ describe("the screen a server's page shows", () => {
     await servers.show("bia");
     picks.open();
     await expect(asked).resolves.toBeNull();
+    expect(fake.sharedAt).toStrictEqual([]);
   });
 
   it("is none for who may not have it, whom nobody is asked about", async () => {
@@ -687,7 +721,7 @@ describe("the screen a server's page shows", () => {
     fake.sees = "granted";
     input("mouseDown");
     await expect(askForScreen("ana", { sender })).resolves.toStrictEqual({
-      video: fake.screens[1],
+      video: { shows: fake.screens[1] },
     });
   });
 });

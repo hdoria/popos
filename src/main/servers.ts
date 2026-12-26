@@ -20,8 +20,9 @@ import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
 import { finishSignIn } from './finish-sign-in'
 import { askForCamera, giveMedia, Refusals } from './server-media'
+import { ScreenShare } from './screen-share'
+import type { SharedFrame } from './screen-share'
 import { chooseScreen, screenGate } from './server-screen'
-import type { Shown } from './server-screen'
 import { redeemCode, thisDevice } from './redeem'
 import { signOut } from './sign-out'
 
@@ -81,7 +82,7 @@ export interface ServersDeps {
 interface Page {
   is: (sender: WebContents) => boolean
   mayUseCamera: () => Promise<boolean>
-  chooseScreen: () => Promise<Shown | undefined>
+  chooseScreen: () => Promise<SharedFrame | undefined>
   seen: () => boolean
 }
 function guard(ses: Session, origin: string, page: Page): void {
@@ -121,6 +122,7 @@ export class Servers {
   // The question about a camera that is open now.
   private cameraAsked: { access: string; answer: Promise<boolean> } | undefined
   private screenAsked = false
+  private readonly share = new ScreenShare()
   private readonly refusals = new Refusals()
   // A server's page that didn't load: the address it was at, since when, how many tries so far, the next one.
   private retries = new Map<string, { url: string; since: number; n: number; timer?: ReturnType<typeof setTimeout> }>()
@@ -566,22 +568,26 @@ export class Servers {
   }
 
   // Picked each time, and only for the server on screen, then and once it is picked.
-  private async chooseScreen({ id, origin }: Saved): Promise<Shown | undefined> {
+  private async chooseScreen({ id, origin }: Saved): Promise<SharedFrame | undefined> {
     const window = this.deps.window()
     if (window === null || !this.seen(id) || this.refusals.holds(id) || this.asking()) {
       return undefined
     }
     this.screenAsked = true
-    let shown: Shown | undefined
     try {
-      shown = await chooseScreen(window, serverName(origin))
-    } finally {
-      this.screenAsked = false
-      if (shown === undefined) {
+      const picked = await chooseScreen(window, serverName(origin))
+      if (picked === undefined) {
         this.refusals.hold(id)
       }
+      return picked && this.seen(id) ? await this.share.start(picked, serverName(origin), window) : undefined
+    } finally {
+      this.screenAsked = false
     }
-    return this.seen(id) ? shown : undefined
+  }
+
+  // The app's window closed: nothing of a call goes on being shown from it.
+  windowClosed(): void {
+    this.share.stop()
   }
 
   // Whether the person has a question about the camera or the screen in front of them: no other comes over it.
