@@ -276,6 +276,26 @@ describe('older messages', () => {
     expect(store.messageById('old4')?.text).toBe('words of old4')
   })
 
+  test("bring a thread's summary written while they were on their way, unless it was undone since", async () => {
+    const summary = (text: string, at: number): Json => ({ text, until: 1, at })
+    const answers = held('olderMessages')
+    const read = store.loadOlder('c')
+    await settled()
+    await news({ type: 'thread_summary', conversationId: 'c', rootId: 'old1', summary: summary('new', 10) })
+    await news({ type: 'message_changed', message: message('old2', 'c', 6, { text: 'better', threadSummary: summary('old', 9) }) })
+    await news({ type: 'thread_summary', conversationId: 'c', rootId: 'old2', summary: summary('new', 10) })
+    await news({ type: 'thread_summary', conversationId: 'c', rootId: 'old3', summary: summary('new', 10) })
+    await news({ type: 'message_changed', message: message('old3', 'c', 7) })
+    await news({ type: 'thread_summary', conversationId: 'c', rootId: 'old4', summary: summary('new', 10) })
+    answers[0]!({
+      messages: [message('old1', 'c', 5, { threadSummary: summary('old', 9) }), message('old2', 'c', 6), message('old3', 'c', 7), message('old4', 'c', 8, { threadSummary: summary('newest', 11) })],
+      since: 4,
+    })
+    expect(await read).toBe(true)
+    expect(['old1', 'old2', 'old3', 'old4'].map((id) => store.messageById(id)?.threadSummary)).toEqual(['new', 'new', null, 'newest'])
+    expect(store.messageById('old2')?.text).toBe('better')
+  })
+
   test('bring the words as they are now when they were asked for after the change', async () => {
     await news({ type: 'message_changed', message: message('old1', 'c', 5, { text: 'better' }) })
     line.call = () => ({ messages: [message('old1', 'c', 5, { text: 'best' })], since: 0 })

@@ -10,6 +10,7 @@ public struct History: Sendable {
         let asked: Int
     }
     private struct Change { let at: Int; let message: Message? } // nil: deleted for good
+    private struct Summary { let at: Int; let text: String; let written: Double }
 
     public private(set) var index = MessageIndex()
     /// Conversations whose whole history is here (the snapshot brings only the latest).
@@ -22,6 +23,7 @@ public struct History: Sendable {
     private var out: Set<String> = []
     private var direct: Set<String> = []
     private var changes: [String: Change] = [:] // since the snapshot, here or not
+    private var summaries: [String: Summary] = [:] // each thread's latest since the snapshot, its first message here or not
     private var floor = 0.0
 
     public init() {}
@@ -93,6 +95,7 @@ public struct History: Sendable {
             out.remove(id)
         }
         changes = changes.filter { $0.value.at >= before }
+        summaries = summaries.filter { $0.value.at >= before }
         direct = []
     }
 
@@ -129,6 +132,7 @@ public struct History: Sendable {
     public mutating func changed(_ m: Message) -> Bool {
         guard !gone(m.conversationId) else { return false }
         changes[m.id] = Change(at: tick(), message: m)
+        summaries[m.id] = nil // it comes with the one it has now, or without one that was undone
         guard messages[m.id] != nil else { return false }
         index.put(visible(m))
         return true
@@ -144,6 +148,7 @@ public struct History: Sendable {
     /// A thread's summary, newer than the one here. True when it changed something.
     @discardableResult
     public mutating func summed(_ rootId: String, _ text: String, at: Double) -> Bool {
+        summaries[rootId] = Summary(at: tick(), text: text, written: at)
         guard var root = messages[rootId], at > root.threadSummaryAt, !hidesSummary(root) else { return false }
         root.threadSummary = text
         root.threadSummaryAt = at
@@ -177,8 +182,12 @@ public struct History: Sendable {
 
     /// One that was read, with what changed since it was asked for. nil: deleted for good.
     private func asNow(_ read: Message, _ asked: Int) -> Message? {
-        guard let change = changes[read.id], change.at > asked else { return read }
-        return change.message
+        var now: Message? = read
+        if let change = changes[read.id], change.at > asked { now = change.message }
+        guard var m = now, let summary = summaries[read.id], summary.at > asked, summary.written > m.threadSummaryAt else { return now }
+        m.threadSummary = summary.text
+        m.threadSummaryAt = summary.written
+        return m
     }
 
     /// People came in: what a channel's threads covered before then is not said (the page's visibleSummary).

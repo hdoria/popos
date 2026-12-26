@@ -80,6 +80,21 @@ struct HistoryTests {
         #expect(throws: History.WrongPage.self) { try h.join(stuck, [], since: 10) }
     }
 
+    @Test("a page brings a thread's summary written while it was on its way, unless it was undone since")
+    func pageAndSummaries() throws {
+        func summary(_ text: String, _ at: Int) -> String { #","threadSummary":{"text":"\#(text)","until":1,"at":\#(at)}"# }
+        var h = try opened()
+        let page = try older(&h, "c")
+        h.summed("o1", "new", at: 10)
+        h.changed(try message("o2", at: 6, summary("old", 9)))
+        h.summed("o2", "new", at: 10)
+        h.summed("o3", "new", at: 10)
+        h.changed(try message("o3", at: 7))
+        h.summed("o4", "new", at: 10)
+        try h.join(page, [message("o1", at: 5, summary("old", 9)), message("o2", at: 6), message("o3", at: 7), message("o4", at: 8, summary("newest", 11))], since: 4)
+        #expect(["o1", "o2", "o3", "o4"].map { h.messages[$0]?.threadSummary } == ["new", "new", nil, "newest"])
+    }
+
     @Test("a whole state from before a conversation went does not bring it back, and a later one does")
     func lateSnapshot() throws {
         var h = try opened()
