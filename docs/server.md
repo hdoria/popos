@@ -174,7 +174,7 @@ With `TUCANO_URL` set to the address people open, that invite also goes by email
 
 A device that came in by email is in **Your devices** like any other. Behind a reverse proxy, set `TUCANO_TRUST_PROXY=1`, or everyone shares one network's limit.
 
-When a message doesn't go, the log has a line that starts with `[email]` and the mail server's error code. It never has the address or the code of a sign-in. Up to 5 tries are made while the code still works, and an invite's message waits up to a day. Whoever is confirming their own address reads in the settings that the server couldn't confirm that the code was sent. The sign-in page never says it, since that would tell which addresses have an account.
+When a message doesn't go, or the mail server's answer to it is lost, the log has a line that starts with `[email]` and the mail server's error code. It never has the address or the code of a sign-in. Up to 5 tries are made while the code still works, and an invite's message waits up to a day. Whoever is confirming their own address reads in the settings that the server couldn't confirm that the code was sent. The sign-in page never says it, since that would tell which addresses have an account.
 
 At most 3,000 sign-in codes and invites go out in an hour. Past that, the log says `[email] not sent, too many this hour`.
 
