@@ -47916,7 +47916,7 @@
   },
   "test/postgres-message-attachments-web.test.ts": {
     "curly": {
-      "count": 9
+      "count": 8
     },
     "import/consistent-type-specifier-style": {
       "count": 4
