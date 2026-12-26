@@ -284,9 +284,9 @@ export const discardEdits = (id: string): void => {
   put(id, NONE);
 };
 
-// A pick that was refused, or that never left, may still have been saved by the
-// save before.
-const hasAnswer = (id: string, done: AgentEdits): void => {
+// Only a pick that is `done` stops being in doubt: one that was refused, or that
+// never left, may still have been saved by the save before.
+const settleDoubt = (id: string, done: AgentEdits): void => {
   unanswered.set(
     id,
     editsWhere(unansweredPicks(id), (key) => !Object.hasOwn(done, key))
@@ -301,7 +301,7 @@ export const editsSaved = (
   done: AgentEdits = sent
 ): void => {
   if (answered(saved.id, sent)) {
-    hasAnswer(saved.id, done);
+    settleDoubt(saved.id, done);
     const typed = differing(editsOf(saved.id), done);
     const now = { ...serverHas(saved), ...Object.fromEntries(picksOf(done)) };
     put(saved.id, standing(saved.id, typed, now));
@@ -325,7 +325,7 @@ export const editsUnanswered = (
   lost?: PickKey
 ): void => {
   if (answered(agent.id, sent)) {
-    hasAnswer(agent.id, done);
+    settleDoubt(agent.id, done);
     if (lost !== undefined) {
       // One lost twice keeps what was sent first: the page shows the opposite,
       // and knows more only once it shows that.

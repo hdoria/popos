@@ -735,6 +735,28 @@ describe("the channels and skills on an agent's page", () => {
     }
   );
 
+  // The server says the skills changed before it answers the save.
+  it.each(SENT.slice(2))(
+    "keeps %s turned back when the list comes before the answer",
+    async (name, method, on) => {
+      await others();
+      await flip(name);
+      hold(method);
+      await save();
+      await flip(name);
+      await hear({ type: "skills_changed" });
+      expect(switches()[name]).toBe(!on);
+      expect(unsaved()).toBeTruthy();
+      await arrive();
+      expect(switches()[name]).toBe(!on);
+      expect(unsaved()).toBeTruthy();
+      expect(saidSaved()).toBeFalsy();
+      await save();
+      expect(has(name)).toBe(!on);
+      expect(unsaved()).toBeFalsy();
+    }
+  );
+
   it.each(SENT)(
     "is done with %s turned back when its save is refused, and says why",
     async (name, method, on) => {
