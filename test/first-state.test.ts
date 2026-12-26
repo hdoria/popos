@@ -4,6 +4,7 @@
 // taken a request that failed for the page, and then the state still comes on
 // the line of events. Or it takes the request, and says there that it could not
 // read the state. And before any request, the line itself may be refused.
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -117,6 +118,7 @@ const start = async (first: number, other = 502, refusing = false) => {
   const line = (): Line => lines.at(-1) ?? new Line();
   const asked: string[] = [];
   let refuses = refusing;
+  let silent = false;
   let access = 200;
   let reloads = 0;
   const window = Object.assign(new EventTarget(), {
@@ -141,9 +143,26 @@ const start = async (first: number, other = 502, refusing = false) => {
       }
       return next;
     },
+    // On the clock of these tests.
+    AbortSignal: {
+      timeout: (ms: number): AbortSignal => {
+        const cut = new AbortController();
+        setTimeout(() => {
+          cut.abort();
+        }, ms);
+        return cut.signal;
+      },
+    },
     MessageChannel: channel,
     document,
-    fetch: async (url: string, init: { body?: string }) => {
+    fetch: async (
+      url: string,
+      init: { body?: string; signal?: AbortSignal }
+    ) => {
+      if (silent && init.signal) {
+        await once(init.signal, "abort");
+        return await answered(0);
+      }
       if (!url.startsWith("./rpc?")) {
         return await answered(access);
       }
@@ -214,6 +233,10 @@ const start = async (first: number, other = 502, refusing = false) => {
       refuses = on;
     },
     reloads: () => reloads,
+    // The server answers nothing from now on.
+    silent: () => {
+      silent = true;
+    },
     // The person's device: the server refuses all of it from now on.
     signOut: () => {
       access = 401;
@@ -542,6 +565,19 @@ describe("a line refused before its first word", () => {
     page.looks("visible");
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(page.lines).toHaveLength(1);
+  });
+
+  // Between a refusal and the wait, the page asks whether it still has access.
+  it("goes on after 10 s when that question gets no answer, one line at a time", async () => {
+    const page = await start(204);
+    page.silent();
+    page.lines[0]?.refused();
+    await vi.advanceTimersByTimeAsync(5000);
+    page.networkBack();
+    page.looks("visible");
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(page.linesAt).toStrictEqual([0, 11_000]);
+    expect(page.reloads()).toBe(0);
   });
 
   it("says that the device was signed out, and asks for no more lines", async () => {

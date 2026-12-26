@@ -152,7 +152,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
         loads += request.isNavigationRequest() ? 1 : 0;
       });
       await page.reload();
-      // The fifth line comes 8 to 15 s after the first.
+      // The fifth line comes 7.5 to 15 s after the first.
       await page.locator(APP).waitFor({ timeout: 60_000 });
       expect(lines).toBe(5);
       expect(loads).toBe(1);
