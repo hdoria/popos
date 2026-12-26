@@ -1962,7 +1962,7 @@ export class AgentReplies implements ChatAgents {
     let found = read
     if (a.routine) {
       const both = await writerReads(c, a, read.map((m) => m.id))
-      // Saved meanwhile by someone who reads more, it goes on with what it had.
+      // Whoever wrote it reads more by now, as when their suspension ended: it goes on with what it had.
       found = read.filter((m) => m.id === row.request_id || (both.has(m.id) && state.words?.has(m.id) !== false))
     }
     if (!state.words) {

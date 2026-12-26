@@ -18,6 +18,14 @@ const KINDS: Record<string, MediaKind> = {
   video: "camera",
 };
 
+// Where a server has its own page (src/server/index.ts, isIndex).
+export function isOwnPage(url: string, origin: string): boolean {
+  return (
+    onServer(url, origin) &&
+    ["/", "/index.html"].includes(new URL(url).pathname)
+  );
+}
+
 // The devices to give, or none: one that may not be given refuses the others.
 // `own`: it is the server's page in the app's window, not an agent's page or a
 // file in a window of its own, which have the server's address too.
@@ -28,8 +36,7 @@ export function mediaGiven(
   if (!onServer(frameUrl, origin)) {
     return [];
   }
-  const page =
-    own && mainFrame && !new URL(frameUrl).pathname.startsWith("/preview/");
+  const page = own && mainFrame && isOwnPage(frameUrl, origin);
   const kinds = types.map((type) => KINDS[type]);
   return kinds.every(
     (kind): kind is MediaKind =>

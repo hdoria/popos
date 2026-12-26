@@ -1,6 +1,6 @@
-// The Android app's own Store and Link (mobile/android/src), for a test against a real server. It is bundled apart,
-// because the root's checks run without the phone's packages, and what the phone itself gives it is left empty: its
-// storage, its words and its notifications.
+// The Android app's own Link, memory list and Store (mobile/android/src), for a test against a real server. It is
+// bundled apart, because the root's checks run without the phone's packages, and what the phone itself gives the Store
+// is left empty: its storage, its words and its notifications.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +9,18 @@ import { pathToFileURL } from "node:url";
 import { build } from "vite";
 
 const SOURCE = path.join(import.meta.dirname, "../../mobile/android/src");
+
+/** What the tests look at of the Link: the root's types don't reach the phone's packages. */
+export interface PhoneLink {
+  call: (method: string, params?: object) => Promise<unknown>;
+  incoming: (hear: () => void) => () => void;
+}
+
+export interface PhoneShelf {
+  failed: boolean;
+  list: { memories: { text: string }[] } | null;
+  load: () => Promise<void>;
+}
 
 export interface PhoneAgent {
   id: string;
@@ -19,7 +31,6 @@ export interface PhoneAgent {
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
-  arrival: { agentIds: string[]; byId: string | null } | null;
   computers: {
     allows: (agentId: string) => boolean;
     lost: boolean;
@@ -30,43 +41,34 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
-  createAgent: (
-    fields: Record<string, unknown>,
-    handleTyped: boolean,
-    first: boolean
-  ) => Promise<string | null>;
-  endArrival: () => Promise<void>;
-  firstSetup: { agentId: string | null; later: boolean } | null;
-  language: string | null;
   managesComputers: boolean;
-  me: { about: string; name: string; picture: string | null } | null;
-  paused: boolean;
   phase: string;
   problem: string | null;
-  putOffFirstSetup: () => Promise<void>;
   request: (
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
-  setLanguage: (language: string) => Promise<void>;
-  setMyName: (name: string) => Promise<void>;
-  setMyPicture: (picture: string | null) => Promise<void>;
-  setPaused: (paused: boolean) => Promise<void>;
-  setTheme: (theme: string) => Promise<void>;
-  settings: { raw: Record<string, unknown> };
   start: () => void;
   stop: () => void;
-  team: PhoneAgent[];
-  tellAbout: (name: string, about: string) => Promise<void>;
-  theme: string;
 }
 
 export interface PhoneApp {
+  Link: new (
+    origin: string,
+    token: string,
+    pin: null,
+    opening: undefined,
+    http: unknown
+  ) => PhoneLink;
+  MemoryShelf: new (
+    server: { request: PhoneLink["call"]; you: string },
+    agentId: string | null
+  ) => PhoneShelf;
   Store: new (
     server: { id: string; origin: string; pin: null },
     key: string
   ) => PhoneStore;
-  newAgent: Record<string, unknown>;
+  fetchHttp: unknown;
 }
 
 // By the name the Store asks for each.
@@ -87,11 +89,14 @@ const EMPTY: Record<string, string> = {
   "@react-native-async-storage/async-storage":
     "export default { getItem: async () => null, setItem: async () => {} }",
 };
-const ENTRY = `export { Store } from ${JSON.stringify(path.join(SOURCE, "app/Store.ts"))}
-  export { newAgent } from ${JSON.stringify(path.join(SOURCE, "core/AgentForm.ts"))}`;
+const ENTRY = `export { Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}
+  export { Store } from ${JSON.stringify(path.join(SOURCE, "app/Store.ts"))}`;
 
 const isApp = (made: object): made is PhoneApp =>
-  "Store" in made && "newAgent" in made;
+  "Link" in made &&
+  "MemoryShelf" in made &&
+  "Store" in made &&
+  "fetchHttp" in made;
 
 export const phoneApp = async (): Promise<PhoneApp> => {
   const outDir = mkdtempSync(path.join(tmpdir(), "phone-app-"));
@@ -131,7 +136,7 @@ export const phoneApp = async (): Promise<PhoneApp> => {
     pathToFileURL(path.join(outDir, "phone-app.mjs")).href
   );
   if (typeof made !== "object" || made === null || !isApp(made)) {
-    throw new Error("the phone's app came without its Store");
+    throw new Error("the phone's app came without its Link or Store");
   }
   return made;
 };

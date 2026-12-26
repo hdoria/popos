@@ -27,6 +27,7 @@ import { Confirm, Empty, Screen, TopBar } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AgentEditor } from './AgentEditor';
+import { AgentMemoriesOf } from './AgentMemories';
 import { computerWord } from './Computers';
 import { startsInvites } from './Invites';
 import { PeopleContent } from './People';
@@ -257,6 +258,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           <AgentMonth store={store} a={a} />
           <AgentTools store={store} a={a} />
           <AgentRoutines store={store} a={a} edit={(r) => { if (store.canEdit(r)) setRoutine(r); }} />
+          <AgentMemoriesOf key={a.id} agent={a} />
           <AgentDetails store={store} a={a} />
         </View>
       </ScrollView>

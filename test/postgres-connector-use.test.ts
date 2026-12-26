@@ -2282,7 +2282,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toHaveLength(1);
     }, 60_000);
 
-    it("sends a service nothing once a routine is saved by someone who came in after the messages it took", async () => {
+    it("sends a service nothing once whoever wrote the routine came in after the messages it took", async () => {
       const fake = await service();
       const s = await server();
       const d = await shared(s, fake);
@@ -2290,17 +2290,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ($1, $1, 'person', $2, 'Before them', $3)`,
         [d.channel, owner, Date.now()]
       );
-      const other = await joins(s, "admin");
-      await s.chat.setChannelPeople(
-        { id: owner },
-        { id: d.channel, people: [owner, d.writer, d.actor, other] }
-      );
-      // While the service says what it offers, before the call.
+      // They leave and come back while the service says what it offers, before the call.
       fake.beforeList = async () => {
-        await sql.query(
-          "UPDATE routines SET owner = $2 WHERE conversation_id = $1",
-          [d.channel, other]
-        );
+        for (const people of [
+          [owner, d.actor],
+          [owner, d.actor, d.writer],
+        ]) {
+          // oxlint-disable-next-line no-await-in-loop -- out, and then in
+          await s.chat.setChannelPeople(
+            { id: owner },
+            { id: d.channel, people }
+          );
+        }
       };
       await expect(
         d.run([read(), say("Two pears")], owner)
@@ -2312,6 +2313,51 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent).toHaveLength(1);
       expect(s.sent[0]).toContain("Before them");
       expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
+    it("sends a service nothing more, nor says what it said, once the routine is turned off or changed while it is read", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      const gone = { reason: "revoked", status: "refused", text: null };
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM routines WHERE conversation_id = $1",
+        [d.channel]
+      );
+      const turnOff = async (prompt: string): Promise<void> => {
+        await new PostgresRoutines(s.pool).save(owner, {
+          agentId: d.agent.id,
+          conversationId: d.channel,
+          enabled: false,
+          id: rows[0]?.id ?? "",
+          name: "Issues",
+          prompt,
+          schedule: { days: [1], time: "09:00" },
+          scope: "channel",
+        });
+      };
+      // While the service says what it offers: the call never leaves.
+      fake.beforeList = async () => {
+        await turnOff("Sum up the open issues");
+      };
+      await expect(
+        d.run([read(), say("Two pears")], owner)
+      ).resolves.toMatchObject(gone);
+      expect(fake.calls).toStrictEqual([]);
+      expect(s.sent).toHaveLength(1);
+      delete fake.beforeList;
+
+      // While it answers the call: what it says goes nowhere.
+      fake.answers[READ.name] = async () => {
+        // It is off by now: another request ends it.
+        await turnOff("Sum up the closed issues");
+        return text("Two pears are open");
+      };
+      await expect(
+        d.run([read(), read(), say("Two pears")], owner)
+      ).resolves.toMatchObject(gone);
+      expect(fake.calls).toHaveLength(1);
+      expect(s.sent).toHaveLength(1);
     }, 60_000);
 
     it("says nothing of a service taken from the agent during a routine's run, nor uses it in the next", async () => {

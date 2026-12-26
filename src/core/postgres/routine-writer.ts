@@ -4,7 +4,8 @@
 // it, whoever it runs for included. This is the writer's part: they still
 // read the conversation, see the agent and could run the routine themselves.
 // The recent messages it takes are the ones both read.
-// Whoever saves the routine during a run answers for it from there on.
+// Someone else saving the routine ends its runs (routine-runs.ts), so the writer
+// stays the same for as long as one lasts.
 import type { PoolClient } from "pg";
 
 import type { Asked } from "./agent-access";
