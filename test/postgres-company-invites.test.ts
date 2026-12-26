@@ -1095,9 +1095,9 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
           // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
           const page = await welcomed(code);
           // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-          const [done] = await Promise.all([
+          const [done, [taken]] = await Promise.all([
             join(page, account.name),
-            admin.revokeInvite(FIXTURE.owner, id),
+            Promise.allSettled([admin.revokeInvite(FIXTURE.owner, id)]),
           ]);
           // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
           const kept = await rowsOf(
@@ -1108,6 +1108,12 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
             done.status === "in"
               ? { kept: 1, status: "in" }
               : { kept: 0, status: "gone" }
+          );
+          // Only one of the two gets the invite, and the other hears so.
+          expect(taken).toMatchObject(
+            done.status === "in"
+              ? { reason: { code: "not-found" }, status: "rejected" }
+              : { status: "fulfilled" }
           );
         }
       },
