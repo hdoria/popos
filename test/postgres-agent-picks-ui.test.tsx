@@ -142,6 +142,8 @@ const start = () => ({
 let db = start();
 let lost = new Set<string>();
 let refused = new Map<string, string>();
+// What the server saves without the page hearing of it, nor of its answer.
+let unheard = new Set<string>();
 // Runs right before the server takes the call, as another person's change.
 let before: () => void = nothing;
 // The answers to one method that wait for `arrive`, with what the server says
@@ -190,6 +192,11 @@ const takes = (id: string): void => {
     throw new Error(why);
   }
 };
+const heard = (id: string): void => {
+  if (unheard.has(id)) {
+    throw new NoAnswer();
+  }
+};
 const saveSkill = (p: { expectedAt?: number; skill: Skill }): Skill => {
   takes(p.skill.id);
   const old = db.skills.find((k) => k.id === p.skill.id);
@@ -198,6 +205,7 @@ const saveSkill = (p: { expectedAt?: number; skill: Skill }): Skill => {
   }
   const saved = { ...old, ...p.skill, updatedAt: old.updatedAt + 1 };
   db.skills = db.skills.map((k) => (k.id === saved.id ? saved : k));
+  heard(saved.id);
   return structuredClone(saved);
 };
 const setMembers = (p: { agentIds: string[]; id: string }): void => {
@@ -205,6 +213,7 @@ const setMembers = (p: { agentIds: string[]; id: string }): void => {
   db.channels = db.channels.map((c) =>
     c.id === p.id ? { ...c, members: p.agentIds } : c
   );
+  heard(p.id);
   const now = db.channels.find((c) => c.id === p.id);
   if (now !== undefined) {
     const conversation = structuredClone(now);
@@ -414,6 +423,7 @@ describe("the channels and skills on an agent's page", () => {
     db = start();
     lost = new Set();
     refused = new Map();
+    unheard = new Set();
     before = nothing;
     onTheWay = undefined;
     for (const { id } of store.getState().toasts) {
@@ -745,6 +755,22 @@ describe("the channels and skills on an agent's page", () => {
     }
   );
 
+  it("doesn't bring an old reason back with a switch turned twice", async () => {
+    refused.set("money", "Not yours to change");
+    await others();
+    await flip("#money");
+    hold("setChannelMembers");
+    await save();
+    await flip("#money");
+    await arrive();
+    expect(why()).toBe("#money: Not yours to change");
+    await flip("shared");
+    expect(why()).toBeUndefined();
+    await flip("shared");
+    expect(why()).toBeUndefined();
+    expect(unsaved()).toBeFalsy();
+  });
+
   it.each(SENT)(
     "sends %s turned back again when no answer says whether it was saved",
     async (name, method, on) => {
@@ -771,6 +797,49 @@ describe("the channels and skills on an agent's page", () => {
       ]);
       expect(has(name)).toBe(!on);
       expect(editsOf("desk")).toStrictEqual({});
+      expect(unsaved()).toBeFalsy();
+      expect(saidSaved()).toBeTruthy();
+    }
+  );
+
+  it.each(SENT.slice(0, 2))(
+    "undoes the save of %s that the page never heard of",
+    async (name, _method, on) => {
+      unheard.add(name.replace("#", ""));
+      await others();
+      await flip(name);
+      await save();
+      expect(has(name)).toBe(on);
+      expect(why()).toBe(`${name}: ${L("ui.rpc.noConfirmation")}`);
+      await flip(name);
+      expect(unsaved()).toBeTruthy();
+      unheard.clear();
+      await save();
+      expect(has(name)).toBe(!on);
+      expect(unsaved()).toBeFalsy();
+    }
+  );
+
+  it.each(SENT.slice(2))(
+    "keeps %s turned back until the page hears of the save it undoes",
+    async (name, _method, on) => {
+      unheard.add(name);
+      await others();
+      await flip(name);
+      await save();
+      await flip(name);
+      unheard.clear();
+      // Over the revision from before that save, so the server refuses it.
+      await save();
+      expect(why()).toBe(
+        `${name}: ${L("core.wiki.thisPageChangedSinceItWas")}`
+      );
+      expect(has(name)).toBe(on);
+      await hear({ type: "skills_changed" });
+      expect(switches()[name]).toBe(!on);
+      expect(unsaved()).toBeTruthy();
+      await save();
+      expect(has(name)).toBe(!on);
       expect(unsaved()).toBeFalsy();
       expect(saidSaved()).toBeTruthy();
     }

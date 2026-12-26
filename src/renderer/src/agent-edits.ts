@@ -204,7 +204,8 @@ export const forgetAgentEdits = (): void => {
 
 export const editsOf = (id: string): AgentEdits => mine().get(id) ?? NONE;
 
-// To send again even when the page seems to show them: that may be from before.
+// To send again even when the page already shows them so: it may not have heard
+// yet of the save that got no answer.
 export const unansweredPicks = (id: string): Picks => unanswered.get(id) ?? {};
 
 // Whether a save is about to change the field on the server, or may have.
@@ -283,6 +284,15 @@ export const discardEdits = (id: string): void => {
   put(id, NONE);
 };
 
+// A pick that was refused, or that never left, may still have been saved by the
+// save before.
+const hasAnswer = (id: string, done: AgentEdits): void => {
+  unanswered.set(
+    id,
+    editsWhere(unansweredPicks(id), (key) => !Object.hasOwn(done, key))
+  );
+};
+
 // What was sent is saved, as the server wrote it, or only `done` of it. What was
 // typed while it was on its way stays.
 export const editsSaved = (
@@ -291,10 +301,10 @@ export const editsSaved = (
   done: AgentEdits = sent
 ): void => {
   if (answered(saved.id, sent)) {
-    unanswered.delete(saved.id);
+    hasAnswer(saved.id, done);
     const typed = differing(editsOf(saved.id), done);
     const now = { ...serverHas(saved), ...Object.fromEntries(picksOf(done)) };
-    put(saved.id, differing(typed, now));
+    put(saved.id, standing(saved.id, typed, now));
   }
 };
 
@@ -315,15 +325,15 @@ export const editsUnanswered = (
   lost?: PickKey
 ): void => {
   if (answered(agent.id, sent)) {
-    const before = editsWhere(
-      unansweredPicks(agent.id),
-      (key) => !Object.hasOwn(done, key)
-    );
-    // Sent again, it's still the first one the page may not know of.
-    unanswered.set(agent.id, {
-      ...(lost === undefined ? {} : { [lost]: sent[lost] }),
-      ...before,
-    });
+    hasAnswer(agent.id, done);
+    if (lost !== undefined) {
+      // One lost twice keeps what was sent first: the page shows the opposite,
+      // and knows more only once it shows that.
+      unanswered.set(agent.id, {
+        [lost]: sent[lost],
+        ...unansweredPicks(agent.id),
+      });
+    }
     const now = agentById(getState(), agent.id) ?? agent;
     const typed = differing(editsOf(agent.id), done);
     put(agent.id, standing(agent.id, typed, picksNow(now)));

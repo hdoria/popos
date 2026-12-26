@@ -344,6 +344,10 @@ export const SaveEdits = ({
   };
   const none = Object.keys(edits).length === 0;
   const why = refused?.of === unsaved ? refused.why : undefined;
+  if (refused !== undefined && why === undefined) {
+    // Gone for good, or it would be back with nothing left to save.
+    setRefused(undefined);
+  }
   // A refusal stays to be read when what it refused left the page meanwhile.
   if (none && why === undefined) {
     return null;
