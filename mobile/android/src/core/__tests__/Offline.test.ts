@@ -1,9 +1,11 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { Links } from '../../app/Links'
 import { Offline, eraseOffline } from '../../app/Offline'
 import { Snapshot } from '../Models'
 
 const disk = vi.hoisted(() => new Map<string, string>())
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { multiRemove: async () => {} } }))
+vi.mock('@react-native-async-storage/async-storage', () => ({ default: { multiRemove: async () => {}, setItem: async () => {} } }))
+vi.mock('expo-linking', () => ({}))
 vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
 vi.mock('expo-file-system', () => {
   class Directory {
@@ -132,4 +134,11 @@ test('what agents keep, and what they propose to keep, never goes to the disk', 
   )
   expect(box.recent()?.messages).toHaveLength(1)
   expect([...disk.values()].join('')).not.toContain('memory-secret')
+})
+
+test('leaving a server takes the look of who was there, and not how dark this phone is', () => {
+  Links.setBlack(true)
+  Links.setAppearance('oled')
+  eraseOffline('one')
+  expect([Links.appearance, Links.black]).toEqual(['system', true])
 })
