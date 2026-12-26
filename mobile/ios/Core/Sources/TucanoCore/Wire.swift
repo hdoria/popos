@@ -70,8 +70,7 @@ public enum Event: Sendable {
     case connectorRemoved(String)
     case skillsChanged // the library changed. It says no more: each person reads their own again (listSkills)
     case artifact(Artifact)
-    case computer(ComputerInfo)
-    case browser(BrowserView)
+    case agentComputers // the agents' computers changed, or who may use one: each person reads their own again
     case settings(Settings)
     case workspacePicture(String?) // the company's; nil: taken off
     case wiki
@@ -110,8 +109,7 @@ public enum Event: Sendable {
         case "connector_removed": return .connectorRemoved(o["id"]?.plain ?? "")
         case "skills_changed": return .skillsChanged
         case "artifact": return field("artifact", Artifact.self).map(Event.artifact)
-        case "computer": return field("computer", ComputerInfo.self).map(Event.computer)
-        case "browser": return field("view", BrowserView.self).map(Event.browser)
+        case "agent_computers": return .agentComputers
         case "settings": return field("settings", Settings.self).map(Event.settings)
         case "workspace_picture": return .workspacePicture(field("picture", String.self))
         case "wiki": return .wiki

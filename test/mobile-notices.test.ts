@@ -19,7 +19,6 @@ const EXCEPTIONS: Record<string, string[]> = {
   "#490: the apps' connections still call what this server doesn't answer": [
     "connections",
   ],
-  "#493: the agents' computers aren't on the phone yet": ["agent_computers"],
   "the apps draw no reactions": ["message_reactions"],
   "the apps have no calls": ["call", "call_ended"],
   "the apps have no list of tasks": ["tasks", "team_board"],

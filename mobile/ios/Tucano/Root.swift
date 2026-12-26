@@ -220,8 +220,6 @@ struct RootView: View {
         }
         // [[Wiki]] links, in a reply or a page, open that page in this tab.
         .environment(\.openURL, OpenURLAction { url in
-            // A site an agent runs on the server: through the server, signed in.
-            if let page = store.reachable(url) { store.page = page; return .handled }
             switch TextLink.decide(url, server: store.server.origin) {
             case .wiki(let title): open(.wiki(title), in: i)
             case .chat(let id): if store.conversation(id) != nil { open(.chat(id), in: i) }
@@ -273,6 +271,7 @@ struct RootView: View {
         case .wikiReview: WikiReviewScreen()
         case .advanced: AdvancedScreen()
         case .people: PeopleScreen()
+        case .computers: ComputersScreen()
         case .wikiSources: WikiSourcesScreen()
         case .wikiSchema: WikiSchemaScreen()
         case .wikiHistory(let t): WikiHistoryScreen(title: t)
@@ -340,6 +339,7 @@ struct MoreScreen: View {
                                 link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", "\(store.connectors.filter { $0.status == "connected" }.count)/\(store.connectors.count)")
                             }
                             link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")
+                            if store.managesComputers { link(.computers, String(localized: "Computador dos agentes"), "desktopcomputer", "") }
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
                             if store.serves("updateSettings") { link(.settings, String(localized: "Configurações"), "gearshape.fill", "") }
                             if AdvancedSections(store).any { link(.advanced, String(localized: "Contas e integrações"), "key.fill", "") }
@@ -419,7 +419,7 @@ struct MoreScreen: View {
                 }
                 HStack(spacing: 6) {
                     Circle().fill(store.phase == .live ? Theme.good : Theme.warn).frame(width: 8, height: 8)
-                    if let company = BrowserScreen.image(store.settings.workspacePicture) {
+                    if let company = UIImage(dataURL: store.settings.workspacePicture) {
                         Image(uiImage: company).resizable().scaledToFill().frame(width: 20, height: 20).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)).accessibilityHidden(true)
                     }
                     Text(tucanoLine).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text3).lineLimit(1)

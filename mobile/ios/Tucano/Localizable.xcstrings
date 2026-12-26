@@ -1,6 +1,134 @@
 {
   "sourceLanguage": "pt-BR",
   "strings": {
+    "Agentes que podem usar": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents that may use it"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentes que podem usar"
+          }
+        }
+      }
+    },
+    "Ainda não há agentes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no agents yet."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não há agentes."
+          }
+        }
+      }
+    },
+    "Computador dos agentes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents' computer"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computador dos agentes"
+          }
+        }
+      }
+    },
+    "Nenhum agente pode até você ligar. Quem pede também precisa da permissão “Usar o computador dos agentes”.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No agent may until you turn it on. Whoever asks also needs the “Use the agents' computer” permission."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum agente pode até você ligar. Quem pede também precisa da permissão “Usar o computador dos agentes”."
+          }
+        }
+      }
+    },
+    "Nenhum ambiente pronto": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No environment ready"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum ambiente pronto"
+          }
+        }
+      }
+    },
+    "Nenhum computador está conectado ainda.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No computer is connected yet."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum computador está conectado ainda."
+          }
+        }
+      }
+    },
+    "Não consegui mudar o acesso.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't change the access."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não consegui mudar o acesso."
+          }
+        }
+      }
+    },
+    "O programa não está rodando ou não alcança este servidor.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The program isn't running or can't reach this server."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O programa não está rodando ou não alcança este servidor."
+          }
+        }
+      }
+    },
     "Pelo menos um agente usa a skill.": {
       "localizations": {
         "en": {
@@ -29,6 +157,126 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ · Arquivado"
+          }
+        }
+      }
+    },
+    "%lld ambientes não passaram na conferência de isolamento e não são usados.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environment didn't pass the isolation check and isn't used."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environments didn't pass the isolation check and aren't used."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambiente não passou na conferência de isolamento e não é usado."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambientes não passaram na conferência de isolamento e não são usados."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld ambientes não responderam à conferência. Eles são conferidos de novo a cada minuto.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environment didn't answer the check. It is checked again every minute."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environments didn't answer the check. They are checked again every minute."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambiente não respondeu à conferência. Ele é conferido de novo a cada minuto."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambientes não responderam à conferência. Eles são conferidos de novo a cada minuto."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld ambientes prontos": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environment ready"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld environments ready"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambiente pronto"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ambientes prontos"
+                }
+              }
+            }
           }
         }
       }
@@ -626,6 +874,54 @@
         }
       }
     },
+    "Pra conectar, testar ou remover um computador, abra o Tucano completo, em Pessoas e papéis.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To connect, test or remove a computer, open the full Tucano, under People and roles."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pra conectar, testar ou remover um computador, abra o Tucano completo, em Pessoas e papéis."
+          }
+        }
+      }
+    },
+    "Sem conexão": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem conexão"
+          }
+        }
+      }
+    },
+    "Sem isolamento": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not isolated"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem isolamento"
+          }
+        }
+      }
+    },
     "Sem seleção, o membro fica sem acesso a agentes e canais abertos.": {
       "localizations": {
         "en": {
@@ -729,6 +1025,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Todos os agentes e canais abertos"
+          }
+        }
+      }
+    },
+    "Um lugar isolado, sem rede, para os agentes executarem código e trabalharem em arquivos. Ele roda em um programa separado e fica desligado até você conectar um.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An isolated place, with no network, for agents to run code and work on files. It runs in a separate program, and it is off until you connect one."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um lugar isolado, sem rede, para os agentes executarem código e trabalharem em arquivos. Ele roda em um programa separado e fica desligado até você conectar um."
           }
         }
       }
@@ -3660,54 +3972,6 @@
         }
       }
     },
-    "Apagar logins e histórico": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear logins and history"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apagar logins e histórico"
-          }
-        }
-      }
-    },
-    "Apagar o computador de %@?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete %@'s computer?"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apagar o computador de %@?"
-          }
-        }
-      }
-    },
-    "Apagar os logins e o histórico do navegador de %@?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erase %@'s browser logins and history?"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apagar os logins e o histórico do navegador de %@?"
-          }
-        }
-      }
-    },
     "Apagar página": {
       "localizations": {
         "en": {
@@ -4010,22 +4274,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Arriscada"
-          }
-        }
-      }
-    },
-    "Assumir o navegador": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Take over the browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Assumir o navegador"
           }
         }
       }
@@ -4832,22 +5080,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Computador"
-          }
-        }
-      }
-    },
-    "Computador e navegador": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Computer and browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Computador e navegador"
           }
         }
       }
@@ -5812,22 +6044,6 @@
         }
       }
     },
-    "Descer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Down"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Descer"
-          }
-        }
-      }
-    },
     "Desconectado": {
       "localizations": {
         "en": {
@@ -5956,22 +6172,6 @@
         }
       }
     },
-    "Devolver": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hand back"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Devolver"
-          }
-        }
-      }
-    },
     "Dia": {
       "localizations": {
         "en": {
@@ -5984,22 +6184,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dia"
-          }
-        }
-      }
-    },
-    "Digitar na página": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Type on the page"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Digitar na página"
           }
         }
       }
@@ -6240,22 +6424,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ele está no seu computador, com seus agentes."
-          }
-        }
-      }
-    },
-    "Ele sai de todos os sites em que entrou e vai precisar entrar de novo.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "It's signed out of every site and will have to sign in again."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ele sai de todos os sites em que entrou e vai precisar entrar de novo."
           }
         }
       }
@@ -7068,22 +7236,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Este Tucano é seu: ele não tem como sair de você. Pra apagar tudo, desligue o servidor e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor."
-          }
-        }
-      }
-    },
-    "Este computador": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This computer"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este computador"
           }
         }
       }
@@ -8007,22 +8159,6 @@
         }
       }
     },
-    "Ligar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn on"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ligar"
-          }
-        }
-      }
-    },
     "Ligar uma ferramenta: Gmail, Drive, Agenda": {
       "localizations": {
         "en": {
@@ -8147,22 +8283,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Link pra wiki"
-          }
-        }
-      }
-    },
-    "Linux isolado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Isolated Linux"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Linux isolado"
           }
         }
       }
@@ -9238,54 +9358,6 @@
         }
       }
     },
-    "Navegador": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Navegador"
-          }
-        }
-      }
-    },
-    "Navegador de %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@'s browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Navegador de %@"
-          }
-        }
-      }
-    },
-    "Navegador próprio": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Its own browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Navegador próprio"
-          }
-        }
-      }
-    },
     "Nenhum": {
       "localizations": {
         "en": {
@@ -10134,22 +10206,6 @@
         }
       }
     },
-    "Não consegui assumir o navegador.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't take over the browser."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui assumir o navegador."
-          }
-        }
-      }
-    },
     "Não consegui começar a revisão.": {
       "localizations": {
         "en": {
@@ -10226,22 +10282,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui desligar a rotina."
-          }
-        }
-      }
-    },
-    "Não consegui devolver o navegador.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't hand back the browser."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui devolver o navegador."
           }
         }
       }
@@ -11170,22 +11210,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "O login foi interrompido."
-          }
-        }
-      }
-    },
-    "O navegador não recebeu. %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The browser didn't get that. %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O navegador não recebeu. %@"
           }
         }
       }
@@ -13399,22 +13423,6 @@
         }
       }
     },
-    "Reiniciar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restart"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reiniciar"
-          }
-        }
-      }
-    },
     "Remover": {
       "localizations": {
         "en": {
@@ -14199,22 +14207,6 @@
         }
       }
     },
-    "Sem imagem da página ainda": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No picture of the page yet"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sem imagem da página ainda"
-          }
-        }
-      }
-    },
     "Sem loja neste Tucano": {
       "localizations": {
         "en": {
@@ -14535,22 +14527,6 @@
         }
       }
     },
-    "Subir": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Up"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subir"
-          }
-        }
-      }
-    },
     "Subir commits (push)": {
       "localizations": {
         "en": {
@@ -14676,22 +14652,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Só você por enquanto."
-          }
-        }
-      }
-    },
-    "Tab": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tab"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tab"
           }
         }
       }
@@ -15394,22 +15354,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tudo"
-          }
-        }
-      }
-    },
-    "Tudo o que está nele some; ele começa do zero na próxima vez.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Everything on it goes away; it starts from scratch next time."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tudo o que está nele some; ele começa do zero na próxima vez."
           }
         }
       }
@@ -16374,38 +16318,6 @@
         }
       }
     },
-    "com erro": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "error"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "com erro"
-          }
-        }
-      }
-    },
-    "com você": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "with you"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "com você"
-          }
-        }
-      }
-    },
     "comando": {
       "localizations": {
         "en": {
@@ -16514,22 +16426,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "desligada"
-          }
-        }
-      }
-    },
-    "desligado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "off"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "desligado"
           }
         }
       }
@@ -16856,38 +16752,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "há %lld min"
-          }
-        }
-      }
-    },
-    "ligado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "running"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ligado"
-          }
-        }
-      }
-    },
-    "ligando": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "starting"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ligando"
           }
         }
       }
@@ -17405,22 +17269,6 @@
         }
       }
     },
-    "porta %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "port %lld"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "porta %lld"
-          }
-        }
-      }
-    },
     "página faltando": {
       "localizations": {
         "en": {
@@ -17529,22 +17377,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "rm -r, apagar branch, git reset --hard, apagar num conector"
-          }
-        }
-      }
-    },
-    "sem Docker": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "no Docker"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "sem Docker"
           }
         }
       }

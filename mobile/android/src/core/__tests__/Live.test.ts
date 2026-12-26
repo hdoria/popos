@@ -28,7 +28,7 @@ describe.skipIf(!env('TUCANO_TEST_LINK'))('LiveTests', () => {
     const read: Record<string, unknown[]> = {
       agents: snap.agents, conversations: snap.conversations, messages: snap.messages, approvals: snap.approvals,
       routines: snap.routines, memories: snap.memories, connectors: snap.connectors, skills: snap.skills,
-      artifacts: snap.artifacts, computers: snap.computers, browsers: snap.browsers, people: snap.people, former: snap.former,
+      artifacts: snap.artifacts, people: snap.people, former: snap.former,
     }
     for (const [key, list] of Object.entries(read)) expect(list.length, key).toBe(arr(raw[key])?.length ?? 0)
     const wiki = await link.call('wiki', WikiIndex)

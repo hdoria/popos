@@ -13,8 +13,6 @@ import {
   WaitingDocument,
   Artifact,
   Author,
-  BrowserView,
-  ComputerInfo,
   Connector,
   Conversation,
   type DecodableLike,
@@ -42,6 +40,7 @@ import {
 import type { Answer } from '../core/Questions'
 import type { OwnTexts, ToolProposal } from '../core/Proposals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
+import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
@@ -154,9 +153,6 @@ export class Store {
     memories: [] as Memory[],
     connectors: [] as Connector[],
     artifacts: [] as Artifact[],
-    computers: {} as Record<string, ComputerInfo>, // by agent
-    browsers: {} as Record<string, BrowserView>, // by agent
-    isolatedComputers: false,
     // People: who has access, who this phone is, and what waits on them. An older server sends none of this.
     people: [] as Person[],
     former: [] as Person[],
@@ -197,6 +193,7 @@ export class Store {
       this.s.routines = []
       this.s.memories = []
       this.skillBook.left()
+      this.computers.left()
       this.s.people = []
       this.s.connectors = []
       this.s.artifacts = []
@@ -225,12 +222,6 @@ export class Store {
   set memories(v: Memory[]) { this.set('memories', v) }
   get connectors(): Connector[] { return this.s.connectors }
   set connectors(v: Connector[]) { this.set('connectors', v) }
-  get computers(): Record<string, ComputerInfo> { return this.s.computers }
-  set computers(v: Record<string, ComputerInfo>) { this.set('computers', v) }
-  get browsers(): Record<string, BrowserView> { return this.s.browsers }
-  set browsers(v: Record<string, BrowserView>) { this.set('browsers', v) }
-  get isolatedComputers(): boolean { return this.s.isolatedComputers }
-  set isolatedComputers(v: boolean) { this.set('isolatedComputers', v) }
   get people(): Person[] { return this.s.people }
   set people(v: Person[]) { this.set('people', v) }
   get former(): Person[] { return this.s.former }
@@ -540,10 +531,7 @@ export class Store {
       this.s.memories = snap.memories
       this.s.connectors = snap.connectors
       this.skillBook.opened(snap.skills)
-      this.s.isolatedComputers = snap.isolatedComputers
       this.s.artifacts = snap.artifacts.filter((a) => !this.history.gone(a.conversationId))
-      this.s.computers = Object.fromEntries(snap.computers.map((c) => [c.agentId, c]))
-      this.s.browsers = Object.fromEntries(snap.browsers.map((b) => [b.agentId, b]))
       this.s.people = snap.people
       this.s.former = snap.former
       this.s.you = snap.you
@@ -570,6 +558,7 @@ export class Store {
       this.loaded = true
       this.s.phase = 'live'
       this.changed()
+      this.computers.doubt()
       this.loadOpenReplies(snap.proposedIn)
       if (this.newsMeanwhile) {
         void this.readInbox()
@@ -654,8 +643,7 @@ export class Store {
       case 'connector': this.connectors = upsert(this.connectors, e.connector, (x) => x.id); break
       case 'connectorRemoved': this.connectors = this.connectors.filter((c) => c.id !== e.id); break
       case 'artifact': this.s.artifacts = upsert(this.s.artifacts, e.artifact, (x) => x.id); this.changed(); break
-      case 'computer': this.computers = { ...this.computers, [e.computer.agentId]: e.computer }; break
-      case 'browser': this.browsers = { ...this.browsers, [e.view.agentId]: e.view }; break
+      case 'agentComputers': this.computers.news(); break
       // A person's own settings come without the company's picture.
       case 'settings': this.settings = this.onPostgres ? e.settings.withPicture(this.settings.workspacePicture) : e.settings; break
       case 'workspacePicture': this.settings = this.settings.withPicture(e.picture); break
@@ -674,6 +662,7 @@ export class Store {
         if ((this.me?.name ?? '').length > 0) this.needsName = false
         this.withdrawRoutines(() => true)
         this.withdrawInbox()
+        this.computers.doubt()
         break
       case 'personPicture': this.people = this.people.map((p) => (p.id === e.id ? p.copy({ picture: e.picture }) : p)); break
       case 'inbox':
@@ -706,7 +695,7 @@ export class Store {
         this.withdrawRoutines(() => true)
         this.withdrawInbox()
         break
-      case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); break
+      case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); this.computers.doubt(); break
       case 'skillsChanged': break // the SkillBook heard it
       case 'other': break
     }
@@ -1281,17 +1270,6 @@ export class Store {
     }
   }
 
-  /** A page an agent serves on the server (http://127.0.0.1:<port>/…), at the address the phone reaches it by. */
-  reachable(url: string): string | null {
-    let u: URL
-    try { u = new URL(url) } catch { return null }
-    const port = Number(u.port)
-    if (u.protocol !== 'http:' || (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') || !(port > 0)) return null
-    let path = u.pathname.length === 0 ? '/' : u.pathname
-    if (u.search.length > 0) path += u.search
-    return this.server.origin.replace(/\/+$/, '') + `/preview/${port}${path}`
-  }
-
   // MARK: what the "Tucano completo" did, now here: the same calls its page makes
 
   /** A call whose refusal the form shows: it throws the server's own words. */
@@ -1477,11 +1455,17 @@ export class Store {
   removeSkill(s: Skill): Promise<boolean> { return this.said(this.skillBook.remove(s), t('Não consegui apagar.')) }
   restoreSkill(s: Skill, v: SkillVersion): Promise<boolean> { return this.said(this.skillBook.restore(s, v), t('Não consegui voltar.')) }
   /** Whether it went through; what the server refused goes to the banner. */
-  private async said(change: Promise<SkillChange>, failed: string): Promise<boolean> {
+  private async said(change: Promise<SkillChange | ComputerChange>, failed: string): Promise<boolean> {
     const end = await change
     if (end.kind === 'failed') this.problem = end.error instanceof Refusal && !end.error.offline ? `${failed} ${end.error.why}` : failed
     return end.kind === 'done'
   }
+
+  // the agents' computers
+  readonly computers = new ComputerBook(this, () => this.changed())
+  /** Shows the computers, and changes which agents may use one. */
+  get managesComputers(): boolean { return this.isAdmin && this.serves('agentComputers', 'setComputerAccess') }
+  allowComputer(agentId: string, allowed: boolean): Promise<boolean> { return this.said(this.computers.allow(agentId, allowed), t('Não consegui mudar o acesso.')) }
 
   // settings
   updateSettings(patch: Record<string, JSON>): Promise<void> { return this.act('updateSettings', { patch }, t('Não consegui salvar a configuração.')) }

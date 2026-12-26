@@ -56,10 +56,28 @@ export interface PhoneShelf {
   load: () => Promise<void>;
 }
 
+export interface PhoneAgent {
+  id: string;
+  name: string;
+  raw: Record<string, unknown>;
+}
+
 /** What the app holds and shows, live. */
 export interface PhoneStore {
-  agents: { id: string; raw: Record<string, unknown> }[];
+  agent: (id: string) => PhoneAgent | null;
+  agents: PhoneAgent[];
+  allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
   close: () => void;
+  computers: {
+    allows: (agentId: string) => boolean;
+    lost: boolean;
+    read: () => Promise<void>;
+    standing: (agent: PhoneAgent) => string | null;
+    view: {
+      agents: readonly string[];
+      runners: readonly { name: string; ready: number; standing: string }[];
+    } | null;
+  };
   conversations: { id: string }[];
   draft: (conversationId: string, thread: string | null) => string;
   keepDraft: (
@@ -69,9 +87,16 @@ export interface PhoneStore {
   ) => void;
   loadOlder: (conversationId: string) => Promise<boolean>;
   managesAgents: boolean;
+  managesComputers: boolean;
   messages: ReadonlyMap<string, { conversationId: string; text: string }>;
   phase: string;
+  problem: string | null;
+  request: (
+    method: string,
+    params?: Record<string, unknown>
+  ) => Promise<unknown>;
   start: () => void;
+  stop: () => void;
 }
 
 export interface PhoneApp {

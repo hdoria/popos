@@ -6,15 +6,15 @@ import { env, liveLink } from './live'
 
 /**
  * The rest of what the app reads, against a real server: usage, the wiki's extras, the server's own
- * MCPs, artifacts, computers. Only with TUCANO_TEST_MORE. Reads only, plus one tiny upload.
+ * MCPs, artifacts. Only with TUCANO_TEST_MORE. Reads only, plus one tiny upload.
  */
 describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_MORE'))('LiveMoreTests', () => {
-  test('usage, wiki extras, local MCPs, artifacts, computers, upload', async () => {
+  test('usage, wiki extras, local MCPs, artifacts, upload', async () => {
     const [link, events] = await liveLink()
     const snap = await link.call('snapshot', Snapshot)
     const kinds = [...new Set(snap.artifacts.map((a) => a.kind).filter((k): k is string => k !== null))].sort()
     console.log(
-      `artifacts: ${snap.artifacts.length} (${kinds.join(',')}), computers: ${JSON.stringify(snap.computers.map((c) => `${c.state ?? '?'}/${c.services?.length ?? 0}`))}, browsers: ${snap.browsers.length}, memories: ${snap.memories.length} pending ${snap.memories.filter((m) => m.state === 'pending').length}`,
+      `artifacts: ${snap.artifacts.length} (${kinds.join(',')}), memories: ${snap.memories.length} pending ${snap.memories.filter((m) => m.state === 'pending').length}`,
     )
     const img = snap.artifacts.find((a) => a.kind === 'image')
     if (img !== undefined) {
