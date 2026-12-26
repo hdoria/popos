@@ -2315,7 +2315,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toStrictEqual([]);
     }, 60_000);
 
-    it("sends a service nothing more, nor says what it said, once the routine is saved while it is read", async () => {
+    it("sends a service nothing more, nor says what it said, once the routine is turned off or changed while it is read", async () => {
       const fake = await service();
       const s = await server();
       const d = await shared(s, fake);

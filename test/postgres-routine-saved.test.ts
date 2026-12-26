@@ -384,7 +384,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
-    it("never sends a run that was still waiting when the routine was saved", async () => {
+    it("never sends a run that was still waiting when the request changed", async () => {
       const d = await setup(answer);
       await d.replies.stop();
       const first = await d.start();
@@ -406,7 +406,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       { attempt: "retry" as const, ended: "failed", step: failing },
       { attempt: "continue" as const, ended: "was cut", step: cut },
     ])(
-      "takes no new attempt ($attempt) at a run that $ended before the routine was saved",
+      "takes no new attempt ($attempt) at a run that $ended before someone else saved the routine",
       async ({ attempt, step }) => {
         const d = await setup(step, step);
         const first = await d.settled(await d.start());
