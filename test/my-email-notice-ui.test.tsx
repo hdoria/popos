@@ -1401,6 +1401,24 @@ describe("a code that could not be sent", () => {
       expect(page()).toStrictEqual({ ...isDone, mine: have(OLD) });
     });
 
+    it("says nothing of a read lost after another address was asked for", async () => {
+      const theirs = { email: THEIRS.email, resendAt: 3 };
+      await hasCode();
+      await asksAgain();
+      const first = held;
+      held = [];
+      // One more goes, and is answered: the form is free again.
+      await asksAgain();
+      await finds(NEXT);
+      await click(other);
+      await submit(THEIRS.email);
+      await answers("askMyEmail", { result: { ...CODE, ...theirs } });
+      await finds(pendingFor(theirs));
+      held = first;
+      await losesRead();
+      expect(page()).toStrictEqual(hasField);
+    });
+
     it("keeps what is typed as the code of the one before takes its place", async () => {
       await losesAsk();
       await type(THEIRS.email);

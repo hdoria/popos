@@ -428,22 +428,12 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
     if (pending === undefined) {
       setWriting(email);
     }
-    // Its code, or the address as mine: neither as it was before, unless the
-    // server answered that it was asked for.
-    const isThere =
-      (before?: {
-        email: string | undefined;
-        resendAt: number | undefined;
-      }): Lost["there"] =>
-      ({ email: now, pending: code }) =>
-        (code?.email === email && code.resendAt !== before?.resendAt) ||
-        (now === email && now !== before?.email);
-    // A code too new to be sent again is itself the answer.
+    // Its code, or the address as mine, and neither was there before. But a code
+    // too new to be sent again is itself the answer.
     const old = waiting !== undefined && waiting.resendAt <= Date.now();
-    const there = isThere({
-      email: confirmed.email,
-      resendAt: old ? waiting.resendAt : undefined,
-    });
+    const there: Lost["there"] = ({ email: now, pending: code }) =>
+      (code?.email === email && !(old && code.resendAt === waiting.resendAt)) ||
+      (now === email && now !== confirmed.email);
     await during({ email, there }, async () => {
       const asked = await call("askMyEmail", { email: asking });
       if ("retryAt" in asked) {
@@ -466,7 +456,11 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
             throw error_;
           }
           const words = message(error_);
-          waitsFor({ email, nth, there: isThere(), words });
+          // It was asked for: only nothing of it, nor of another one asked for
+          // since, leaves something to be said.
+          const answered: Lost["there"] = ({ email: now, pending: code }) =>
+            code !== undefined || now === email || now !== confirmed.email;
+          waitsFor({ email, nth, there: answered, words });
         }
       }
     });
