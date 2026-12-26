@@ -26,7 +26,8 @@ type Extract = (name: string, data: Buffer) => Promise<string>
 export type LinkRead = { title: string; text: string } | { blocked: string }
 export interface WikiSourcesOptions {
   extract?: Extract
-  readLink?: (url: string, destinations: DestinationRules) => Promise<LinkRead | undefined>
+  // As an agent's page is read (web-use.ts). `who`: the person whose link it is.
+  readLink?: (url: string, destinations: DestinationRules, signal: AbortSignal | undefined, stands: (() => Promise<boolean>) | undefined, who: string) => Promise<LinkRead | undefined>
 }
 type Revision = { documentId: string; documentVersion: number }
 type Contribution = Pick<typeof sources.$inferSelect, 'kind' | 'title' | 'body' | 'data'> & { url?: string }
@@ -207,7 +208,7 @@ export class PostgresWikiSources extends PostgresWiki {
     this.readingLinks.add(actorId)
     let page
     try {
-      page = await this.options.readLink?.(url.href, destinations)
+      page = await this.options.readLink?.(url.href, destinations, undefined, undefined, actorId)
     } catch (error) {
       if (error instanceof Refusal) throw error
       return unreadable()

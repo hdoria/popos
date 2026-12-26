@@ -173,11 +173,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       };
       server = agentChat(pool, {
-        readPage: async (url, rules, signal, stands) => {
+        readPage: async (url, rules, signal, stands, who) => {
           opened.push(url);
           return o.read === undefined
             ? { text: `Ten a month at ${url}`, title: "Plans" }
-            : await o.read(url, rules, signal, stands);
+            : await o.read(url, rules, signal, stands, who);
         },
         revocations: revocationsOf(alpha),
         service,
@@ -711,11 +711,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("asks again whether a page may be opened when its turn comes", async () => {
       const stood: boolean[] = [];
+      const theirs: boolean[] = [];
       const waited = async (
         change: (d: Awaited<ReturnType<typeof setup>>) => Promise<unknown>
       ): Promise<void> => {
         const d = await setup([open(PLANS), says("It didn't open.")], {
-          read: async (_url, _rules, _signal, stands) => {
+          read: async (_url, _rules, _signal, stands, who) => {
+            theirs.push(who === d.actor);
             stood.push(await stands());
             await change(d);
             stood.push(await stands());
@@ -738,6 +740,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await new PostgresAdministration(pool).removePerson(owner, d.actor);
       });
       expect(stood).toStrictEqual([true, false, true, false, true, false]);
+      // Read as the person's who asked.
+      expect(theirs).toStrictEqual([true, true, true]);
     }, 90_000);
 
     it("opens nothing for what nobody said to it, as a channel's lead", async () => {

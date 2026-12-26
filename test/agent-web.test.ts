@@ -3,7 +3,7 @@
 // the reader are the test's own, and nothing leaves this computer. What only
 // PostgreSQL tells is in postgres-agent-web.test.ts.
 import type { Pool, PoolClient } from "pg";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, test, vi } from "vitest";
 
 import type { Asked } from "../src/core/postgres/agent-access";
 import { ReadersBusy } from "../src/core/postgres/readers-busy";
@@ -222,16 +222,20 @@ const setup = (
 ) => {
   const database = databaseWith(o);
   const opened: string[] = [];
-  const use = new WebUse(database.pool, async (url, rules, signal, stands) => {
-    opened.push(url);
-    return await (
-      o.read ?? (async () => await Promise.resolve(page("Ten a month")))
-    )(url, rules, signal, stands);
-  });
+  const use = new WebUse(
+    database.pool,
+    async (url, rules, signal, stands, who) => {
+      opened.push(url);
+      return await (
+        o.read ?? (async () => await Promise.resolve(page("Ten a month")))
+      )(url, rules, signal, stands, who);
+    }
+  );
   const open = async (
     url: string,
     signal = new AbortController().signal,
-    visited = new Set<string>()
+    visited = new Set<string>(),
+    who = "person-1"
   ) =>
     await use.open(
       { name: "web_read", url },
@@ -241,6 +245,7 @@ const setup = (
         requestId: "message-1",
         signal,
         visited,
+        who,
       }
     );
   return { ...database, open, opened, use };
@@ -517,6 +522,34 @@ describe("a page an agent asks to open", () => {
     expect(late?.output).toContain("time_limit");
     expect(d.opened).toHaveLength(3);
   });
+});
+
+test("someone's slow pages keep nobody else's from being read", async () => {
+  const read: { come: (value: LinkRead) => void; who: string }[] = [];
+  const d = setup({
+    read: async (_url, _rules, _signal, _stands, who) =>
+      // oxlint-disable-next-line promise/avoid-new -- the test says when each page comes
+      await new Promise<LinkRead>((resolve) => {
+        read.push({ come: resolve, who });
+      }),
+  });
+  const open = async (who: string) =>
+    await d.open(PLANS, undefined, undefined, who);
+  const theirs = [open("ana"), open("ana"), open("ana")];
+  await expect.poll(() => read.length).toBe(2);
+  const other = open("bia");
+  await expect
+    .poll(() => read.map(({ who }) => who))
+    .toStrictEqual(["ana", "ana", "bia"]);
+  read[2]?.come(page("Bia's"));
+  await expect(other).resolves.toHaveProperty("page");
+  // Ana's third waits for one of hers, whoever else ends.
+  expect(read).toHaveLength(3);
+  read[0]?.come(page("one"));
+  await expect.poll(() => read.length).toBe(4);
+  read[1]?.come(page("two"));
+  read[3]?.come(page("three"));
+  await expect(Promise.all(theirs)).resolves.toHaveLength(3);
 });
 
 const wrote = async (text: string): Promise<PoolClient> =>

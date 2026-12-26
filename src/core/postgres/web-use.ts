@@ -37,7 +37,9 @@ export type ReadPage = (
   signal: AbortSignal,
   // Asked right before anything leaves, since a page may wait long for its turn. False: nothing does. Asked again before
   // the page is opened, since it may be long in coming. False: it isn't read.
-  stands: () => Promise<boolean>
+  stands: () => Promise<boolean>,
+  // The person who asked: the readers go round between people.
+  who: string
 ) => Promise<LinkRead | undefined>;
 
 export interface Opened {
@@ -51,13 +53,22 @@ interface Opening {
   permit: Permit;
   requestId: string;
   signal: AbortSignal;
+  // The person who asked.
+  who: string;
   // The addresses this answer already asked for. This one joins them as it goes out, whatever comes back.
   visited: Set<string>;
 }
 
-// Pages all answers read at the same time: what one reader takes (src/server/document-reader.ts). The wiki's links don't
-// count here, and files, links and pages take turns there.
+// Pages one person's answers read at the same time: what one reader takes of a person (src/server/document-reader.ts).
+// The wiki's links don't count here, and files, links and pages take turns there. By person, so one with many slow
+// pages keeps nobody else's from that line.
 const PAGES_AT_ONCE = 2;
+
+// A person's pages: how many are read, and what wakes those that wait.
+interface Line {
+  reading: number;
+  waiting: (() => void)[];
+}
 
 // An address as far as the next space, and as far as what Markdown or a table puts after one.
 const WRITTEN = [
@@ -218,8 +229,7 @@ export async function offersWeb(
 export class WebUse {
   private readonly pool: Pool;
   private readonly readPage: ReadPage;
-  private reading = 0;
-  private readonly waiting: (() => void)[] = [];
+  private readonly lines = new Map<string, Line>();
 
   constructor(pool: Pool, readPage: ReadPage) {
     this.pool = pool;
@@ -228,13 +238,13 @@ export class WebUse {
 
   // One call of an answer. Null: it may no longer go on.
   async open(call: WebCall, o: Opening): Promise<Opened | null> {
-    if (!(await this.turn(o.signal))) {
+    if (!(await this.turn(o))) {
       return { output: failure("time_limit") };
     }
     try {
       return await this.read(call, o);
     } finally {
-      this.release();
+      this.release(o.who);
     }
   }
 
@@ -345,7 +355,8 @@ export class WebUse {
         address,
         rules,
         o.signal,
-        async () => await this.stands(address, o)
+        async () => await this.stands(address, o),
+        o.who
       );
     } catch (error) {
       // Busy is the server's own word, and the only one that is passed on. It is said only while the site was asked for
@@ -367,13 +378,15 @@ export class WebUse {
     });
   }
 
-  // Waits for room to read a page, in order. False: the answer ended first.
-  private async turn(signal: AbortSignal): Promise<boolean> {
+  // Waits for room to read a page, in order among the person's own. False: the answer ended first.
+  private async turn({ signal, who }: Opening): Promise<boolean> {
     if (signal.aborted) {
       return false;
     }
-    if (this.reading < PAGES_AT_ONCE) {
-      this.reading += 1;
+    const line = this.lines.get(who) ?? { reading: 0, waiting: [] };
+    this.lines.set(who, line);
+    if (line.reading < PAGES_AT_ONCE) {
+      line.reading += 1;
       return true;
     }
     // oxlint-disable-next-line promise/avoid-new -- woken by whoever ends, or by the answer's own end
@@ -383,21 +396,25 @@ export class WebUse {
         resolve(true);
       };
       const stop = (): void => {
-        this.waiting.splice(this.waiting.indexOf(go), 1);
+        line.waiting.splice(line.waiting.indexOf(go), 1);
         resolve(false);
       };
-      this.waiting.push(go);
+      line.waiting.push(go);
       signal.addEventListener("abort", stop, { once: true });
     });
   }
 
-  // To the next in line, if any.
-  private release(): void {
-    const wake = this.waiting.shift();
-    if (wake === undefined) {
-      this.reading -= 1;
-    } else {
+  // To the next of theirs in line, if any.
+  private release(who: string): void {
+    const line = this.lines.get(who);
+    const wake = line?.waiting.shift();
+    if (wake !== undefined) {
       wake();
+    } else if (line !== undefined) {
+      line.reading -= 1;
+      if (line.reading === 0) {
+        this.lines.delete(who);
+      }
     }
   }
 }

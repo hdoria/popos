@@ -29,7 +29,8 @@ let processes = 0
 // of its own (`download`), so a slow site keeps nobody else waiting. `waitMs`: how long it waits for all of them
 // before its person is told that the readers are busy.
 export interface ReaderLeave {
-  download: () => Promise<Give>
+  // `who`: the person whose page it is. Without one it counts as nobody else's.
+  download: (who?: string) => Promise<Give>
   // `alone`: whether no other reader has a process now.
   room: (alone: boolean) => boolean
   turn: () => Promise<Give>
@@ -54,12 +55,13 @@ const READING = '(reading)'
 // What a server's readers wait on: `room`, one of the turns its openings take, and for a page first one of the places
 // of `downloads`.
 export const serverReadings = (openings: Turns, o: { downloads: Turns; room: ReaderLeave['room']; turnMs: number; waitMs: number }): ReaderLeave => {
-  let pages = 0
+  let nobodys = 0
   return {
-    // Each under a name of its own, since the places go one at a time for each name.
-    download: async () => {
-      pages += 1
-      return await o.downloads.take(String(pages), o.turnMs)
+    // Under their name, since the places go one at a time for each name and round between them: someone with many slow
+    // links stands in line once, and holds up another person's by one of them at most.
+    download: async (who) => {
+      nobodys += who === undefined ? 1 : 0
+      return await o.downloads.take(who ?? `(page ${nobodys})`, o.turnMs)
     },
     room: o.room,
     turn: async () => await openings.take(READING, o.turnMs),
@@ -203,6 +205,8 @@ interface Reading {
   // Whether it may still be read, asked when its turn comes, and for a page also when its place to be downloaded does.
   stands?: (() => Promise<boolean>) | undefined
   timeout: number
+  // The person whose link it is.
+  who?: string | undefined
   // What its person is told when the readers are busy.
   words: string
 }
@@ -314,7 +318,7 @@ async function fileOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
 async function pageOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
   const began = Date.now()
   const last = began + asked.waitMs + r.timeout
-  const place = await admitted(asked, 0, asked.download, () => new ReadersBusy(r.words), began + asked.waitMs, r.signal)
+  const place = await admitted(asked, 0, async () => await asked.download(r.who), () => new ReadersBusy(r.words), began + asked.waitMs, r.signal)
   if (place === undefined) {
     return undefined
   }
@@ -350,11 +354,15 @@ async function pageOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
 }
 
 function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-document.js'), timeout = 20_000) {
-  let active = 0
-  return async (request: ReadRequest, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<unknown> => {
-    const asked = { entry, request, signal, stands, timeout, words: L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy') }
-    if (active >= 2) throw new ReadersBusy(asked.words)
-    active++
+  // How many it has, by person where a server has them wait in line: a link that waits there holds nothing, so one
+  // person's say nothing to another. All together otherwise: a file is held while it waits.
+  const active = new Map<string, number>()
+  return async (request: ReadRequest, signal?: AbortSignal, stands?: () => Promise<boolean>, who?: string): Promise<unknown> => {
+    const asked = { entry, request, signal, stands, timeout, who, words: L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy') }
+    const whose = leave !== undefined && 'url' in request ? who ?? '' : ''
+    const others = active.get(whose) ?? 0
+    if (others >= 2) throw new ReadersBusy(asked.words)
+    active.set(whose, others + 1)
     try {
       if (leave === undefined) {
         return await inTurn(async () => await readWhole(asked), signal)
@@ -369,7 +377,12 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
       // Starting or stopping the reader can also fail. Keep those details inside the server.
       return undefined
     } finally {
-      active--
+      const left = (active.get(whose) ?? 0) - 1
+      if (left > 0) {
+        active.set(whose, left)
+      } else {
+        active.delete(whose)
+      }
     }
   }
 }
@@ -384,8 +397,8 @@ export function documentReader(entry?: string | URL, timeout?: number) {
 
 export function linkReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
-  return async (url: string, destinations: DestinationRules, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<LinkRead | undefined> => {
-    const page = await read({ url, destinations }, signal, stands)
+  return async (url: string, destinations: DestinationRules, signal?: AbortSignal, stands?: () => Promise<boolean>, who?: string): Promise<LinkRead | undefined> => {
+    const page = await read({ url, destinations }, signal, stands, who)
     if (typeof page === 'object' && page !== null && 'blocked' in page && typeof page.blocked === 'string') {
       return { blocked: page.blocked }
     }

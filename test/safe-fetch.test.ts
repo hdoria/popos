@@ -67,6 +67,8 @@ describe('a guarded fetch', () => {
     expect(Buffer.concat(pieces).toString()).toBe('0123456789'.repeat(1000))
     // Ten thousand came: nine times 1,024, and fewer than that after them.
     expect(pieces.length).toBeLessThan(1100)
+    // As they are kept: in one piece, it would be a copy of all of it.
+    expect(pieces.length).toBeGreaterThan(9)
   })
 
   it.each(['large-header', 'large-stream'])('closes an oversized response without waiting for its end (%s)', async path => {

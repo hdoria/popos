@@ -101,8 +101,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
         events.push(event)
         committed.push(sql.query('SELECT id FROM wiki_sources WHERE url = $1', [url]).then(q => q.rowCount))
       }
-    }, pool, { readLink: async address => {
+    }, pool, { readLink: async (address, _destinations, _signal, _stands, who) => {
       expect(pool.totalCount - pool.idleCount).toBe(0)
+      expect(who).toBe(member)
       urls.push(address)
       return { title: '  Equipe\n de teste ', text: ' Dados da página. ' }
     } })

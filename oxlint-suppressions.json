@@ -27529,9 +27529,6 @@
     "curly": {
       "count": 2
     },
-    "no-plusplus": {
-      "count": 2
-    },
     "promise/avoid-new": {
       "count": 1
     },
