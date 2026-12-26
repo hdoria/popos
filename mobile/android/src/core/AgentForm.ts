@@ -1,5 +1,6 @@
 import { type AiChoice, decodeChoice, sameChoice } from './AiOptions'
 import { type Agent, type Conversation, type JSON, type Person, arr, at, bool, deepEqual, obj, str } from './Models'
+import { asServerKeeps } from './Names'
 
 // Making an agent and changing one, as the server takes it (`createAgent`, `updateAgent`,
 // `setChannelMembers`, `draftAgent`): what each call carries, and nothing the server has no field for.
@@ -149,11 +150,11 @@ export function channelChanges(agentId: string, was: AgentFields, now: AgentFiel
 }
 
 const spaced = (text: string): string => text.replace(/\s+/g, ' ').trim()
-/** Every field `changes` sends, in the order the form shows them, and when two of them are the same to the server. */
+/** Every field `changes` sends, in the order the form shows them, and when two of them are the same to the server: it keeps a role as a name, once made one line. */
 const sameField = {
-  name: (a: AgentFields, b: AgentFields) => spaced(a.name) === spaced(b.name),
+  name: (a: AgentFields, b: AgentFields) => asServerKeeps(a.name) === asServerKeeps(b.name),
   handle: (a: AgentFields, b: AgentFields) => a.handle === b.handle,
-  role: (a: AgentFields, b: AgentFields) => spaced(a.role) === spaced(b.role),
+  role: (a: AgentFields, b: AgentFields) => asServerKeeps(spaced(a.role)) === asServerKeeps(spaced(b.role)),
   instructions: (a: AgentFields, b: AgentFields) => a.instructions.trim() === b.instructions.trim(),
   look: (a: AgentFields, b: AgentFields) => deepEqual(a.look, b.look),
   effort: (a: AgentFields, b: AgentFields) => a.effort === b.effort,
@@ -215,8 +216,8 @@ export function handleProblem(handle: string, id: string | null, agents: readonl
   return agents.some((a) => a.id !== id && a.handle.toLowerCase() === handle) ? 'taken' : null
 }
 
-/** A name without what the server doesn't tell apart: capitals, accents, spaces. */
-const nameKey = (name: string): string => name.normalize('NFKC').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
+/** A name without what the server doesn't tell apart: capitals, accents, spaces, what can't be seen. */
+const nameKey = (name: string): string => spaced(asServerKeeps(name).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase())
 
 export type FormProblem = 'name-taken' | 'handle-invalid' | 'handle-taken'
 

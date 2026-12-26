@@ -328,6 +328,30 @@ struct AgentFormTests {
         #expect(again.overwritten(saved, since: try opened(), known: [.init(mine)]) == [])
     }
 
+    private struct NameCase: Decodable { let typed: String, kept: String }
+
+    /// The same table runs on the Android app, and there on the server's own rule too (Preferences.test.ts).
+    @Test func whatWasSavedIsNotSomeoneElsesThoughTheServerKeepsItWrittenAnotherWay() throws {
+        let mobile = (0..<5).reduce(URL(filePath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        let cases = try JSONDecoder().decode([NameCase].self, from: Data(contentsOf: mobile.appending(path: "name-cases.json")))
+        #expect(!cases.isEmpty)
+        let was = try opened()
+        for name in cases {
+            let shown = Comment(rawValue: "\(name.typed.unicodeScalars.map(\.value))")
+            #expect(try now { $0.name = name.typed }.overwritten(try theirs(["name": .string(name.kept)]), since: was) == [], shown)
+            // A tab parts two words of a role, and goes from a name.
+            let role = name.typed.contains("\t") ? "Ana Prado" : name.kept
+            #expect(try now { $0.role = name.typed }.overwritten(try theirs(["role": .string(role)]), since: was) == [], shown)
+            var asked = AgentFields()
+            asked.name = name.typed
+            let made = try theirs(["name": .string(name.kept), "instructions": .string("")])
+            #expect(LostCreation(asked: asked, before: []).made(named: name.typed, among: [made]) != nil, shown)
+        }
+        // One emoji is not another.
+        let mine = try now { $0.name = "Ana 👩‍💻"; $0.role = "Dev 👩‍💻" }
+        #expect(mine.overwritten(try theirs(["name": .string("Ana 👩‍🔬"), "role": .string("Dev 👩‍🔬")]), since: was) == [.name, .role])
+    }
+
     @Test func whatThePersonChoseToReplaceIsAskedNoMoreAndWhatChangedAfterTheyChoseIs() throws {
         let was = try opened(), mine = try now { $0.role = "Meu"; $0.instructions = "As minhas." }
         let seen = try theirs(["role": .string("Dela")]), known = [AgentFields.Known(AgentFields(seen, in: []), only: [.role])]

@@ -278,24 +278,7 @@ public struct ProfileChange: Sendable {
     /// All that was sent is what the server has now: saved, though no answer said so.
     public func saved(in me: Person?) -> Bool {
         guard let me else { return false }
-        return (name.map(Self.asServerKeeps) ?? me.name) == me.name && (about ?? me.about) == me.about && (picture ?? me.picture) == me.picture
-    }
-
-    /// A name as the server keeps it (src/shared/names.ts): what it has may not be what was typed.
-    private static func asServerKeeps(_ name: String) -> String {
-        let seen = name.precomposedStringWithCompatibilityMapping.unicodeScalars.filter { !invisible($0) }
-        return seen.split(whereSeparator: \.properties.isWhitespace).map { String($0) }.joined(separator: " ")
-    }
-
-    private static func invisible(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.properties.generalCategory {
-        case .format, .control: return true
-        default: break
-        }
-        switch scalar.value {
-        case 0x034F, 0x17B4...0x17B5, 0x180B...0x180F, 0xFE00...0xFE0F, 0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0: return true
-        default: return false
-        }
+        return (name.map(\.asServerKeeps) ?? me.name) == me.name && (about ?? me.about) == me.about && (picture ?? me.picture) == me.picture
     }
 }
 

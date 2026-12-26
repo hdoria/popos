@@ -243,6 +243,22 @@ test('saved already, and asked again because a channel did not take it, there is
   expect(overwritten(was, mine, theirs({ name: 'Ana Lia', role: 'Meu', instructions: 'As minhas.' }))).toEqual([])
 })
 
+/** The same table runs on the iPhone's Core, and on the server's own rule (Preferences.test.ts). */
+const names = JSON.parse(readFileSync(new URL('../../../../name-cases.json', import.meta.url), 'utf8')) as { typed: string; kept: string }[]
+
+test.each(names)('$typed, once saved, is not someone else’s: the server keeps it as $kept', ({ typed, kept }) => {
+  expect(overwritten(was, now({ name: typed }), theirs({ name: kept }))).toEqual([])
+  // A tab parts two words of a role, and goes from a name.
+  const role = typed.includes('\t') ? 'Ana Prado' : kept
+  expect(overwritten(was, now({ role: typed }), theirs({ role }))).toEqual([])
+  const lost = { asked: { ...newAgent, name: typed, instructions: 'Escreva.' }, before: new Set<string>() }
+  expect(madeAfterAll(lost, typed, [Agent.decode({ id: 'novo', name: kept, instructions: 'Escreva.' })])?.id).toBe('novo')
+})
+
+test('one emoji is not another', () => {
+  expect(overwritten(was, now({ name: 'Ana 👩‍💻', role: 'Dev 👩‍💻' }), theirs({ name: 'Ana 👩‍🔬', role: 'Dev 👩‍🔬' }))).toEqual(['name', 'role'])
+})
+
 test('what the person chose to replace is asked no more, and what changed after they chose is', () => {
   const mine = now({ role: 'Meu', instructions: 'As minhas.' })
   const seen = theirs({ role: 'Dela' })

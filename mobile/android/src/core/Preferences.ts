@@ -1,5 +1,6 @@
 import { clip } from "./AgentForm";
 import { type JSON, deepEqual, obj } from "./Models";
+import { asServerKeeps } from "./Names";
 
 interface Pick {
   // What the person wants now, and what is on its way to the server.
@@ -212,17 +213,6 @@ export interface ProfileChange {
   /** Null takes it off. */
   readonly picture?: string | null;
 }
-
-const INVISIBLE =
-  /\u034F|[\u17B4\u17B5]|[\u180B-\u180F]|[\uFE00-\uFE0F]|[\p{Cf}\p{Cc}\u115F\u1160\u2800\u3164\uFFA0]/gu;
-
-/** A name as the server keeps it (src/shared/names.ts): what it has may not be what was typed. */
-const asServerKeeps = (name: string): string =>
-  name
-    .normalize("NFKC")
-    .replace(INVISIBLE, "")
-    .replace(/\s+/gu, " ")
-    .trim();
 
 /** All that was sent is what the server has now: saved, though no answer said so. */
 export const profileHas = (

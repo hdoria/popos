@@ -20,10 +20,10 @@ extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
     var spaced: String { replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmed }
 
-    /// A name without what the server doesn't tell apart: capitals, accents, spaces.
+    /// A name without what the server doesn't tell apart: capitals, accents, spaces, what can't be seen.
     var nameKey: String {
         let marks: Set<Unicode.GeneralCategory> = [.nonspacingMark, .spacingMark, .enclosingMark]
-        let plain = precomposedStringWithCompatibilityMapping.decomposedStringWithCanonicalMapping.unicodeScalars.filter { !marks.contains($0.properties.generalCategory) }
+        let plain = asServerKeeps.decomposedStringWithCanonicalMapping.unicodeScalars.filter { !marks.contains($0.properties.generalCategory) }
         return String(String.UnicodeScalarView(plain)).lowercased().spaced
     }
 }
@@ -168,12 +168,12 @@ public struct AgentFields: Equatable, Sendable {
     /// Every field `changes` sends, by its name there, in the order the form shows them.
     public enum Sent: String, CaseIterable, Sendable { case name, handle, role, instructions, look, effort, web, wiki, ai }
 
-    /// The two are the same to the server, which trims a text and keeps the spaces of a name as one.
+    /// The two are the same to the server, which trims a text, and keeps a name, and a role made one line, less what can't be seen.
     private func same(_ field: Sent, as other: AgentFields) -> Bool {
         switch field {
-        case .name: name.spaced == other.name.spaced
+        case .name: name.asServerKeeps == other.name.asServerKeeps
         case .handle: handle == other.handle
-        case .role: role.spaced == other.role.spaced
+        case .role: role.spaced.asServerKeeps == other.role.spaced.asServerKeeps
         case .instructions: instructions.trimmed == other.instructions.trimmed
         case .look: look == other.look
         case .effort: effort == other.effort
