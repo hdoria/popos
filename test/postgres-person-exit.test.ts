@@ -89,7 +89,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('leaving and purging a pe
     expect(effects).toEqual({
       keeperMessages: { [group]: expect.any(String) },
       notices: [{ type: 'person-removed', id }], invitesRevoked: [pending.id], changedChannels: [group],
-      routinesOff: true
+      stopped: { replies: [], routines: true }
     })
     for (const token of [key, second!.key]) {
       expect(await people.authenticate(token)).toBeUndefined()

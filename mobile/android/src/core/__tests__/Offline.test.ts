@@ -1,71 +1,28 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { speakAs } from '../../app/Account'
 import { shareExport, writeExport } from '../../app/ExportFile'
+import { Links } from '../../app/Links'
 import { Offline, eraseOffline } from '../../app/Offline'
+import { pickedSource } from '../../app/PickedFile'
 import { Servers } from '../../app/Servers'
+import { disk, provider, storage } from '../../app/__tests__/phone'
 import { Snapshot } from '../Models'
 
-const disk = vi.hoisted(() => new Map<string, string>())
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, multiRemove: async () => {} } }))
+vi.mock('@react-native-async-storage/async-storage', () => import('../../app/__tests__/phone'))
+vi.mock('expo-crypto', () => import('../../app/__tests__/phone'))
+vi.mock('expo-file-system', () => import('../../app/__tests__/phone'))
+vi.mock('../../ui/L10n', () => ({ L10n: {}, t: (text: string) => text }))
+vi.mock('expo-linking', () => ({}))
 vi.mock('expo-device', () => ({}))
 vi.mock('../../app/Help', () => ({ Help: {} }))
 vi.mock('../../app/Secrets', () => ({ Secrets: {} }))
-vi.mock('../../ui/L10n', () => ({ t: (text: string) => text }))
-vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
-vi.mock('expo-file-system', () => {
-  class Directory {
-    path: string
-    constructor(...path: string[]) {
-      this.path = path.join('/')
-    }
-    get exists() {
-      return this.list().length > 0
-    }
-    create() {}
-    list() {
-      return [...disk.keys()]
-        .filter((p) => p.startsWith(this.path + '/'))
-        .map((p) => new File(this, p.slice(this.path.length + 1)))
-    }
-    delete() {
-      for (const f of this.list()) f.delete()
-    }
-  }
-  class File {
-    constructor(
-      public folder: Directory,
-      public name: string,
-    ) {}
-    get path() {
-      return this.folder.path + '/' + this.name
-    }
-    get exists() {
-      return disk.has(this.path)
-    }
-    create() {}
-    write(value: string) {
-      this.writeSync(value)
-    }
-    writeSync(value: string) {
-      disk.set(this.path, value)
-    }
-    textSync() {
-      return disk.get(this.path)
-    }
-    moveSync(other: File) {
-      other.writeSync(this.textSync()!)
-      this.delete()
-      this.name = other.name
-    }
-    delete() {
-      disk.delete(this.path)
-    }
-  }
-  return { File, Directory, Paths: { document: 'doc', cache: 'cache' } }
-})
 
 const media = { images: [], docs: [{ size: 3, mime: 'text/plain', name: 'nota.txt', data: 'YWJj', thumbnail: null }] }
 const exported = () => [...disk.keys()].filter((p) => p.startsWith('cache/'))
-beforeEach(() => disk.clear())
+beforeEach(() => {
+  disk.clear()
+  storage.clear()
+})
 
 test('restarting keeps a queued thread reply, but never automatically retries an interrupted request', () => {
   const box = new Offline('server')
@@ -80,6 +37,13 @@ test('restarting keeps a queued thread reply, but never automatically retries an
   expect(reopened.pending[0].docs).toEqual(media.docs)
   reopened.discard(reopened.pending[0])
   expect(new Offline('server').pending.map((p) => p.text)).toEqual(['Beta'])
+})
+
+test('a queued message keeps, over a restart, whether its files go to the agents and to which', () => {
+  const box = new Offline('server')
+  box.enqueue('chat', null, 'Read it', media, { any: true, to: ['lia'] })
+  box.enqueue('chat', null, 'Only here', media)
+  expect(new Offline('server').pending.map((p) => p.leave)).toEqual([{ any: true, to: ['lia'] }, undefined])
 })
 
 test('attachment drafts belong to one server and thread, and forgetting the server removes them', () => {
@@ -114,6 +78,19 @@ test('only the latest 300 messages are cached, without settings, run data or unr
   expect([...disk.values()].join('')).not.toContain('secret')
 })
 
+test('a message that was taken back is still one offline', () => {
+  const box = new Offline('one')
+  box.cache(Snapshot.decode({ messages: [{ id: 'kept', text: 'note', at: 1 }, { id: 'taken', text: '', at: 2, deletedAt: 3 }] }))
+  expect(box.recent()?.messages.map((m) => [m.id, m.deleted])).toEqual([['taken', true], ['kept', false]])
+})
+
+test("a routine's request whose run found nothing new still says so offline", () => {
+  const box = new Offline('one')
+  const author = { kind: 'routine', id: 'daily' }
+  box.cache(Snapshot.decode({ messages: [{ id: 'quiet', text: 'Any news?', at: 1, author, noNews: true }, { id: 'waiting', text: 'Any news?', at: 2, author }] }))
+  expect(box.recent()?.messages.map((m) => [m.id, m.noNews])).toEqual([['waiting', false], ['quiet', true]])
+})
+
 test('what the server answers is cached, so that offline the app offers what it did', () => {
   const box = new Offline('one')
   box.cache(Snapshot.decode({ postgres: { methods: ['send'] } }))
@@ -143,6 +120,22 @@ test('what agents keep, and what they propose to keep, never goes to the disk', 
   )
   expect(box.recent()?.messages).toHaveLength(1)
   expect([...disk.values()].join('')).not.toContain('memory-secret')
+})
+
+test('leaving a server takes the look of who was there, and not how dark this phone is', () => {
+  Links.setBlack(true)
+  Links.setAppearance('oled')
+  eraseOffline('one')
+  expect([Links.appearance, Links.black]).toEqual(['system', true])
+})
+
+test('leaving a server takes the language of who was there, and not the one of another server', async () => {
+  const opensWith = (server: string) => new Promise((speak) => speakAs(server, undefined, speak))
+  speakAs('one', 'en', () => {})
+  speakAs('two', 'en', () => {})
+  expect([await opensWith('one'), await opensWith('two')]).toEqual(['en', 'en'])
+  eraseOffline('one')
+  expect([await opensWith('one'), await opensWith('two')]).toEqual([null, 'en'])
 })
 
 test('a file of agents stays only while it is shared: gone when that ends, at the next one, and signed out', () => {
@@ -181,4 +174,18 @@ test('the app that took the file has a minute to read it, also when the sharing 
   } finally {
     vi.useRealTimers()
   }
+})
+
+test('the size of a file picked is what the phone says, or what the open file has, and never a guess', () => {
+  const size = (said?: number) => pickedSource({ uri: 'content://files/1', size: said }).size
+  provider.size = 9
+  expect([size(5), size(), size(0)]).toEqual([5, 9, 9])
+  // What comes through a pipe has none.
+  provider.size = 0
+  expect(size()).toBeNull()
+  provider.size = null
+  expect(size()).toBeNull()
+  expect(provider.open).toBe(0)
+  provider.closed = true
+  expect(size()).toBeNull()
 })

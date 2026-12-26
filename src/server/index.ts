@@ -93,7 +93,7 @@ import { answerRunner, isRunnerPath } from './runner-door.ts'
 import { basePath } from '../shared/base-path'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
-import { appFile } from './app-files'
+import { appFile, versionOf } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, roleLine, signinOf, unauthorizedText } from './people'
 import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
@@ -325,6 +325,9 @@ function index(): string {
   return brandIndex(readFileSync(join(page, 'index.html'), 'utf8'), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
     .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${WEB_VERSION}"></script>\n    <title>`)
+    // What opens the page again when the network loses the rest of it, by its content, for the browser to keep: coming
+    // back, it doesn't depend on the network that lost the rest.
+    .replace('"./lost-app.js"', `"./lost-app.js?v=${versionOf(join(page, 'lost-app.js')) ?? ''}"`)
     // Shown while the app's script and the workspace come down (seconds, more on a slow connection):
     // the app draws the same screen over it as soon as it starts (src/shared/boot-screen.ts).
     .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano', { product }), slow: L('server.index.takingLongerThanUsual') })}</div>`)
@@ -529,7 +532,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       // Someone removed: their page says so (the bridge reads the 401), and nothing more.
       if (r.status === 'removed') return forgettingPage(res, noAccessPage(brand.page), 401)
       if (url.pathname === CONNECTOR_CALLBACK) {
-        nobodyHere(res, brand.page, pageLang(req, undefined), signInReturnLink(publicUrl, url.searchParams))
+        nobodyHere(res, { appLink: signInReturnLink(publicUrl, url.searchParams), back: url.searchParams, brand: brand.page, connectors, lang: pageLang(req, undefined) })
         return
       }
       res.writeHead(401, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end(unauthorizedText(product))
@@ -647,8 +650,8 @@ function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
   const name = decodedPath(url.pathname)
   const path = name === undefined ? '' : normalize(join(page, name))
   if (!path.startsWith(page + sep)) return void res.writeHead(404, BASE_HEADERS).end()
-  // The app's own files: kept by the browser (for good, the hashed ones) and sent compressed (src/server/app-files.ts).
-  const out = appFile(path, page, TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream', { acceptEncoding: req.headers['accept-encoding'], ifNoneMatch: req.headers['if-none-match'] })
+  // The app's own files: kept by the browser (for good, those whose address says what is in them) and sent compressed (src/server/app-files.ts).
+  const out = appFile(path, page, TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream', { acceptEncoding: req.headers['accept-encoding'], ifNoneMatch: req.headers['if-none-match'], version: url.searchParams.get('v') ?? undefined })
   if (out.status === 404) return void res.writeHead(404, BASE_HEADERS).end('not found')
   res.writeHead(out.status, { ...BASE_HEADERS, ...out.headers }).end(req.method === 'HEAD' ? undefined : out.body)
 }
@@ -718,11 +721,28 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   let beatsSince = 0
   const stale = () => client && Date.now() - heard > (loaded ? 60_000 : 300_000)
   setInterval(() => stale() && restart(), 10_000)
-  window.addEventListener('online', () => (reloader.nudge(), stale() && restart()))
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && (reloader.nudge(), stale() && restart()))
-  let earlyRetries = 0
+  window.addEventListener('online', () => (reloader.nudge(), retryNow(), stale() && restart()))
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && (reloader.nudge(), retryNow(), stale() && restart()))
+  // The line refused before its first word: by the server while its database is away, or by a proxy that may block
+  // /events for good even though the page loads. No port has been handed over yet, so only the line is asked for
+  // again, for as long as it takes, and never the page: a refusal that doesn't end would reload it in a loop.
+  // A little later each time (1 s, 2 s, 4 s… up to 30 s), at a random moment of the wait's second half, so the pages
+  // refused together don't all come back together. One try at a time: the one that waits is brought forward when the
+  // network comes back or the page is on screen again, and the waits start short again.
+  let refusals = 0
+  let waitingRetry = null
+  const retry = () => {
+    clearTimeout(waitingRetry)
+    waitingRetry = null
+    if (!access.gone && !restarting) connect()
+  }
+  const retryNow = () => {
+    refusals = 0
+    if (waitingRetry !== null) retry()
+  }
+  // One for the page, however many lines it asks for: its port is handed over once, at the first hello.
+  const ch = new MessageChannel()
   const connect = () => {
-    const ch = new MessageChannel()
     const es = new EventSource('./events')
     stream = es
     let opened = false
@@ -753,14 +773,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
         if (gone) es.close()
         else if (loaded) restart()
         else if (opened) startOver()
-        // A proxy can block /events permanently even when the page loads.
-        // Before hello no port has been handed over. Retry only the stream,
-        // at most three times, so a refusal cannot cause a page reload loop.
-        else if (earlyRetries < 3) {
-          setTimeout(() => {
-            if (stream === es && !access.gone && !restarting) connect()
-          }, 1000 * 2 ** earlyRetries++)
-        }
+        else waitingRetry = setTimeout(retry, (Math.min(1000 * 2 ** refusals++, 30000) * (1 + Math.random())) / 2)
       })
     }
     es.onmessage = (e) => {
@@ -768,6 +781,10 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       const m = JSON.parse(e.data)
       if (m && m.notify) return notify(m.notify)
       if (!loaded && m && firstAsk !== null && m.id === firstAsk) {
+        // The server failed to read the first state, and may read it next time (its database was restarting). No state
+        // came, so the page starts over, and the app isn't told, as when its request fails for a moment (below). A
+        // refusal comes without the mark: the app is told, and the page stays, for reloading can't change it.
+        if (m.passing === true) return startOver()
         loaded = true
         try {
           sessionStorage.removeItem(TRIES)

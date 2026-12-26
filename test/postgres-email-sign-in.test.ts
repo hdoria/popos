@@ -25,6 +25,7 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
 import { emailText } from "../src/server/sign-in-email";
 import type { Person } from "../src/shared/types";
+import { Gate } from "./helpers/gate";
 import { waitFor } from "./helpers/postgres-page";
 import {
   cleanProof,
@@ -2306,6 +2307,69 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         );
         expect(rows).toHaveLength(0);
         log = [];
+      },
+      LATE
+    );
+
+    it.each([
+      ["went, when the one before it is refused after that", false],
+      ["could not go, when the one before it goes after that", true],
+    ])(
+      "still says that the last code asked for %s",
+      async (_what, unsent) => {
+        const { person } = await newcomer();
+        const [first, second] = [address(), address()];
+        const refused = unsent ? second : first;
+        const gate = new Gate();
+        const handed: string[] = [];
+        const pages: string[] = [];
+        // The mail server takes its time with the first message only.
+        const slow = new EmailOutbox(pool, {
+          mailer: {
+            close: () => {
+              count += 1;
+            },
+            send: async ({ to }) => {
+              handed.push(to);
+              if (to === first) {
+                await gate.passed();
+              }
+              if (to === refused) {
+                throw new MailRefusedError("refused", { cause: 550 });
+              }
+            },
+          },
+          secrets,
+          told: (personId) => {
+            pages.push(personId);
+          },
+          write: emailText,
+        });
+        const settings = new PostgresMyEmail(pool, {
+          kick: () => {
+            slow.kick();
+          },
+          secrets,
+        });
+        // Both at the same time by the clock: it isn't what tells them apart.
+        const now = Date.now();
+        const read = async () =>
+          await settings.read(confirming(person, second), now);
+        const says = { pending: { email: second, unsent } };
+        try {
+          await settings.ask(confirming(person, first), now);
+          await waitFor("the first on its way", () => handed.length === 1);
+          await settings.ask(confirming(person, second), now);
+          await waitFor("the second's end", queueEmpty);
+          expect(handed).toStrictEqual([first, second]);
+          await expect(read()).resolves.toMatchObject(says);
+        } finally {
+          gate.open();
+          // Back once the first ended too, with nothing left to write.
+          await slow.stop();
+        }
+        await expect(read()).resolves.toMatchObject(says);
+        expect(pages).toStrictEqual(unsent ? [person.id] : []);
       },
       LATE
     );

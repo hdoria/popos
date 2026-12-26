@@ -21,6 +21,9 @@ export function useReadAgain<Found>(
   found: Found | undefined;
   // What a change made here answered: newer than a read still on its way.
   keep: (now: Found) => void;
+  // For what the network lost at `nth`: reads again, unless a read that began
+  // later is here, or on its way.
+  readAfter: (nth: number) => void;
   // Called as a read made apart begins, gives its number and what keeps its
   // answer: over what began before it, and never over a read that began after it.
   reading: () => { keepRead: (now: Found) => void; nth: number };
@@ -34,8 +37,9 @@ export function useReadAgain<Found>(
   const [tries, setTries] = useState(0);
   const stop = useRef<() => void>(undefined);
   // Reads are numbered as they begin: the last one of all, the last one made
-  // here, and the one shown.
-  const reads = useRef({ last: 0, own: 0, shown: 0 });
+  // here, and the one shown. `coming` is the last one made here too, until the
+  // network loses it or the server refuses it.
+  const reads = useRef({ coming: 0, last: 0, own: 0, shown: 0 });
   const reading = (): { keepRead: (now: Found) => void; nth: number } => {
     reads.current.last += 1;
     const nth = reads.current.last;
@@ -59,6 +63,7 @@ export function useReadAgain<Found>(
       async () => {
         reads.current.last += 1;
         reads.current.own = reads.current.last;
+        reads.current.coming = reads.current.own;
         return await read();
       },
       (now) => {
@@ -68,6 +73,7 @@ export function useReadAgain<Found>(
         setLost(NOTHING_LOST);
       },
       (again, before) => {
+        reads.current.coming = 0;
         // The first one lost is not worth a word: the next is on its way. What
         // was said stays until an answer comes.
         setLost((last) => ({
@@ -79,16 +85,22 @@ export function useReadAgain<Found>(
     return stop.current;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the last two say the answer is old
   }, [read, when, tries]);
+  const retry = (): void => {
+    setTries((n) => n + 1);
+  };
   return {
     ...lost,
     found,
     keep: (now) => {
       reading().keepRead(now);
     },
-    reading,
-    retry: () => {
-      setTries((n) => n + 1);
+    readAfter: (nth) => {
+      if (Math.max(reads.current.coming, reads.current.shown) <= nth) {
+        retry();
+      }
     },
+    reading,
+    retry,
     shown,
   };
 }

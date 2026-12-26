@@ -49,7 +49,7 @@ private struct FirstStepsCard: View {
         case .agent: store.managesAgents
         case .task: !store.team.isEmpty || store.managesAgents
         case .invite: store.startsInvites
-        case .tool: ConnectorsScreen.offered(by: store)
+        case .tool: store.managesConnections && store.serves("connectService")
         case .alerts: store.serves("setPush")
         }
     }
@@ -147,7 +147,7 @@ private struct FirstStepsCard: View {
         case .agent: !store.team.isEmpty
         case .task: askedSomething
         case .invite: store.people.count > 1
-        case .tool: store.connectors.contains { $0.status == "connected" }
+        case .tool: store.connections?.list.isEmpty == false
         case .alerts: alerts == .authorized || alerts == .provisional || alerts == .ephemeral
         }
     }

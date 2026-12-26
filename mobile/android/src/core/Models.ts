@@ -1,6 +1,7 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
 import { AgentAccess } from './AgentAccess'
+import { type Arrival, type FirstSetup, arrivalOf, firstSetupOf } from './Preferences'
 import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
 import { Served } from './Served'
@@ -419,6 +420,8 @@ export class Conversation {
   readonly answers: string | null
   readonly lead: string | null
   readonly archived: boolean
+  /** The only ones who read a closed channel, and since when, as they came: only to tell a change (audienceLike). */
+  readonly people: JSON | null
 
   constructor(f: ConversationInit) {
     this.id = f.id
@@ -435,6 +438,7 @@ export class Conversation {
     this.answers = f.answers ?? null
     this.lead = f.lead ?? null
     this.archived = f.archived ?? false
+    this.people = f.people ?? null
   }
 
   get isChannel(): boolean {
@@ -444,6 +448,14 @@ export class Conversation {
   /** The same agents may answer here: a reply that could be asked again still can. */
   answersLike(other: Conversation): boolean {
     return deepEqual(this.members, other.members) && this.answers === other.answers && this.lead === other.lead && this.archived === other.archived
+  }
+
+  /** The same people read it, by the page's rule (store.ts conversationAudienceChanged): what they see of it is the same. */
+  audienceLike(other: Conversation): boolean {
+    return (
+      this.kind === other.kind && this.name === other.name && this.owner === other.owner && this.archived === other.archived &&
+      this.pair === other.pair && this.createdBy === other.createdBy && deepEqual(this.members, other.members) && deepEqual(this.people, other.people)
+    )
   }
 
   copy(p: Partial<ConversationInit> = {}): Conversation {
@@ -471,6 +483,7 @@ export class Conversation {
       answers: c.str('answers'),
       lead: c.str('lead'),
       archived: c.bool('archived', false),
+      people: c.maybe('people', Decodable.json),
     })
   }
 
@@ -526,45 +539,60 @@ export const Author = {
   },
 }
 
-export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer'>
+export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer' | 'written'>
 
 export class Message {
   readonly id: string
   /** On a thread's first message: what the thread covered. */
   readonly threadSummary: string | null
+  /** When that summary was written: what a change of it sends back (Summaries.ts). 0: none yet. */
+  readonly threadSummaryAt: number
+  /** Whoever wrote it took it back: only its place in the conversation is left. */
+  readonly deleted: boolean
   readonly conversationId: string
   readonly author: Author
-  readonly text: string
+  /** The words it came with. `text` is what shows. */
+  readonly written: string
   readonly at: number
   readonly threadId: string | null
   /** A note left in place of an answer: the reply failed. */
   readonly failed: boolean
   /** A question the agent asked, whose answer the inbox takes. */
   readonly asked: boolean
+  /** A routine's request whose run found nothing new and ended without a message. */
+  readonly noNews: boolean
 
   constructor(f: MessageInit) {
     this.id = f.id
     this.threadSummary = f.threadSummary ?? null
+    this.threadSummaryAt = f.threadSummaryAt ?? 0
+    this.deleted = f.deleted ?? false
     this.conversationId = f.conversationId ?? ''
     this.author = f.author ?? Author.System
-    this.text = f.text ?? ''
+    this.written = f.text ?? ''
     this.at = f.at ?? 0
     this.threadId = f.threadId ?? null
     this.failed = f.failed ?? false
     this.asked = f.asked ?? false
+    this.noNews = f.noNews ?? false
+  }
+
+  /** One taken back comes without words: every place that shows a message says so, in the app's language now. */
+  get text(): string {
+    return this.deleted ? L.t('Mensagem apagada') : this.written
   }
 
   get date(): Date {
     return new Date(Math.trunc(this.at))
   }
 
-  /** What an agent wrote in answer: not a note that it failed, nor a question of its own. */
+  /** What an agent wrote in answer: not a note that it failed, nor a question of its own, nor one taken back. */
   get isAnswer(): boolean {
-    return this.author.kind === 'agent' && !this.failed && !this.asked && this.text.length > 0
+    return this.author.kind === 'agent' && !this.failed && !this.asked && !this.deleted && this.text.length > 0
   }
 
   copy(p: Partial<MessageInit> = {}): Message {
-    return new Message({ ...this, ...p })
+    return new Message({ ...this, text: this.written, ...p })
   }
 
   equals(other: unknown): boolean {
@@ -573,9 +601,13 @@ export class Message {
 
   static decode(json: JSON): Message {
     const c = keyed(json)
+    const summary = obj(c.maybe('threadSummary', Decodable.json))
+    const deleted = c.dbl('deletedAt') !== null
     return new Message({
       id: c.need('id', Decodable.string),
-      threadSummary: plain(at(obj(c.maybe('threadSummary', Decodable.json)), 'text')) ?? null,
+      threadSummary: plain(at(summary, 'text')) ?? null,
+      threadSummaryAt: num(at(summary, 'at')) ?? 0,
+      deleted,
       conversationId: c.str('conversationId', ''),
       author: c.value('author', Author.System, Author),
       text: c.str('text', ''),
@@ -583,6 +615,7 @@ export class Message {
       threadId: c.str('threadId'),
       failed: c.bool('failed', false),
       asked: c.bool('asked', false),
+      noNews: c.bool('noNews', false),
     })
   }
 
@@ -1136,7 +1169,7 @@ export class WikiOp {
   static list: Decodable<WikiOp[]> = (json) => listOf(WikiOp)(json)
 }
 
-export type SettingsInit = Init<Settings, never, 'defaultLimit'>
+export type SettingsInit = Init<Settings, never, 'workspacePicture'>
 
 export class Settings {
   readonly workspaceName: string
@@ -1150,8 +1183,20 @@ export class Settings {
     this.raw = f.raw ?? {}
   }
 
-  get defaultLimit(): number {
-    return num(at(this.raw, 'defaultLimit')) ?? 20_000_000
+  /** The company's picture, a data URL. */
+  get workspacePicture(): string | null {
+    return str(at(this.raw, 'workspacePicture')) ?? null
+  }
+
+  /** A person's own settings come without what is the installation's: that stays as it was. */
+  after(was: Settings): Settings {
+    const kept = Object.fromEntries(['paused', 'workspacePicture'].flatMap((key) => (key in was.raw && !(key in this.raw) ? [[key, was.raw[key]!]] : [])))
+    return this.copy({ raw: { ...this.raw, ...kept } })
+  }
+
+  /** The same, with one of them changed. */
+  having(key: string, value: JSON): Settings {
+    return Settings.decode({ ...this.raw, [key]: value })
   }
 
   copy(p: Partial<SettingsInit> = {}): Settings {
@@ -1200,8 +1245,14 @@ export class Snapshot {
   readonly served: Served
   /** What this person may do with agents. */
   readonly agentAccess: AgentAccess
+  /** What the installation still lacks, for its owner. */
+  readonly firstSetup: FirstSetup | null
+  /** What receives this person, whom an invite just brought. */
+  readonly arrival: Arrival | null
   /** The conversations with a proposal waiting for this person. */
   readonly proposedIn: string[]
+  /** When people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did. */
+  readonly summaryFloor: number
   /** The time zone the server's clock is in, which routines run by. */
   readonly serverZone: string | null
 
@@ -1226,7 +1277,10 @@ export class Snapshot {
     this.atWork = f.atWork ?? []
     this.served = f.served ?? new Served()
     this.agentAccess = f.agentAccess ?? new AgentAccess()
+    this.firstSetup = f.firstSetup ?? null
+    this.arrival = f.arrival ?? null
     this.proposedIn = f.proposedIn ?? []
+    this.summaryFloor = f.summaryFloor ?? 0
     this.serverZone = f.serverZone ?? null
   }
 
@@ -1266,8 +1320,11 @@ export class Snapshot {
       atWork: atWorkAtOpening(postgres, conversations),
       served: c.maybe('postgres', Served) ?? new Served(),
       agentAccess,
+      firstSetup: firstSetupOf(postgres),
+      arrival: arrivalOf(postgres),
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
-      serverZone: str(at(obj(at(c.o, 'postgres')), 'timeZone')) ?? null,
+      summaryFloor: num(at(obj(postgres), 'summaryFloor')) ?? 0,
+      serverZone: str(at(obj(postgres), 'timeZone')) ?? null,
     })
   }
 
@@ -1291,6 +1348,8 @@ export class Person {
   readonly delegateUntil: number | null
   readonly seenAt: number | null
   readonly devices: number | null
+  /** A data URL. */
+  readonly picture: string | null
   /** A member who sees only what was picked for them (src/shared/access.ts restricted). */
   readonly limited: boolean
 
@@ -1303,6 +1362,7 @@ export class Person {
     this.delegateUntil = f.delegateUntil ?? null
     this.seenAt = f.seenAt ?? null
     this.devices = f.devices ?? null
+    this.picture = f.picture ?? null
     this.limited = f.limited ?? false
   }
 
@@ -1357,6 +1417,7 @@ export class Person {
       delegateUntil: c.dbl('delegateUntil'),
       seenAt: c.dbl('seenAt'),
       devices: c.int('devices'),
+      picture: c.str('picture'),
       limited: c.str('role') === 'member' && at(obj(at(c.o, 'access')) ?? {}, 'mode') === 'picked',
     })
   }

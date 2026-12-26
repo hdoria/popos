@@ -75,9 +75,14 @@ export async function giveMedia(
   kinds: readonly MediaKind[],
   // `seen`: the page is on screen, which it may have left while they answered.
   {
+    gotCamera,
     mayUseCamera,
     seen,
-  }: { mayUseCamera: () => Promise<boolean>; seen: () => boolean },
+  }: {
+    gotCamera: () => void;
+    mayUseCamera: () => Promise<boolean>;
+    seen: () => boolean;
+  },
   answer: (given: boolean) => void
 ): Promise<void> {
   const camera = kinds.includes("camera");
@@ -90,6 +95,9 @@ export async function giveMedia(
       (!camera || seen());
   } catch {
     // Not asked is not given.
+  }
+  if (given && camera) {
+    gotCamera();
   }
   answer(given);
 }

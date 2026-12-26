@@ -56,6 +56,12 @@ const ENDED: ReadonlySet<JobProblem> = new Set<JobProblem>([
 
 // Lost its line for less than this, a link is still the one a key opens for.
 const GAP_MS = 10_000;
+// The same, for a link that has just come: it may be the one before, started
+// again. One that is still there asks as soon as it is answered, or a second
+// later if its line broke (FIRST_WAIT_MS in ../../runner/serve.ts). Silent for
+// longer than this, it loses its place.
+const BACK_MS = 2000;
+const LOOK_MS = 50;
 
 // The link one key opens for, and what is asked of it.
 export class RunnerLine {
@@ -70,6 +76,8 @@ export class RunnerLine {
   // Under way at the door (runner-door.ts).
   requests = 0;
   private queue: Job[] = [];
+  // The last link turned away.
+  private refused: string | undefined;
   private seen = 0;
   private turn = 0;
   private wake: (() => void) | undefined;
@@ -110,13 +118,11 @@ export class RunnerLine {
     signal: AbortSignal
   ): Promise<Next | undefined> {
     if (!this.is(link)) {
-      const there = this.wake !== undefined || Date.now() - this.seen < GAP_MS;
-      if (this.connected && there) {
-        return undefined;
-      }
-      this.end();
-      this.link = link;
-      this.news = true;
+      await this.letIn(link, signal);
+    }
+    // Ended, or left to the one there.
+    if (!this.is(link)) {
+      return this.connected ? undefined : { hold: [], jobs: [] };
     }
     clearTimeout(this.lost);
     const differ = JSON.stringify(this.boxes) !== JSON.stringify(boxes);
@@ -314,6 +320,43 @@ export class RunnerLine {
     }
     this.tell();
     this.news = false;
+  }
+
+  // The key opens for this link, unless another one is still there. One that has
+  // just stopped can look as if it were: its line takes a moment to close, or it
+  // had none open. So a link that comes waits for that. The last one turned away
+  // doesn't: it is a second runner, and would always be at hand to take the
+  // place of the first when that one's line breaks.
+  private async letIn(link: string, signal: AbortSignal): Promise<void> {
+    let last = link === this.refused;
+    const gap = last ? GAP_MS : BACK_MS;
+    const until = Date.now() + BACK_MS;
+    while (this.there(gap)) {
+      if (last) {
+        this.refused = link;
+        return;
+      }
+      // After a server that stood still, what came meanwhile is only read now.
+      last = Date.now() >= until;
+      // oxlint-disable-next-line no-await-in-loop, promise/avoid-new -- one look after the other
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, LOOK_MS);
+      });
+      // It hung up, its key was taken away or the server is closing, or another
+      // question of its own got there first.
+      if (signal.aborted || !this.connected || this.is(link)) {
+        return;
+      }
+    }
+    this.end();
+    this.link = link;
+    this.news = true;
+    this.seen = Date.now();
+  }
+
+  private there(gap: number): boolean {
+    const asking = this.wake !== undefined;
+    return this.connected && (asking || Date.now() - this.seen < gap);
   }
 
   private forget(id: string): void {

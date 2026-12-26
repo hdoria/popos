@@ -105,7 +105,7 @@ Each change runs in one transaction after an advisory lock (`ADMINISTRATION_LOCK
 
 - **Deleting a role** takes it from everyone in the same statement (`ON DELETE CASCADE`).
 - **Losing `invite_members`**, by any change, takes back in the same transaction the invites that person made and that no one has used yet. An invite made while its maker loses the permission is refused, or taken back with that loss.
-- **Removing a person** sets `removed_at`, drops their custom roles, takes them out of every team and takes back their pending invites. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved. See [leaving and purging personal data](postgres-person-exit.md) and [team history](postgres-team-history.md).
+- **Removing a person** sets `removed_at`, drops their custom roles, takes them out of every team and takes back their pending invites. It also ends [what they had under way](postgres-person-exit.md#what-ends-at-once) with the agents. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved. See [leaving and purging personal data](postgres-person-exit.md) and [team history](postgres-team-history.md).
 - **[Suspending a person](postgres-suspension.md)** sets `suspended_at`, deletes their device keys, takes back their pending invites, cancels the agent replies they asked for, expires their approvals and questions, and pauses their routines. Everything else of theirs stays. Reactivating clears it and brings none of that back.
 - **Renewing an invite** checks the selection again, takes the old code back and issues a new one with the same role, name, description, access and teams for another week. If the invite has an address, its email goes again. An active invite keeps its place. Renewing an expired one requires a free place under the limit of 100 active invites.
 
@@ -123,7 +123,7 @@ interface Effects {
 }
 ```
 
-`person-removed` ends the person's streams and sign-ins. `person-changed` marks a change of name, role, permissions or access. When `reopenFor` is present, that person's pages reconnect with the same credentials and read a fresh snapshot. `reopen` does the same for several people, after a change to a [team](postgres-teams.md). `stopped` is what a suspension ended: the devices, the agent replies and whether any routine was paused.
+`person-removed` ends the person's streams and sign-ins. `person-changed` marks a change of name, role, permissions or access. When `reopenFor` is present, that person's pages reconnect with the same credentials and read a fresh snapshot. `reopen` does the same for several people, after a change to a [team](postgres-teams.md). `stopped` is what ended with the person's access, when they were suspended or removed or left: the agent replies, whether any routine was paused and, for a suspension, the devices.
 
 ## Audit
 

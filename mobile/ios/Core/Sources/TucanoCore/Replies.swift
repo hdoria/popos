@@ -39,6 +39,8 @@ func atWorkAtOpening(_ postgres: JSON?, _ conversations: [Conversation]) -> [AtW
 /// again goes by its id, not the message's.
 public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public enum Attempt: Sendable { case retry, goOn }
+    /// Why the server cancelled it: the routine it ran for changed, someone's access did, or a reason this app doesn't know.
+    public enum Refusal: Sendable { case routine, access, unknown }
 
     public let id: String
     public var agentId: String
@@ -100,6 +102,16 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         return nil
     }
 
+    /// Nil: the server didn't cancel it. By the page's rule (PostgresAgents.tsx said), but for a reason it doesn't know.
+    public var refusal: Refusal? {
+        guard status == "refused" else { return nil }
+        return switch reason {
+        case "interrupted": .routine
+        case "revoked": .access
+        default: .unknown
+        }
+    }
+
     /// What stopping or continuing it sends up.
     public var named: [String: JSON] { ["id": .string(id)] }
 
@@ -130,6 +142,8 @@ public struct ReplyBook: Sendable {
     // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
     private var heardWords: [String: [String: String]] = [:]
     private var watched: Set<String> = [] // the proposals seen waiting, until their end was read
+    private var doubts: [String: String] = [:] // the decisions whose end this phone hasn't said: the proposal of each, and its conversation
+    private var places: [String: String] = [:] // where each proposal seen here was made
     public init() {}
 
     /// A new snapshot: what was here is from before it.
@@ -142,6 +156,15 @@ public struct ReplyBook: Sendable {
         news = [:]
         clock += 1
         opened = clock
+    }
+
+    /// This phone was signed out: nothing of who left stays. The same book: a new one starts its clock over, and a read
+    /// from before would pass for a later one.
+    public mutating func left() {
+        open(ReplyAccess(available: false, paused: false))
+        watched = []
+        places = [:]
+        doubts = [:]
     }
 
     /// News of a conversation. False when all it says is what a reply went to read or wrote so far, as on the page (onlyStepsMoved).
@@ -158,7 +181,10 @@ public struct ReplyBook: Sendable {
 
     private mutating func keep(_ conversationId: String, _ list: [AgentReply]) {
         let heard = heardWords[conversationId] ?? [:]
-        watched.formUnion(list.compactMap(\.proposal).filter(\.waits).map(\.id))
+        for p in list.compactMap(\.proposal) {
+            places[p.id] = conversationId
+            if p.waits { watched.insert(p.id) }
+        }
         lists[conversationId] = list.map { r in
             // One without words may be from after this person lost them: it is taken as it came.
             guard r.draft != nil, let words = heard[r.id] else { return r }
@@ -201,13 +227,20 @@ public struct ReplyBook: Sendable {
         return true
     }
 
-    public mutating func forget(_ conversationId: String) {
+    /// This person reads that conversation no more. Returns the proposals that went with it, for what was written over them to go too.
+    @discardableResult
+    public mutating func forget(_ conversationId: String) -> [String] {
+        let proposals = places.filter { $0.value == conversationId }.map(\.key)
+        for id in proposals { places[id] = nil }
+        watched.subtract(proposals)
         clock += 1
         told[conversationId] = clock
         lists[conversationId] = nil
         news[conversationId] = nil
         heardWords[conversationId] = nil
         atOpening.removeAll { $0.conversationId == conversationId }
+        doubts = doubts.filter { $0.value != conversationId }
+        return proposals
     }
 
     /// Taken when a read goes out; `read` gives it back with the answer.
@@ -216,11 +249,13 @@ public struct ReplyBook: Sendable {
         return clock
     }
 
-    /// A read's answer, dropped when news of the conversation, or a later read's answer, came first.
-    public mutating func read(_ conversationId: String, since: Int, _ list: [AgentReply]) {
-        guard since >= max(opened, told[conversationId] ?? 0) else { return }
+    /// A read's answer, dropped (false) when news of the conversation, or a later read's answer, came first.
+    @discardableResult
+    public mutating func read(_ conversationId: String, since: Int, _ list: [AgentReply]) -> Bool {
+        guard since >= max(opened, told[conversationId] ?? 0) else { return false }
         told[conversationId] = since
         keep(conversationId, list)
+        return true
     }
 
     /// What can be stopped, the latest last. In a thread, only its own.
@@ -233,6 +268,14 @@ public struct ReplyBook: Sendable {
         let own = shown(conversationId).filter { !$0.leadOut }
         let last = own.first { !$0.considering }
         return own.filter { $0.requestId == last?.requestId && $0.attempt != nil && ($0.choosing || !archived($0.agentId)) && (thread == nil || $0.threadId == thread) }
+    }
+
+    /// While agents are paused, whether to say it over the field, by the page's rule (PostgresAgents.tsx ReplyLines):
+    /// always to who talks to an agent alone, and in a channel only to who has a reply that the pause stopped there.
+    public func pausedOver(_ conversationId: String, thread: String?, alone: Bool) -> Bool {
+        guard access.paused, !alone else { return access.paused }
+        let own = (lists[conversationId] ?? []).filter { !$0.leadOut }
+        return access.available && own.contains { $0.requestId == own.first?.requestId && $0.attempt != nil && (thread == nil || $0.threadId == thread) }
     }
 
     /// What agents propose and this person hasn't decided, the oldest first: of a conversation, of a thread, or everywhere.
@@ -266,6 +309,22 @@ public struct ReplyBook: Sendable {
         clock += 1
         told[conversationId] = clock
         if let i = lists[conversationId]?.firstIndex(where: { $0.id == reply }) { lists[conversationId]?[i].proposal = nil }
+    }
+
+    /// A decision went up and how it ended couldn't be read: `cleared` says it once it is here.
+    public mutating func doubt(_ conversationId: String, _ proposalId: String) { doubts[proposalId] = conversationId }
+
+    /// Nobody has to be told how that one ended any more. False when it wasn't in doubt.
+    public mutating func trust(_ proposalId: String) -> Bool { doubts.removeValue(forKey: proposalId) != nil }
+
+    /// The conversations with a decision in doubt: no opening names one with nothing else waiting.
+    public var doubtful: [String] { Set(doubts.values).sorted() }
+
+    /// The ones in doubt whose end is here now, each told once.
+    public mutating func cleared() -> [ToolProposal] {
+        let ended = doubts.sorted { $0.key < $1.key }.compactMap { proposal($0.value, $0.key) }.filter { !$0.waits && $0.status != "running" }
+        for p in ended { doubts[p.id] = nil }
+        return ended
     }
 
     /// How a proposal is now, when it is here.

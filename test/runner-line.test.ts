@@ -49,6 +49,15 @@ const soon = async (seen: () => Promise<void> | void): Promise<void> => {
   await vi.waitFor(seen, { timeout: 4000 });
 };
 
+// What a question hears, once it does.
+const hears = (asked: Promise<unknown>) => {
+  const heard = vi.fn<(next: unknown) => void>();
+  void (async () => {
+    heard(await asked);
+  })();
+  return heard;
+};
+
 const openIn = (boxes: readonly FakeBox[]): string[] =>
   boxes.flatMap(({ env }) => env ?? []);
 
@@ -340,6 +349,53 @@ describe("a runner connected to a server", () => {
     await soon(() => {
       expect(line.boxes.map((b) => b.name)).toStrictEqual(["3"]);
     });
+  });
+
+  it("is let back in while its old line still looks open", async () => {
+    // Something on the way that never says a link hung up.
+    const lines = new Set<ClientRequest>();
+    const between = createServer((req, res) => {
+      const { headers, method } = req;
+      const on = requestTo(
+        new URL(req.url ?? "/", url),
+        { headers, method },
+        (answer) => {
+          res.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(res);
+        }
+      );
+      on.on("error", () => {});
+      lines.add(on);
+      req.pipe(on);
+    });
+    between.listen(0, "127.0.0.1");
+    await once(between, "listening");
+    const at = between.address();
+    const port = typeof at === "object" ? at?.port : undefined;
+    const first = start(boxes, KEY, {
+      url: new URL(`http://127.0.0.1:${port}/`),
+    });
+    const line = await connected();
+    await soon(() => {
+      expect(said).toContain("Connected to the server");
+      expect(line.requests).toBe(1);
+    });
+    first.abort();
+    await stops[0]?.done;
+    start([new FakeBox("3")]);
+    await soon(() => {
+      expect(said).not.toContain("Another runner is using this key");
+      expect(line.requests).toBe(2);
+    });
+    for (const on of lines) {
+      on.destroy();
+    }
+    await soon(() => {
+      expect(line.boxes.map((b) => b.name)).toStrictEqual(["3"]);
+    });
+    expect(said).not.toContain("Another runner is using this key");
+    between.closeAllConnections();
+    between.close();
   });
 
   it.each([
@@ -929,6 +985,182 @@ describe("the server's side of a line", () => {
     await expect(
       problem(line.ask(open("two"), "code", { ms: 1000 }))
     ).resolves.toBe("away");
+  });
+
+  const NOTHING = { hold: [], jobs: [] };
+
+  it("lets a link in as soon as the one before hangs up", async () => {
+    const line = await up();
+    const gone = new AbortController();
+    void line.next("me", says(), gone.signal);
+    const heard = hears(line.next("back", says(), never));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(heard).not.toHaveBeenCalled();
+    gone.abort();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toHaveBeenCalledWith(NOTHING);
+    expect(line.is("back")).toBeTruthy();
+  });
+
+  it("lets a link in soon after the one before stopped between two questions", async () => {
+    const line = await up();
+    const heard = hears(line.next("back", says(), never));
+    // As long as one that is still there may take to ask again.
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(heard).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(heard).toHaveBeenCalledWith(NOTHING);
+    expect(line.is("back")).toBeTruthy();
+  });
+
+  it("turns a second link away and leaves the first at its work", async () => {
+    const line = await up();
+    const opened = line.ask(open("one"), "code", { ms: LIFE });
+    const first = await line.next("me", says(), never);
+    line.answered(first?.jobs[0]?.id ?? "", {});
+    await opened;
+    const mine = line.next("me", says("one"), never);
+    const heard = hears(line.next("other", says(), never));
+    // The first is given a job meanwhile, and is back in time.
+    await vi.advanceTimersByTimeAsync(1000);
+    const went = problem(line.ask(run("one", "x"), "code", { ms: LIFE }));
+    const { jobs } = (await mine) ?? {};
+    await vi.advanceTimersByTimeAsync(900);
+    void line.next("me", says("one"), never);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(heard).toHaveBeenCalledWith(undefined);
+    expect(line.is("me")).toBeTruthy();
+    expect(line.holds("one")).toBeTruthy();
+    const ran = {
+      code: 0,
+      cut: false,
+      stderr: "",
+      stdout: "",
+      timedOut: false,
+    };
+    line.answered(jobs?.[0]?.id ?? "", { ran });
+    await expect(went).resolves.toBe("none");
+  });
+
+  it("waits only once for a link it turned away", async () => {
+    const line = await up();
+    const gone = new AbortController();
+    const mine = line.next("me", says(), gone.signal);
+    const heard = hears(line.next("other", says(), never));
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(heard).toHaveBeenCalledWith(undefined);
+    await expect(line.next("other", says(), never)).resolves.toBeUndefined();
+    // Between two questions of the first, for longer than one that comes back
+    // would have to wait.
+    void problem(line.ask(open("one"), "code", { ms: LIFE }));
+    await mine;
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(line.next("other", says(), never)).resolves.toBeUndefined();
+    expect(line.holds("one")).toBeTruthy();
+  });
+
+  it("lets in only one of two that come back together", async () => {
+    const line = await up();
+    const gone = new AbortController();
+    void line.next("me", says(), gone.signal);
+    const one = hears(line.next("one", says(), never));
+    const two = hears(line.next("two", says(), never));
+    await vi.advanceTimersByTimeAsync(500);
+    gone.abort();
+    await vi.advanceTimersByTimeAsync(100);
+    void line.next("one", says(), never);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(one).toHaveBeenCalledWith(NOTHING);
+    expect(two).toHaveBeenCalledWith(undefined);
+    expect(line.is("one")).toBeTruthy();
+  });
+
+  it("lets in only one of two that come at the same moment", async () => {
+    const line = new RunnerLine(vi.fn<() => void>());
+    const one = hears(line.next("one", says(), never));
+    const two = hears(line.next("two", says(), never));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(one).toHaveBeenCalledWith(NOTHING);
+    expect(two).not.toHaveBeenCalled();
+    expect(line.is("one")).toBeTruthy();
+  });
+
+  it("lets in no link that hung up while it waited", async () => {
+    const line = await up();
+    const mine = new AbortController();
+    void line.next("me", says(), mine.signal);
+    const gone = new AbortController();
+    const heard = hears(line.next("back", says(), gone.signal));
+    await vi.advanceTimersByTimeAsync(500);
+    gone.abort();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toHaveBeenCalledWith(undefined);
+    // It asks again, and is still one that has just come.
+    const again = hears(line.next("back", says(), never));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(again).not.toHaveBeenCalled();
+    mine.abort();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(again).toHaveBeenCalledWith(NOTHING);
+  });
+
+  it("leaves the first its work when both lines break at once", async () => {
+    const line = await up();
+    void problem(line.ask(open("one"), "code", { ms: LIFE }));
+    await line.next("me", says(), never);
+    const cut = new AbortController();
+    void line.next("me", says("one"), cut.signal);
+    void line.next("other", says(), cut.signal);
+    await vi.advanceTimersByTimeAsync(500);
+    cut.abort();
+    await vi.advanceTimersByTimeAsync(1000);
+    void line.next("me", says("one"), never);
+    expect(line.is("me")).toBeTruthy();
+    expect(line.holds("one")).toBeTruthy();
+  });
+
+  it("looks once more before it turns a link away", async () => {
+    const line = await up();
+    const gone = new AbortController();
+    void line.next("me", says(), gone.signal);
+    const heard = hears(line.next("back", says(), never));
+    await vi.advanceTimersByTimeAsync(500);
+    // The server stood still, and hears only afterwards that the first hung up.
+    vi.setSystemTime(Date.now() + 5000);
+    await vi.advanceTimersByTimeAsync(50);
+    gone.abort();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(heard).toHaveBeenCalledWith(NOTHING);
+  });
+
+  it("takes one that asks twice while it waits for one link", async () => {
+    const line = await up();
+    const gone = new AbortController();
+    void line.next("me", says(), gone.signal);
+    const heard = hears(line.next("back", says(), never));
+    await vi.advanceTimersByTimeAsync(500);
+    const again = hears(line.next("back", says(), never));
+    gone.abort();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toHaveBeenCalledWith(NOTHING);
+    // The second one is asked as any other, and hears of the next job.
+    expect(again).not.toHaveBeenCalled();
+    void problem(line.ask(open("one"), "code", { ms: LIFE }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(again).toHaveBeenCalledWith(
+      expect.objectContaining({ hold: ["one"] })
+    );
+  });
+
+  it("lets nobody in once its key was taken away", async () => {
+    const line = await up();
+    void line.next("me", says(), never);
+    const heard = hears(line.next("back", says(), never));
+    await vi.advanceTimersByTimeAsync(500);
+    line.end();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(heard).toHaveBeenCalledWith(NOTHING);
+    expect(line.connected).toBeFalsy();
   });
 
   it("shows a job to nobody but the link it was given to", async () => {

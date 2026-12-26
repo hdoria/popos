@@ -111,7 +111,8 @@ struct ReplyAttempts: View {
     }
 
     private func text(_ reply: AgentReply, over: Bool) -> String {
-        if reply.status == "refused" { return String(localized: "A resposta de \(store.name(of: reply)) foi cancelada porque o acesso ou as informações consultadas mudaram.") }
+        if reply.refusal == .routine { return String(localized: "A resposta de \(store.name(of: reply)) foi cancelada porque a rotina mudou, foi desligada ou foi apagada.") }
+        if reply.refusal == .access { return String(localized: "A resposta de \(store.name(of: reply)) foi cancelada porque o acesso ou as informações consultadas mudaram.") }
         if reply.attempt == .goOn { return String(localized: "A resposta de \(store.name(of: reply)) ficou incompleta.") }
         if reply.status == "cancelled" { return reply.choosing ? String(localized: "Você interrompeu a escolha de quem responde.") : String(localized: "Você interrompeu a resposta de \(store.name(of: reply)).") }
         if reply.choosing && reply.lasting { return String(localized: "\(String(localized: "A IA que escolhe quem responde")) não conseguiu responder.") }

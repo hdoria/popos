@@ -43,6 +43,41 @@ struct OutgoingTests {
         #expect(!d.beginSend())
     }
 
+    @MainActor @Test("the leave to send the files is off, and goes with the message, other files or other agents")
+    func leave() {
+        let d = ChatDraft(text: "@lia") { _ in }
+        let lia = FileLeave(any: false, to: ["lia"])
+        func ticked() {
+            d.docs = [("a", Data([1]))]
+            d.leave = lia
+        }
+        d.docs = [("a", Data([1]))]
+        #expect(d.leave == nil)
+        ticked()
+        d.offered(lia)
+        #expect(d.leave == lia)
+        // Another agent, or the computer that came: taken back, and it doesn't return with the first.
+        for other in [FileLeave(any: false, to: ["lia", "bob"]), FileLeave(any: true, to: ["lia"]), nil] {
+            ticked()
+            d.offered(other)
+            d.offered(lia)
+            #expect(d.leave == nil)
+        }
+        ticked()
+        d.docs.append(("b", Data([2])))
+        #expect(d.leave == nil)
+        ticked()
+        d.images = [("p", "image/jpeg", Data([3]))]
+        #expect(d.leave == nil)
+        ticked()
+        #expect(d.beginSend())
+        d.finishSend(accepted: false)
+        #expect(d.leave == lia)
+        #expect(d.beginSend())
+        d.finishSend(accepted: true)
+        #expect(d.leave == nil)
+    }
+
     @Test("uses the file upload instead of reading a document past the remaining budget")
     func read() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

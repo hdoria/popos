@@ -14,12 +14,17 @@ import type { State } from '../src/renderer/src/store'
 
 const calls: { method: string; params: unknown }[] = []
 let stored: AgentReplyView[] = []
+// The answer to a decision got lost on its way.
+let lost = false
 vi.mock('../src/renderer/src/rpc', async (original) => {
   const real = await original<typeof import('../src/renderer/src/rpc')>()
   return {
     ...real,
     call: async (method: string, params: unknown) => {
       calls.push({ method, params })
+      if (lost && method === 'decideApproval') {
+        throw new Error('lost')
+      }
       return method === 'agentReplies' ? stored : undefined
     }
   }
@@ -31,6 +36,11 @@ vi.mock('../src/renderer/src/store', async (original) => {
 })
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true })
+// linkedom keeps no focus: what was given it, and what has it, as in a browser.
+const focusing = vi.fn<() => void>()
+window.HTMLElement.prototype.focus = focusing
+let focused: Element | null = null
+Object.defineProperty(document, 'activeElement', { configurable: true, get: () => focused ?? document.body })
 const { createRoot } = await import('react-dom/client')
 const { setServed } = await import('../src/renderer/src/served')
 const { agentNews, setAgentAccess } = await import('../src/renderer/src/postgres-agents')
@@ -56,6 +66,7 @@ describe('a proposal over the field on PostgreSQL', () => {
   let root: ReturnType<typeof createRoot>
   beforeEach(() => {
     calls.length = 0
+    focusing.mockClear()
     setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentReplies', 'decideApproval'] } })
     root = createRoot(document.getElementById('root')!)
   })
@@ -138,19 +149,26 @@ describe('a proposal over the field on PostgreSQL', () => {
     const exactly = L('ui.toolApprovals.serviceExactly')
     expect(said()).toStrictEqual([exactly])
     const warnings = [
-      [{ ranCode: true }, L('ui.toolApprovals.serviceAfterCode')],
-      [{ readOutside: true }, L('ui.toolApprovals.serviceAfterReading')],
-      [{ ranCode: true, readOutside: true }, L('ui.toolApprovals.serviceAfterBoth')]
+      [{ ranCode: true }, L('ui.toolApprovals.serviceAfterCode'), L('ui.toolApprovals.serviceCameAfterCode')],
+      [{ readOutside: true }, L('ui.toolApprovals.serviceAfterReading'), L('ui.toolApprovals.serviceCameAfterReading')],
+      [{ ranCode: true, readOutside: true }, L('ui.toolApprovals.serviceAfterBoth'), L('ui.toolApprovals.serviceCameAfterBoth')]
     ] as const
-    for (const [before, words] of warnings) {
+    for (const [before, words, since] of warnings) {
       act(() => {
         agentNews({ conversationId: 'dm', replies: [reply({ ...call, ...before })], type: 'agent_replies' })
       })
       expect(said()).toStrictEqual([exactly, words])
+      // Decided, it still says so, and no longer asks to check anything.
+      for (const [state, status] of [['approved', 'running'], ['approved', 'done'], ['refused', 'refused'], ['expired', 'expired']] as const) {
+        act(() => {
+          agentNews({ conversationId: 'dm', replies: [reply({ ...call, ...before, state, status })], type: 'agent_replies' })
+        })
+        expect(said()).toStrictEqual([since])
+      }
     }
-    // Decided, it no longer asks to check anything.
+    // One from before the server kept it says nothing.
     act(() => {
-      agentNews({ conversationId: 'dm', replies: [reply({ ...call, ranCode: true, readOutside: true, state: 'approved', status: 'done' })], type: 'agent_replies' })
+      agentNews({ conversationId: 'dm', replies: [reply({ ...call, state: 'approved', status: 'done' })], type: 'agent_replies' })
     })
     expect(said()).toStrictEqual([])
     act(() => {
@@ -413,7 +431,10 @@ describe('a proposal over the field on PostgreSQL', () => {
     }
   })
 
-  it('lets the keyboard into a request too long for its box, and past one that fits', async () => {
+  it.each<[string, Parameters<typeof L>[0], ToolProposalView]>([
+    ['a request', 'ui.toolApprovals.routineRequest', { createdAt: 1, expiresAt: 2, id: 'p4', name: 'Prices', prompt: 'Compare the prices', schedule: { days: [1], time: '09:00' }, state: 'pending', status: 'pending', tool: 'create_routine' }],
+    ['a memory', 'ui.toolApprovals.memoryWords', { createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', text: 'Prefers mornings', tool: 'remember' }]
+  ])('lets the keyboard into %s too long for its box, and past one that fits', async (_what, label, long) => {
     // What a page measures, which no box has here.
     const measured: (() => void)[] = []
     vi.stubGlobal('ResizeObserver', class {
@@ -423,15 +444,16 @@ describe('a proposal over the field on PostgreSQL', () => {
         measured.push(told)
       }
     })
-    stored = [reply({ createdAt: 1, expiresAt: 2, id: 'p4', name: 'Prices', prompt: 'Compare the prices', schedule: { days: [1], time: '09:00' }, state: 'pending', status: 'pending', tool: 'create_routine' })]
+    stored = [reply(long)]
     setAgentAccess({ manage: false, service: 'available' })
     await act(async () => {
       root.render(<AgentReplyStatus conversationId="dm" />)
       await Promise.resolve()
     })
     await flush()
-    const box = routineCard()?.querySelector('[role="region"]')
-    expect(box?.getAttribute('aria-label')).toBe(L('ui.toolApprovals.routineRequest'))
+    const box = document.querySelector('.approval__notes')
+    expect(box?.getAttribute('role')).toBe('region')
+    expect(box?.getAttribute('aria-label')).toBe(L(label))
     const tall = (scrollHeight: number): void => {
       Object.defineProperties(box, { clientHeight: { configurable: true, value: 260 }, scrollHeight: { configurable: true, value: scrollHeight } })
       act(() => {
@@ -610,5 +632,218 @@ describe('a proposal over the field on PostgreSQL', () => {
     // Not closed, it waits for them there.
     await open('hr', hr)
     expect(cards()).toStrictEqual(['h1'])
+  })
+
+  // What this person decides on this page, with others on the list.
+  const decide = (name: string, how: 'approve' | 'refuse' = 'approve'): void => {
+    act(() => {
+      document.querySelector(`[data-proposal="${name}-${page}"] .approval__${how === 'approve' ? 'approve' : 'refuse-btn'}`)?.dispatchEvent(new window.Event('click', { bubbles: true }))
+    })
+    expect(calls.at(-1)).toMatchObject({ method: 'decideApproval', params: { decision: how === 'approve' ? 'approved' : 'refused', id: `${name}-${page}` } })
+  }
+  // Those whose words leave the room to the others.
+  const told = (): (string | undefined)[] => [...document.querySelectorAll<HTMLElement>('.tool-proposals__item--told [data-proposal]')].map((card) => card.dataset.proposal?.replace(`-${page}`, ''))
+  const outcome = (name: string): string | null | undefined => document.querySelector(`[data-proposal="${name}-${page}"] .approval__decided`)?.textContent
+  // Made, with the channel to open.
+  const made = (name: string, createdAt: number): AgentReplyView => {
+    const done = asked(name, 'done', createdAt)
+    return { ...done, proposal: proposal({ channelId: `c-${name}`, createdAt, id: `${name}-${page}`, state: 'approved', status: 'done' }) }
+  }
+  const doneWithLink = `${L('ui.toolApprovals.done', { name: 'launch-plan' })} ${L('ui.toolApprovals.open', { name: 'launch-plan' })}`
+
+  it('tells whoever decided an older one how it ended, with what it made, until they close it', async () => {
+    await opened()
+    const newest = asked('p2', 'pending', 2)
+    hear('dm', newest, asked('p1', 'pending', 1))
+    decide('p1')
+    // The news may come before the answer to the decision.
+    hear('dm', newest, made('p1', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2'])
+    expect(told()).toStrictEqual(['p1'])
+    expect(outcome('p1')).toBe(doneWithLink)
+    await flush()
+    hear('dm', { ...reply(), createdAt: 3, id: 'r-talk', requestId: 'm-talk' }, newest, made('p1', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2'])
+    close('p1')
+    hear('dm', newest, made('p1', 1))
+    expect(cards()).toStrictEqual(['p2'])
+  })
+
+  it.each(gone)('keeps what they decided closed once they closed it, also when the newest one %s', async (_how, without) => {
+    await opened()
+    const newest = asked('p2', 'pending', 2)
+    hear('dm', newest, asked('p1', 'pending', 1))
+    decide('p1', 'refuse')
+    hear('dm', newest, asked('p1', 'refused', 1))
+    expect(outcome('p1')).toBe(L('ui.toolApprovals.refused'))
+    close('p1')
+    hear('dm', ...without(newest), asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual([])
+  })
+
+  it('tells whoever sent a call to a service that it is running and how it ended, with a newer one waiting', async () => {
+    await opened()
+    const newest = asked('p2', 'pending', 2)
+    hear('dm', newest, asked('p1', 'pending', 1))
+    decide('p1')
+    hear('dm', newest, asked('p1', 'running', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2'])
+    // Its result is still to come: nothing to close.
+    expect(document.querySelector('.tool-proposals__close')).toBeNull()
+    // Another came and went while it ran.
+    const between = asked('p3', 'refused', 3)
+    hear('dm', between, newest, asked('p1', 'running', 1))
+    hear('dm', between, newest, asked('p1', 'failed', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2', 'p3'])
+    expect(outcome('p1')).toBe(L('ui.toolApprovals.failed'))
+    close('p1')
+  })
+
+  it('tells how each ended when they decide two in a row, in the order of the list', async () => {
+    await opened()
+    const newest = asked('p3', 'pending', 3)
+    hear('dm', newest, asked('p2', 'pending', 2), asked('p1', 'pending', 1))
+    decide('p2')
+    decide('p1', 'refuse')
+    hear('dm', newest, made('p2', 2), asked('p1', 'pending', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2', 'p3'])
+    hear('dm', newest, made('p2', 2), asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2', 'p3'])
+    expect([outcome('p1'), outcome('p2'), outcome('p3')]).toStrictEqual([L('ui.toolApprovals.refused'), doneWithLink, ''])
+    close('p2')
+    expect(cards()).toStrictEqual(['p1', 'p3'])
+  })
+
+  it('says how it ended when the answer to their decision was lost', async () => {
+    await opened()
+    const newest = asked('p2', 'pending', 2)
+    hear('dm', newest, asked('p1', 'pending', 1))
+    lost = true
+    decide('p1')
+    await flush()
+    lost = false
+    expect(document.querySelector('.approval__unconfirmed')).not.toBeNull()
+    hear('dm', newest, asked('p1', 'pending', 1))
+    expect(focusing).not.toHaveBeenCalled()
+    hear('dm', newest, made('p1', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2'])
+    expect(outcome('p1')).toBe(doneWithLink)
+    // It may be long after.
+    expect(focusing).not.toHaveBeenCalled()
+  })
+
+  it('says nothing of one decided elsewhere, or out of time, with a newer one waiting', async () => {
+    await opened()
+    const newest = asked('p3', 'pending', 3)
+    hear('dm', newest, asked('p2', 'pending', 2), asked('p1', 'pending', 1))
+    hear('dm', newest, asked('p2', 'expired', 2), made('p1', 1))
+    expect(cards()).toStrictEqual(['p3'])
+  })
+
+  it('still tells them after they go to another conversation and back, and never what they closed there', async () => {
+    await opened()
+    const newest = asked('p3', 'pending', 3)
+    hear('dm', newest, asked('p2', 'pending', 2), asked('p1', 'pending', 1))
+    decide('p1')
+    decide('p2')
+    hear('dm', newest, made('p2', 2), asked('p1', 'pending', 1))
+    close('p2')
+    await open('ops', asked('o1', 'refused', 1, 'ops'))
+    expect(cards()).toStrictEqual(['o1'])
+    // It ended while they were there.
+    await open('dm', newest, made('p2', 2), made('p1', 1))
+    expect(cards()).toStrictEqual(['p1', 'p3'])
+    close('p1')
+    await open('ops', asked('o1', 'refused', 1, 'ops'))
+    await open('dm', newest, made('p2', 2), made('p1', 1))
+    expect(cards()).toStrictEqual(['p3'])
+  })
+
+  it.each(gone)('keeps telling how one ended while another waits, and gives way once that one ends too, also when that one %s', async (_how, without) => {
+    await opened()
+    const newest = asked('p2', 'pending', 2)
+    hear('dm', newest, asked('p1', 'pending', 1))
+    decide('p1')
+    hear('dm', newest, made('p1', 1))
+    // Asked for after p1 ended.
+    const later = asked('p3', 'pending', 3)
+    hear('dm', later, newest, made('p1', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2', 'p3'])
+    decide('p2')
+    hear('dm', later, made('p2', 2), made('p1', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2', 'p3'])
+    decide('p3')
+    hear('dm', made('p3', 3), made('p2', 2), made('p1', 1))
+    // p3 was already there when p2 ended: they are told together.
+    expect(cards()).toStrictEqual(['p2', 'p3'])
+    expect(told()).toStrictEqual(['p2', 'p3'])
+    hear('dm', ...without(made('p3', 3)), made('p2', 2), made('p1', 1))
+    expect(cards()).toStrictEqual(['p2'])
+  })
+
+  // The list goes by when each was asked for. Two agents at work may propose the other way round.
+  it('keeps telling how one ended that was proposed after the first on the list', async () => {
+    await opened()
+    const newest = asked('p2', 'pending', 1)
+    hear('dm', newest, asked('p1', 'pending', 5))
+    decide('p1', 'refuse')
+    hear('dm', newest, asked('p1', 'refused', 5))
+    hear('dm', newest, asked('p1', 'refused', 5))
+    expect(cards()).toStrictEqual(['p1', 'p2'])
+    decide('p2', 'refuse')
+    hear('dm', asked('p2', 'refused', 1), asked('p1', 'refused', 5))
+    expect(cards()).toStrictEqual(['p1', 'p2'])
+  })
+
+  it('has one card at a time for whoever decides each before they ask for the next', async () => {
+    await opened()
+    const done: AgentReplyView[] = []
+    for (const at of [1, 2, 3, 4]) {
+      const name = `p${at}`
+      hear('dm', asked(name, 'pending', at), ...done)
+      decide(name)
+      done.unshift(made(name, at))
+      hear('dm', ...done)
+      expect(cards()).toStrictEqual([name])
+      expect(told()).toStrictEqual([])
+    }
+    // The next one has the last result beside it while it waits.
+    hear('dm', asked('p5', 'pending', 5), ...done)
+    expect(cards()).toStrictEqual(['p4', 'p5'])
+  })
+
+  it('leaves the keyboard on the card they decided, and lets whoever went on be', async () => {
+    await opened()
+    const newest = asked('p3', 'pending', 3)
+    hear('dm', newest, asked('p2', 'pending', 2), asked('p1', 'pending', 1))
+    decide('p1')
+    expect(focusing).not.toHaveBeenCalled()
+    hear('dm', newest, asked('p2', 'pending', 2), asked('p1', 'running', 1))
+    const title = document.querySelector(`[data-proposal="p1-${page}"] .approval__title`)
+    expect(title).not.toBeNull()
+    expect(focusing.mock.contexts).toStrictEqual([title])
+    // Once: its result is read out where it stands.
+    hear('dm', newest, asked('p2', 'pending', 2), made('p1', 1))
+    expect(focusing).toHaveBeenCalledOnce()
+    // Pressed one after the other: the keyboard is with the last one, whichever ends first.
+    const [older, last] = [asked('p4', 'pending', 4), asked('p5', 'pending', 5)]
+    hear('dm', last, older)
+    decide('p4')
+    decide('p5')
+    focusing.mockClear()
+    hear('dm', last, made('p4', 4))
+    expect(focusing).not.toHaveBeenCalled()
+    hear('dm', made('p5', 5), made('p4', 4))
+    expect(focusing.mock.contexts).toStrictEqual([document.querySelector(`[data-proposal="p5-${page}"] .approval__title`)])
+    hear('dm', newest, asked('p2', 'pending', 2))
+    // They pressed and went to write a message.
+    decide('p2')
+    focused = document.createElement('textarea')
+    hear('dm', newest, made('p2', 2))
+    focused = null
+    // Decided on another device.
+    hear('dm', made('p3', 3), made('p2', 2))
+    expect(cards()).toContain('p3')
+    expect(focusing).toHaveBeenCalledOnce()
   })
 })

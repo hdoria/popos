@@ -114,10 +114,24 @@ const file = (name: string, actions: string): string =>
     ${actions}${SMALL}<button class="icon-btn" data-see="close">${ICON}</button></header></aside></div>`);
 
 const proposal =
-  page(`<div class="split"><section class="conversation"><div class="tool-proposals"><div class="tool-proposals__item">
+  page(`<div class="split"><section class="conversation"><div class="tool-proposals tool-proposals--stack"><div class="tool-proposals__item">
     <div class="approval approval--approved" data-see="card"><div class="approval__head"><span class="approval__badge" data-see="badge">Done</span></div></div>
     <button class="icon-btn icon-btn--sm tool-proposals__close" data-see="close">${ICON}</button>
   </div></div><div class="approval" data-see="other"></div></section></div>`);
+
+// One they decided over one that waits, both with more words than their boxes hold, and the field under them.
+const words = (what: string): string =>
+  `<p class="approval__why approval__notes" data-see="${what}">${"uma linha\n".repeat(40)}</p>`;
+const stack =
+  page(`<div class="split"><section class="conversation"><div class="messages"></div>
+  <div class="tool-proposals tool-proposals--stack" data-see="stack">
+    <div class="tool-proposals__item tool-proposals__item--told"><div class="approval approval--approved">
+      <h3 class="approval__title">Página</h3>${words("told")}</div></div>
+    <div class="tool-proposals__item"><div class="approval approval--pending">
+      <h3 class="approval__title" data-see="next">Página</h3>${words("waiting")}
+      <div class="approval__actions"><button class="btn btn--primary" data-see="approve">Aprovar</button></div></div></div>
+  </div>
+  <div class="composer-wrap" data-see="field"><div class="composer" style="height: 90px"></div></div></section></div>`);
 
 interface Seen {
   bottom: number;
@@ -130,16 +144,32 @@ interface Seen {
   top: number;
 }
 
-// Where each part that a test asks for is. A hidden one takes no room, at the window's corner.
+// Where each part that a test asks for is. A hidden one takes no room, at the window's corner. `down`: the part whose
+// place is scrolled to its end before, with the wheel over it.
 const look = async (
   width: number,
-  html: string
+  html: string,
+  down?: string
 ): Promise<(what: string) => Seen> => {
   const view = await browser?.newPage({ viewport: { height: 700, width } });
   if (!view) {
     throw new Error("no browser");
   }
   await view.setContent(html);
+  if (down !== undefined) {
+    await view.locator(`[data-see="${down}"]`).hover();
+    await view.mouse.wheel(0, 2000);
+    await view.waitForFunction(
+      () =>
+        [...document.querySelectorAll("[data-see]")].some(
+          (e) =>
+            e.scrollTop > 0 &&
+            e.scrollTop + e.clientHeight >= e.scrollHeight - 1
+        ),
+      undefined,
+      { timeout: 5000 }
+    );
+  }
   const found = await view.locator("[data-see]").evaluateAll((all) =>
     all.map((element): [string, Seen] => {
       const { bottom, left, right, top } = element.getBoundingClientRect();
@@ -305,6 +335,29 @@ describe.skipIf(!browser)("a decided proposal", () => {
       expect(Math.min(right, top)).toBeGreaterThan(0);
       expect(Math.max(right, top)).toBeLessThan(16);
       expect(apart(at("badge"), at("close"))).toBeTruthy();
+    }
+  );
+
+  it.each([1280, ...PHONES])(
+    "at %i, leaves the one that waits and the field in sight",
+    async (width) => {
+      const at = await look(width, stack);
+      // As high as the window that look opens.
+      expect(at("field").bottom).toBeLessThanOrEqual(700);
+      expect(at("stack").bottom).toBeLessThanOrEqual(at("field").top);
+      expect(at("next").bottom).toBeLessThan(at("stack").bottom);
+      // Its words were read before it was decided. The other's still are to be.
+      expect(at("told").bottom - at("told").top).toBeLessThan(80);
+      expect(at("waiting").bottom - at("waiting").top).toBe(260);
+    }
+  );
+
+  it.each(PHONES)(
+    "at %i, scrolls to the button of the one that waits",
+    async (width) => {
+      const at = await look(width, stack, "next");
+      expect(at("approve").top).toBeGreaterThan(at("stack").top);
+      expect(at("approve").bottom).toBeLessThanOrEqual(at("stack").bottom);
     }
   );
 });

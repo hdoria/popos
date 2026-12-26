@@ -26,9 +26,13 @@ public enum CardField: Hashable, Sendable {
 }
 
 private extension CardField {
+    var brief: String { if case .text(_, let text) = self { text.brief } else { "" } }
+}
+
+extension String {
+    /// Its beginning on one line, to tell what has it from another by ear.
     var brief: String {
-        guard case .text(_, let text) = self else { return "" }
-        let signs = text.oneLine.unicodeScalars
+        let signs = oneLine.unicodeScalars
         return signs.count > 80 ? String(signs.prefix(80)) + "…" : String(signs)
     }
 }

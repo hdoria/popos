@@ -2,6 +2,8 @@ import SwiftUI
 import TucanoCore
 import UIKit
 
+private let blackKey = "appearance-black"
+
 /// The app, once paired: four tabs on one Tucano, live (Hoje, Conversas, Time, Você).
 struct RootView: View {
     let server: Server
@@ -15,15 +17,21 @@ struct RootView: View {
     @State private var askName = false
     @State private var askedName = false // once per opening: "Agora não" means later
     @Environment(\.scenePhase) private var scene
-    @AppStorage("appearance") private var appearance = "system" // this phone's, not the Tucano's: system, light, dark, oled
+    @AppStorage("appearance") private var appearance = "system" // the account's theme as this phone draws it: system, light, dark, oled
+    @AppStorage(blackKey) private var black = false // dark is black on this phone, for a screen that saves by it
     @AppStorage private var aiConsent: Bool // this person said yes to what goes to the AI providers, for this Tucano
     var switchServer: () -> Void
+    @Binding private var returned: SignInReturn? // back from a service's sign-in in the browser, to be finished once
 
-    init(server: Server, token: String, switchServer: @escaping () -> Void) {
+    init(server: Server, token: String, returned: Binding<SignInReturn?>, switchServer: @escaping () -> Void) {
         self.server = server
         _store = State(initialValue: Store(server: server, token: token))
+        // Before the account had a theme, black was one of this phone's looks.
+        let kept = UserDefaults.standard
+        if kept.object(forKey: blackKey) == nil { kept.set(kept.string(forKey: "appearance") == "oled", forKey: blackKey) }
         _aiConsent = AppStorage(wrappedValue: false, "ai-consent-\(server.id.uuidString)")
         self.switchServer = switchServer
+        _returned = returned
     }
 
     // Before anything, once per Tucano: the first minutes, with what goes to the AI providers and a
@@ -31,6 +39,35 @@ struct RootView: View {
     // arrives (just paired) gets dropped. The store connects so the steps know who you are and the
     // team; nothing goes to the AI before the yes.
     var body: some View {
+        opened
+            .onChange(of: returned, initial: true) { finishSignIn() }
+            .environment(\.locale, Spoken.shared.locale)
+            // The person's own theme and language, wherever they changed them. The language is the one the server confirmed.
+            .onChange(of: store.loaded ? store.look(black: black) : nil, initial: true) { _, look in
+                if let look { appearance = look.rawValue }
+            }
+            .onAppear { Spoken.shared.remember(server.id) }
+            .onChange(of: account, initial: true) { _, account in
+                if account.known { Spoken.shared.follow(account.language, on: server.id) }
+            }
+            .onDisappear { Spoken.shared.leave(server.id) }
+    }
+
+    private func finishSignIn() {
+        guard let back = returned, store.finishes(back) else { return }
+        returned = nil
+        Task { await store.finishSignIn(back) }
+    }
+
+    private struct Account: Equatable {
+        var known: Bool
+        var language: AppLanguage?
+    }
+    private var account: Account {
+        store.phase == .signedOut ? Account(known: true) : Account(known: store.loaded, language: store.settings.language.flatMap(AppLanguage.init(rawValue:)))
+    }
+
+    @ViewBuilder private var opened: some View {
         if aiConsent {
             tabs
         } else {
@@ -162,7 +199,7 @@ struct RootView: View {
                 }
             }
             if let title = env["TUCANO_WIKI"] { paths[tab].append(Route.wiki(title)) }
-            let routes: [String: Route] = ["skills": .skills, "settings": .settings, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "wikiSources": .wikiSources, "people": .people]
+            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "wikiSources": .wikiSources, "people": .people]
             if let r = env["TUCANO_ROUTE"].flatMap({ routes[$0] }) { paths[tab].append(r) }
             // A problem to show (the banner over sheets), and a notification tapped, after a few seconds.
             if let p = env["TUCANO_PROBLEM"] { Task { try? await Task.sleep(nanoseconds: 4_000_000_000); store.problem = p } }
@@ -231,9 +268,7 @@ struct RootView: View {
             return .handled
         })
         // What a screen shows is gone: out of the tab it is in, and every other screen stays where it is.
-        .environment(\.closeRoute) { gone in
-            for t in paths.indices where paths[t].contains(gone) { paths[t].removeAll { $0 == gone } }
-        }
+        .environment(\.closeRoute, CloseRoute(paths: $paths))
     }
 
     /// The app's own bar (TabBar.swift), part of each screen's layout so lists end above it and it
@@ -265,7 +300,6 @@ struct RootView: View {
         case .wikiChange(let id): WikiChangeScreen(id: id)
         case .skills: SkillsScreen()
         case .skill(let id): SkillScreen(id: id)
-        case .settings: SettingsScreen()
         case .inbox: InboxScreen()
         case .usage: UsageScreen()
         case .wikiReview: WikiReviewScreen()
@@ -304,20 +338,29 @@ private extension View {
     }
 }
 
+private extension AppLanguage {
+    /// In its own words.
+    var name: String { self == .pt ? "Português" : "English" }
+}
+
 /// You: who you are on this Tucano, and the rest of it (people, routines, memory, skills, approvals,
-/// the admins' connectors and settings, this phone's look and language, help, the servers).
+/// the admins' connectors, your look and language, help, the servers).
 struct MoreScreen: View {
     @Environment(Store.self) private var store
     let switchServer: () -> Void
     @State private var full = false
     @State private var diagnostics = false
+    @State private var editingMe = false
     @AppStorage("appearance") private var appearance = "system"
+    @AppStorage(blackKey) private var black = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 Text("Você").font(.display(34, .black)).foregroundStyle(Theme.text).frame(minHeight: 44).accessibilityAddTraits(.isHeader)
-                header
+                if store.me == nil { header } else {
+                    Button { editingMe = true } label: { header }.buttonStyle(.plain).accessibilityHint("Seu perfil")
+                }
                 if store.you != nil {
                     group {
                         link(.people, String(localized: "Pessoas"), "person.2.fill", store.isShared ? "\(store.people.count)" : String(localized: "só você"))
@@ -335,22 +378,35 @@ struct MoreScreen: View {
                     VStack(alignment: .leading, spacing: 8) {
                         GroupLabel(text: String(localized: "O Tucano")).padding(.horizontal, 6)
                         group {
-                            if ConnectorsScreen.offered(by: store) {
-                                link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", "\(store.connectors.filter { $0.status == "connected" }.count)/\(store.connectors.count)")
+                            if store.managesConnections {
+                                link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
                             }
                             link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")
                             if store.managesComputers { link(.computers, String(localized: "Computador dos agentes"), "desktopcomputer", "") }
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
-                            if store.serves("updateSettings") { link(.settings, String(localized: "Configurações"), "gearshape.fill", "") }
                             if AdvancedSections(store).any { link(.advanced, String(localized: "Contas e integrações"), "key.fill", "") }
+                        }
+                        group {
+                            Toggle(isOn: Binding(get: { store.paused }, set: { on in Task { await store.setPaused(on) } })) {
+                                HStack(spacing: 14) {
+                                    IconTile(systemImage: "pause.circle.fill", tint: Theme.warn, fill: Theme.accentSoft, size: 34)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Pausar tudo").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.text)
+                                        Text("Nenhum agente começa a trabalhar, nenhuma rotina roda.").font(.system(size: 13)).foregroundStyle(Theme.text3)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                            .tint(Theme.good)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
                         }
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    GroupLabel(text: String(localized: "Este iPhone")).padding(.horizontal, 6)
+                    GroupLabel(text: String(localized: "Preferências")).padding(.horizontal, 6)
                     group {
                         Menu {
-                            Picker(selection: $appearance) {
+                            Picker(selection: Binding(get: { appearance }, set: pick)) {
                                 Text("Igual ao iPhone").tag("system")
                                 Text("Claro").tag("light")
                                 Text("Escuro").tag("dark")
@@ -359,19 +415,26 @@ struct MoreScreen: View {
                         } label: {
                             row(String(localized: "Aparência"), "circle.lefthalf.filled", appearanceName, trailing: "chevron.up.chevron.down")
                         }
-                        if store.serves("setPush") {
+                        Menu {
+                            Picker(selection: Binding(get: { store.language ?? "" }, set: { code in Task { await store.setLanguage(code) } })) {
+                                ForEach(AppLanguage.allCases, id: \.self) { Text(verbatim: $0.name).tag($0.rawValue) }
+                            } label: { EmptyView() }
+                        } label: {
+                            // One picked on the page that the app has no words in still shows as the one picked.
+                            row(String(localized: "Idioma"), "globe", store.language.map { AppLanguage(rawValue: $0)?.name ?? $0.uppercased() } ?? "", trailing: "chevron.up.chevron.down")
+                        }
+                    }
+                    footnote("Valem em todos os seus aparelhos e na página. O Preto OLED é só deste aparelho.")
+                }
+                if store.serves("setPush") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        GroupLabel(text: String(localized: "Este iPhone")).padding(.horizontal, 6)
+                        group {
                             Button { diagnostics = true } label: {
                                 row(String(localized: "Notificações"), "bell", store.pushReady ? String(localized: "Registrado") : String(localized: "Sem registro"), trailing: "chevron.right")
                             }.sheet(isPresented: $diagnostics) { PushDetails() }
                         }
-                        // English or Portuguese: iOS keeps each app's language, in the app's page in Settings.
-                        Button {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                        } label: {
-                            row(String(localized: "Idioma do app"), "globe", appLanguage, trailing: "arrow.up.forward.app")
-                        }
                     }
-                    footnote("O idioma muda nos Ajustes do iPhone, na página do Tucano. Os agentes respondem no idioma do Tucano.")
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     group {
@@ -394,6 +457,7 @@ struct MoreScreen: View {
         .background(Theme.bg)
         .navigationTitle("Você")
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $editingMe) { NameSheet() }
         .fullScreenCover(isPresented: $full) {
             NavigationStack {
                 FullTucano(server: store.server)
@@ -419,11 +483,15 @@ struct MoreScreen: View {
                 }
                 HStack(spacing: 6) {
                     Circle().fill(store.phase == .live ? Theme.good : Theme.warn).frame(width: 8, height: 8)
+                    if let company = UIImage(dataURL: store.settings.workspacePicture) {
+                        Image(uiImage: company).resizable().scaledToFill().frame(width: 20, height: 20).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)).accessibilityHidden(true)
+                    }
                     Text(tucanoLine).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text3).lineLimit(1)
                 }
                 .accessibilityElement(children: .combine)
             }
             Spacer(minLength: 0)
+            if store.me != nil { Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3).accessibilityHidden(true) }
         }
         .padding(18)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
@@ -444,10 +512,10 @@ struct MoreScreen: View {
         appearance == "oled" ? String(localized: "Preto OLED") : appearance == "light" ? String(localized: "Claro") : appearance == "dark" ? String(localized: "Escuro") : String(localized: "Igual ao iPhone")
     }
 
-    /// The language the app is in, in its own words: "Português", "English".
-    private var appLanguage: String {
-        let code = Bundle.main.preferredLocalizations.first ?? "en"
-        return (Locale(identifier: code).localizedString(forLanguageCode: code) ?? code).firstCapitalized
+    /// Light, dark, or as the phone: the person's, on every device. Black is this phone's way of dark.
+    private func pick(_ look: String) {
+        guard let look = Look(rawValue: look) else { return }
+        Task { await store.setLook(look) { black = $0 } }
     }
 
     /// A soft group of rows, on the panel.

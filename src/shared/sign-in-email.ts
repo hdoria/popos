@@ -35,7 +35,8 @@ export interface MyEmail {
   confirmedAt?: number;
   email?: string;
   // Waiting for the code sent to it, asked for on this device. `unsent`: the
-  // last try to send it failed, which only this person's own settings say.
+  // last try to send it failed, or its answer was lost and it may have gone.
+  // Only this person's own settings say so.
   pending?: PendingEmail & { unsent: boolean };
   // Since when this device is signed in.
   signedInAt?: number;

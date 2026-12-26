@@ -26,6 +26,7 @@ enum Characters {
 struct AgentEditor: View {
     var existing: Agent?
     var job = "" // what the person said the new agent will do: a draft is made of it at once
+    var first = false // the installation's first agent
     var created: (String?) -> Void = { _ in } // made: its id, or nil when this person doesn't see it yet
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -49,14 +50,16 @@ struct AgentEditor: View {
     }
     /// The agent as it is now, not as it was when the form opened.
     private var current: Agent? { existing.map { store.agent($0.id) ?? $0 } }
-    private var testing: Bool { current?.inTest == true }
+    private var testing: Bool { current.map(\.inTest) ?? (store.testsAgents(first: first) && f.testing) }
+    /// Who may no longer do this, or was signed out, stops seeing the form.
+    private var allowed: Bool { current.map { store.offers($0) == .edit } ?? store.managesAgents }
 
     /// The team's colors, each by its name.
-    private static let colors: [(id: String, name: String)] = [
+    private static var colors: [(id: String, name: String)] { [
         ("sky", String(localized: "Azul")), ("indigo", String(localized: "Índigo")), ("violet", String(localized: "Violeta")), ("rose", String(localized: "Rosa")),
         ("amber", String(localized: "Âmbar")), ("green", String(localized: "Verde")), ("teal", String(localized: "Verde-água")), ("graphite", String(localized: "Grafite")),
-    ]
-    private static let efforts: [(id: String, label: String)] = [("low", String(localized: "Baixo")), ("medium", String(localized: "Médio")), ("high", String(localized: "Alto"))]
+    ] }
+    private static var efforts: [(id: String, label: String)] { [("low", String(localized: "Baixo")), ("medium", String(localized: "Médio")), ("high", String(localized: "Alto"))] }
     static func effortName(_ id: String) -> String { efforts.first { $0.id == id }?.label ?? id }
 
     // Keep the original swatch selectable, even when it overrides the same named preset.
@@ -92,17 +95,25 @@ struct AgentEditor: View {
                 if let options { if options.offers(was?.ai) { model(options) } } else if unread {
                     Section("Modelo") { Text("Não consegui carregar os modelos. O agente continua com o que tem.").foregroundStyle(Theme.text2) }
                 }
-                if existing != nil, store.isAdmin {
-                    Section("O que pode usar") { Toggle("Abrir páginas da web", isOn: $form.fields.web) }
+                if store.serves("wiki") || (existing != nil && store.isAdmin) {
+                    Section {
+                        if store.serves("wiki") {
+                            Toggle("Permitir que este agente consulte a wiki da equipe pelo serviço de IA", isOn: Binding(get: { f.readsWiki }, set: { f.take(wiki: $0, since: was ?? f) }))
+                        }
+                        if existing != nil, store.isAdmin { Toggle("Abrir páginas da web", isOn: $form.fields.web) }
+                    } header: { Text("O que pode usar") } footer: {
+                        if store.serves("wiki"), !f.wikiKnown { Text("O app não conhece a escolha atual deste agente sobre a wiki. Ela fica como está até você mudar aqui.") }
+                    }
                 }
+                if existing == nil, store.testsAgents(first: first) { Section { TestFirst(testing: $form.fields.testing) } }
                 if !channels.isEmpty {
                     Section {
                         ForEach(channels) { c in
-                            Toggle("# \(c.name)", isOn: Binding(get: { f.channels.contains(c.id) }, set: { on in if on { f.channels.insert(c.id) } else { f.channels.remove(c.id) } }))
+                            Toggle("# \(c.name)", isOn: Binding(get: { !testing && f.channels.contains(c.id) }, set: { on in if on { f.channels.insert(c.id) } else { f.channels.remove(c.id) } }))
                         }
                         .disabled(testing)
                     } header: { Text("Canais") } footer: {
-                        if testing { Text("Este agente está em teste. Ele só entra em canais depois de liberado para o time, na página do agente no computador.") }
+                        if testing { Text("Este agente está em teste. Ele só entra em canais depois de liberado para a equipe.") }
                     }
                 }
                 if let a = existing, store.serves("archiveAgent") {
@@ -141,6 +152,7 @@ struct AgentEditor: View {
         }
         .tint(Theme.accent)
         .onAppear(perform: fill)
+        .onChange(of: allowed, initial: true) { if !$1 { dismiss() } }
         .onDisappear { writing?.cancel() }
         // Without them the model stays as it is: the rest of the form doesn't wait.
         .task(id: "\(store.aiRevision)\(store.phase == .live)") { await readOptions() }
@@ -292,7 +304,7 @@ struct AgentEditor: View {
 
     private func fill() {
         guard was == nil else { return } // back from the character picker
-        if let a = existing { f = AgentFields(a, in: store.conversations); handleTyped = true }
+        if let a = existing { f = AgentFields(a, in: store.conversations); handleTyped = true } else { f = .firstAsked }
         was = f
         asked = job
         if existing == nil, store.draftsAgents { writeDraft() }
@@ -311,12 +323,15 @@ struct AgentEditor: View {
     }
 
     private func save(replace: Bool = false) async {
-        guard let was else { return }
+        guard let was, !busy else { return }
         if !replace, let current, f.overwrites(current, since: was) { replacing = true; return }
         busy = true
         defer { busy = false }
         do {
-            if let a = existing { try await store.updateAgent(a.id, from: was, to: f) } else { created(try await store.createAgent(f, handleTyped: handleTyped)) }
+            var made: String?
+            if let a = existing { try await store.updateAgent(a.id, from: was, to: f) } else { made = try await store.createAgent(f, handleTyped: handleTyped, first: first) }
+            guard allowed else { return } // closed meanwhile: the person stays where they are
+            if existing == nil { created(made) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch { self.error = error.localizedDescription }
