@@ -131,9 +131,10 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
     next();
   };
   // "Combinado, continuar". What an invitee said they do is saved now, as their "about".
+  // One tap at a time, and none once the step is on its way out: coming back to it, it goes on again.
   const saying = useRef(false);
   const agreed = () => {
-    if (saying.current) return;
+    if (saying.current || step !== 'deal') return;
     saying.current = true;
     const server = store.server;
     void (async () => {
@@ -141,6 +142,7 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
       const me = store.me;
       if (about != null && me != null && me.about.length === 0) store.launch(() => store.tellAbout(me.name, about));
       OnboardingMemo.clearAbout(server);
+      saying.current = false;
     })();
     next();
   };
