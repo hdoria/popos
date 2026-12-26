@@ -383,6 +383,12 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Root.swift', /onChange\(of: store\.loaded \? store\.look\(black: black\) : nil, initial: true\)/],
     ['Root.swift', /store\.setLook\(look\) \{ black = \$0 \}/],
   ],
+  'an agent made with the Tuca stays on screen as it was sent': [
+    ['FirstAgent.swift', /card\.disabled\(busy\)/],
+    ['FirstAgent.swift', /TestFirst\([^\n]*set: \{ if !busy \{ testing = \$0 \} \}\)\)\.disabled\(busy\)/],
+    ['FirstAgent.swift', /set: \{ if !busy \{ plan\.name = /],
+    ['FirstAgent.swift', /guard !busy else \{ return \}\s+UISelectionFeedbackGenerator\(\)\.selectionChanged\(\)\s+withAnimation\([^\n]*plan\.color = /],
+  ],
   'a text saved longer than its field stays whole': [
     ['Join.swift', /onChange\(of: name\) \{ before, now in name = limited\(before, now, max: 60, saved: store\.me\?\.name \?\? ""\) \}/],
     ['Join.swift', /onChange\(of: about\) \{ before, now in about = limited\(before, now, max: 200, saved: was \?\? ""\) \}/],

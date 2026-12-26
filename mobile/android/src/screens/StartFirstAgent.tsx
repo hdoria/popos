@@ -79,6 +79,10 @@ export function FirstAgentFlow({ done, later = done, gone = done }: { done: () =
   const dictation: Dictation = rememberDictation();
   const doneRef = useRef(done);
   doneRef.current = done;
+  const calling = useRef(false); // the agent is on its way: at once, before the next drawing
+  const leaveBirth = () => {
+    if (!calling.current) setBorn(null);
+  };
 
   useEffect(() => {
     const p = dictation.problem;
@@ -106,16 +110,16 @@ export function FirstAgentFlow({ done, later = done, gone = done }: { done: () =
   const birth = born != null;
   useEffect(() => {
     if (!birth) return;
-    hand?.(() => setBorn(null));
+    hand?.(leaveBirth);
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      setBorn(null);
+      leaveBirth();
       return true;
     });
     return () => {
       sub.remove();
       hand?.(null);
     };
-  }, [birth, hand]);
+  }, [birth, hand]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const birthSpring: Motion = { kind: 'spring', dampingRatio: 0.85, stiffness: 300 };
   const fade: Motion = { kind: 'spring', dampingRatio: 1, stiffness: 400 };
@@ -128,7 +132,7 @@ export function FirstAgentFlow({ done, later = done, gone = done }: { done: () =
       <AnimatedContent targetState={born} contentKey={(b) => (b != null ? 'birth' : 'choosing')} transitionSpec={transition} style={{ backgroundColor: T.bg }}>
         {(plan) =>
           plan != null ? (
-            <AgentBirth plan={plan} first={first} change={setBorn} back={() => setBorn(null)} done={() => doneRef.current()} />
+            <AgentBirth plan={plan} first={first} calling={calling} change={setBorn} back={leaveBirth} done={() => doneRef.current()} />
           ) : (
             <Choosing
               picked={picked}
@@ -473,13 +477,13 @@ export class AgentPlan {
   }
 }
 
-function AgentBirth({ plan, first, change, back, done }: { plan: AgentPlan; first: boolean; change: (p: AgentPlan) => void; back: () => void; done: () => void }) {
+/** `calling`: held from the tap on, not from the next drawing. Two quick taps make one agent, and what is on screen is what was sent. */
+function AgentBirth({ plan, first, calling, change, back, done }: { plan: AgentPlan; first: boolean; calling: RefObject<boolean>; change: (p: AgentPlan) => void; back: () => void; done: () => void }) {
   const store = useStore();
   const T = useTheme();
   const [naming, setNaming] = useState(false);
   const tests = store.testsAgents(first);
   const [testing, setTesting] = useState(firstAsked.testing);
-  const calling = useRef(false); // at once, before the next drawing: two quick taps make one agent
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const nameFocus = useRef<ComponentRef<typeof TextInput>>(null);
@@ -498,6 +502,8 @@ function AgentBirth({ plan, first, change, back, done }: { plan: AgentPlan; firs
   const others = store.agents.filter((it) => it !== made);
   const handle = freeHandle(name, others);
   const wrong = formProblem({ ...newAgent, name, handle }, newAgent, null, others);
+
+  const unlessCalling = <A,>(change: (to: A) => void) => (to: A): void => { if (!calling.current) change(to); };
 
   /** The agent, with the template's job. What isn't said here is the server's to fill in. */
   const call = () => {
@@ -542,10 +548,10 @@ function AgentBirth({ plan, first, change, back, done }: { plan: AgentPlan; firs
             size={15}
           />
         </View>
-        <BirthCard plan={plan} change={change} naming={naming} setNaming={setNaming} nameFocus={nameFocus} style={{ marginTop: 20 }} />
+        <BirthCard plan={plan} enabled={!busy} change={unlessCalling(change)} naming={naming} setNaming={unlessCalling(setNaming)} nameFocus={nameFocus} style={{ marginTop: 20 }} />
         {tests ? (
           <View style={{ alignSelf: 'stretch', marginTop: 14, marginHorizontal: -16 }}>
-            <TestFirst testing={testing} onChange={setTesting} />
+            <TestFirst testing={testing} enabled={!busy} onChange={unlessCalling(setTesting)} />
           </View>
         ) : null}
         {told != null ? <Text style={[body(13), { color: T.danger, marginTop: 12, alignSelf: 'stretch' }]}>{told}</Text> : null}
@@ -565,6 +571,7 @@ function AgentBirth({ plan, first, change, back, done }: { plan: AgentPlan; firs
 
 function BirthCard({
   plan,
+  enabled,
   change,
   naming,
   setNaming,
@@ -572,6 +579,7 @@ function BirthCard({
   style,
 }: {
   plan: AgentPlan;
+  enabled: boolean;
   change: (p: AgentPlan) => void;
   naming: boolean;
   setNaming: (on: boolean) => void;
@@ -605,6 +613,7 @@ function BirthCard({
             imeAction="done"
             onDone={() => setNaming(false)}
             inputRef={nameFocus}
+            editable={enabled}
             style={{ minWidth: 80, maxWidth: 220 }}
           />
         ) : (
@@ -612,8 +621,10 @@ function BirthCard({
         )}
         <Pressable
           onPress={() => setNaming(!naming)}
+          disabled={!enabled}
           accessibilityRole="button"
           accessibilityLabel={label}
+          accessibilityState={{ disabled: !enabled }}
           style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}
         >
           <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: alpha(T.panel, 0.7), alignItems: 'center', justifyContent: 'center' }}>
@@ -633,9 +644,10 @@ function BirthCard({
                 haptic('tick');
                 change(plan.copy({ color: id }));
               }}
+              disabled={!enabled}
               accessibilityRole="radio"
               accessibilityLabel={name}
-              accessibilityState={{ selected: on, checked: on }}
+              accessibilityState={{ selected: on, checked: on, disabled: !enabled }}
               style={{ width: 40, height: 44, alignItems: 'center', justifyContent: 'center' }}
             >
               {on ? <View style={{ position: 'absolute', width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: T.text }} /> : null}

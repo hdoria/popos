@@ -9,14 +9,14 @@ import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => {
   class Refusal extends Error { constructor(readonly why: string) { super(why) } }
-  return { store: {} as Record<string, unknown>, Refusal, NameTaken: class extends Refusal {} }
+  return { store: {} as Record<string, unknown>, Refusal, NameTaken: class extends Refusal {}, back: (): void => {} }
 })
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks, useContext: () => null }))
 vi.mock('react-native', () => ({
   ...named('ActivityIndicator', 'Pressable', 'ScrollView', 'Text', 'TextInput', 'View'),
   Animated: { View: 'View', createAnimatedComponent: () => 'View', Value: class { interpolate = () => ''; addListener = () => ''; removeListener() {} setValue() {} } },
-  BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { dismiss: () => {} }, Platform: { OS: 'android' }, StyleSheet: { create: (x: unknown) => x },
+  BackHandler: { addEventListener: (_: string, back: () => void) => { phone.back = back; return { remove: () => {} } } }, Keyboard: { dismiss: () => {} }, Platform: { OS: 'android' }, StyleSheet: { create: (x: unknown) => x },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }))
 vi.mock('react-native-svg', () => ({ default: 'Svg', Rect: 'Rect' }))
@@ -458,6 +458,66 @@ describe('an agent made with the Tuca', () => {
     onClick!()
     await vi.waitFor(() => expect(done).toHaveBeenCalled())
     expect(sent).toHaveLength(1)
+  })
+
+  test('what is on screen is what was sent, from the tap on, and all of it moves again when refused', async () => {
+    let refuse: (e: Error) => void = () => {}
+    answer = () => new Promise((_, no) => { refuse = no })
+    interface Held { accessibilityLabel?: string; accessibilityState?: { selected?: boolean }; checked?: boolean; disabled?: boolean; editable?: boolean; enabled?: boolean; onChange?: (on: boolean) => void; onClick?: () => void; onPress?: () => void; onValueChange?: (text: string) => void; value?: string }
+    /** All there is to change or to leave by, but for making it. */
+    const controls = (all: Piece[]): { act: () => void; locked: boolean }[] =>
+      all.flatMap(({ type: kind, props }) => {
+        const p = props as Held
+        const locked = p.enabled === false || p.disabled === true || p.editable === false
+        switch (kind) {
+          case 'Field': return [{ act: () => p.onValueChange!(`${p.value}x`), locked }]
+          case 'FormToggle': return [{ act: () => p.onChange!(!p.checked), locked }]
+          case 'Pressable': return [{ act: () => p.onPress!(), locked }]
+          case 'QuietButton': return [{ act: () => p.onClick!(), locked }]
+          default: return []
+        }
+      })
+    const holds = (all: Piece[]): unknown[] =>
+      all.filter((p) => /^(Field|FormToggle|Pressable|QuietButton)$/.test(p.type)).map(({ type: kind, props }) => {
+        const p = props as Held
+        return [kind, p.value, p.checked, p.accessibilityLabel, p.accessibilityState?.selected]
+      })
+    const press = (label: string): void => (onScreen(flow()).find((p) => (p.props as Held).accessibilityLabel === label)!.props as Held).onPress!()
+    pick()
+    press('Mudar o nome')
+    const before = onScreen(flow())
+    const held = holds(before)
+    // The name and its button, five colors, the test and the way back.
+    expect(controls(before).filter((c) => !c.locked)).toHaveLength(9)
+
+    find(before, 'BigButton')!.onClick!()
+    // Before the next drawing, and after it. The phone's own back is one of the ways out.
+    for (const c of controls(before)) c.act()
+    phone.back()
+    const during = onScreen(flow())
+    expect(holds(during)).toEqual(held)
+    expect(controls(during).filter((c) => !c.locked)).toEqual([])
+    for (const c of controls(during)) c.act()
+    phone.back()
+    expect(holds(onScreen(flow()))).toEqual(held)
+
+    refuse(new phone.Refusal('no'))
+    await vi.waitFor(() => expect(onScreen(flow()).some((p) => p.props.children === 'no')).toBe(true))
+    expect(holds(onScreen(flow()))).toEqual(held)
+    expect(controls(onScreen(flow())).filter((c) => c.locked)).toEqual([])
+    press('Azul')
+    find(onScreen(flow()), 'FormToggle', TEST)!.onChange!(false)
+    ;(onScreen(flow()).find((p) => p.type === 'Field')!.props as Held).onValueChange!('Rita')
+    answer = async () => 'novo'
+    await call()
+    expect(sent.map(([, fields]) => fields as AgentFields).map((f) => [f.name, f.look.color, f.testing])).toEqual([['Ana', 'violet', true], ['Rita', 'sky', false]])
+    expect(sent).toHaveLength(2)
+  })
+
+  test('the phone goes back to the choices once it is not being made', () => {
+    pick()
+    phone.back()
+    expect(find(onScreen(flow()), 'BigButton')).toBeUndefined()
   })
 
   test('the first of all is for the team: the test is not offered', async () => {
