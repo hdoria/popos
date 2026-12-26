@@ -25,7 +25,6 @@ const EXCEPTIONS: Record<string, string[]> = {
     'removeAccount', 'stopLogin', 'testEngine',
   ],
   '#493 computers and browsers': ['browserAction', 'browserInput', 'computerAction', 'stopService'],
-  '#494 import and export': ['exportTeam', 'harnessMcps', 'importAgents', 'importHarnessMcp', 'importTeam', 'localPath'],
   '#495 integrations': ['checkTrigger', 'setGithubToken', 'setJevKey', 'setTelegramToken', 'unpairTelegram'],
   '#150 push notifications': ['setPush'],
 }
@@ -210,6 +209,11 @@ describe.each([
     expect(Object.keys(WIRED[app]).filter((what) => !WIRED[app][what].test(files[0]))).toEqual([])
     expect(GUESSED.exec(files[0])?.[0]).toBeUndefined()
   })
+})
+
+it('no app asks for what only a program on the server could give', () => {
+  const gone = ['exportTeam', 'harnessMcps', 'importAgents', 'importHarnessMcp', 'importTeam', 'localPath']
+  for (const { called, gates } of Object.values(apps)) expect(gone.filter((name) => called.has(name) || gates.has(name))).toEqual([])
 })
 
 it('the iPhone hears that the invites or the people changed', () => {

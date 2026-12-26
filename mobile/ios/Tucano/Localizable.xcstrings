@@ -645,9 +645,6 @@
     "Semana": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Week"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Semana"}}}},
     "Renova em": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Resets on"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Renova em"}}}},
     "Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This advanced schedule will be preserved. To change its timing, open the full Tucano app."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo."}}}},
-    "Confirmar importação": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Confirm import"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Confirmar importação"}}}},
-    "Importar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Import"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Importar"}}}},
-    "Os agentes do ZIP serão importados para este espaço.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents from the ZIP will be imported into this workspace."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os agentes do ZIP serão importados para este espaço."}}}},
     "Conversas recentes": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Recent conversations"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Conversas recentes"}}}},
     "Dados salvos no aparelho. As pendências serão atualizadas quando a conexão voltar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved on this device. Pending items will refresh when the connection returns."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Dados salvos no aparelho. As pendências serão atualizadas quando a conexão voltar."}}}},
     "Abrir documento": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open document"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abrir documento"}}}},
@@ -6018,22 +6015,6 @@
         }
       }
     },
-    "Do Claude Code e Codex": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "From Claude Code and Codex"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Do Claude Code e Codex"
-          }
-        }
-      }
-    },
     "Do lado? Peça pra pessoa apontar a câmera do iPhone aqui.": {
       "localizations": {
         "en": {
@@ -7182,22 +7163,6 @@
         }
       }
     },
-    "Exportar o time": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export the team"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exportar o time"
-          }
-        }
-      }
-    },
     "Falhou": {
       "localizations": {
         "en": {
@@ -7686,54 +7651,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Igual ao iPhone"
-          }
-        }
-      }
-    },
-    "Importado": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Imported"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Importado"
-          }
-        }
-      }
-    },
-    "Importar agentes de outro app (.zip)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import agents from another app (.zip)"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Importar agentes de outro app (.zip)"
-          }
-        }
-      }
-    },
-    "Importar um time (Markdown)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import a team (Markdown)"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Importar um time (Markdown)"
           }
         }
       }
@@ -9030,22 +8947,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nada aqui."
-          }
-        }
-      }
-    },
-    "Nada configurado no servidor": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing set up on the server"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nada configurado no servidor"
           }
         }
       }
@@ -10476,22 +10377,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui salvar. %@"
-          }
-        }
-      }
-    },
-    "Não consegui trazer %@. %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't bring in %@. %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui trazer %@. %@"
           }
         }
       }
@@ -12621,22 +12506,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Precisa de você"
-          }
-        }
-      }
-    },
-    "Precisa de: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Needs: %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Precisa de: %@"
           }
         }
       }
@@ -15036,22 +14905,6 @@
         }
       }
     },
-    "Trazer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bring in"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trazer"
-          }
-        }
-      }
-    },
     "Trazer de volta": {
       "localizations": {
         "en": {
@@ -15080,22 +14933,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Trazer de volta pro time"
-          }
-        }
-      }
-    },
-    "Trazer do Claude Code ou Codex": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bring in from Claude Code or Codex"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trazer do Claude Code ou Codex"
           }
         }
       }
@@ -17555,23 +17392,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "terminado"
-          }
-        }
-      }
-    },
-    "time-tucano.md": {
-      "comment": "file name of the exported team",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "tucano-team.md"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "time-tucano.md"
           }
         }
       }
