@@ -1,6 +1,8 @@
 import { type Http, type HttpBody, type HttpStream, Http as HttpDefault, queryComponent } from './Http'
 import { CancellationError, delay, L } from './L'
+import { type SignInEnd, SignInReturn } from './Connections'
 import { type DecodableLike, type JSON, at, decoder, encodeJSON, obj, parseJSON, plain } from './Models'
+import { Pairing } from './Pairing'
 import { Pin } from './Pin'
 import { Incoming, Request, SSEParser } from './Wire'
 
@@ -453,6 +455,25 @@ export class Link {
     }
     if (path === null) throw new Link.Failure.Refused(L.t('Não consegui enviar o arquivo.'))
     return path
+  }
+
+  /**
+   * Finishes a service's sign-in that came back by the browser, with this phone's key. Only on the server it was
+   * started on; the server trades the code with the service meanwhile, and the code goes in no error of ours.
+   */
+  async finishSignIn(back: SignInReturn, language: string): Promise<SignInEnd> {
+    if (Pairing.origin(this.origin) !== back.origin) return { kind: 'inDoubt' }
+    try {
+      const r = await this.http.request({
+        method: 'GET',
+        url: this.base + SignInReturn.path(back),
+        headers: { ...this.signed(), Accept: 'application/json', 'Accept-Language': language },
+        timeout: 60_000,
+      })
+      return SignInReturn.finished(r.status, r.text)
+    } catch {
+      return { kind: 'inDoubt' }
+    }
   }
 
   private answer(id: number, failure: Link.Failure): void {

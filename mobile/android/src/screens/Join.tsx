@@ -242,7 +242,7 @@ export function NameSheet({ onDismiss }: { onDismiss: () => void }) {
   const [about, setAbout] = useState(was)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  // Held before the next drawing: a second tap doesn't send it again.
+  // Held before the next drawing: nothing is sent twice, nor typed over what is on its way.
   const holding = useRef(false)
 
   const save = (what: () => Promise<void>) => {
@@ -277,6 +277,10 @@ export function NameSheet({ onDismiss }: { onDismiss: () => void }) {
       confirm={t('Salvar')}
       confirmEnabled={name.trim().length > 0}
       busy={busy}
+      dismissable={!busy}
+      onCancel={() => {
+        if (!holding.current) onDismiss()
+      }}
       onConfirm={() =>
         save(async () => {
           const said = about.trim()
@@ -291,15 +295,15 @@ export function NameSheet({ onDismiss }: { onDismiss: () => void }) {
           <View style={{ alignItems: 'center', gap: 6, paddingBottom: 16 }}>
             <PersonFace person={me} size={88} />
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <QuietButton title={me?.picture == null ? t('Escolher foto') : t('Trocar foto')} style={{ alignSelf: 'auto', paddingHorizontal: 12 }} onClick={pick} />
-              {me?.picture == null ? null : <QuietButton title={t('Tirar foto')} style={{ alignSelf: 'auto', paddingHorizontal: 12 }} onClick={() => save(() => store.setMyPicture(null))} />}
+              <QuietButton title={me?.picture == null ? t('Escolher foto') : t('Trocar foto')} style={{ alignSelf: 'auto', paddingHorizontal: 12 }} enabled={!busy} onClick={pick} />
+              {me?.picture == null ? null : <QuietButton title={t('Tirar foto')} style={{ alignSelf: 'auto', paddingHorizontal: 12 }} enabled={!busy} onClick={() => save(() => store.setMyPicture(null))} />}
             </View>
           </View>
         ) : null}
         <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 16 }}>
-          <FormField placeholder={t('Seu nome')} value={name} onChange={(v) => setName((typed) => limited(typed, v, { max: 60, saved: me?.name ?? '' }))} capitalization="words" singleLine />
+          <FormField placeholder={t('Seu nome')} value={name} editable={!busy} onChange={(v) => { if (!holding.current) setName((typed) => limited(typed, v, { max: 60, saved: me?.name ?? '' })) }} capitalization="words" singleLine />
           <View style={{ height: 1, marginLeft: 16, backgroundColor: T.border }} />
-          <FormField placeholder={t('O que você faz (opcional)')} value={about} onChange={(v) => setAbout((typed) => limited(typed, v, { max: 200, saved: was }))} capitalization="sentences" singleLine={false} />
+          <FormField placeholder={t('O que você faz (opcional)')} value={about} editable={!busy} onChange={(v) => { if (!holding.current) setAbout((typed) => limited(typed, v, { max: 200, saved: was })) }} capitalization="sentences" singleLine={false} />
         </View>
         <Text style={[body(13), { color: T.text3, paddingHorizontal: 16, paddingVertical: 8 }]}>
           {t('É como as pessoas e os agentes vão te chamar. "O que você faz" ajuda os agentes a saber quando perguntar pra você.')}
@@ -316,12 +320,14 @@ export function NameSheet({ onDismiss }: { onDismiss: () => void }) {
 function FormField({
   placeholder,
   value,
+  editable,
   onChange,
   capitalization,
   singleLine,
 }: {
   placeholder: string
   value: string
+  editable: boolean
   onChange: (v: string) => void
   capitalization: 'words' | 'sentences'
   singleLine: boolean
@@ -331,6 +337,7 @@ function FormField({
     <View style={{ alignSelf: 'stretch', minHeight: 48, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center' }}>
       <Field
         value={value}
+        editable={editable}
         onValueChange={onChange}
         placeholder={placeholder}
         placeholderColor={T.text3}

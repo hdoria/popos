@@ -21,8 +21,9 @@ struct RootView: View {
     @AppStorage(blackKey) private var black = false // dark is black on this phone, for a screen that saves by it
     @AppStorage private var aiConsent: Bool // this person said yes to what goes to the AI providers, for this Tucano
     var switchServer: () -> Void
+    @Binding private var returned: SignInReturn? // back from a service's sign-in in the browser, to be finished once
 
-    init(server: Server, token: String, switchServer: @escaping () -> Void) {
+    init(server: Server, token: String, returned: Binding<SignInReturn?>, switchServer: @escaping () -> Void) {
         self.server = server
         _store = State(initialValue: Store(server: server, token: token))
         // Before the account had a theme, black was one of this phone's looks.
@@ -30,6 +31,7 @@ struct RootView: View {
         if kept.object(forKey: blackKey) == nil { kept.set(kept.string(forKey: "appearance") == "oled", forKey: blackKey) }
         _aiConsent = AppStorage(wrappedValue: false, "ai-consent-\(server.id.uuidString)")
         self.switchServer = switchServer
+        _returned = returned
     }
 
     // Before anything, once per Tucano: the first minutes, with what goes to the AI providers and a
@@ -38,6 +40,7 @@ struct RootView: View {
     // team; nothing goes to the AI before the yes.
     var body: some View {
         opened
+            .onChange(of: returned, initial: true) { finishSignIn() }
             .environment(\.locale, Spoken.shared.locale)
             // The person's own theme and language, wherever they changed them. The language is the one the server confirmed.
             .onChange(of: store.loaded ? store.look(black: black) : nil, initial: true) { _, look in
@@ -48,6 +51,12 @@ struct RootView: View {
                 if account.known { Spoken.shared.follow(account.language, on: server.id) }
             }
             .onDisappear { Spoken.shared.leave(server.id) }
+    }
+
+    private func finishSignIn() {
+        guard let back = returned, store.finishes(back) else { return }
+        returned = nil
+        Task { await store.finishSignIn(back) }
     }
 
     private struct Account: Equatable {
@@ -259,9 +268,7 @@ struct RootView: View {
             return .handled
         })
         // What a screen shows is gone: out of the tab it is in, and every other screen stays where it is.
-        .environment(\.closeRoute) { gone in
-            for t in paths.indices where paths[t].contains(gone) { paths[t].removeAll { $0 == gone } }
-        }
+        .environment(\.closeRoute, CloseRoute(paths: $paths))
     }
 
     /// The app's own bar (TabBar.swift), part of each screen's layout so lists end above it and it
@@ -371,8 +378,8 @@ struct MoreScreen: View {
                     VStack(alignment: .leading, spacing: 8) {
                         GroupLabel(text: String(localized: "O Tucano")).padding(.horizontal, 6)
                         group {
-                            if ConnectorsScreen.offered(by: store) {
-                                link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", "\(store.connectors.filter { $0.status == "connected" }.count)/\(store.connectors.count)")
+                            if store.managesConnections {
+                                link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
                             }
                             link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")
                             if store.managesComputers { link(.computers, String(localized: "Computador dos agentes"), "desktopcomputer", "") }

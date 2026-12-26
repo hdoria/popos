@@ -126,6 +126,28 @@ describe('RepliesTests', () => {
     expect(book(reply('r2', 'running', { picked: 'lead', reading: true }), reply('r1', 'refused')).over('c', null, none)?.id).toBe('r1')
   })
 
+  test('why the server cancelled one is said only when it gave a reason this app knows', () => {
+    expect(reply('r', 'refused', { reason: 'interrupted' }).refusal).toBe('routine')
+    expect(reply('r', 'refused', { reason: 'revoked' }).refusal).toBe('access')
+    for (const reason of ['something-new', 'timeout', '', null]) expect(reply('r', 'refused', { reason }).refusal).toBe('unknown')
+    // The server stopped halfway: no routine changed.
+    expect(reply('r', 'failed', { reason: 'interrupted' }).refusal).toBeNull()
+    expect(reply('r', 'cancelled').refusal).toBeNull()
+  })
+
+  test("another go that a change took away doesn't come back with a read from before it", () => {
+    const open = [reply('r2', 'failed', { reason: 'timeout' }), reply('r1', 'done', { truncated: true })]
+    const shut = [reply('r2', 'failed', { reason: 'timeout', attemptUnavailable: true }), reply('r1', 'done', { truncated: true, attemptUnavailable: true })]
+    const b = book(...open)
+    const before = b.reading()
+    const after = b.reading()
+    expect(b.read('c', after, shut)).toBe(true)
+    expect(b.attempts('c', null, none)).toEqual([])
+    expect(b.over('c', null, none)?.id).toBe('r2')
+    expect(b.read('c', before, open)).toBe(false)
+    expect(b.attempts('c', null, none)).toEqual([])
+  })
+
   test('one that failed and takes no other go is still said: access changed, or its agent was archived', () => {
     const late = { reason: 'timeout' }
     const shut = book(reply('r1', 'failed', { ...late, attemptUnavailable: true }))
@@ -358,6 +380,24 @@ describe('RepliesTests', () => {
     b.heard('dm', [])
     b.forget('dm2')
     expect(b.working).toEqual([])
+  })
+
+  test('the pause is said over the field to who talks to an agent alone, and in a channel to who has a reply it stopped', () => {
+    const b = new ReplyBook()
+    const over = (thread: string | null = null, alone = false): boolean => b.pausedOver('c', thread, alone)
+    b.open({ available: true, paused: false })
+    b.heard('c', [reply('r1', 'cancelled', { threadId: 't' })])
+    expect([over(), over(null, true)]).toEqual([false, false])
+    b.paused(true)
+    expect([over(), over('t'), over('other'), over(null, true)]).toEqual([true, true, false, true])
+    b.heard('c', [reply('r2', 'done', { requestId: 'm2' }), reply('r1', 'cancelled')])
+    expect([over(), over(null, true)]).toEqual([false, true])
+    // Without an AI service it isn't the pause that stops a reply there.
+    b.heard('c', [reply('r1', 'cancelled')])
+    b.available(false)
+    expect([over(), over(null, true)]).toEqual([false, true])
+    b.paused(false)
+    expect(over(null, true)).toBe(false)
   })
 
   test('one that may still say nothing is not at work, nor is any while agents are paused or out', () => {

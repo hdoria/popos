@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 import { chromium, _electron as electron } from "playwright";
 import type { Browser, ElectronApplication, Page as Tab } from "playwright";
@@ -16,8 +17,9 @@ import { hashSecret } from "../src/core/people-rules";
 import { pairingLink } from "../src/shared/servers";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { FAKE_DEVICES } from "./helpers/call-media";
+import { FAKE_DEVICES, watchLines } from "./helpers/call-media";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { latch } from "./helpers/latch";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
 import type { Voice } from "./helpers/livekit";
 import { openPage, waitFor } from "./helpers/postgres-page";
@@ -113,6 +115,63 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
         ?.sendInputEvent({ keyCode: "Shift", type: "keyDown" });
     }, server.url);
   };
+  const seesAna = async (): Promise<boolean> =>
+    await bia.evaluate<boolean>(seenOf("Ana Prado"));
+  // How much sound reached Bia until now.
+  const heardByBia = async (): Promise<number> =>
+    await bia.evaluate(async () => {
+      const all = await Promise.all(
+        window.lines.map(async (line) => await line.getStats())
+      );
+      const counts = all.map((stats) => {
+        let packets = 0;
+        // oxlint-disable-next-line unicorn/no-array-for-each -- the browser's own report offers no typed iterator
+        stats.forEach((report: Record<string, unknown>) => {
+          if (report.type === "inbound-rtp" && report.kind === "audio") {
+            packets += Number(report.packetsReceived);
+          }
+        });
+        return packets;
+      });
+      return Math.max(0, ...counts);
+    });
+  // The fake microphone is silent at times, when little is sent.
+  const goesOnHearing = async (): Promise<void> => {
+    const before = await heardByBia();
+    await waitFor("her voice", async () => (await heardByBia()) > before + 10);
+  };
+  const closeWindow = async (): Promise<void> => {
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((one) => one.webContents.getURL().startsWith("popos://desktop/"))
+        ?.close();
+    });
+  };
+  // As a click on the app's icon does, or the app opened again.
+  const openWindow = async (): Promise<void> => {
+    await app.evaluate(({ app: self }) => {
+      if (process.platform === "darwin") {
+        self.emit("activate");
+      } else {
+        self.emit("second-instance", {}, ["popos"]);
+      }
+    });
+    await waitFor(
+      "the window",
+      async () =>
+        await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().some((one) => one.isVisible())
+        )
+    );
+    // Sooner than anyone would do something in it.
+    await setTimeout(700);
+  };
+  // The page by itself, without the person.
+  const pageAsks = async (): Promise<string> =>
+    await inApp(
+      "navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'given', (error) => error.name)"
+    );
+
   const tryCamera = async (): Promise<void> => {
     await press("Desligar a câmera");
     await press("Ligar a câmera");
@@ -151,6 +210,7 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       permissions: ["camera", "microphone"],
       serviceWorkers: "block",
     });
+    await watchLines(context);
     await context.addCookies([
       { httpOnly: true, name: "tucano", url: server.url, value: key },
     ]);
@@ -174,13 +234,28 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       },
     });
     await app.firstWindow();
+    await app.evaluate(({ safeStorage }) => {
+      // Playwright turns the system's password store off, as it does a Mac's
+      // keychain, and without one the app keeps no access.
+      if (process.platform === "linux") {
+        safeStorage.setUsePlainTextEncryption(true);
+        Object.assign(safeStorage, {
+          getSelectedStorageBackend: () => "gnome_libsecret",
+        });
+      }
+    });
     await answer(true, true);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(server.command("pair"))?.groups?.code ??
       "";
     await app.evaluate(
       ({ app: self }, url) => {
-        self.emit("open-url", { preventDefault: () => true }, url);
+        // As each system hands the app a link while it is open.
+        if (process.platform === "darwin") {
+          self.emit("open-url", { preventDefault: () => true }, url);
+        } else {
+          self.emit("second-instance", {}, ["popos", url]);
+        }
       },
       pairingLink({ code, origin: server.url })
     );
@@ -242,8 +317,6 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       .getByRole("button", { exact: true, name: "Ligar a câmera" })
       .click();
     await seen("Bia, in the app", seenOf("Bia"));
-    const seesAna = async (): Promise<boolean> =>
-      await bia.evaluate<boolean>(seenOf("Ana Prado"));
     await waitFor("Ana, in the browser", seesAna);
     await shot("app-3-in-the-call");
 
@@ -255,4 +328,139 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await waitFor("Ana again", seesAna);
     await expect(asked()).resolves.toStrictEqual([]);
   }, 180_000);
+
+  it("turns the camera off with the app's window, whatever the page does, and the voice goes on", async () => {
+    // A page that keeps a copy of each camera it is given.
+    await inApp(`(() => {
+      const media = navigator.mediaDevices;
+      const ask = media.getUserMedia.bind(media);
+      media.getUserMedia = async (asks) => {
+        const stream = await ask(asks);
+        window.kept = stream.getVideoTracks()[0]?.clone() ?? window.kept;
+        return stream;
+      };
+    })()`);
+    await answer(false, true);
+    await tryCamera();
+    // Over and over: Chromium loses the cameras half of the times without
+    // keepNoCameraList (src/main/camera-off.ts).
+    for (const time of [1, 2, 3, 4, 5]) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      await seen(`a copy, time ${time}`, "window.kept?.readyState === 'live'");
+      await waitFor("Ana", seesAna);
+      await closeWindow();
+      await waitFor("Ana unseen", async () => !(await seesAna()));
+      await seen("the copy over", "window.kept.readyState === 'ended'");
+      // Refused, or with no camera to be found just then.
+      await expect(pageAsks()).resolves.not.toBe("given");
+      await setTimeout(2000);
+      await goesOnHearing();
+      await expect(seesAna()).resolves.toBeFalsy();
+
+      await openWindow();
+      await seen("the camera off", button("Ligar a câmera"));
+      await expect(
+        inApp("String(document.querySelector('.call-trouble')?.textContent)")
+      ).resolves.toBe("undefined");
+      await expect(pageAsks()).resolves.not.toBe("given");
+      await touch();
+      await press("Ligar a câmera");
+      // oxlint-enable no-await-in-loop
+    }
+    await waitFor("Ana at last", seesAna);
+    await expect(asked()).resolves.toStrictEqual([]);
+  }, 180_000);
+
+  it("comes back without the camera when the window closes as the page opens again", async () => {
+    await inApp("location.reload()");
+    await closeWindow();
+    await waitFor("Ana unseen", async () => !(await seesAna()));
+    await seen("Ana back in the call", button("Sair da reunião"));
+    // Until only her new line is counted.
+    await setTimeout(3000);
+    await goesOnHearing();
+    await expect(seesAna()).resolves.toBeFalsy();
+    await openWindow();
+    await seen("the camera off", button("Ligar a câmera"));
+    await setTimeout(1000);
+    await expect(seesAna()).resolves.toBeFalsy();
+    await expect(
+      inApp("String(document.querySelector('.call-trouble')?.textContent)")
+    ).resolves.toBe("undefined");
+    await touch();
+    await press("Ligar a câmera");
+    await waitFor("Ana by her own hand", seesAna);
+    // On since the window opened: it comes back on.
+    await inApp("location.reload()");
+    await waitFor("Ana gone for a moment", async () => !(await seesAna()));
+    await waitFor("Ana again", seesAna);
+  }, 120_000);
+
+  it("comes back without the camera when they touch another thing in the new window before it does", async () => {
+    await waitFor("Ana, to begin with", seesAna);
+    // The page, without its scripts until the touch. Nothing can be asked in it
+    // meanwhile: Electron waits for it to load.
+    const touched = latch();
+    let waiting = 0;
+    await app.context().route("**/*.js", async (route) => {
+      waiting += 1;
+      await touched.opened;
+      await route.continue();
+    });
+    await inApp("location.reload()");
+    try {
+      await waitFor(
+        "her page without its scripts",
+        async () => await Promise.resolve(waiting > 0)
+      );
+      // The page before would have been told.
+      await closeWindow();
+      await setTimeout(1000);
+      await openWindow();
+      await touch();
+      await setTimeout(300);
+    } finally {
+      touched.open();
+    }
+    await seen("the camera off", button("Ligar a câmera"));
+    await setTimeout(2000);
+    await goesOnHearing();
+    await expect(seesAna()).resolves.toBeFalsy();
+    await press("Ligar a câmera");
+    await waitFor("Ana by her own hand", seesAna);
+  }, 120_000);
+
+  // The last one: Chromium may find no camera after it, until the app opens again.
+  it("gets no page a picture, however busy it is with the camera", async () => {
+    await inApp(`(async () => {
+      const [track] = (await navigator.mediaDevices.getUserMedia({ video: true })).getVideoTracks();
+      window.pictures = 0;
+      window.busy = true;
+      const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+      (async () => {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          window.pictures += 1;
+          value.close();
+        }
+      })();
+      (async () => {
+        for (let wide = true; window.busy && track.readyState === "live"; wide = !wide) {
+          await track.applyConstraints({ width: { exact: wide ? 1280 : 640 }, height: { exact: wide ? 720 : 480 } }).catch(() => {});
+        }
+      })();
+    })()`);
+    await closeWindow();
+    await setTimeout(4000);
+    // Left alone from here on, a camera that was still on would send some.
+    const pictures = await inApp("window.busy = false; window.pictures");
+    await setTimeout(1500);
+    await expect(inApp("window.pictures")).resolves.toBe(pictures);
+    await expect(seesAna()).resolves.toBeFalsy();
+    await goesOnHearing();
+    await openWindow();
+    await expect(pageAsks()).resolves.not.toBe("given");
+    await expect(inApp("window.pictures")).resolves.toBe(pictures);
+  }, 60_000);
 });

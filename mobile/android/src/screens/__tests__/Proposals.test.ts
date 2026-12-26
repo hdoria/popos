@@ -72,6 +72,7 @@ beforeEach(() => {
     wordsOver: (id: string) => used.get(id) ?? null, writeOver: keep(used),
     wordsTyped: (id: string) => typed.get(id) ?? null, typeOver: keep(typed),
     decideProposal: decided,
+    tell: (words: string, well: boolean) => void (phone.store[well ? 'notice' : 'problem'] = words),
     launch: (work: () => Promise<void>) => void working.push(work()),
   }
 })

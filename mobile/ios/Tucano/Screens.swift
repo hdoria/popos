@@ -35,6 +35,7 @@ struct ChatsScreen: View {
                     .accessibilityLabel("Nova conversa")
                 }
                 .padding(.top, 8)
+                if store.paused { AgentsPaused().padding(.top, 14) }
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -265,6 +266,7 @@ struct TeamScreen: View {
                     action
                 }
                 .frame(minHeight: 44)
+                AgentsPaused()
                 picker
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, part == 0 ? 0 : 10)

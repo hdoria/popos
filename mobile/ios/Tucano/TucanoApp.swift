@@ -7,6 +7,7 @@ struct TucanoApp: App {
     @State private var servers: Servers = {
         // What the last run left, when the system closed the app before the sharing ended.
         ExportFile.erase()
+        Words.come(from: { Spoken.shared.words })
         let s = Servers()
         #if DEBUG
         // Development only (never in a build for the App Store): pairs from TUCANO_PAIR at launch, so the

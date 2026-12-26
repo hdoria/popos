@@ -29,6 +29,53 @@ export function cameraOffered(): boolean {
   );
 }
 
+// The desktop app's window closed, and it lets no camera stay on: `off` has it
+// off here too, instead of broken. Returns how to stop hearing. An app from
+// before doesn't tell.
+export function onCameraOff(off: () => void): () => void {
+  const app: unknown = Reflect.get(window, "tucanoDesktop");
+  if (
+    typeof app === "object" &&
+    app !== null &&
+    "onWindowClosed" in app &&
+    typeof app.onWindowClosed === "function"
+  ) {
+    const stop: unknown = Reflect.apply(app.onWindowClosed, app, [off]);
+    return () => {
+      if (typeof stop === "function") {
+        Reflect.apply(stop, undefined, []);
+      }
+    };
+  }
+  return () => {
+    // Nothing was heard.
+  };
+}
+
+// Whether the desktop app's window closed since this server last got the
+// camera, which nobody told a page that was opening again just then. Not known,
+// it did: nobody is seen without having asked to be.
+export async function closedSinceCamera(): Promise<boolean> {
+  if (!inTheApp()) {
+    return false;
+  }
+  try {
+    const app: unknown = Reflect.get(window, "tucanoDesktop");
+    if (
+      typeof app === "object" &&
+      app !== null &&
+      "windowClosed" in app &&
+      typeof app.windowClosed === "function"
+    ) {
+      const closed: unknown = await Reflect.apply(app.windowClosed, app, []);
+      return closed !== false;
+    }
+  } catch {
+    // The app didn't say.
+  }
+  return true;
+}
+
 // Outside HTTPS and localhost a browser gives a page neither.
 const capture = (): MediaDevices => {
   const devices: MediaDevices | undefined = window.isSecureContext

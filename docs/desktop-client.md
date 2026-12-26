@@ -100,7 +100,8 @@ passwords are. That browser may not be signed in to the server, and this app is.
 1. `parseSignInReturn` reads the link strictly. Any web page can have the system open one.
 2. The app looks for a server it already has at exactly that address. Without one, it sends nothing and says so.
 3. `finishSignIn` (`src/main/finish-sign-in.ts`) asks that server for `/connectors/callback` with this computer's key.
-   The server takes the state once, and only from the person who started.
+   The server takes the state once, and only from the person who started. Asked again in the next 10 minutes, it tells
+   that person that the service is connected.
 4. Once the server confirms, its page comes on screen with the new connector. When it refuses, or its answer settles
    nothing, the app shows a dialog and leaves the screen as it was.
 
@@ -126,8 +127,18 @@ the server kept when the sign-in started. An app from before this link says that
   forgotten or paired again. A no isn't kept: the next time the person turns the camera on, the app asks again. Until
   they click or type in that page, it is refused without asking. Only one question is open at a time. A server that
   isn't on screen, or whose window is hidden, neither asks nor gets the camera, even one that already may. A camera
-  already on stays on. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
+  already on stays on, also with another server on screen or the window hidden. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
   reaches the page as one (`src/main/server-media.ts`). The page can't ask for the screen.
+- Closing the app's window during a call turns the camera off, and the voice goes on (`src/main/camera-off.ts`). The app
+  tells the pages, and half a second later ends the process in which Chromium has the camera, so it is off whatever a
+  page does, and any copy it kept ends. Chromium starts that process again by itself, so the app ends it over and over:
+  every 50 to 150 ms for three seconds, and then every 5 to 15 seconds, for as long as there is no window, and five
+  more times in the first half second of the next one. No page was measured sending a picture later than 0.51 seconds after the window closed (163 closings on
+  a Mac and 36 on Linux, with Chromium's test camera). When the window opens again the camera is still off, and a page gets it only after the
+  person clicks or types there. A page opened again comes back to its call with the camera on only if the app says
+  that the window didn't close since that server last got the camera. Where no page has had the camera since the app opened, nothing is ended. Because that
+  process may end while a page asks which cameras there are, the app has Chromium keep no list of them.
+- Closing the window with the preview of a call open turns the microphone off too: nobody is in a call yet.
 - The app draws a 40 px bar over a server's page, with the server's address and the way back. On a Mac, a page whose
   workspace menu is on screen (`server:own`) fills the window, and the window's buttons go in its header. A page that doesn't send `server:face` is from an older
   server, without a way to the connection page of its own, and keeps the bar. The address is
@@ -165,7 +176,7 @@ the server kept when the sign-in started. An app from before this link says that
 - `test/sign-in-return.test.ts` checks the link of a service's sign-in and what the app does with one.
 - `test/postgres-connector-desktop.test.ts` connects a service from the built app, through a browser no one is signed
   in on. It needs a screen, so CI skips it.
-- `test/server-media.test.ts` checks who gets the camera and when the app asks. `test/postgres-calls-desktop.test.ts` has
+- `test/server-media.test.ts` checks who gets the camera, when the app asks and when it turns it off. `test/postgres-calls-desktop.test.ts` has
   a call between the built app and a browser, over a real LiveKit, with Chromium's fake devices. It needs a screen, so CI
   skips it.
 - `test/desktop-client.e2e.mjs` drives the built app with Playwright against a stand-in server on `127.0.0.1`, in a

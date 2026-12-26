@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import type { Connection } from '../../core/Connections'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
 import { Conversation, type DecodableLike, type JSON as Json, Routine, decodeWith } from '../../core/Models'
@@ -25,7 +26,7 @@ const { erased, line, Refused } = vi.hoisted(() => ({
   },
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
-vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
+vi.mock('../../ui/L10n', () => ({ t: (x: string, ...with_: unknown[]) => [x, ...with_].join('|'), L10n: { isEnglish: false } }))
 vi.mock('../Notifications', () => ({ Notifications: { liveServer: null, token: async () => null, watchToken: () => () => {}, leave: async () => {} } }))
 vi.mock('../Offline', () => ({
   eraseOffline: (id: string) => erased.push(id),
@@ -50,6 +51,7 @@ vi.mock('../../core/Link', () => ({
     }
     viewing = async () => true
     stop() {}
+    finishSignIn = async (back: unknown) => line.call('GET connectors/callback', back)
     async call(method: string, a?: unknown, b?: DecodableLike<unknown>) {
       const typed = typeof a === 'function' || typeof (a as { decode?: unknown } | undefined)?.decode === 'function'
       const type = typed ? (a as DecodableLike<unknown>) : b
@@ -65,7 +67,7 @@ const reply = (id: string, status: string, more: Record<string, Json> = {}): Rec
 const question = (id: string): Json => ({ id, conversationId: 'c', agentId: 'a', text: id, state: 'open', createdAt: 1 })
 const inbox = (...ids: string[]): Json => ({ approvals: [], questions: ids.map(question) })
 
-let server: { agents: Json; replies: Json; inbox: Json; methods: string[] | undefined; calls: [string, unknown][]; settings: Record<string, Json>; postgres: Record<string, Json>; snapshot: Record<string, Json>; answers: Record<string, Json> }
+let server: { agents: Json; replies: Json; inbox: Json; methods: string[] | undefined; calls: [string, unknown][]; role?: string; settings: Record<string, Json>; postgres: Record<string, Json>; snapshot: Record<string, Json>; answers: Record<string, Json> }
 let store: Store
 
 const asked = (method: string): unknown[] => server.calls.filter(([name]) => name === method).map(([, params]) => params)
@@ -100,7 +102,7 @@ beforeEach(async () => {
     if (method === 'snapshot') {
       return {
         you: 'me',
-        people: [{ id: 'me', name: 'Me' }],
+        people: [{ id: 'me', name: 'Me', ...(server.role && { role: server.role }) }],
         agents: server.agents,
         conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }],
         inbox: server.inbox,
@@ -183,6 +185,106 @@ describe('the replies', () => {
     // The line went: nothing says so yet, and what was being typed stays.
     await line.hear({ kind: 'down' })
     expect(store.attemptGone(open!)).toBe(false)
+  })
+})
+
+describe('another go at a run, when its routine is changed, turned off or deleted', () => {
+  const ended = (more: Record<string, Json> = {}): Json => [
+    reply('r2', 'failed', { reason: 'timeout', ...more }), reply('r1', 'done', { truncated: true, agentId: 'b', ...more }),
+  ]
+  const offered = (): string[] => store.replyAttempts('c', null).map((r) => r.id)
+
+  test('goes at once from the conversation on screen, with nobody asking for it', async () => {
+    server.replies = ended()
+    store.opened('c')
+    await settled()
+    expect(offered()).toEqual(['r2', 'r1'])
+    const open = store.replyAttempts('c', null)[0]!
+
+    server.replies = ended({ attemptUnavailable: true })
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(offered()).toEqual([])
+    expect(store.replyOver('c', null)?.id).toBe('r2')
+    // The sheet that was already open says so too.
+    expect(store.attemptGone(open)).toBe(true)
+    expect(asked('retryAgentReply')).toEqual([])
+    expect(asked('continueAgentReply')).toEqual([])
+  })
+
+  test('stays when the change was to another routine, and nothing is read for a conversation that is not on screen', async () => {
+    server.replies = ended()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(asked('agentReplies')).toEqual([])
+    store.opened('c')
+    await settled()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(asked('agentReplies')).toHaveLength(2)
+    expect(offered()).toEqual(['r2', 'r1'])
+  })
+
+  test('goes also when the news comes while the replies are being read, in whatever order the answers come', async () => {
+    const answers = held('agentReplies')
+    store.opened('c')
+    await settled()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(answers).toHaveLength(2)
+    answers[1]!(ended({ attemptUnavailable: true }))
+    await settled()
+    answers[0]!(ended())
+    await settled()
+    expect(offered()).toEqual([])
+    expect(store.replyOver('c', null)?.id).toBe('r2')
+  })
+
+  test('goes also when the news comes while the whole state is on its way', async () => {
+    server.replies = ended()
+    store.opened('c')
+    await settled()
+    const answers = held('snapshot')
+    void store.reload()
+    await settled()
+    server.replies = ended({ attemptUnavailable: true })
+    await news({ type: 'routines_changed' })
+    await settled()
+    answers[0]!({ you: 'me', postgres: { methods: server.methods!, agents: { service: 'available' } }, conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }] })
+    await settled()
+    expect(offered()).toEqual([])
+  })
+})
+
+describe("a routine's run that found nothing new", () => {
+  const request = (more: Record<string, Json> = {}): Json => ({ id: 'm1', conversationId: 'c', author: { kind: 'routine', id: 'daily' }, text: 'Any news?', at: 1, ...more })
+
+  test('marks its request as soon as the server says so, and no other', async () => {
+    const before = store.revision
+    await news({ type: 'message', message: request() })
+    await news({ type: 'message', message: request({ id: 'm2', at: 2 }) })
+    expect(store.messageById('m1')?.noNews).toBe(false)
+    await vi.waitFor(() => expect(store.revision).toBeGreaterThan(before))
+    const seen = store.revision
+    await news({ type: 'message_changed', message: request({ noNews: true }) })
+    // The screen redraws with it, as with any change to a message.
+    await vi.waitFor(() => expect(store.revision).toBeGreaterThan(seen))
+    expect(store.timeline('c').map((m) => [m.id, m.noNews, m.text])).toEqual([['m1', true, 'Any news?'], ['m2', false, 'Any news?']])
+  })
+
+  test('comes marked with the whole state, also one from before the run ended', async () => {
+    server.snapshot = { messages: [request({ noNews: true })] }
+    await store.reload()
+    expect(store.messageById('m1')?.noNews).toBe(true)
+
+    server.snapshot = {}
+    const answers = held('snapshot')
+    void store.reload()
+    await settled()
+    await news({ type: 'message_changed', message: request({ noNews: true }) })
+    answers[0]!({ you: 'me', conversations: [{ id: 'c', kind: 'channel', name: 'team' }], messages: [request()] })
+    await settled()
+    expect(store.messageById('m1')?.noNews).toBe(true)
   })
 })
 
@@ -893,13 +995,11 @@ describe('what goes up', () => {
 
   test('what the wiki is made from, its pages and its review', async () => {
     server.calls = []
-    server.answers.wikiKeepMessage = 2
     await store.addWikiNote('Closed on Mondays', '')
     await store.addWikiNote('Closed on Mondays', 'Hours')
     await store.addWikiLink('https://example.com')
     await store.addWikiFile('a.txt', 'AA')
     await store.ingestAgain('s1')
-    expect(await store.keepInWiki('m1')).toBe('2')
     await store.removeWikiPage('Prices')
     await store.restoreWikiPage(3)
     await store.saveWikiSchema('One page for each client')
@@ -913,7 +1013,6 @@ describe('what goes up', () => {
       ['wikiAddLink', { url: 'https://example.com' }],
       ['wikiAddFile', { name: 'a.txt', data: 'AA' }],
       ['wikiIngestAgain', { id: 's1' }],
-      ['wikiKeepMessage', { messageId: 'm1' }],
       ['wikiRemove', { title: 'Prices' }],
       ['wikiRestore', { id: 3 }],
       ['wikiSaveSchema', { text: 'One page for each client' }],
@@ -930,6 +1029,279 @@ describe('what goes up', () => {
     await store.removePerson('p')
     await store.leave()
     expect(sent()).toEqual([['setMyName', { name: 'Mia', about: 'Sales' }], ['removePerson', { id: 'p' }], ['leave', {}]])
+  })
+})
+
+describe('the connected services', () => {
+  const row = (id: string, more: Record<string, Json> = {}): Json => ({ id, name: id, origin: 'https://x.example', auth: 'oauth', state: 'ready', checkedAt: 1, reads: 1, writes: 0, leftOut: 0, access: [], ...more })
+  const list = (...ids: string[]): Json => ({ connections: ids.map((id) => row(id)), callback: 'https://x/connectors/callback', signedIn: [] })
+  const ids = (): string[] | undefined => store.connections?.list.map((c) => c.id)
+  const people = (role: string): Promise<void> => news({ type: 'people', people: [{ id: 'me', name: 'Me', role }] })
+  /** Every answer of one method waits here to be brought. */
+  const held = (name: string): { bring: (body: Json) => void; fail: (why: string) => void }[] => {
+    const answers: { bring: (body: Json) => void; fail: (why: string) => void }[] = []
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === name ? new Promise((bring, no) => answers.push({ bring, fail: (why) => no(new Refused(why)) })) : answer
+    }
+    return answers
+  }
+  const as = async (role: string, methods = ['connections', 'connectService', 'checkConnection', 'setConnectionAccess']): Promise<void> => {
+    server = { ...server, role, methods, answers: { ...server.answers, connections: list('c1') }, calls: [] }
+    await store.reload()
+    await settled()
+  }
+
+  test('are read by an admin, and by nobody else', async () => {
+    await as('member')
+    expect(store.managesConnections).toBe(false)
+    expect(asked('connections')).toEqual([])
+    await as('admin', ['connectService'])
+    expect(store.managesConnections).toBe(false)
+    expect(asked('connections')).toEqual([])
+    await as('admin')
+    expect(store.managesConnections).toBe(true)
+    expect(asked('connections')).toEqual([{}])
+    expect(ids()).toEqual(['c1'])
+  })
+
+  test('nobody manages them before the app knows who is here', async () => {
+    await as('admin')
+    store.you = null
+    expect(store.isAdmin).toBe(true)
+    expect(store.managesConnections).toBe(false)
+  })
+
+  test('change with the news that they did, without a new line', async () => {
+    await as('owner')
+    server.answers.connections = list('c1', 'c2')
+    await news({ type: 'connections' })
+    await settled()
+    expect(ids()).toEqual(['c1', 'c2'])
+    expect(asked('snapshot')).toHaveLength(1)
+  })
+
+  test('a burst of news is one read on its way and one more at the end, whose answer stands', async () => {
+    await as('owner')
+    const reads = held('connections')
+    for (let i = 0; i < 5; i++) await news({ type: 'connections' })
+    await settled()
+    expect(reads).toHaveLength(1)
+    reads[0]!.bring(list('old'))
+    await settled()
+    expect(reads).toHaveLength(2)
+    reads[1]!.bring(list('new'))
+    await settled()
+    expect(ids()).toEqual(['new'])
+    expect(reads).toHaveLength(2)
+  })
+
+  test('a read that fails, or that says nothing, leaves what is here', async () => {
+    await as('owner')
+    server.answers.connections = null
+    await news({ type: 'connections' })
+    await settled()
+    expect(ids()).toEqual(['c1'])
+    expect(store.connectionsUnread).toBe(true)
+    server.answers.connections = list('c2')
+    await store.readConnections()
+    expect(ids()).toEqual(['c2'])
+    expect(store.connectionsUnread).toBe(false)
+  })
+
+  test('leave when the server refuses to say them again, before any news of the right', async () => {
+    await as('admin')
+    const reads = held('connections')
+    const again = store.readConnections()
+    reads[0]!.fail('Not yours.')
+    await again
+    expect(store.connections).toBeNull()
+    expect(store.connectionsUnread).toBe(true)
+  })
+
+  test('leave with the right to see them, and come back with it', async () => {
+    await as('admin')
+    const reads = held('connections')
+    await news({ type: 'connections' })
+    await people('member')
+    expect(store.connections).toBeNull()
+    reads[0]!.bring(list('late'))
+    await settled()
+    expect(store.connections).toBeNull()
+    await people('admin')
+    await settled()
+    reads[1]!.bring(list('c1'))
+    await settled()
+    expect(ids()).toEqual(['c1'])
+  })
+
+  test('one asked for before signing out never reaches who signs in next', async () => {
+    await as('admin')
+    const reads = held('connections')
+    await news({ type: 'connections' })
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect(store.connections).toBeNull()
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(reads).toHaveLength(2)
+    reads[1]!.bring(list('mine'))
+    await settled()
+    reads[0]!.bring(list('theirs'))
+    await settled()
+    expect(ids()).toEqual(['mine'])
+  })
+
+  const found = (id: string): Connection => store.connections!.find(id)!
+
+  test('each action goes up with what the server asks for', async () => {
+    await as('admin')
+    const c = found('c1')
+    expect(await store.checkConnection(c)).toBe(true)
+    expect(asked('checkConnection')).toEqual([{ id: 'c1' }])
+    expect(store.notice).toContain('c1')
+    expect(await store.renameConnection(c, ' New ')).toBe(true)
+    expect(asked('renameConnection')).toEqual([{ id: 'c1', name: 'New' }])
+    expect(await store.setConnectionAccess(c, 'a', 'write')).toBe(true)
+    expect(asked('setConnectionAccess')).toEqual([{ id: 'c1', agentId: 'a', level: 'write' }])
+    expect(await store.removeConnection(c)).toBe(true)
+    expect(asked('removeConnection')).toEqual([{ id: 'c1' }])
+    server.calls = []
+    line.call = (method, params) => { server.calls.push([method, params]); return [{ name: 'find', description: '', reads: true }] }
+    expect(await store.connectionTools('c1')).toEqual([{ name: 'find', description: '', reads: true }])
+    expect(server.calls).toEqual([['connectionTools', { id: 'c1' }]])
+  })
+
+  test('connecting goes up once, however many taps, and again after it fails', async () => {
+    await as('admin')
+    const answers = held('connectService')
+    const target = { kind: 'address' } as const
+    const typed = { url: 'https://x.example', name: 'X', auth: 'token', token: 'k' }
+    const first = store.connect(target, typed)
+    expect(await store.connect(target, typed)).toBeNull()
+    expect(asked('connectService')).toEqual([{ url: 'https://x.example', name: 'X', auth: 'token', token: 'k' }])
+    answers[0]!.fail('It said no.')
+    await expect(first).rejects.toMatchObject({ why: 'It said no.' })
+    const second = store.connect(target, typed)
+    answers[1]!.bring({ page: 'https://x.example/in', signIn: 's1' })
+    expect(await second).toEqual({ kind: 'page', page: 'https://x.example/in', signIn: 's1' })
+  })
+
+  test('connecting again goes by its own method', async () => {
+    await as('admin')
+    line.call = (method, params) => { server.calls.push([method, params]); return { id: 'c1' } }
+    expect(await store.connect({ kind: 'again', connection: found('c1'), entry: null }, {})).toEqual({ kind: 'connected' })
+    expect(asked('reconnectService')).toEqual([{ id: 'c1' }])
+  })
+
+  test("one agent's change holds back only that agent, and its failure frees only it", async () => {
+    await as('admin')
+    const answers = held('setConnectionAccess')
+    const c = found('c1')
+    const [a, b] = [store.setConnectionAccess(c, 'a', 'read'), store.setConnectionAccess(c, 'b', 'write')]
+    expect(await store.setConnectionAccess(c, 'a', 'none')).toBe(false)
+    expect(answers).toHaveLength(2)
+    answers[0]!.fail('No.')
+    expect(await a).toBe(false)
+    expect(store.problem).toContain('No.')
+    expect(store.changingConnection('c1', 'a')).toBe(false)
+    expect(store.changingConnection('c1', 'b')).toBe(true)
+    expect(await store.setConnectionAccess(c, 'b', 'none')).toBe(false)
+    answers[1]!.bring(null)
+    expect(await b).toBe(true)
+  })
+
+  test('what was asked for before the right was lost, or before signing out, says nothing when it ends', async () => {
+    const losses = [() => people('member'), async () => { await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null }) }]
+    for (const lose of losses) {
+      await as('admin')
+      const c = found('c1')
+      const checks = held('checkConnection')
+      const accesses = held('setConnectionAccess')
+      const connects = held('connectService')
+      const ends = held('GET connectors/callback')
+      const check = store.checkConnection(c)
+      const access = store.setConnectionAccess(c, 'a', 'read')
+      const connect = store.connect({ kind: 'address' }, {})
+      const end = store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })
+      store.notice = null
+      store.problem = null
+      await lose()
+      await line.hear({ kind: 'hello', client: 'z' })
+      await settled()
+      expect(store.phase).toBe('live')
+      checks[0]!.bring(null)
+      accesses[0]!.fail('No.')
+      connects[0]!.fail('No.')
+      ends[0]!.bring({ kind: 'connected', name: 'Linear' })
+      expect(await Promise.all([check, access, connect, end])).toEqual([false, false, null, { kind: 'connected', name: 'Linear' }])
+      expect([store.notice, store.problem]).toEqual([null, null])
+      expect(store.changingConnection('c1')).toBe(false)
+    }
+  })
+
+  test('what was under way before the right was lost, or before signing out, holds nothing back after', async () => {
+    const losses = [() => people('member'), async () => { await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null }) }]
+    for (const lose of losses) {
+      await as('admin')
+      const checks = held('checkConnection')
+      const old = store.checkConnection(found('c1'))
+      await lose()
+      expect(store.changingConnection('c1')).toBe(false)
+      await people('admin')
+      await line.hear({ kind: 'hello', client: 'z' })
+      await settled()
+      const now = store.checkConnection(found('c1'))
+      expect(checks).toHaveLength(2)
+      // The old one ends, and the new one is still under way.
+      checks[0]!.bring(null)
+      expect(await old).toBe(false)
+      expect(store.changingConnection('c1')).toBe(true)
+      expect(await store.checkConnection(found('c1'))).toBe(false)
+      checks[1]!.bring(null)
+      expect(await now).toBe(true)
+      expect(store.changingConnection('c1')).toBe(false)
+    }
+  })
+
+  test('a link that comes back to someone who never managed them still gets its answer', async () => {
+    await as('member')
+    const ends = held('GET connectors/callback')
+    const end = store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })
+    await people('member')
+    ends[0]!.bring({ kind: 'refused', why: 'Not yours.' })
+    await end
+    expect(store.problem).toBe('Not yours.')
+  })
+
+  test('a sign-in that came back by the browser is finished here, and says how it ended', async () => {
+    await as('admin')
+    const back = { origin: 'http://localhost', code: 'the-code', state: 's' }
+    const ends: Json[] = [{ kind: 'connected', name: 'Linear' }, { kind: 'refused', why: 'Too late.' }, { kind: 'inDoubt' }]
+    const others = line.call
+    line.call = (method, params) => { const x = others(method, params); return method.startsWith('GET') ? ends.shift() : x }
+    expect(await store.finishSignIn(back)).toMatchObject({ kind: 'connected' })
+    expect(asked('GET connectors/callback')).toEqual([back])
+    expect(store.notice).toContain('Linear')
+    expect(asked('connections')).toHaveLength(2)
+    expect(store.refusedSignIn).toBeNull()
+    expect(await store.finishSignIn(back)).toMatchObject({ kind: 'refused' })
+    expect(store.problem).toBe('Too late.')
+    // By its state, for the sheet that waits for it.
+    expect(store.refusedSignIn).toEqual({ state: 's', why: 'Too late.' })
+    expect(await store.finishSignIn(back)).toEqual({ kind: 'inDoubt' })
+    expect(store.problem).not.toBe('Too late.')
+    expect(store.problem).not.toContain('the-code')
+    await people('member')
+    expect(store.refusedSignIn).toBeNull()
+  })
+
+  test('a sign-in that came back to a key that works no more is said as that, and not as a doubt', async () => {
+    store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
+    const others = line.call
+    line.call = (method, params) => { const x = others(method, params); return method.startsWith('GET') ? { kind: 'signedOut' } : x }
+    expect(await store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })).toEqual({ kind: 'signedOut' })
+    expect([store.phase, store.problem, store.notice]).toEqual(['signedOut', null, null])
   })
 })
 
@@ -1057,6 +1429,191 @@ describe('what an agent proposes', () => {
     })
   })
 
+  /** Each call of `method` waits for the test: `bring` answers with what the server has by then. */
+  const held = (method: string): { bring: () => void }[] => {
+    const calls: { bring: () => void }[] = []
+    const others = line.call
+    line.call = (name, params) => (name === method ? new Promise((resolve) => calls.push({ bring: () => resolve(others(name, params)) })) : others(name, params))
+    return calls
+  }
+
+  test('two decided at once each say how they ended, whichever read comes first', async () => {
+    const [p1, p2] = store.proposals()
+    const [decisions, reads] = [held('decideApproval'), held('agentReplies')]
+    const [first, second] = [store.decideProposal(p1!, true), store.decideProposal(p2!, false)]
+    decisions[0]!.bring()
+    await settled()
+    decisions[1]!.bring()
+    await settled()
+    // The read of the first went out before the second was decided: it says nothing here.
+    for (let i = 0; i < reads.length; i++) {
+      reads[i]!.bring()
+      await settled()
+    }
+    expect(await first).toMatchObject({ id: 'p1', status: 'done' })
+    expect(await second).toMatchObject({ id: 'p2', status: 'refused' })
+    expect(waits()).toEqual([])
+    expect([store.notice, store.problem]).toEqual([null, null])
+  })
+
+  test('many decided at once are all read back', async () => {
+    const names = Array.from({ length: 24 }, (_, i) => `p${i}`)
+    let list = names.map((id) => proposing(id))
+    // One after another, and each read takes as long as two decisions: all but the last ones are overtaken.
+    let turn = Promise.resolve()
+    const read = line.call
+    line.call = async (method, params) => {
+      const answer = read(method, params)
+      if (method === 'agentReplies') for (let i = 0; i < 2; i++) await settled()
+      return answer
+    }
+    decide = async ({ id }) => {
+      turn = turn.then(settled)
+      await turn
+      list = list.map((r) => ((r as { id: string }).id === `r${id}` ? proposing(id, 'done') : r))
+      server.replies = list
+      return null
+    }
+    await news({ type: 'agent_replies', conversationId: 'c', replies: list })
+    const ended = await Promise.all(store.proposals().map((r) => store.decideProposal(r, true)))
+    expect(ended.map((p) => (p === 'unconfirmed' || p === null ? p : p.status))).toEqual(names.map(() => 'done'))
+  })
+
+  test('news from before a decision, come after it, is not how it ended', async () => {
+    const [p1] = store.proposals()
+    const reads = held('agentReplies')
+    const going = store.decideProposal(p1!, true)
+    await settled()
+    await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1')] })
+    reads[0]!.bring()
+    await settled()
+    reads[1]?.bring()
+    expect(await going).toMatchObject({ id: 'p1', status: 'done' })
+  })
+
+  test('a server that never says how it ended is asked a few times, and no more', async () => {
+    const [p1] = store.proposals()
+    decide = () => null
+    server.calls = []
+    expect(await store.decideProposal(p1!, true)).toBe('unconfirmed')
+    expect(asked('agentReplies')).toHaveLength(3)
+  })
+
+  describe('whose end could not be read', () => {
+    const back = async (): Promise<void> => {
+      await line.hear({ kind: 'hello', client: 'y' })
+      await settled()
+    }
+    /** The server takes it, and the line falls before its answer. */
+    const cutOff = async (status: string): Promise<unknown> => {
+      const [p1] = store.proposals()
+      decide = async () => {
+        server.replies = [proposing('p2'), proposing('p1', status)]
+        await line.hear({ kind: 'down' })
+        throw new Error('the line fell')
+      }
+      // The opening of a conversation with nothing else waiting names it no more.
+      const others = line.call
+      line.call = (method, params) => {
+        const answer = others(method, params)
+        return method === 'snapshot' ? { ...(answer as object), postgres: { methods: server.methods!, agents: { service: 'available' } } } : answer
+      }
+      return store.decideProposal(p1!, status !== 'refused')
+    }
+
+    test('is told once the line is back, and only once', async () => {
+      store.writeOver('p1', { text: 'Mine' })
+      expect(await cutOff('done')).toBe('unconfirmed')
+      expect(store.notice).toBeNull()
+      await back()
+      expect(store.notice).toBe('Guardado. Você pode mudar ou apagar na página Memória.')
+      expect(store.wordsOver('p1')).toBeNull()
+      store.notice = null
+      await store.reload()
+      await settled()
+      expect(store.notice).toBeNull()
+    })
+
+    test('and that ended badly is told as a problem', async () => {
+      await cutOff('failed')
+      await back()
+      expect(store.notice).toBeNull()
+      expect(store.problem).toMatch(/^Nada foi guardado: este agente já guarda/)
+    })
+
+    test('still waiting says nothing yet, and says how it ends', async () => {
+      const [p1] = store.proposals()
+      decide = () => { throw new Error('the line fell') }
+      await expect(store.decideProposal(p1!, true)).rejects.toMatchObject({ offline: true })
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1')] })
+      expect(store.notice).toBeNull()
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1', 'done')] })
+      expect(store.notice).toBe('Guardado. Você pode mudar ou apagar na página Memória.')
+    })
+
+    test('decided again, says how it ended and not that it was decided already', async () => {
+      const [p1] = store.proposals()
+      decide = () => { throw new Error('the line fell') }
+      await expect(store.decideProposal(p1!, true)).rejects.toMatchObject({ offline: true })
+      decide = () => {
+        server.replies = [proposing('p2'), proposing('p1', 'done')]
+        throw new Refused('That proposal was already decided.')
+      }
+      expect(await store.decideProposal(p1!, true)).toMatchObject({ id: 'p1', status: 'done' })
+      expect(store.notice).toBeNull()
+    })
+
+    test('is still told when the next decision, which brought it, says its own', async () => {
+      const [p1, p2] = store.proposals()
+      const others = line.call
+      decide = () => {
+        server.replies = [proposing('p2'), proposing('p1', 'done')]
+        throw new Error('the line fell')
+      }
+      line.call = (method, params) => {
+        if (method === 'agentReplies') throw new Error('the line fell')
+        return others(method, params)
+      }
+      expect(await store.decideProposal(p1!, true)).toBe('unconfirmed')
+      line.call = others
+      decide = () => {
+        server.replies = [proposing('p2', 'refused'), proposing('p1', 'done')]
+        return null
+      }
+      expect(await store.decideProposal(p2!, false)).toMatchObject({ status: 'refused' })
+      const lost = store.notice
+      expect(lost).toMatch(/^Guardado/)
+      store.tell('Recusado.', true) // as the card does
+      expect(store.notice).toBe(`${lost} Recusado.`)
+    })
+
+    test('is told to nobody else', async () => {
+      await cutOff('done')
+      await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+      await back()
+      store.opened('c')
+      await settled()
+      expect([store.notice, store.problem]).toEqual([null, null])
+    })
+  })
+
+  test('is found and decided with the AI service out', async () => {
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'snapshot') return answer
+      const { postgres, ...opening } = answer as { postgres: Record<string, Json> }
+      return { ...opening, postgres: { ...postgres, agents: { service: 'unavailable', manage: false } } }
+    }
+    await live()
+    expect(waits()).toEqual(['p1', 'p2'])
+    expect(await store.decideProposal(store.proposals()[0]!, true)).toMatchObject({ id: 'p1', status: 'done' })
+    // It comes back: what waited goes on waiting.
+    await news({ type: 'agent_access', access: { service: 'available', manage: false } })
+    await settled()
+    expect(waits()).toEqual(['p2'])
+  })
+
   test('keeps what was being typed while the line is down, and nothing of it for the next person', async () => {
     store.typeOver('p1', { title: 'Half a' })
     store.writeOver('p2', { title: 'Mine' })
@@ -1131,6 +1688,50 @@ describe('what an agent proposes', () => {
     server.methods = ['agentReplies']
     await live()
     expect(waits()).toEqual([])
+  })
+})
+
+describe('a message kept in the wiki', () => {
+  const said = (more: Record<string, Json> = {}): Promise<void> =>
+    news({ type: 'message', message: { id: 'm2', conversationId: 'c', author: { kind: 'person', id: 'me' }, text: 'We open at nine', at: 2, ...more } })
+
+  test('is offered only where the server takes it', async () => {
+    await said()
+    expect(store.keepsInWiki(store.messageById('m2')!)).toBe(false)
+    server.methods = [...server.methods!, 'wikiKeepMessage']
+    await store.reload()
+    await said()
+    expect(store.keepsInWiki(store.messageById('m2')!)).toBe(true)
+    await news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['a'], people: [{ id: 'me', since: 1 }] } })
+    expect(store.keepsInWiki(store.messageById('m2')!)).toBe(false)
+  })
+
+  test('goes once for two quick taps, and says it was kept', async () => {
+    await said()
+    const others = line.call
+    line.call = (method, params) => (others(method, params), method === 'wikiKeepMessage' ? 0 : null)
+    const m = store.messageById('m2')!
+    expect(await Promise.all([store.keepInWiki(m), store.keepInWiki(m)])).toEqual([true, false])
+    expect(asked('wikiKeepMessage')).toEqual([{ messageId: 'm2' }])
+    expect(store.notice).toBe('Mensagem guardada na wiki')
+  })
+
+  test('that the server refuses says why, and not that it was kept', async () => {
+    await said()
+    line.call = () => { throw new Refused('Not yours.') }
+    await expect(store.keepInWiki(store.messageById('m2')!)).rejects.toThrow('Not yours.')
+    expect(store.notice).toBeNull()
+  })
+
+  test('says nothing to who signed out meanwhile', async () => {
+    await said()
+    let answer = (): void => {}
+    line.call = () => new Promise((resolve) => { answer = () => resolve(0) })
+    const going = store.keepInWiki(store.messageById('m2')!)
+    store.phase = 'signedOut'
+    answer()
+    await going
+    expect(store.notice).toBeNull()
   })
 })
 
@@ -1349,7 +1950,128 @@ describe('the preferences', () => {
   })
 })
 
-interface LookCase { name: string; theme: string; black: boolean; steps: string[]; look: string; blackAfter: boolean; sent: string[]; refused: boolean }
+const REFUSED = 'Não consegui salvar a configuração.'
+const UNSURE = 'A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.'
+const PROFILE_UNSURE = 'A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.'
+
+describe('a change whose answer never came', () => {
+  let taken: boolean
+  let reaches: boolean
+  let me: Record<string, Json>
+
+  beforeEach(async () => {
+    taken = true
+    reaches = true
+    me = { id: 'me', name: 'Me', about: '', picture: null }
+    const others = line.call
+    line.call = (name, params) => {
+      if (name === 'snapshot') {
+        if (!reaches) throw new Error('no line')
+        return { ...(others(name, params) as object), people: [me] }
+      }
+      const answer = others(name, params)
+      const sent = params as Record<string, Json>
+      if (name === 'pauseAgents') {
+        if (taken && sent.paused === true) server.settings.paused = true
+        else if (taken) delete server.settings.paused
+      } else if (name === 'setMyLanguage') {
+        if (taken) server.settings.language = sent.language!
+      } else if (name === 'setMyName' || name === 'setMyPicture') {
+        if (taken) me = { ...me, ...sent }
+      } else return answer
+      throw new Error('the line went')
+    }
+    await store.reload()
+  })
+
+  test('that the server has when it is read again says nothing', async () => {
+    await store.setPaused(true)
+    await store.setLanguage('en')
+    await store.setMyName('Ana', 'Sales')
+    await store.setMyPicture('data:x')
+    expect([store.paused, store.language, store.me?.name, store.me?.about, store.me?.picture]).toEqual([true, 'en', 'Ana', 'Sales', 'data:x'])
+    await store.tellAbout('Ana', 'Support')
+    await store.setMyPicture(null)
+    await store.setPaused(false)
+    expect([store.paused, store.me?.about, store.me?.picture, store.problem]).toEqual([false, 'Support', null, null])
+  })
+
+  test('is not said refused while nobody knows, and what the server has shows once it is read', async () => {
+    reaches = false
+    await store.setPaused(true)
+    expect([store.paused, store.problem]).toEqual([true, UNSURE])
+    await expect(store.setMyName('Ana')).rejects.toMatchObject({ why: PROFILE_UNSURE, offline: true })
+    await expect(store.setMyPicture('data:x')).rejects.toMatchObject({ why: PROFILE_UNSURE })
+    await store.tellAbout('Ana', 'Sales')
+    expect(store.problem).toBe(PROFILE_UNSURE)
+    reaches = true
+    await store.reload()
+    expect([store.paused, store.me?.name, store.me?.about, store.me?.picture]).toEqual([true, 'Ana', 'Sales', 'data:x'])
+  })
+
+  test('that the server never took goes back once it is read', async () => {
+    taken = false
+    await store.setPaused(true)
+    expect([store.paused, store.problem]).toEqual([false, UNSURE])
+    await expect(store.setMyName('Ana')).rejects.toMatchObject({ why: PROFILE_UNSURE })
+    // The same as it was before, with no state read since: it proves nothing.
+    reaches = false
+    await expect(store.setMyName('Me')).rejects.toMatchObject({ why: PROFILE_UNSURE })
+  })
+
+  test('says nothing of who was here to who comes next', async () => {
+    const others = line.call
+    let lose = (): void => {}
+    line.call = (name, params) => (name === 'setMyName' || name === 'pauseAgents' ? new Promise((_, fail) => { const before = lose; lose = () => { before(); fail(new Error('the line went')) } }) : others(name, params))
+    const telling = store.tellAbout('Ana', 'Sales')
+    const pausing = store.setPaused(true)
+    await settled()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    lose()
+    await Promise.all([telling, pausing])
+    expect([store.problem, store.paused]).toEqual([null, false])
+  })
+
+  test('refused by the server is still a refusal', async () => {
+    const others = line.call
+    line.call = (name, params) => { if (name === 'setMyName') throw new Refused('Nome repetido.'); return others(name, params) }
+    await expect(store.setMyName('Ana')).rejects.toMatchObject({ why: 'Nome repetido.', offline: false })
+    await store.tellAbout('Ana', 'Sales')
+    expect(store.problem).toBe('Não consegui salvar o que você faz. Nome repetido.')
+  })
+})
+
+describe('the pause, for who is not an administrator', () => {
+  const alone = { id: 'd', kind: 'dm', name: 'a', members: [] }
+  beforeEach(async () => {
+    const others = line.call
+    line.call = (name, params) => {
+      const answer = others(name, params)
+      if (name !== 'snapshot') return answer
+      return { ...(answer as object), people: [{ id: 'me', name: 'Me', role: 'member' }], conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }, alone, { id: 'p', kind: 'dm', name: 'Bia', members: [] }] }
+    }
+    await store.reload()
+  })
+  const said = (): boolean[] => [store.paused, ...['d', 'c', 'p'].map((id) => store.pausedOver(id, null))]
+
+  test('shows as it opens and as it changes, and goes with it', async () => {
+    expect([store.isAdmin, ...said()]).toEqual([false, false, false, false, false])
+    await news({ type: 'agents_paused', paused: true })
+    expect(said()).toEqual([true, true, false, false])
+    await news({ type: 'agent_replies', conversationId: 'c', replies: [reply('r1', 'cancelled')] })
+    expect(said()).toEqual([true, true, true, false])
+    await news({ type: 'agents_paused', paused: false })
+    expect(said()).toEqual([false, false, false, false])
+    server.settings.paused = true
+    await store.reload()
+    expect(said()).toEqual([true, true, false, false])
+    delete server.settings.paused
+    await store.reload()
+    expect(said()).toEqual([false, false, false, false])
+  })
+})
+
+interface LookCase { name: string; theme: string; black: boolean; steps: string[]; look: string; blackAfter: boolean; sent: string[]; refused: boolean; unsure?: boolean }
 // The same table runs on the iPhone's Core (PreferencesTests.swift).
 const LOOKS: LookCase[] = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../look-cases.json'), 'utf8'))
 
@@ -1361,8 +2083,10 @@ describe('the look, picked while something else happens', () => {
     let answer = (_no?: Error | InstanceType<typeof Refused>): void => {}
     let bring: (() => void) | null = null
     let held = false
+    let down = false
     const others = line.call
     line.call = (name, params) => {
+      if (name === 'snapshot' && down) throw new Error('no line')
       const known = others(name, params)
       if (name === 'setMyTheme') return new Promise((done, fail) => { answer = (no) => (no === undefined ? done(null) : fail(no)) })
       if (name !== 'snapshot' || !held) return known
@@ -1382,6 +2106,9 @@ describe('the look, picked while something else happens', () => {
       reload: () => store.reload(),
       ask: () => { held = true; void store.reload() },
       bring: () => bring?.(),
+      down: () => { down = true },
+      up: () => { down = false; return store.reload() },
+      shows: (what) => expect(store.look(black)).toBe(what),
       leave: () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null }),
     }
     for (const step of look.steps) {
@@ -1390,8 +2117,8 @@ describe('the look, picked while something else happens', () => {
       if (name === 'pick') expect(store.look(black)).toBe(what)
       await settled()
     }
-    expect({ look: store.look(black), black, sent: asked('setMyTheme').map((p) => (p as { theme: string }).theme), refused: store.problem !== null })
-      .toEqual({ look: look.look, black: look.blackAfter, sent: look.sent, refused: look.refused })
+    expect({ look: store.look(black), black, sent: asked('setMyTheme').map((p) => (p as { theme: string }).theme), refused: store.problem?.startsWith(REFUSED) ?? false, unsure: store.problem === UNSURE })
+      .toEqual({ look: look.look, black: look.blackAfter, sent: look.sent, refused: look.refused, unsure: look.unsure ?? false })
     // Nothing is left on its way: what the server says next is what shows.
     if (!look.steps.includes('leave')) {
       await steps.elsewhere!('light')
