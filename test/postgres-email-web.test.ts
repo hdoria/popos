@@ -37,9 +37,6 @@ const NOBODY = "nobody@example.com";
 const SITE = "https://popos.example.com";
 // What settings say of a code that the mail server didn't say it took.
 const UNCONFIRMED = "Não conseguimos confirmar o envio do código";
-// What a page throws when no answer came to what it asked.
-const NO_ANSWER =
-  "O servidor não confirmou a operação. Confira a conversa antes de tentar de novo.";
 
 let server: BuiltServer;
 let smtp: FakeSmtp;
@@ -47,24 +44,11 @@ let browser: Browser;
 // Every address the browser asked for, and what went wrong on its pages.
 const visited: string[] = [];
 const problems: string[] = [];
-// How many pages lost the first thing they ask for. A container that comes up
-// beside this test makes Chromium drop requests, and that one starts the page
-// over by itself (src/server/index.ts).
-let lostOpenings = 0;
 
-// What Chromium says when the network went. A connection the server dropped, or
-// a page that gave up waiting, reads otherwise, and is something wrong.
-const NETWORK_WENT = /^net::ERR_(?:INTERNET_DISCONNECTED|NETWORK_CHANGED)$/u;
-
+// The first thing the app asks for.
 const opens = (request: Request): boolean =>
   new URL(request.url()).pathname === "/rpc" &&
   /"method":"snapshot"/u.test(request.postData() ?? "");
-
-// What went wrong, but for one error of each page that started over.
-const wentWrong = (): string[] => [
-  ...problems.filter((problem) => problem !== NO_ANSWER),
-  ...problems.filter((problem) => problem === NO_ANSWER).slice(lostOpenings),
-];
 
 const settings = (): Record<string, string> => ({
   TUCANO_SMTP_FROM: "popos@example.com",
@@ -102,12 +86,6 @@ async function newPage(width = 1280): Promise<Page> {
   page.setDefaultTimeout(20_000);
   page.on("request", (request) => {
     visited.push(request.url());
-  });
-  page.on("requestfailed", (request) => {
-    const why = request.failure()?.errorText ?? "";
-    if (opens(request) && NETWORK_WENT.test(why)) {
-      lostOpenings += 1;
-    }
   });
   page.on("pageerror", (error) => {
     problems.push(error.message);
@@ -565,7 +543,6 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     "starts a page over when the network loses the first thing it asks for",
     async () => {
       const desk = await ownerPage();
-      const [lost, thrown] = [lostOpenings, problems.length];
       let asked = 0;
       await desk.route("**/rpc?*", async (route) => {
         if (opens(route.request())) {
@@ -581,9 +558,37 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.locator(APP).waitFor();
       await desk.unrouteAll({ behavior: "ignoreErrors" });
       expect(asked).toBeGreaterThan(1);
-      expect(lostOpenings).toBeGreaterThan(lost);
-      expect(problems.slice(thrown)).toContain(NO_ANSWER);
-      expect(wentWrong()).toStrictEqual([]);
+      expect(problems).toStrictEqual([]);
+      await desk.context().close();
+    },
+    LATE
+  );
+
+  it(
+    "opens a page that lost only the answer to the first thing it asks for",
+    async () => {
+      const desk = await ownerPage();
+      const answers: number[] = [];
+      // As after five losses in a row: the page waits 30 s to start over, and
+      // the app has 20 s to open. It can only open with the state that comes.
+      await desk.evaluate(() => {
+        sessionStorage.setItem("tucano:first-state-tries", "5");
+      });
+      await desk.route("**/rpc?*", async (route) => {
+        if (!opens(route.request())) {
+          await route.continue();
+          return;
+        }
+        await route.abort("internetdisconnected");
+        // The page has heard of the loss, and the server gets it all the same.
+        const answer = await route.fetch();
+        answers.push(answer.status());
+      });
+      await desk.reload();
+      await desk.locator(APP).waitFor();
+      await desk.unrouteAll({ behavior: "ignoreErrors" });
+      expect(answers).toContain(204);
+      expect(problems).toStrictEqual([]);
       await desk.context().close();
     },
     LATE
@@ -980,6 +985,6 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     ]) {
       expect(kept).not.toContain(secret);
     }
-    expect(wentWrong()).toStrictEqual([]);
+    expect(problems).toStrictEqual([]);
   });
 });

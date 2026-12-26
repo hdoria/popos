@@ -14,7 +14,9 @@ catalog (`ios/Tucano/Localizable.xcstrings`) is the source of the texts for both
 (`android/strings/`).
 
 Each app has its own tooling and builds on its own; nothing here is part of the desktop build or
-of the root `npm` scripts. The `Mobile` workflow (`.github/workflows/mobile.yml`) runs their tests.
+of the root `npm` scripts. The `Mobile` workflow (`.github/workflows/mobile.yml`) runs their tests
+and checks their types; for the iPhone's screens, with
+[`ios/scripts/typecheck.sh`](ios/README.md#como-é-por-dentro), which runs the same on your Mac.
 
 ## Third-party
 
