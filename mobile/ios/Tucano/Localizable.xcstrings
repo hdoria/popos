@@ -6388,6 +6388,22 @@
         }
       }
     },
+    "Endereço": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endereço"
+          }
+        }
+      }
+    },
     "Endpoint próprio": {
       "localizations": {
         "en": {
