@@ -25,7 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { FollowsEnd } from '../core/FollowsEnd';
-import { Author, deepEqual, plain, type Agent, type Conversation, type Message, type Routine } from '../core/Models';
+import { Author, deepEqual, type Agent, type Conversation, type Message, type Routine } from '../core/Models';
 import { Help } from '../app/Help';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
@@ -700,7 +700,9 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
               setMenu(false);
               void readAloud(text, () => { store.problem = t('Não consegui ler a mensagem em voz alta.'); });
             }} />
-            <MenuItem title={t('Guardar na wiki')} icon={Icons.AutoMirrored.Rounded.LibraryBooks} onClick={() => { setMenu(false); keepInWiki(message, store, haptic); }} />
+            {store.keepsInWiki(message) ? (
+              <MenuItem title={t('Guardar na wiki')} icon={Icons.AutoMirrored.Rounded.LibraryBooks} onClick={() => { setMenu(false); keepInWiki(message, store, haptic); }} />
+            ) : null}
           </>
         ) : null}
         {/* Something an agent or someone else said that shouldn't be there: an e-mail to us. */}
@@ -720,15 +722,11 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
   );
 }
 
-/** Hands a message to the wiki's curator, and says what came of it. */
+/** Copies a message's text to the wiki, and says how it went. */
 function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): void {
   store.launch(async () => {
     try {
-      const said = plain(await store.request('wikiKeepMessage', { messageId: message.id }));
-      const d = said != null && said.length > 0 ? Number(said) : NaN;
-      const n = Number.isFinite(d) ? Math.trunc(d) : 0;
-      haptic.performHapticFeedback('confirm');
-      store.notice = n === 0 ? t('O curador não achou nada novo pra guardar') : n === 1 ? t('1 mudança na wiki esperando você') : tp('%lld mudanças na wiki esperando você', n);
+      if (await store.keepInWiki(message)) haptic.performHapticFeedback('confirm');
     } catch (e) {
       if (e instanceof Refusal) store.problem = e.why;
       else throw e;

@@ -616,6 +616,50 @@ describe('what an agent proposes', () => {
   })
 })
 
+describe('a message kept in the wiki', () => {
+  const said = (more: Record<string, Json> = {}): Promise<void> =>
+    news({ type: 'message', message: { id: 'm2', conversationId: 'c', author: { kind: 'person', id: 'me' }, text: 'We open at nine', at: 2, ...more } })
+
+  test('is offered only where the server takes it', async () => {
+    await said()
+    expect(store.keepsInWiki(store.messageById('m2')!)).toBe(false)
+    server.methods = [...server.methods!, 'wikiKeepMessage']
+    await store.reload()
+    await said()
+    expect(store.keepsInWiki(store.messageById('m2')!)).toBe(true)
+    await news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['a'], people: [{ id: 'me', since: 1 }] } })
+    expect(store.keepsInWiki(store.messageById('m2')!)).toBe(false)
+  })
+
+  test('goes once for two quick taps, and says it was kept', async () => {
+    await said()
+    const others = line.call
+    line.call = (method, params) => (others(method, params), method === 'wikiKeepMessage' ? 0 : null)
+    const m = store.messageById('m2')!
+    expect(await Promise.all([store.keepInWiki(m), store.keepInWiki(m)])).toEqual([true, false])
+    expect(asked('wikiKeepMessage')).toEqual([{ messageId: 'm2' }])
+    expect(store.notice).toBe('Mensagem guardada na wiki')
+  })
+
+  test('that the server refuses says why, and not that it was kept', async () => {
+    await said()
+    line.call = () => { throw new Refused('Not yours.') }
+    await expect(store.keepInWiki(store.messageById('m2')!)).rejects.toThrow('Not yours.')
+    expect(store.notice).toBeNull()
+  })
+
+  test('says nothing to who signed out meanwhile', async () => {
+    await said()
+    let answer = (): void => {}
+    line.call = () => new Promise((resolve) => { answer = () => resolve(0) })
+    const going = store.keepInWiki(store.messageById('m2')!)
+    store.phase = 'signedOut'
+    answer()
+    await going
+    expect(store.notice).toBeNull()
+  })
+})
+
 describe('the invites', () => {
   test('and the rights to them are read again when the server says so, and only live', async () => {
     const { invitesRevision, people } = store

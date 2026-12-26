@@ -823,6 +823,19 @@ final class Store: PreferenceKeeper {
         return nil
     }
 
+    private let keeping = Turns()
+    /// The wiki takes this message: elsewhere the server always says no.
+    func keepsInWiki(_ m: Message) -> Bool { serves("wikiKeepMessage") && m.wikiTakes(in: conversation(m.conversationId)) }
+    /// Copies a message's text to the wiki, for everyone. False when it is on its way already. Throws what the server refused.
+    func keepInWiki(_ m: Message) async throws -> Bool {
+        let visit = visit
+        return try await keeping.run(m.id) {
+            // The answer counts the pages it changed: always none, for the text alone is kept.
+            try await request("wikiKeepMessage", ["messageId": .string(m.id)])
+            if visit == self.visit { notice = String(localized: "Mensagem guardada na wiki") }
+            return true
+        } ?? false
+    }
     func wiki() async throws -> WikiIndex { try await link.call("wiki", as: WikiIndex.self) }
     func wikiPage(_ title: String) async throws -> WikiPage { try await link.call("wikiPage", ["title": .string(title)], as: WikiPage.self) }
     func wikiSearch(_ q: String) async throws -> [WikiHit] { try await link.call("wikiSearch", ["q": .string(q)], as: [WikiHit].self) }

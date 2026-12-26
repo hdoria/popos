@@ -51,6 +51,7 @@ import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
+import { wikiTakes } from '../core/WikiMessages'
 import { t } from '../ui/L10n'
 import { Route } from './Nav'
 import { Notifications } from './Notifications'
@@ -1107,6 +1108,20 @@ export class Store {
     return null
   }
 
+  private readonly keeping = new Turns()
+  /** The wiki takes this message: elsewhere the server always says no. */
+  keepsInWiki(m: Message): boolean { return this.serves('wikiKeepMessage') && wikiTakes(m, this.conversation(m.conversationId)) }
+  /** Copies a message's text to the wiki, for everyone. False when it is on its way already. Throws what the server refused. */
+  async keepInWiki(m: Message): Promise<boolean> {
+    const visit = this.visit
+    const kept = await this.keeping.run(m.id, async () => {
+      // The answer counts the pages it changed: always none, for the text alone is kept.
+      await this.request('wikiKeepMessage', { messageId: m.id })
+      if (visit === this.visit) this.notice = t('Mensagem guardada na wiki')
+      return true
+    })
+    return kept === true
+  }
   wiki(): Promise<WikiIndex> { return this.request('wiki', {}, WikiIndex) }
   wikiPage(title: string): Promise<WikiPage> { return this.request('wikiPage', { title }, WikiPage) }
   wikiSearch(q: string): Promise<WikiHit[]> { return this.request('wikiSearch', { q }, WikiHit.list) }

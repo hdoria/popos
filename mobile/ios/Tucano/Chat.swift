@@ -256,6 +256,25 @@ struct Hello: View {
     }
 }
 
+/// Copies a message's text to the wiki, where the server takes it. A view of its own: only it follows the conversations,
+/// which change with every message, and not each row.
+private struct KeepInWiki: View {
+    let message: Message
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        if store.keepsInWiki(message) {
+            Button("Guardar na wiki", systemImage: "books.vertical") {
+                Task {
+                    do {
+                        if try await store.keepInWiki(message) { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                    } catch { store.problem = error.localizedDescription }
+                }
+            }
+        }
+    }
+}
+
 /// One message: who, when, what.
 struct MessageRow: View, Equatable {
     let message: Message
@@ -292,7 +311,7 @@ struct MessageRow: View, Equatable {
             if !text.isEmpty {
                 Button("Ouvir mensagem", systemImage: "speaker.wave.2") { ReplyReader.shared.read(text) }
                 Button("Copiar", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
-                Button("Guardar na wiki", systemImage: "books.vertical") { Self.keep(message, store) }
+                KeepInWiki(message: message)
             }
             // Something an agent or someone else said that shouldn't be there: an e-mail to us.
             if let author = reportable {
@@ -300,17 +319,6 @@ struct MessageRow: View, Equatable {
                     openURL(Help.report(message, by: author, server: store.server.name))
                 }
             }
-        }
-    }
-
-    /// Hands a message to the wiki's curator, and says what came of it.
-    static func keep(_ message: Message, _ store: Store) {
-        Task {
-            do {
-                let n = try await store.request("wikiKeepMessage", ["messageId": .string(message.id)])?.plain.flatMap(Int.init) ?? 0
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                store.notice = n == 0 ? String(localized: "O curador não achou nada novo pra guardar") : n == 1 ? String(localized: "1 mudança na wiki esperando você") : String(localized: "\(n) mudanças na wiki esperando você")
-            } catch { store.problem = error.localizedDescription }
         }
     }
 
