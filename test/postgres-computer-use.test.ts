@@ -30,6 +30,7 @@ import { ComputerUse } from "../src/core/postgres/computer-use";
 import { PostgresComputers } from "../src/core/postgres/computers";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
 import { PersonalMemories } from "../src/core/postgres/memories";
+import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { Computer } from "../src/core/postgres/open-computer";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresRoutines } from "../src/core/postgres/routines";
@@ -75,6 +76,7 @@ const b64 = (data: Buffer | string): string =>
   Buffer.from(data).toString("base64");
 const csv = { data: b64(SHEET), name: "sales.csv" };
 const plan = { data: b64(PNG), mime: "image/png", name: "plan.png" };
+const bill = { data: b64("%PDF-1.4 fictional"), name: "bill.pdf" };
 
 type Step = (sent: string) => Said | Promise<Said>;
 let calls = 0;
@@ -105,6 +107,17 @@ async function refusal(p: Promise<unknown>): Promise<string> {
   }
   return "ok";
 }
+
+// What the card of a request to a service says that came before it.
+const cameBefore = (reply?: AgentReplyView) => {
+  if (reply?.proposal?.tool !== "service_propose") {
+    throw new Error(`No request: ${JSON.stringify(reply)}`);
+  }
+  const { ranCode, readOutside } = reply.proposal;
+  return { ranCode, readOutside };
+};
+const NOTHING = { ranCode: undefined, readOutside: undefined };
+const READ_ONE = { ranCode: undefined, readOutside: true };
 
 // Long enough for a busy machine: one second isn't.
 const SOON = { timeout: 15_000 };
@@ -957,6 +970,165 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(other?.proposal).toMatchObject({ call: "close_issue" });
       expect(other?.proposal).not.toHaveProperty("ranCode");
     }, 60_000);
+
+    // Someone and an agent that may ask that service for changes, with a
+    // computer only where it is asked for.
+    const asking = async (s: Server, o: { computer?: boolean } = {}) => {
+      const d = await desk(s, { agent: o.computer === true });
+      const { allows, propose } = await tracker(s);
+      await allows(d.agent.id);
+      // The person deletes the message that called this answer.
+      const deletes = async (reply?: AgentReplyView) => {
+        const { rows } = await sql.query<{ messageId: string }>(
+          `SELECT request_id AS "messageId" FROM agent_replies WHERE id = $1`,
+          [reply?.id]
+        );
+        await new PostgresMessageEdits(pool, s.chat, () => {}).delete(
+          d.person.id,
+          { messageId: rows[0]?.messageId ?? "" },
+          Date.now()
+        );
+      };
+      return { ...d, allows, deletes, propose };
+    };
+
+    it("says on what it asks of a service that it was sent a picture or a PDF", async () => {
+      const s = await server();
+      for (const sent of [{ images: [plan] }, { files: [bill] }]) {
+        // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+        const d = await asking(s);
+        // Neither with nothing, nor with what stays in the chat.
+        // oxlint-disable-next-line no-await-in-loop -- one message after the other
+        expect(cameBefore(await d.ask([d.propose]))).toStrictEqual(NOTHING);
+        // oxlint-disable-next-line no-await-in-loop -- one message after the other
+        expect(cameBefore(await d.ask([d.propose], sent))).toStrictEqual(
+          NOTHING
+        );
+        // oxlint-disable-next-line no-await-in-loop -- one message after the other
+        const reply = await d.ask([d.propose], { ...sent, shareFiles: true });
+        expect(cameBefore(reply)).toStrictEqual(READ_ONE);
+      }
+    }, 60_000);
+
+    it("says so too when an earlier answer of the conversation was sent one", async () => {
+      // With room for one message, what it said comes only through others.
+      const s = await server({ limits: { contextMessages: 1 } });
+      const d = await asking(s);
+      await d.ask([say("May I?")], { images: [plan], shareFiles: true });
+      const yes = await d.ask([d.propose], { text: "Yes" });
+      expect(s.sent.at(-1)).not.toContain(b64(PNG));
+      expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+
+      // Of the same person with another agent, and of the same agent with
+      // someone else, no answer was.
+      const other = await agent(s, false);
+      await d.allows(other.id);
+      const { id } = await joins();
+      for (const [personId, agentId] of [
+        [d.person.id, other.id],
+        [id, d.agent.id],
+      ] as const) {
+        // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+        const dm = await s.agents.openDm(personId, agentId);
+        s.steps.push(d.propose);
+        // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+        await answerRpc(s.chat, { id: personId }, "sendMessage", {
+          conversationId: dm.id,
+          text: "Close it",
+        });
+        // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+        await s.settle();
+        // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+        const [reply] = await s.replies.replies(personId, dm.id);
+        expect(cameBefore(reply)).toStrictEqual(NOTHING);
+      }
+    }, 60_000);
+
+    it("says so in a channel, to whoever asks another agent there", async () => {
+      const s = await server({ limits: { contextMessages: 1 } });
+      const d = await asking(s);
+      const reads = await agent(s, false);
+      const { id } = await joins();
+      const conversationId = await new PostgresChannels(
+        pool,
+        s.chat
+      ).createChannel(
+        { id: owner },
+        { name: `read-${(serial += 1)}`, people: [d.person.id, id] }
+      );
+      const asks = async (step: Step, more: Record<string, unknown>) => {
+        s.steps.push(step);
+        await answerRpc(s.chat, { id }, "sendMessage", {
+          conversationId,
+          ...more,
+        });
+        await s.settle();
+        const all = await s.replies.replies(id, conversationId);
+        return all.find((r) => r.proposal !== undefined);
+      };
+      await d.send({
+        conversationId,
+        images: [plan],
+        shareFiles: true,
+        text: `@${reads.handle} look`,
+      });
+      await s.settle();
+      expect(s.sent.at(-1)).toContain(b64(PNG));
+      const reply = await asks(d.propose, {
+        text: `@${d.agent.handle} close it`,
+      });
+      expect(s.sent.at(-1)).not.toContain(b64(PNG));
+      expect(cameBefore(reply)).toStrictEqual(READ_ONE);
+    }, 60_000);
+
+    it("says so when an earlier answer opened a web page, also once its address is gone", async () => {
+      const page = "https://example.com/plans";
+      const s = await server({ limits: { contextMessages: 1 } });
+      const d = await asking(s);
+      await s.agents.update(owner, d.agent.id, { web: true });
+      expect(cameBefore(await d.ask([d.propose]))).toStrictEqual(NOTHING);
+      const read = await d.ask(
+        [calling("web_read", { url: page }), say("May I?")],
+        { text: `Read ${page}` }
+      );
+      expect(s.sent.at(-1)).toContain("Ten a month");
+      const yes = await d.ask([d.propose], { text: "Yes" });
+      expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+      await d.deletes(read);
+      const again = await d.ask([d.propose], { text: "Yes, again" });
+      expect(cameBefore(again)).toStrictEqual(READ_ONE);
+    }, 60_000);
+
+    it("tells what only its computer got from what went to the model", async () => {
+      await connected();
+      const s = await server();
+      const four = Array.from({ length: 4 }, () => plan);
+      const script = runs("cat /work/sales.csv");
+      const after = async (steps: Step[], more: Record<string, unknown>) => {
+        const d = await asking(s, { computer: true });
+        const own = await d.ask([...steps, d.propose], { ...agreed, ...more });
+        const next = await d.ask([d.propose], { text: "Again" });
+        expect(cameBefore(next)).toStrictEqual(cameBefore(own));
+        // With the message gone, nobody can tell what was among its files.
+        await d.deletes(own);
+        const late = await d.ask([d.propose], { text: "And now" });
+        expect(cameBefore(late).readOutside).toBeTruthy();
+        return cameBefore(own);
+      };
+      // A spreadsheet, and more pictures than the model takes, that no script read.
+      await expect(after([], { files: [csv] })).resolves.toStrictEqual(NOTHING);
+      await expect(after([], { images: four })).resolves.toStrictEqual(NOTHING);
+      await expect(
+        after([], { files: [csv], images: [plan] })
+      ).resolves.toStrictEqual(READ_ONE);
+      await expect(after([script], { files: [csv] })).resolves.toStrictEqual({
+        ranCode: true,
+        readOutside: undefined,
+      });
+      await expect(
+        after([script], { files: [csv], images: [plan] })
+      ).resolves.toStrictEqual({ ranCode: true, readOutside: true });
+    }, 90_000);
 
     it("tells the model when every one is in use, and still answers", async () => {
       const [box] = await connected();

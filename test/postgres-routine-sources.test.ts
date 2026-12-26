@@ -536,6 +536,43 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
+    it("leaves out a service that waits for a new sign-in, until someone signs in again", async () => {
+      const { id: agentId } = await agent();
+      const room = await channel(agentId);
+      const id = await save(owner, agentId, room, "channel");
+      const name = `Tickets ${(made += 1)}`;
+      const all = { kinds: ["wiki", "services"], services: [name] };
+      const wiki = { kinds: ["wiki"] };
+      const { auth } = fake;
+      try {
+        fake.auth = { token: TOKEN };
+        await connect(name, agentId, "read");
+        await expect(told(owner, id)).resolves.toStrictEqual(all);
+        await expect(onTime(id)).resolves.toStrictEqual(all);
+
+        // The service stops taking the token, and the server hears it as it reads the tools again.
+        fake.auth = { token: `${TOKEN}-renewed` };
+        const ticketing = async () => {
+          const { connections } = await connectors.list(owner);
+          return connections.find((c) => c.name === name);
+        };
+        const connector = await ticketing();
+        await refusal(connectors.check(owner, connector?.id));
+        await expect(ticketing()).resolves.toMatchObject({ state: "signin" });
+        await expect(told(owner, id)).resolves.toStrictEqual(wiki);
+        await expect(onTime(id)).resolves.toStrictEqual(wiki);
+
+        await connectors.reconnect(owner, {
+          id: connector?.id,
+          token: `${TOKEN}-renewed`,
+        });
+        await expect(told(owner, id)).resolves.toStrictEqual(all);
+        await expect(onTime(id)).resolves.toStrictEqual(all);
+      } finally {
+        fake.auth = auth;
+      }
+    }, 60_000);
+
     it("waits for nobody who is changing the routine or its channel", async () => {
       const { id: agentId } = await agent();
       const room = await channel(agentId);
