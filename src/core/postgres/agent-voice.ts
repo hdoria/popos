@@ -23,7 +23,7 @@ import type { AgentService, ReplyOutcome, ReplyTurn } from "../ai/service";
 import { withoutGoal } from "../job-goal";
 import { replyThread } from "../message-routing";
 import type { NewMessage } from "../message-routing";
-import { aloud, firstSentences } from "../spoken";
+import { aloud, firstSentences, unlabeled } from "../spoken";
 import { shareAdministration } from "./administration";
 import type { AgentReplies } from "./agent-replies";
 import { measuredService } from "./ai-services";
@@ -157,6 +157,30 @@ const unnamed = (turn: ReplyTurn, name: string): ReplyTurn =>
           .join("\n"),
       }
     : turn;
+
+// Told by the voice service that each line begins with who said it, a model was
+// seen to begin with the person nine times in ten. Told otherwise, it answered in
+// a word. What is held back here is no word yet for whoever counts the silence.
+const nameless = (service: AgentService, name: string): AgentService => ({
+  ...service,
+  reply: async (request, signal) => {
+    const outcome = await service.reply(
+      {
+        ...request,
+        wrote: (text) => {
+          const words = unlabeled(text, name);
+          if (words !== undefined && words !== "") {
+            request.wrote?.(words);
+          }
+        },
+      },
+      signal
+    );
+    return outcome.ok
+      ? { ...outcome, text: unlabeled(outcome.text, name) ?? outcome.text }
+      : outcome;
+  },
+});
 
 // Nobody is left in silence: what kept an answer from starting is said in its
 // place.
@@ -363,7 +387,7 @@ export class AgentVoice {
     this.answering.set(callId, mine);
     try {
       return await answerAloud(
-        service,
+        nameless(service, person.name),
         {
           asker: person.name,
           input: input.map((turn) => unnamed(turn, person.name)),
