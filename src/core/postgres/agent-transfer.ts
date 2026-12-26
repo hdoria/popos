@@ -182,13 +182,14 @@ async function grant(
   );
 }
 
-// What an earlier import made, by the names its agents have now: the rest of its
-// ids are the skills.
+// What an earlier import made, as it is now: its agents by their names of today,
+// and how many of its skills are still here.
 async function importedBefore(
   c: PoolClient,
   made: readonly string[]
 ): Promise<AgentFileImport> {
-  const rows = await drizzleOn(c)
+  const db = drizzleOn(c);
+  const rows = await db
     .select({ id: agents.id, name: agents.name })
     .from(agents)
     .where(inArray(agents.id, [...made]));
@@ -197,7 +198,8 @@ async function importedBefore(
     const name = names.get(id);
     return name === undefined ? [] : [{ id, name }];
   });
-  return { agents: found, skills: made.length - found.length };
+  const recipes = await db.$count(skills, inArray(skills.id, [...made]));
+  return { agents: found, skills: recipes };
 }
 
 export class AgentTransfer {

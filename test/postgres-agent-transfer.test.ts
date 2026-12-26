@@ -217,6 +217,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows[0]?.kept ?? "";
     };
+    // Until so many are held back by a lock.
+    const heldBack = async (what: string, n: number): Promise<void> => {
+      await waitFor(what, async () => {
+        const { rows } = await sql.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        );
+        return rows[0]?.n === n;
+      });
+    };
 
     beforeAll(async () => {
       root = path.join(mkdtempSync(path.join(tmpdir(), "pg-files-")), "proof");
@@ -1070,12 +1079,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           const all = lines.map(async (page) => {
             answered.push(await ask(page, text, "at-once"));
           });
-          await waitFor("the three to be waiting", async () => {
-            const { rows } = await sql.query<{ n: number }>(
-              "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-            );
-            return rows[0]?.n === 3;
-          });
+          await heldBack("the three to be waiting", 3);
           expect(answered).toStrictEqual([]);
           await holder.query("COMMIT");
           await Promise.all(all);
@@ -1086,6 +1090,65 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(listed(boss)).resolves.toStrictEqual(
           answered[0]?.agents.map(({ id }) => id)
         );
+      });
+
+      it("lets a change of access through between the first one and the one that waits", async () => {
+        const text = file(["Faro"], [recipe("week", ["faro"])]);
+        const [boss, again] = [await pageOf(owner), await pageOf(owner)];
+        const administration = new PostgresAdministration(pool);
+        const rita = await make(boss, "Rita");
+        await select(narrow, [rita.id]);
+        const holder = await sql.connect();
+        const ended: string[] = [];
+        const all: Promise<unknown>[] = [];
+        const run = (name: string, work: Promise<unknown>): void => {
+          all.push(
+            (async () => {
+              const made = await work;
+              ended.push(name);
+              return made;
+            })()
+          );
+        };
+        try {
+          // The first one has its receipt and waits for the names. The change
+          // waits for it, and the second one waits behind the change.
+          await holder.query("BEGIN");
+          await holder.query("SELECT pg_advisory_xact_lock($1)", [NAME_LOCK]);
+          run("first", ask(boss, text, "between"));
+          await heldBack("the first to wait for the names", 1);
+          run(
+            "change",
+            administration.setPersonAccess(owner.id, narrow.id, only([]))
+          );
+          await heldBack("the change to wait for the first", 2);
+          run("second", ask(again, text, "between"));
+          await heldBack("the second to wait too", 3);
+          expect(ended).toStrictEqual([]);
+          await holder.query("COMMIT");
+          const [first, , second] = await Promise.all(all);
+          expect(second).toStrictEqual(first);
+        } finally {
+          holder.release();
+        }
+        expect(ended.toSorted()).toStrictEqual(["change", "first", "second"]);
+        await expect(selection(narrow)).resolves.toStrictEqual(only([]));
+        await expect(listed(boss)).resolves.toHaveLength(2);
+      }, 30_000);
+
+      it("counts only the skills that are still here", async () => {
+        const boss = await pageOf(owner);
+        const text = file(
+          ["Faro"],
+          [recipe("week", ["faro"]), recipe("month", ["faro"])]
+        );
+        const first = await ask(boss, text, "gone");
+        expect(first.skills).toBe(2);
+        await sql.query("DELETE FROM skills WHERE name = 'week'");
+        await expect(ask(boss, text, "gone")).resolves.toStrictEqual({
+          ...first,
+          skills: 1,
+        });
       });
 
       it("is each person's own: the same id from someone else is another import", async () => {
