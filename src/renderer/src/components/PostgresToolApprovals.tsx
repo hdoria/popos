@@ -136,12 +136,20 @@ function ProposedRoutine({ agent, proposal }: { agent?: string; proposal: Extrac
   )
 }
 
-// What was read before a service's call that may have shaped it, in one sentence, whatever it was.
-function cameBefore({ ranCode, readOutside }: { ranCode?: true; readOutside?: true }): string | undefined {
-  if (ranCode) {
-    return readOutside ? 'ui.toolApprovals.serviceAfterBoth' : 'ui.toolApprovals.serviceAfterCode'
+// What was read before a service's call that may have shaped it, in one sentence, whatever it was: while it waits, with
+// what to check, and once decided, as what happened.
+function cameBefore({ ranCode, readOutside, status }: { ranCode?: true; readOutside?: true; status: ToolProposalView['status'] }): string | undefined {
+  const waits = status === 'pending'
+  if (ranCode && readOutside) {
+    return waits ? 'ui.toolApprovals.serviceAfterBoth' : 'ui.toolApprovals.serviceCameAfterBoth'
   }
-  return readOutside && 'ui.toolApprovals.serviceAfterReading'
+  if (ranCode) {
+    return waits ? 'ui.toolApprovals.serviceAfterCode' : 'ui.toolApprovals.serviceCameAfterCode'
+  }
+  if (readOutside) {
+    return waits ? 'ui.toolApprovals.serviceAfterReading' : 'ui.toolApprovals.serviceCameAfterReading'
+  }
+  return undefined
 }
 
 // What it would do. A service's call shows whole, exactly as it goes: the person approves these words and no others.
@@ -179,7 +187,7 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
           {L('ui.toolApprovals.runInService', { service: proposal.service })}
         </h3>
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.serviceExactly')}</p>}
-        {proposal.status === 'pending' && before !== undefined && <p className="approval__why">{L(before)}</p>}
+        {before !== undefined && <p className="approval__why">{L(before)}</p>}
         <div className="approval__call">
           <code>{proposal.call}</code>
           <pre className="approval__sent" role="region" aria-label={L('ui.toolApprovals.serviceArguments')}>{proposal.arguments}</pre>

@@ -78,7 +78,16 @@ const eva: Person = {
   name: "Eva",
   role: "member",
 };
-const PEOPLE = new Map([owner, member, caio, dora, eva].map((p) => [p.id, p]));
+// Someone the database doesn't have any more.
+const removed: Person = {
+  about: "",
+  id: "person-gone",
+  name: "Gil",
+  role: "member",
+};
+const PEOPLE = new Map(
+  [owner, member, caio, dora, eva, removed].map((p) => [p.id, p])
+);
 const MB = 1024 * 1024;
 const PAGE = "Mozilla/5.0";
 // A phone app's line: its answers go as they are, with no compression.
@@ -1027,6 +1036,27 @@ process.once("disconnect", () => process.exit());`
       await open();
       const opening = await asked;
       expect(opening.you).toBe(member.id);
+    }, 60_000);
+
+    it("marks an opening that failed in a way that may pass, and no refusal", async () => {
+      const s = await server();
+      const open = await hold();
+      const line = await s.line(owner);
+      await line.ask();
+      await reads(1);
+      await sql.query(`SELECT pg_cancel_backend(l.pid) ${WAITING}`);
+      const again = L("server.postgresChat.couldntAnswerTryAgain");
+      await waitFor("the failure", () => line.heard().includes(again));
+      expect(line.heard()).toContain(
+        `data: {"id":1,"error":"${again}","passing":true}\n\n`
+      );
+
+      const refused = await s.line(removed);
+      await refused.ask();
+      const no = L("core.people.thatPersonIsNoLongerHere");
+      await waitFor("the refusal", () => refused.heard().includes(no));
+      expect(refused.heard()).toContain(`data: {"id":1,"error":"${no}"}\n\n`);
+      await open();
     }, 60_000);
 
     it("lets the next page in when an opening keeps its turn too long", async () => {

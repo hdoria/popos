@@ -439,8 +439,10 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
           }}
         />
       )}
+      {/* By code: a screen reader says it again when the next one can't go
+          either, and not at each read. */}
       {pending?.unsent === true && error === "" && (
-        <p className="note note--error" role="alert">
+        <p key={pending.resendAt} className="note note--error" role="alert">
           {L("ui.myEmail.unsent", { email: pending.email })}
         </p>
       )}

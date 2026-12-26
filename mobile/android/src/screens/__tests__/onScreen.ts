@@ -33,6 +33,8 @@ export const hooks = {
     const [mine, i] = slot(make)
     return mine[i]
   },
+  /** What it follows is read at each drawing. */
+  useSyncExternalStore: (_: unknown, now: () => unknown) => now(),
   useReducer: (_: unknown, first: unknown) => [first, (): void => { changed = true }],
   /** Runs after the drawing, when what it depends on changed. Nothing is cleaned up. */
   useEffect: (run: () => void, on?: unknown[]) => {

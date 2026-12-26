@@ -163,6 +163,11 @@ const reply = (line: Line, wire: Wire, done: () => void, thoughMuted = false): v
   line.send(wire, done)
 }
 
+// Whether a call was turned down, rather than failed: asking again changes nothing. A permission the database refused
+// (post, create_channels) is one too: its words are the catalog's.
+const isRefusal = (error: unknown): error is Refusal | AdministrationRefusal | AgentRefusal =>
+  error instanceof Refusal || error instanceof AdministrationRefusal || error instanceof AgentRefusal
+
 // Calls that end a session or a device: they run whatever their line holds.
 const NEVER_WAITS = new Set(['leave', 'removeDevice'])
 
@@ -893,7 +898,8 @@ export class PostgresChatPages {
       }
       throw new Error('The opening kept changing while it was read')
     } catch (error) {
-      if (call && !line.muted) line.send({ id: call.id, error: this.said('snapshot', error) })
+      // Marked, unless it was refused: the page then starts over by itself (the bridge in src/server/index.ts).
+      if (call && !line.muted) line.send({ id: call.id, error: this.said('snapshot', error), ...(isRefusal(error) ? {} : { passing: true }) })
     } finally {
       if (!leaving) {
         done(unused)
@@ -930,9 +936,7 @@ export class PostgresChatPages {
 
   // What a page hears of a call that failed: a refusal's own words; anything else, logged, as a plain "try again".
   private said(method: string, error: unknown): string {
-    // A permission the database refused (post, create_channels) is said too: its words are the catalog's.
-    if (error instanceof Refusal || error instanceof AdministrationRefusal) return error.message
-    if (error instanceof AgentRefusal) return agentRefusalText(error)
+    if (isRefusal(error)) return error instanceof AgentRefusal ? agentRefusalText(error) : error.message
     this.log(method, error)
     return L('server.postgresChat.couldntAnswerTryAgain')
   }

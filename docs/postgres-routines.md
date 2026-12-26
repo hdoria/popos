@@ -52,6 +52,8 @@ A routine's card, and its page in the simple look (Leve), say what it can look u
 
 It is what holds when the page asks. Every run checks again.
 
+The phone apps say the same in a routine's screen, under **Sources**. A person who sees a routine and can't change it opens only that part. The apps read it again when the server says that a routine, the agent, its skills, a service, a folder or who has access changed, and when the connection comes back.
+
 ### Connected services
 
 "Sum up the open calls every Monday" reads the calls where they are. In a [connected service](postgres-connectors.md) a run finds tools and calls the ones that only read. It asks for no change, even when its agent may write there: the request isn't offered, the server refuses one that comes all the same, and nothing is left waiting for an approval.
@@ -96,6 +98,20 @@ A run that was waiting or under way then posts nothing, looks nothing else up an
 - **When whoever saved it leaves or is suspended,** the routine is turned off without being saved. Their own runs end. One that another administrator started goes on with [its request alone](#what-a-run-looks-up), if it had looked nothing up and taken no other message. Otherwise it ends too.
 
 `outdatesRuns` in `src/core/postgres/routine-runs.ts` decides it for `saveRoutine`. A save that ends the runs adds one to `routines.revision` ([migration 0099](../db/migrations/0099_routine_revisions.sql)) and ends those answers in its own transaction (`endRuns`, in the same file), as `removeRoutine` does. They end as `refused` with reason `interrupted`, and those that lost access with `revoked`: the page tells them apart by it (`said` in `src/renderer/src/components/PostgresAgents.tsx`). The request of a run keeps the revision it began with, in `messages.routine_revision`, which no page gets. `stillAsked` compares the two before each call to the provider, each reading and the post, and for a new attempt. A request from before that migration has no revision and counts as 0, which every routine had until its next such save.
+
+## Saved as its time comes
+
+A save and the clock wait for each other, and each time still runs once:
+
+- **A time the clock took while the save waited** doesn't come back. The next one counts from that run, also when someone clicked Run now before it and got their turn after it.
+- **A time that came, and that the clock didn't take yet,** still runs, if the routine as it is saved has that time. Run now doesn't use it up either.
+- **Otherwise,** the next time counts from the save.
+
+The clock turns off a routine that runs only once as its run starts, and a page opened before that still shows it on. So the form says whether the routine was on as it opened (`wasEnabled` in `saveRoutine`). When the person didn't change that, the save leaves the routine on or off as it is by then, and a new name is only a new name. One exception, for a routine that by then runs only once: when the form showed it on, another time turns it on, since its own run usually turned it off. What counts is another time than the one the form opened with, which it also sends (`wasSchedule`), since someone else may have given the routine a new one meanwhile. Turning it on where it shows as off turns it on, as always.
+
+A call without `wasEnabled` turns the routine on or off as `enabled` says. The phone apps and the pages from before it send none, and so do the buttons that only turn a routine on or off. Turning on one whose date already passed is refused.
+
+`nextTime` in `src/core/postgres/routines.ts` decides the next time, from the row that the save has locked.
 
 ## Dispatch and recovery
 

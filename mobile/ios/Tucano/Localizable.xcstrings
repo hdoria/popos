@@ -378,6 +378,22 @@
         }
       }
     },
+    "a wiki": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the wiki"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a wiki"
+          }
+        }
+      }
+    },
     "Cancelar convite": {
       "localizations": {
         "en": {
@@ -554,6 +570,22 @@
         }
       }
     },
+    "documentos": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "documents"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "documentos"
+          }
+        }
+      }
+    },
     "E-mail (opcional)": {
       "localizations": {
         "en": {
@@ -582,6 +614,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "E-mail enviado"
+          }
+        }
+      }
+    },
+    "Ela não tem nenhuma fonte para consultar sozinha.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It has no source to look up by itself."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ela não tem nenhuma fonte para consultar sozinha."
           }
         }
       }
@@ -710,6 +758,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nenhum convite pendente."
+          }
+        }
+      }
+    },
+    "Não consegui carregar esta parte.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I couldn't load this part."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não consegui carregar esta parte."
           }
         }
       }
@@ -1035,6 +1099,14 @@
     "Entre novamente para renovar o acesso. Depois, reconecte o serviço.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sign in again to renew access. Then reconnect the service."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Entre novamente para renovar o acesso. Depois, reconecte o serviço."}}}},
     "Enviando…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sending…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Enviando…"}}}},
     "Enviar para %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Send to %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Enviar para %@"}}}},
+    "A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The message now calls other agents. Check whether it is already in the conversation. If it isn't, edit it to choose again whether they get the files."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos."}}}},
+    "As imagens e os PDFs enviados ao agente somam no máximo %lld MB.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The pictures and PDFs sent to the agent add up to at most %lld MB."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "As imagens e os PDFs enviados ao agente somam no máximo %lld MB."}}}},
+    "Até %lld imagens e PDFs por mensagem vão para o agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Up to %lld pictures and PDFs per message go to the agent."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Até %lld imagens e PDFs por mensagem vão para o agente."}}}},
+    "Cada imagem ou PDF enviado ao agente pode ter até %lld MB.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each picture or PDF sent to the agent can have up to %lld MB."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Cada imagem ou PDF enviado ao agente pode ter até %lld MB."}}}},
+    "Enviar imagens e PDFs para %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Send pictures and PDFs to %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Enviar imagens e PDFs para %@"}}}},
+    "Enviar os arquivos para %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Send the files to %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Enviar os arquivos para %@"}}}},
+    "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "They go to the agent's computer with this message only. The AI service gets the pictures and PDFs, and what the agent reads in the other files."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos."}}}},
+    "Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "They go to the AI service with this message only, never with earlier ones."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Vão para o serviço de IA só com esta mensagem, nunca com as anteriores."}}}},
     "Enviar teste local": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Send local test"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Enviar teste local"}}}},
     "Envio sem confirmação. Confira a conversa antes de repetir.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Delivery unconfirmed. Check the conversation before retrying."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Envio sem confirmação. Confira a conversa antes de repetir."}}}},
     "Escolher destino": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Choose recipient"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Escolher destino"}}}},
@@ -1077,7 +1149,39 @@
     "Não consegui remover o envio.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t remove the outgoing message."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui remover o envio."}}}},
     "Não enviado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Not sent"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não enviado"}}}},
     "O que precisa mudar?": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What needs to change?"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que precisa mudar?"}}}},
+    "o serviço %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the service %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o serviço %@"
+          }
+        }
+      }
+    },
     "O teste local verifica os avisos do aparelho. A entrega pelo servidor precisa de um teste remoto.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The local test checks alerts on this device. Server delivery needs a remote test."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O teste local verifica os avisos do aparelho. A entrega pelo servidor precisa de um teste remoto."}}}},
+    "outra fonte que este app ainda não conhece": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "another source this app doesn't know yet"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "outra fonte que este app ainda não conhece"
+          }
+        }
+      }
+    },
     "Ouvir mensagem": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Read message aloud"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Ouvir mensagem"}}}},
     "Parar leitura": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Stop reading"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Parar leitura"}}}},
     "Pendências": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Pending"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Pendências"}}}},
@@ -1090,10 +1194,90 @@
     "Fixar conversa": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Pin chat"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Fixar conversa"}}}},
     "Desafixar conversa": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unpin chat"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desafixar conversa"}}}},
     "Conversa fixada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Pinned chat"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Conversa fixada"}}}},
+    "Quem salvou esta rotina por último não pode mais rodá-la. Um administrador precisa revisar e salvar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whoever last saved this routine can no longer run it. An administrator needs to review and save it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quem salvou esta rotina por último não pode mais rodá-la. Um administrador precisa revisar e salvar."
+          }
+        }
+      }
+    },
     "Silenciar conversa": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Mute conversation"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Silenciar conversa"}}}},
+    "skills": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "skills"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "skills"
+          }
+        }
+      }
+    },
+    "Sozinha, ela pode consultar %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By itself, it can look up %@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sozinha, ela pode consultar %@."
+          }
+        }
+      }
+    },
+    "Só lê, e o acesso é conferido a cada execução.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It only reads, and access is checked at every run."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só lê, e o acesso é conferido a cada execução."
+          }
+        }
+      }
+    },
     "Tentar novamente": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Try again"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Tentar novamente"}}}},
     "Teste local recebido. Este aviso foi criado no aparelho.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Local test received. This alert was created on your device."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Teste local recebido. Este aviso foi criado no aparelho."}}}},
     "Teste solicitado. Confira a central de notificações.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Test requested. Check your notification center."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Teste solicitado. Confira a central de notificações."}}}},
+    "threads anteriores daqui": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "earlier threads here"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "threads anteriores daqui"
+          }
+        }
+      }
+    },
     "Todos os agentes e canais abertos": {
       "localizations": {
         "en": {
@@ -1122,6 +1306,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Um lugar isolado, sem rede, para os agentes executarem código e trabalharem em arquivos. Ele roda em um programa separado e fica desligado até você conectar um."
+          }
+        }
+      }
+    },
+    "um dos serviços %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "one of the services %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "um dos serviços %@"
+          }
+        }
+      }
+    },
+    "um serviço conectado": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a connected service"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "um serviço conectado"
           }
         }
       }
@@ -1552,18 +1768,162 @@
         }
       }
     },
-    "Este agente está em teste. Ele só entra em canais depois de liberado para o time, na página do agente no computador.": {
+    "Este agente está em teste. Ele só entra em canais depois de liberado para a equipe.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This agent is in test. It only joins channels once released to the team, on its page on the computer."
+            "value": "This agent is in test. It only joins channels once released to the team."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Este agente está em teste. Ele só entra em canais depois de liberado para o time, na página do agente no computador."
+            "value": "Este agente está em teste. Ele só entra em canais depois de liberado para a equipe."
+          }
+        }
+      }
+    },
+    "Em teste": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In test"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em teste"
+          }
+        }
+      }
+    },
+    "Em teste. Só quem gerencia agentes vê %@, e só em conversa privada.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In test. Only people who manage agents see %@, and only in private conversations."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em teste. Só quem gerencia agentes vê %@, e só em conversa privada."
+          }
+        }
+      }
+    },
+    "Até ser liberado, não lê o que está aberto a todos os agentes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until its release, it can't read what is open to every agent."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Até ser liberado, não lê o que está aberto a todos os agentes."
+          }
+        }
+      }
+    },
+    "Liberar para a equipe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to the team"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Liberar para a equipe"
+          }
+        }
+      }
+    },
+    "%@ já está disponível para a equipe.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is now available to the team."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ já está disponível para a equipe."
+          }
+        }
+      }
+    },
+    "Testar antes de liberar para a equipe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test it before releasing it to the team"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Testar antes de liberar para a equipe"
+          }
+        }
+      }
+    },
+    "Até você liberar, só quem gerencia agentes vê este agente, e ele não lê o que está aberto a todos os agentes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until you release it, only people who manage agents see it, and it can't read what is open to every agent."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Até você liberar, só quem gerencia agentes vê este agente, e ele não lê o que está aberto a todos os agentes."
+          }
+        }
+      }
+    },
+    "Permitir que este agente consulte a wiki da equipe pelo serviço de IA": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let this agent consult the team wiki through the AI service"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permitir que este agente consulte a wiki da equipe pelo serviço de IA"
+          }
+        }
+      }
+    },
+    "O app não conhece a escolha atual deste agente sobre a wiki. Ela fica como está até você mudar aqui.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app doesn't know this agent's current wiki choice. It stays as it is until you change it here."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O app não conhece a escolha atual deste agente sobre a wiki. Ela fica como está até você mudar aqui."
           }
         }
       }
@@ -14888,6 +15248,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Você foi convidado pro time"
+          }
+        }
+      }
+    },
+    "Você não tem mais permissão para chamar este agente aqui, e a rotina não roda sem ela.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You no longer have permission to call this agent here, and the routine does not run without it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você não tem mais permissão para chamar este agente aqui, e a rotina não roda sem ela."
           }
         }
       }

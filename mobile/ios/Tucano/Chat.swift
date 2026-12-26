@@ -34,6 +34,7 @@ struct ChatScreen: View {
                     Button("Parar leitura", systemImage: "stop.circle.fill") { ReplyReader.shared.stop() }
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
+                if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) { AgentInTest(agent: a).padding(.horizontal, 12).padding(.bottom, 8) }
                 ChatProposal(conversationId: conversationId, thread: threadRootId)
                 ReplyAttempts(conversationId: conversationId, thread: threadRootId)
                 Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId))
@@ -513,6 +514,8 @@ struct Composer: View {
     @State private var pickFiles = false
 
     var body: some View {
+        let offer = store.fileOffer(draft, in: conversationId)
+        let attached = !draft.images.isEmpty || !draft.docs.isEmpty
         VStack(spacing: 10) {
             OutboxRows(conversation: conversationId, thread: thread, draft: draft)
             if let q = mentionQuery {
@@ -591,6 +594,7 @@ struct Composer: View {
                     .padding(.horizontal, 16).padding(.top, 6)
                 }
             }
+            if let offer { SendFiles(offer: offer, draft: draft) }
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
                     Button("Fotos", systemImage: "photo.on.rectangle") { pickPhotos = true }
@@ -654,7 +658,10 @@ struct Composer: View {
         .background(Theme.bg)
         .tint(Theme.accent)
         .disabled(draft.posting)
-        .onDisappear { dictation.stop() }
+        .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
+        // Whether the agents have a computer to open any file on.
+        .task(id: attached) { if attached { await store.computers.read() } }
+        .onDisappear { dictation.stop(); draft.leave = nil }
     }
 
     private var canSend: Bool { draft.hasContent }
@@ -731,11 +738,64 @@ struct Composer: View {
     private func send() {
         guard draft.beginSend() else { return }
         dictation.stop()
+        draft.offered(store.fileOffer(draft, in: conversationId)?.leave)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         draft.finishSend(accepted: store.queue(draft, to: conversationId, thread: thread))
     }
 }
 
+/// Above the field: the person lets the agents this message calls have its files, or reads why they can't go.
+private struct SendFiles: View {
+    let offer: FileOffer
+    let draft: ChatDraft
+
+    private var on: Bool { draft.leave != nil && draft.leave == offer.leave }
+    private var hint: String {
+        offer.any
+            ? String(localized: "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.")
+            : String(localized: "Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.")
+    }
+
+    var body: some View {
+        Group {
+            switch offer.over {
+            case .count: Text("Até \(FileOffer.count) imagens e PDFs por mensagem vão para o agente.").font(.caption)
+            case .size: Text("Cada imagem ou PDF enviado ao agente pode ter até \(FileOffer.sizeMB) MB.").font(.caption)
+            case .total: Text("As imagens e os PDFs enviados ao agente somam no máximo \(FileOffer.totalMB) MB.").font(.caption)
+            case nil: option
+            }
+        }
+        .foregroundStyle(Theme.text2)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+    }
+
+    private var title: Text {
+        let names = offer.agents.map(\.name).formatted(.list(type: .and))
+        return Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)")
+    }
+
+    private var option: some View {
+        Button { draft.leave = on ? nil : offer.leave } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 20)).foregroundStyle(on ? Theme.accent : Theme.text3)
+                VStack(alignment: .leading, spacing: 2) {
+                    title.font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                    if on { Text(hint).font(.caption) }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // A switch, which says that it is off too.
+        .accessibilityRepresentation {
+            Toggle(isOn: Binding(get: { on }, set: { draft.leave = $0 ? offer.leave : nil })) { title }.accessibilityHint(hint)
+        }
+    }
+}
 
 extension UIImage {
     func resized(maxSide: CGFloat) -> UIImage {

@@ -17223,7 +17223,7 @@
       "count": 1
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 14
+      "count": 13
     },
     "react/hook-use-state": {
       "count": 4
@@ -17241,7 +17241,7 @@
       "count": 1
     },
     "react/set-state-in-effect": {
-      "count": 8
+      "count": 7
     },
     "require-unicode-regexp": {
       "count": 30
@@ -17259,7 +17259,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 160
+      "count": 157
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -20498,7 +20498,7 @@
       "count": 7
     },
     "no-inline-comments": {
-      "count": 4
+      "count": 3
     },
     "no-nested-ternary": {
       "count": 37
@@ -28140,7 +28140,7 @@
       "count": 1
     },
     "curly": {
-      "count": 67
+      "count": 66
     },
     "import/consistent-type-specifier-style": {
       "count": 9
@@ -30292,7 +30292,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 261
+      "count": 260
     },
     "typescript/consistent-type-definitions": {
       "count": 5

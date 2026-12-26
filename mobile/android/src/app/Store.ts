@@ -45,13 +45,16 @@ import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, lacksFirstAgent, lookOf, openingLeaves, partsOf } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
+import type { SourcesShelf } from '../core/RoutineSources'
 import { Served } from '../core/Served'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
 import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
+import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
-import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
+import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, newAgent } from '../core/AgentForm'
+import { AgentReleases } from '../core/AgentRelease'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
 import { wikiTakes } from '../core/WikiMessages'
@@ -200,6 +203,9 @@ export class Store {
       this.s.needsName = false
       this.s.former = []
       this.s.inbox = null
+      this.s.agentAccess = new AgentAccess()
+      this.lostCreation = null
+      this.agentReleases.forget()
       this.s.approvals = []
       this.s.agents = []
       this.s.conversations = []
@@ -218,6 +224,7 @@ export class Store {
       this.typedWords.clear()
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
+      for (const shelf of this.sources) shelf.forget()
       this.loaded = false
       this.history.clear()
       this.drafts.clear()
@@ -320,10 +327,10 @@ export class Store {
 
   readonly offline: Offline
   private flushingQueue = false
-  enqueue(chat:string,thread:string|null,text:string,media:MediaDraft):boolean {
+  enqueue(chat:string,thread:string|null,text:string,media:MediaDraft,leave:FileLeave|null=null):boolean {
     if (this.phase === 'signedOut' || this.history.gone(chat)) return false
     try {
-      this.offline.enqueue(chat,thread,text,media)
+      this.offline.enqueue(chat,thread,text,media,leave)
       this.changed()
       void this.flushQueue()
       return true
@@ -347,6 +354,7 @@ export class Store {
     if(this.flushingQueue || this.closed) return
     this.flushingQueue=true
     try {
+      let checked:string|null=null
       while(this.phase==='live' && !this.closed) {
         const item=this.offline.pending.find(p=>p.state==='queued')
         if(!item) break
@@ -355,13 +363,28 @@ export class Store {
           this.changed()
           continue
         }
+        // While it waited, a channel's agents or its people may have changed: its files go to no one else.
+        if(item.leave && !sameAgents(item.leave, this.calledBy(item.text,item.conversation))){
+          this.offline.setState(item,'failed')
+          this.problem=t('A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.')
+          this.changed()
+          continue
+        }
         this.offline.setState(item,'sending')
         this.changed()
         const ok=await this.send(item.text,item.conversation,item.thread,
-          item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})))
+          item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})),{clientId:item.id,...leaveParams(item.leave??null)})
         if(this.closed || !this.offline.pending.includes(item)) return
         if(ok || this.history.gone(item.conversation)) this.offline.discard(item)
-        else this.offline.setState(item,'failed')
+        else if(ok===null && checked!==item.id){
+          checked=item.id
+          this.offline.setState(item,'queued')
+          await this.reload()
+          continue
+        } else {
+          if(ok===null) this.problem=t('Não consegui enviar a mensagem.')
+          this.offline.setState(item,'failed')
+        }
         this.changed()
       }
     } catch {this.problem=t('Não consegui guardar o envio neste aparelho.')}
@@ -477,11 +500,17 @@ export class Store {
     }
     this.registerPush()
     void (async () => {
-      if (Link.stale(away, this.link.quiet())) return this.link.reconnect()
+      if (Link.stale(away, this.link.quiet())) return this.startOver()
       const top = this.openConversation
       if (top !== null) this.markRead(top)
-      if (!(await this.link.viewing(top, true))) this.link.reconnect()
+      if (!(await this.link.viewing(top, true))) this.startOver()
     })()
+  }
+
+  /** A new line. What is here may be old until its state comes: nothing waiting goes before that. */
+  private startOver(): void {
+    if (this.phase === 'live') this.phase = 'connecting'
+    this.link.reconnect()
   }
 
   /** The app went away: nothing is on screen for the server. */
@@ -603,6 +632,7 @@ export class Store {
       this.changed()
       this.computers.doubt()
       this.loadOpenReplies(snap.proposedIn)
+      for (const shelf of this.sources) void shelf.load()
       if (this.newsMeanwhile) {
         void this.readInbox()
         void this.readRoutines()
@@ -624,6 +654,7 @@ export class Store {
     // Late news: neither an agent deleted for good nor what is in a conversation this person lost comes back.
     if (this.history.gone(contentOf(e)) || (e.kind === 'agent' && this.onPostgres && revives(this.agent(e.agent.id), e.agent))) return
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
+    for (const shelf of this.sources) shelf.heard(e, e.kind === 'conversation' ? this.conversation(e.conversation.id) : null)
     switch (e.kind) {
       case 'message': {
         const m = e.message
@@ -749,6 +780,7 @@ export class Store {
         this.computers.doubt()
         break
       case 'skillsChanged': break // the SkillBook heard it
+      case 'connections': break // the open routine's sources heard it
       case 'other': break
     }
   }
@@ -823,6 +855,9 @@ export class Store {
 
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
   private get onPostgres(): boolean { return this.s.served.methods !== null }
+
+  /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
+  get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
 
   /** Written by this phone's person. */
   isMine(a: Author): boolean {
@@ -936,9 +971,11 @@ export class Store {
   /**
    * True once the server has it. A line that broke mid-way may have delivered it anyway: then it
    * shows up in the conversation in a few seconds, and that counts as sent (no double).
+   * `more`: the send's own id, and the leave for the agents to have the files (leaveParams). With a leave, null when the
+   * line went before the message did: nothing was written, and who it calls has to be checked again.
    */
-  async send(text: string, conversationId: string, thread: string | null = null, images: Record<string, JSON>[] = [], files: Record<string, JSON>[] = []): Promise<boolean> {
-    const p: Record<string, JSON> = { conversationId, text }
+  async send(text: string, conversationId: string, thread: string | null = null, images: Record<string, JSON>[] = [], files: Record<string, JSON>[] = [], more: Record<string, JSON> = {}): Promise<boolean | null> {
+    const p: Record<string, JSON> = { conversationId, text, ...more }
     if (thread !== null) p.threadId = thread
     if (images.length > 0) p.images = images
     // Files that aren't photos go with the message: the server keeps them with it and reads them for the agents.
@@ -952,6 +989,7 @@ export class Store {
         this.problem = t('Não consegui enviar a mensagem.') + ' ' + e.why
         return false
       }
+      if (more.shareFiles === true && e instanceof Link.Failure.Gone) return null
       for (let i = 0; i < 20; i++) {
         for (const m of this.stored.values()) if (outgoing.matches(m) && this.isMine(m.author)) return true
         await delay(500)
@@ -959,6 +997,16 @@ export class Store {
       this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
       return false
     }
+  }
+
+  private calledBy(text: string, conversationId: string): Agent[] {
+    return calledBy(text, this.conversation(conversationId), this.agents, this.isShared)
+  }
+
+  /** The option to send a message's files to the agents it calls: only once the server said that they answer. */
+  fileOffer(text: string, conversationId: string, files: readonly AttachedFile[]): FileOffer | null {
+    if (!this.loaded || !this.replyBook.active) return null
+    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => !this.computers.lost && this.computers.standing(a) === 'ready')
   }
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
@@ -1198,6 +1246,14 @@ export class Store {
     return () => { this.shelves.delete(shelf) }
   }
 
+  private readonly sources = new Set<SourcesShelf>()
+  /** The screen of a routine, with what it can look up: read now, or as soon as the line opens. Returns how to end it. */
+  showsSources(shelf: SourcesShelf): () => void {
+    this.sources.add(shelf)
+    if (this.phase === 'live') void shelf.load()
+    return () => { this.sources.delete(shelf) }
+  }
+
   private readonly deciding = new Turns()
   private visit = 0 // goes up when this phone is signed out
   isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
@@ -1433,23 +1489,38 @@ export class Store {
   get draftsAgents(): boolean { return this.managesAgents && this.s.agentAccess.answers && this.serves('draftAgent') }
   /** What may be done to this agent: its form, bringing it back, or nothing. */
   offers(a: Agent): 'edit' | 'restore' | null { return this.managesAgents ? this.s.agentAccess.offers(a) : null }
+  /** A new agent may start in test, seen only by who manages agents. `first`: the first of all, which never does. */
+  testsAgents(first = false): boolean { return this.managesAgents && this.serves('releaseAgent') && this.s.agentAccess.testsFirst(this.me, this.people, first) }
+  private readonly agentReleases = new AgentReleases(this, () => this.changed())
+  /** May give this agent in test to the team. */
+  releases(a: Agent): boolean { return this.serves('releaseAgent') && this.s.agentAccess.releases(a) }
+  releasing(id: string): boolean { return this.agentReleases.going(id) }
+  /** True once the team has it; false when there is nothing to say. */
+  releaseAgent(id: string): Promise<boolean> { return this.agentReleases.release(id) }
   editsChannel(c: Conversation): boolean { return editsChannel(c, this.you, this.people) }
   /**
    * Makes the agent and puts it in its channels: its id, or null when this person doesn't see it.
    * Made, it stays, even when a channel doesn't take it.
    */
-  async createAgent(f: AgentFields, handleTyped: boolean, first = false): Promise<string | null> {
+  async createAgent(form: AgentFields, handleTyped: boolean, first = false): Promise<string | null> {
+    const { visit } = this
+    const f = { ...form, testing: form.testing && this.testsAgents(first) }
     const id = await this.makeAgent(f, handleTyped, first)
+    if (id === null || visit !== this.visit) return null
     if (first) this.set('firstSetup', { agentId: id, later: false })
     if (this.agent(id) === null) await this.reload()
+    if (visit !== this.visit) return null
     if (this.agent(id) === null) {
       // The server would leave it out of the channels too, and say nothing.
       this.problem = t('%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.', f.name.trim())
       return null
     }
+    if (inTest(this.agent(id)!)) return id
+    if (f.testing) this.problem = t('%@ já está disponível para a equipe.', f.name.trim())
     const left: string[] = []
     for (const c of channelChanges(id, newAgent, f, this.conversations)) {
       try { await this.setMembers(c.id, c.agentIds) } catch { left.push(`#${this.conversation(c.id)?.name ?? ''}`) }
+      if (visit !== this.visit) return null
     }
     if (left.length > 0) this.problem = t('%@ foi criado, mas não entrou em %@.', f.name.trim(), left.join(', '))
     return id
@@ -1457,14 +1528,25 @@ export class Store {
   private lostCreation: LostCreation | null = null
   /** The agent with this name that a creation made though its answer never came. */
   madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
-  /** Makes the agent; asked again after an answer that never came, goes on with the one it made. */
-  private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean): Promise<string> {
+  /**
+   * Makes the agent; asked again after an answer that never came, goes on with the one it made. Null when this phone was
+   * signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
+   */
+  private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean): Promise<string | null> {
+    const { visit } = this
     const lost = this.lostCreation
     if (lost !== null && this.madeBefore(f.name) === null) await this.reload()
+    if (visit !== this.visit) return null
     const made = this.madeBefore(f.name)
     if (lost !== null && made !== null) {
       const p = changes(made.id, { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }, f)
       if (p !== null) await this.request('updateAgent', p)
+      if (visit !== this.visit) return null
+      if (lost.asked.testing && !f.testing) {
+        await this.request('releaseAgent', { id: made.id })
+        await this.reload()
+        if (visit !== this.visit) return null
+      }
       this.lostCreation = null
       return made.id
     }
@@ -1472,7 +1554,7 @@ export class Store {
     try {
       return (await this.request('createAgent', { ...creation(f, handleTyped), ...(first && { first }) }, Agent)).id
     } catch (e) {
-      if (e instanceof Refusal && e.offline) this.lostCreation = { asked: f, before }
+      if (e instanceof Refusal && e.offline && visit === this.visit) this.lostCreation = { asked: f, before }
       throw e
     }
   }

@@ -3,9 +3,10 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
-import { Conversation, type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
+import { Conversation, type DecodableLike, type JSON as Json, Routine, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
+import { SourcesShelf } from '../../core/RoutineSources'
 import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
 import { ImportDesk } from '../../core/AgentTransfer'
@@ -1755,6 +1756,112 @@ describe('the memories a screen shows', () => {
   })
 })
 
+describe('what the routine on screen can look up', () => {
+  const sources = (): unknown[] => asked('routineSources')
+  let answer: () => Json | Promise<Json>
+  let shelf: SourcesShelf
+  let hide: () => void
+
+  beforeEach(async () => {
+    answer = () => ({ kinds: ['wiki'] })
+    server.methods = [...server.methods!, 'routineSources']
+    const others = line.call
+    line.call = (method, params) => {
+      const other = others(method, params)
+      return method === 'routineSources' ? answer() : other
+    }
+    await store.reload()
+    server.calls = []
+    shelf = new SourcesShelf(store, Routine.decode({ id: 'weekly', agentId: 'a', conversationId: 'c', scope: 'channel' }))
+    hide = store.showsSources(shelf)
+    await settled()
+  })
+
+  test('is read as it opens, by the method and the id the server takes', () => {
+    expect(sources()).toEqual([{ id: 'weekly' }])
+    expect(shelf.sources?.kinds).toEqual(['wiki'])
+  })
+
+  test.each(['routines_changed', 'connections', 'docs', 'skills_changed'])('is read again when the server says %s', async (type) => {
+    await news({ type })
+    await settled()
+    expect(sources()).toHaveLength(2)
+  })
+
+  test('is not asked of a server that lists nothing, though it answers whatever else', async () => {
+    expect(store.servesSources).toBe(true)
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'snapshot') return answer
+      const { postgres: _, ...older } = answer as Record<string, Json>
+      return older
+    }
+    server.calls = []
+    await store.reload()
+    await settled()
+    expect([store.serves('routineSources'), store.servesSources]).toEqual([true, false])
+    expect(sources()).toEqual([])
+  })
+
+  test('is read again when the line comes back', async () => {
+    await store.reload()
+    await settled()
+    expect(sources()).toHaveLength(2)
+  })
+
+  test('stays through what changes nothing of who reads its channel, and goes with a change of it', async () => {
+    const c = { id: 'c', kind: 'channel', name: 'team', members: ['a'] }
+    await news({ type: 'conversation', conversation: { ...c, unread: 4 } })
+    await settled()
+    expect(sources()).toHaveLength(1)
+    answer = () => new Promise<Json>(() => {})
+    await news({ type: 'conversation', conversation: { ...c, members: ['a', 'other'] } })
+    expect([shelf.sources, shelf.failed]).toEqual([null, false])
+    expect(sources()).toHaveLength(2)
+  })
+
+  test('goes when this phone is signed out, and an answer still on its way brings nothing', async () => {
+    let late: (json: Json) => void = () => {}
+    answer = () => new Promise<Json>((resolve) => { late = resolve })
+    await news({ type: 'routines_changed' })
+    expect(shelf.sources?.kinds).toEqual(['wiki'])
+    await line.hear({ kind: 'notify', body: 'signed-out' })
+    expect(store.phase).toBe('signedOut')
+    expect(shelf.sources).toBeNull()
+    late({ kinds: ['documents'] })
+    await settled()
+    expect([shelf.sources, shelf.failed]).toEqual([null, false])
+  })
+
+  test('goes by the routine as it is read again: whose it is, its agent and its channel', async () => {
+    server.methods = [...server.methods!, 'listRoutines']
+    const others = line.call
+    line.call = (method, params) => {
+      const other = others(method, params)
+      return method === 'listRoutines' ? [{ id: 'weekly', agentId: 'b', conversationId: 'd', scope: 'me' }] : other
+    }
+    await store.reload()
+    expect(shelf.shared).toBe(true)
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(shelf.shared).toBe(false)
+    const before = sources().length
+    await news({ type: 'conversation_removed', id: 'c' })
+    await news({ type: 'agent', agent: { id: 'a', name: 'Ana Lia' } })
+    expect(sources()).toHaveLength(before)
+    await news({ type: 'conversation_removed', id: 'd' })
+    expect([shelf.sources, sources().length]).toEqual([null, before + 1])
+  })
+
+  test('is left alone once its screen is gone', async () => {
+    hide()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(sources()).toHaveLength(1)
+  })
+})
+
 describe('agents in a file', () => {
   const allowed = async (manage: boolean, methods: string[]): Promise<boolean[]> => {
     server.methods = methods
@@ -1780,7 +1887,7 @@ describe('agents in a file', () => {
 
   test("an import whose answer never came looks for them in the team, and the server's no is a no", async () => {
     const base = line.call
-    const file = { size: null, bytes: async () => new TextEncoder().encode('{}') }
+    const file = { size: 2, bytes: async () => new TextEncoder().encode('{}') }
     let lost: Error | InstanceType<typeof Refused> = new Refused('nome repetido')
     let team: Json[] = [{ id: 'a', name: 'Ana' }]
     line.call = async (method, params) => {

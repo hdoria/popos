@@ -7,6 +7,7 @@ import { Icons } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
 import { Confirm } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme } from '../ui/Theme';
+import { RoutineSources } from './RoutineSources';
 import {
   FormButton,
   FormColumn,
@@ -365,6 +366,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
               )}
             </FormSection>
           </View>}
+          {existing != null ? <RoutineSources key={existing.id} routine={existing} /> : null}
           <FormSection>
             <FormToggle title={t('Ligada')} checked={enabled} onChange={setEnabled} />
           </FormSection>

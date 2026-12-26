@@ -41,6 +41,9 @@ final class Store: PreferenceKeeper {
                 needsName = false
                 former = []
                 inbox = nil
+                agentAccess = AgentAccess()
+                lostCreation = nil
+                agentReleases.forget()
                 approvals = []
                 memories = []
                 people = []
@@ -56,6 +59,7 @@ final class Store: PreferenceKeeper {
                 toldWell = Told()
                 toldBadly = Told()
                 for shelf in shelves.allObjects { shelf.forget() }
+                for shelf in sources.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
                 visit += 1
@@ -93,6 +97,7 @@ final class Store: PreferenceKeeper {
     private var replyNews = 0 // goes up with every change to the replies but their words
     private let deciding = Turns() // proposals with a decision on its way
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
+    @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxReads = Reread()
     @ObservationIgnored private var routineReads = Reread()
@@ -117,6 +122,7 @@ final class Store: PreferenceKeeper {
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
     private var lostCreation: LostCreation?
+    @ObservationIgnored private lazy var agentReleases = AgentReleases(self)
     var wikiRevision = 0 // goes up when the wiki changed
     var peopleRevision = 0 // goes up when the server tells of the people, the same ones too (a permission changed)
     var invitesRevision = 0 // goes up when the open invites changed, or may have (a new snapshot)
@@ -212,12 +218,18 @@ final class Store: PreferenceKeeper {
     func resume() {
         let away = pausedAt.map { Date().timeIntervalSince($0) } ?? 0
         pausedAt = nil
+        if Link.stale(away: away, quiet: 0) { return startOver() }
         Task {
-            if Link.stale(away: away, quiet: await link.quiet()) { await link.reconnect(); return }
+            if Link.stale(away: away, quiet: await link.quiet()) { return startOver() }
             let top = openConversation
             if let top { markRead(top) }
-            if await !link.viewing(top, timeout: 5) { await link.reconnect() }
+            if await !link.viewing(top, timeout: 5) { startOver() }
         }
+    }
+    /// A new line. What is here may be old until its state comes: nothing waiting goes before that.
+    private func startOver() {
+        if phase == .live { phase = .connecting }
+        Task { await link.reconnect() }
     }
     /// The app went away: nothing is on screen for the server.
     func pause() {
@@ -348,6 +360,7 @@ final class Store: PreferenceKeeper {
             loaded = true
             phase = .live
             loadOpenReplies(snap.proposedIn)
+            for shelf in sources.allObjects { Task { await shelf.load() } }
             if newsMeanwhile {
                 Task { await readInbox() }
                 Task { await readRoutines() }
@@ -368,6 +381,7 @@ final class Store: PreferenceKeeper {
         if history.gone(e.content) { return }
         if case .agent(let a) = e, onPostgres, Access.revives(agent(a.id), a) { return }
         if case .agent(let a) = e { skillBook.heard(e, was: agent(a.id)) } else { skillBook.heard(e) }
+        for shelf in sources.allObjects { if case .conversation(let c) = e { shelf.heard(e, before: conversation(c.id)) } else { shelf.heard(e, before: nil) } }
         switch e {
         case .message(let m):
             take(m)
@@ -472,6 +486,7 @@ final class Store: PreferenceKeeper {
             pauseReplies()
             computers.doubt()
         case .skillsChanged: break // the SkillBook heard it
+        case .connections: break // the open routine's sources heard it
         case .other: break
         }
     }
@@ -555,10 +570,18 @@ final class Store: PreferenceKeeper {
     var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
     /// What may be done to this agent: its form, bringing it back, or nothing.
     func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
+    /// A new agent may start in test, seen only by who manages agents. `first`: the first of all, which never does.
+    func testsAgents(first: Bool = false) -> Bool { managesAgents && serves("releaseAgent") && agentAccess.testsFirst(me, among: people, first: first) }
+    /// May give this agent in test to the team.
+    func releases(_ a: Agent) -> Bool { serves("releaseAgent") && agentAccess.releases(a) }
+    func releasing(_ id: String) -> Bool { agentReleases.going(id) }
     func editsChannel(_ c: Conversation) -> Bool { c.edited(by: you, among: people) }
 
     /// On PostgreSQL: it lists what it answers, and says that some things changed without sending them.
     private var onPostgres: Bool { served.methods != nil }
+
+    /// It says what a routine can look up. An older server lists nothing, and refuses to say.
+    var servesSources: Bool { onPostgres && serves("routineSources") }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -668,19 +691,27 @@ final class Store: PreferenceKeeper {
     /// True once the server has it. A line that broke mid-way may have delivered it anyway: then
     /// it shows up in the conversation in a few seconds, and that counts as sent (no double).
     @discardableResult
-    func send(_ text: String, to conversationId: String, thread: String? = nil, images: [[String: JSON]] = [], files: [[String: JSON]] = []) async -> Bool {
+    func send(_ text: String, to conversationId: String, thread: String? = nil) async -> Bool {
         var p: [String: JSON] = ["conversationId": .string(conversationId), "text": .string(text)]
         if let thread { p["threadId"] = .string(thread) }
-        if !images.isEmpty { p["images"] = .array(images.map { .object($0) }) }
-        // Files that aren't photos go with the message: the server keeps them with it and reads them for the agents.
-        if !files.isEmpty { p["files"] = .array(files.map { .object($0) }) }
-        let outgoing = Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)
+        return await send(p, Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)) ?? false
+    }
+
+    /// The same for one that was waiting, with its files. nil: the line went before it did, and nothing was written. Who
+    /// it calls has to be checked again.
+    func send(_ item: PendingSend) async -> Bool? {
+        await send(item.params, Outgoing(conversation: item.conversation, thread: item.thread, text: item.text, existing: stored.values))
+    }
+
+    private func send(_ p: [String: JSON], _ outgoing: Outgoing) async -> Bool? {
         do {
             try await link.call("sendMessage", p)
             return true
         } catch Link.Failure.refused(let why) {
             problem = String(localized: "Não consegui enviar a mensagem.") + " " + why
             return false
+        } catch Link.Failure.gone {
+            return nil
         } catch {
             for _ in 0..<20 {
                 if stored.values.contains(where: { outgoing.matches($0) && isMine($0.author) }) { return true }
@@ -689,6 +720,17 @@ final class Store: PreferenceKeeper {
             problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.")
             return false
         }
+    }
+
+    func called(by text: String, in conversationId: String) -> [Agent] {
+        Mentions.called(by: text, in: conversation(conversationId), agents: agents, shared: isShared)
+    }
+
+    /// The option to send a message's files to the agents it calls: only once the server said that they answer.
+    func fileOffer(_ draft: ChatDraft, in conversationId: String) -> FileOffer? {
+        _ = replyNews
+        return FileOffer(draft, in: conversation(conversationId), agents: agents, people: people,
+                         replies: loaded ? replyBook.access : nil, computers: computers)
     }
 
     /// Earlier messages of a conversation, from the server, before what's here. False when there are none.
@@ -911,6 +953,14 @@ final class Store: PreferenceKeeper {
         return shelf
     }
 
+    /// What a routine on screen can look up: read now, or as soon as the line opens.
+    func sourcesShelf(_ routine: Routine) -> SourcesShelf {
+        let shelf = SourcesShelf(self, routine)
+        sources.add(shelf)
+        if phase == .live { Task { await shelf.load() } }
+        return shelf
+    }
+
     func isDeciding(_ reply: AgentReply) -> Bool { deciding.has(reply.proposal?.id ?? "") }
 
     enum Decided { case ended(ToolProposal), unconfirmed }
@@ -1091,33 +1141,49 @@ final class Store: PreferenceKeeper {
     // agents
     /// Makes the agent and puts it in its channels: its id, or nil when this person doesn't see it.
     /// Made, it stays, even when a channel doesn't take it.
-    func createAgent(_ f: AgentFields, handleTyped: Bool, first: Bool = false) async throws -> String? {
-        let id = try await makeAgent(f, handleTyped: handleTyped, first: first)
+    func createAgent(_ form: AgentFields, handleTyped: Bool, first: Bool = false) async throws -> String? {
+        let visit = visit
+        var f = form
+        f.testing = form.testing && testsAgents(first: first)
+        guard let id = try await makeAgent(f, handleTyped: handleTyped, first: first), visit == self.visit else { return nil }
         if first { firstSetup = FirstSetup(agentId: id, later: false) }
         let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if agent(id) == nil { await reload() }
-        guard agent(id) != nil else {
+        guard visit == self.visit else { return nil }
+        guard let made = agent(id) else {
             // The server would leave it out of the channels too, and say nothing.
             problem = String(localized: "\(name) foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.")
             return nil
         }
+        if made.inTest { return id }
+        if f.testing { problem = String(localized: "\(name) já está disponível para a equipe.") }
         var left: [String] = []
         for c in f.channelChanges(id, since: AgentFields(), in: conversations) {
             do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
+            guard visit == self.visit else { return nil }
         }
         if !left.isEmpty { problem = String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
         return id
     }
     /// The agent with this name that a creation made though its answer never came.
     func madeBefore(_ name: String) -> Agent? { lostCreation?.made(named: name, among: agents) }
-    /// Makes the agent; asked again after an answer that never came, goes on with the one it made.
-    private func makeAgent(_ f: AgentFields, handleTyped: Bool, first: Bool) async throws -> String {
+    /// Makes the agent; asked again after an answer that never came, goes on with the one it made. Nil when this phone was
+    /// signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
+    private func makeAgent(_ f: AgentFields, handleTyped: Bool, first: Bool) async throws -> String? {
+        let visit = visit
         if let lost = lostCreation {
             if madeBefore(f.name) == nil { await reload() }
+            guard visit == self.visit else { return nil }
             if let made = madeBefore(f.name) {
                 var was = lost.asked
                 was.name = made.name; was.handle = handleTyped ? made.handle : f.handle
                 if let p = f.changes(made.id, since: was) { try await request("updateAgent", p) }
+                guard visit == self.visit else { return nil }
+                if lost.asked.testing, !f.testing {
+                    try await request("releaseAgent", ["id": .string(made.id)])
+                    await reload()
+                    guard visit == self.visit else { return nil }
+                }
                 lostCreation = nil
                 return made.id
             }
@@ -1128,10 +1194,12 @@ final class Store: PreferenceKeeper {
             if first { p["first"] = .bool(true) }
             return try await request("createAgent", p, as: Agent.self).id
         } catch let r as Refusal where r.offline {
-            lostCreation = LostCreation(asked: f, before: before)
+            if visit == self.visit { lostCreation = LostCreation(asked: f, before: before) }
             throw r
         }
     }
+    /// Gives an agent in test to the team: true once it has it, false when there is nothing to say.
+    func releaseAgent(_ id: String) async throws -> Bool { try await agentReleases.release(id) }
     /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves.
     func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields) async throws {
         if let p = now.changes(id, since: was) { try await request("updateAgent", p) }
