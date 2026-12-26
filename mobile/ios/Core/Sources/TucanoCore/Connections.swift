@@ -330,6 +330,16 @@ public struct SignInReturn: Equatable, Sendable {
     }
 }
 
+/// When Home reads a link from outside. `after`: once what is on the screen closes, or the pairing under way ends.
+/// During a pairing, one more code is let go, because it would be refused as used; a service's way back is kept.
+public enum LinkTurn: Sendable {
+    case now, after, never
+
+    public init(_ link: String, pairing: Bool, covered: Bool) {
+        if pairing { self = SignInReturn.claims(link) ? .after : .never } else { self = covered ? .after : .now }
+    }
+}
+
 /// How it ended. `signedOut`: this phone's key works no more, so nothing was connected. `inDoubt`: no answer that
 /// says so, and the list is who knows.
 public enum SignInEnd: Equatable, Sendable {

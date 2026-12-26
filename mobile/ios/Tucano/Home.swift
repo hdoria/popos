@@ -39,6 +39,7 @@ struct Home: View {
         }
         .overlay { if busy { connecting.transition(.opacity) } }
         .animation(.easeInOut(duration: 0.2), value: busy)
+        .onChange(of: busy) { if !$1 { openArrived() } }
         // Full screen, the camera; what it read is connected after it closes, so an alert or the
         // invite has a screen to come up on.
         .fullScreenCover(isPresented: $scanning, onDismiss: {
@@ -194,15 +195,18 @@ struct Home: View {
     /// A link from outside. Over the camera or an invite (the person gave up there and tapped the
     /// link in Mail), the alert would have no screen to come up on: that closes first.
     private func opened(_ url: URL) {
-        guard !busy else { return }
-        if scanning || inviting != nil {
+        switch LinkTurn(url.absoluteString, pairing: busy, covered: scanning || inviting != nil) {
+        case .never: return
+        case .after:
             arrived = url
             scanning = false
             inviting = nil
             return
+        case .now: break
         }
-        problem = nil
+        // Before the problem on the screen is cleared: it may be how the pairing it waited for ended.
         if SignInReturn.claims(url.absoluteString) { finish(SignInReturn(url.absoluteString)); return }
+        problem = nil
         guard let p = Pairing.parse(url.absoluteString) else {
             problem = Problem(title: String(localized: "Esse não é um link de conexão do Tucano"), text: Help.whereToConnect)
             return

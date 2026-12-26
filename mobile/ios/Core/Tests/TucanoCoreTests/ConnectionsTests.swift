@@ -308,6 +308,17 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         }
     }
 
+    @Test func isKeptWhileTheAppIsAtSomethingElse() {
+        let pairing = "tucano://connect?url=https%3A%2F%2Fana.example.com&code=c"
+        for link in [good, pairing] {
+            #expect(LinkTurn(link, pairing: false, covered: false) == .now && LinkTurn(link, pairing: false, covered: true) == .after)
+        }
+        // During a pairing, one more code is let go: it would be refused as used.
+        for covered in [false, true] {
+            #expect(LinkTurn(good, pairing: true, covered: covered) == .after && LinkTurn(pairing, pairing: true, covered: covered) == .never)
+        }
+    }
+
     @Test func isFinishedOnThatServerAlone() throws {
         let back = try #require(SignInReturn(good))
         // Another server's: no request is made at all, so nothing here waits on a network.

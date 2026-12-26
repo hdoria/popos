@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { SignInReturn, type SignInEnd } from '../../core/Connections'
+import { SignInReturn, type SignInEnd, whenRead } from '../../core/Connections'
 
 /**
  * The links the system hands over. Android keeps the one that opened the app and gives it again when the app is
@@ -75,6 +75,19 @@ describe('the same way back, tapped again', () => {
     // It says nothing of another sign-in, and the code is kept nowhere.
     expect(await opened(back('s2'))).toBe(back('s2'))
     expect(JSON.stringify([...kept])).not.toContain('the-code')
+  })
+
+  test('arrived while the app was at something else: kept until that ends, also during a pairing', () => {
+    const pairing = 'tucano://connect?url=https%3A%2F%2Fana.example.com&code=c'
+    for (const link of [back('s1'), pairing]) {
+      expect(whenRead(link, { pairing: false, covered: false })).toBe('now')
+      expect(whenRead(link, { pairing: false, covered: true })).toBe('after')
+    }
+    // During a pairing, one more code is let go: it would be refused as used.
+    for (const covered of [false, true]) {
+      expect(whenRead(back('s1'), { pairing: true, covered })).toBe('after')
+      expect(whenRead(pairing, { pairing: true, covered })).toBe('never')
+    }
   })
 
   test('twice in a row, before any answer: both go, and the first answer is the one that counts', async () => {
