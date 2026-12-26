@@ -194,7 +194,7 @@ struct WikiPageScreen: View {
     @State private var page: WikiPage?
     @State private var missing = false
     @State private var failed: String? // couldn't ask (no connection) or the server said no: not the same as a page that doesn't exist
-    @State private var editing = false
+    @State private var editing: WikiPage? // as it was when it was opened to edit: a save goes over that copy
     @State private var removing = false
     @State private var asking = false // someone changed it before it was deleted
     /// The page as it was when it was asked about: news of the page still comes in behind the question.
@@ -242,7 +242,7 @@ struct WikiPageScreen: View {
             } else if let page {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("Editar", systemImage: "pencil") { editing = true }
+                        Button("Editar", systemImage: "pencil") { editing = page }
                         NavigationLink(value: Route.wikiHistory(page.title)) { Label("Histórico", systemImage: "clock.arrow.circlepath") }
                         Button("Apagar página", systemImage: "trash", role: .destructive) { seen = page; removing = true }
                     } label: { Image(systemName: "ellipsis.circle") }
@@ -256,7 +256,7 @@ struct WikiPageScreen: View {
             Button("Apagar mesmo assim", role: .destructive) { Task { await remove(page) } }
             Button("Ver a página", role: .cancel) {}
         } message: { _ in Text("Esta página recebeu uma mudança depois que você a abriu. Se apagar, essa mudança sai junto. Tudo fica no histórico.") }
-        .sheet(isPresented: $editing) { if let page { WikiEditor(page: page) { self.page = $0 } } }
+        .sheet(item: $editing) { WikiEditor(page: $0) { page = $0 } }
         .task(id: "\(store.wikiRevision)\(store.phase == .live)") { await load() }
         .onAppear { shown = true }
         .onDisappear { shown = false }

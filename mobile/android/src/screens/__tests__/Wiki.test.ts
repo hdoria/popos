@@ -121,6 +121,15 @@ describe('a page on screen', () => {
     expect(phone.nav.close).toHaveBeenCalledTimes(1)
   })
 
+  test('is saved over the copy that was opened to edit, not over one that came meanwhile', async () => {
+    draw()
+    await settled()
+    pick('Editar')
+    draw()
+    await news('Open at 10', 'h2')
+    call(find(draw(), 'Sheet'), 'onConfirm')
+    expect(phone.store.saveWikiPage).toHaveBeenCalledWith('Hours', 'Open at 9', '', 'h1')
+  })
 })
 
 describe('a version of a page', () => {

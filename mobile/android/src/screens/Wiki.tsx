@@ -425,8 +425,9 @@ export function WikiPageScreen({ title }: { title: string }) {
   const [page, setPage] = useState<WikiPage | null>(null);
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null); // couldn't ask, or the server said no: not the same as a page that doesn't exist
-  const [editing, setEditing] = useState(false);
-  const [removing, setRemoving] = useState<WikiPage | null>(null); // as it was when it was asked for: news of it still comes in behind
+  // Each over the page as it was when it was asked for: news of the page still comes in behind it.
+  const [editing, setEditing] = useState<WikiPage | null>(null);
+  const [removing, setRemoving] = useState<WikiPage | null>(null);
   const [changed, setChanged] = useState<PageChanged | null>(null); // someone changed it before it was deleted
   const [busy, setBusy] = useState(false);
   const left = useLeft();
@@ -531,7 +532,7 @@ export function WikiPageScreen({ title }: { title: string }) {
               icon={Icons.MoreHoriz}
               label={t('Mais')}
               items={[
-                new YouMenuItem(t('Editar'), Icons.Edit, false, () => setEditing(true)),
+                new YouMenuItem(t('Editar'), Icons.Edit, false, () => setEditing(p)),
                 new YouMenuItem(t('Histórico'), Icons.History, false, () => nav.open(Route.WikiHistory(p.title))),
                 new YouMenuItem(t('Apagar página'), Icons.Delete, true, () => setRemoving(p)),
               ]}
@@ -560,7 +561,7 @@ export function WikiPageScreen({ title }: { title: string }) {
           onConfirm={() => { if (changed.now != null) remove(changed.now); }}
         />
       ) : null}
-      {editing && p != null ? <WikiEditor page={p} saved={(saved) => setPage(saved)} onDismiss={() => setEditing(false)} /> : null}
+      {editing != null ? <WikiEditor page={editing} saved={(saved) => setPage(saved)} onDismiss={() => setEditing(null)} /> : null}
     </>
   );
 }
