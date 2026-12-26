@@ -427,7 +427,9 @@ export interface PhoneApp {
     fields: PhoneAgentFields,
     handleTyped: boolean
   ) => Record<string, unknown>;
-  WikiDesk: new (server: { request: PhoneLink["call"] }) => PhoneWikiDesk;
+  WikiDesk: new (server: {
+    request: (method: string, params: object) => Promise<unknown>;
+  }) => PhoneWikiDesk;
   connectOutcome: (json: unknown) => PhoneOutcome;
   connectParams: (
     target: PhoneServiceTarget,

@@ -70,8 +70,8 @@ describe.skipIf(!PROOF)("a wiki page, from a phone", () => {
     link.incoming(nothing);
     let lost = "";
     const desk = new app.WikiDesk({
-      request: async (method, params, as) => {
-        const answer = await link.call(method, params, as);
+      request: async (method, params) => {
+        const answer = await link.call(method, params);
         if (method === lost) {
           lost = "";
           throw new Error("no answer");
