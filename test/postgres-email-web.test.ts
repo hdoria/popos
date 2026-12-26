@@ -8,7 +8,7 @@ import path from "node:path";
 
 import { chromium } from "playwright";
 import type { Browser, Page, Request } from "playwright";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { ServerDoor } from "../src/main/server-door";
 import { builtServer, builtServerReady } from "./helpers/built-server";
@@ -269,6 +269,11 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     await withoutFirstSetup(server.admin);
     browser = await chromium.launch({ headless: true });
   }, 300_000);
+
+  // Also when a case fails while it refuses: the ones after it need their codes.
+  afterEach(() => {
+    smtp.refuse(undefined);
+  });
 
   afterAll(async () => {
     await browser?.close();

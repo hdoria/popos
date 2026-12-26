@@ -269,7 +269,13 @@ function Address({
 
 export function MyEmailRow({ personId }: { personId: string }): ReactNode {
   const rev = useStore((s) => s.myEmailRev);
-  const { found: mine, keep, retry, said } = useReadAgain(askMine, rev);
+  const {
+    found: mine,
+    keep,
+    reading,
+    retry,
+    said,
+  } = useReadAgain(askMine, rev);
   const [writing, setWriting] = useState(false);
   // The code that is over here, or left to type another address: a read that
   // comes late may still have it.
@@ -313,10 +319,12 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
         }
         // Read again, not kept from the answer: by now the message may have been
         // refused. Until it comes, the code left is still the one known here.
+        const keepRead = reading();
         const now = await askMine();
         // Asked for again at once, the code left is the one that counts.
         setLeft(undefined);
-        keep(now);
+        // Refused while this was on its way, another read began for the news.
+        keepRead(now);
         setWriting(false);
       }
     });
