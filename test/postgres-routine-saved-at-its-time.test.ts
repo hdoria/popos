@@ -298,6 +298,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it.each([
       { schedule: WEEKLY, which: "every week" },
       { schedule: ONCE, which: "only once" },
+      { schedule: DATE, which: "on a date" },
     ])(
       "keeps the time that came and the clock didn't take yet, of one that runs $which",
       async ({ schedule }) => {
@@ -323,11 +324,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const stale: {
       change: Partial<RoutineInput>;
       next?: number;
+      schedule?: Schedule;
       what: string;
     }[] = [
       {
         change: { name: RENAMED, wasEnabled: true },
         what: "stays off when only its name changes",
+      },
+      {
+        change: { name: RENAMED, wasEnabled: true },
+        schedule: DATE,
+        what: "on a date stays off when only its name changes",
       },
       {
         change: { prompt: "Sum up the closed calls", wasEnabled: true },
@@ -360,8 +367,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it.each(stale)(
       "one that ran the only time $what",
-      async ({ change, next }) => {
-        const d = await setup(ONCE);
+      async ({ change, next, schedule = ONCE }) => {
+        const d = await setup(schedule);
         await d.clock(JUST_AFTER);
         const saved = await d.save(change, LATER);
         expect(saved.enabled).toBe(next !== undefined);
@@ -375,21 +382,58 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
-    it("stays on when someone turned it on since, and its run goes on", async () => {
-      const d = await setup(WEEKLY);
-      await d.save({ enabled: false }, at(7, 8));
-      await d.save({ enabled: true, wasEnabled: false }, at(7, 8));
-      const run = await d.clock(JUST_AFTER);
-      const before = await d.row();
-      await expect(
-        d.save({ enabled: false, name: RENAMED, wasEnabled: false }, LATER)
-      ).resolves.toMatchObject({ enabled: true, nextAt: at(14, 9) });
-      await expect(d.row()).resolves.toStrictEqual({
-        ...before,
-        name: RENAMED,
-      });
-      await expect(d.reply(run)).resolves.toBe("pending");
-    }, 60_000);
+    it.each([
+      { change: { wasEnabled: false }, who: "whoever sees it off" },
+      { change: {}, who: "a page that doesn't say what it saw" },
+    ])(
+      "refuses to turn on one whose date passed, to $who",
+      async ({ change }) => {
+        const d = await setup(DATE);
+        await d.clock(JUST_AFTER);
+        await expect(d.save(change, LATER)).rejects.toBeInstanceOf(Refusal);
+        await expect(d.row()).resolves.toMatchObject({ enabled: false });
+      },
+      60_000
+    );
+
+    it.each([
+      { saw: true, schedule: WEEKLY, what: "off when someone paused it" },
+      { saw: false, schedule: ONCE, what: "on when someone turned it on" },
+    ])(
+      "stays $what since, and only its time changes",
+      async ({ saw, schedule }) => {
+        const d = await setup(schedule);
+        await d.save({ enabled: !saw }, at(7, 8));
+        const change = { schedule: { ...schedule, time: "10:00" } };
+        await expect(
+          d.save({ ...change, enabled: saw, wasEnabled: saw }, at(7, 8))
+        ).resolves.toMatchObject({ ...change, enabled: !saw });
+      },
+      60_000
+    );
+
+    it.each([
+      { change: { name: RENAMED }, next: at(14, 9), what: "name" },
+      { change: { schedule: TWICE }, next: at(7, 14), what: "times" },
+    ])(
+      "stays on, and its run goes on, when someone turned it on since and only its $what changes",
+      async ({ change, next }) => {
+        const d = await setup(WEEKLY);
+        await d.save({ enabled: false }, at(7, 8));
+        await d.save({ enabled: true, wasEnabled: false }, at(7, 8));
+        const run = await d.clock(JUST_AFTER);
+        const before = await d.row();
+        await expect(
+          d.save({ enabled: false, wasEnabled: false, ...change }, LATER)
+        ).resolves.toMatchObject({ ...change, enabled: true, nextAt: next });
+        await expect(d.row()).resolves.toStrictEqual({
+          ...before,
+          name: change.name ?? before?.name,
+        });
+        await expect(d.reply(run)).resolves.toBe("pending");
+      },
+      60_000
+    );
 
     it.each([
       { prompt: PROMPT.toUpperCase(), what: "its capital letters" },
@@ -413,7 +457,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         d.id,
       ]);
       const [shown] = await store.list(d.person);
-      expect(shown?.enabled).toBeFalsy();
+      expect(shown).toMatchObject({ enabled: false });
       const run = await d.byHand(JUST_BEFORE);
       await expect(
         d.save(

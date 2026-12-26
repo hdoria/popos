@@ -194,9 +194,10 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   // An agent already past the limit keeps its routines, which can still be edited, turned off and deleted.
   const wasOn = prev !== undefined && routineFromRow(prev.row).enabled
   const keepsPlace = wasOn && prev.row.agentId === agentId
-  // A page opened before the clock turned off one that runs only once still shows it on. When the person changed neither
-  // that nor its times, it stays on or off as it is by now.
-  const untouched = prev !== undefined && input.wasEnabled === asked && isDeepStrictEqual(prev.row.schedule, schedule)
+  // A page opened before the clock turned off one that runs only once still shows it on. When the person didn't change
+  // that, it stays on or off as it is by now. Only another time for one that runs once turns it on again.
+  const again = asked && previous?.once === true && !isDeepStrictEqual(previous, schedule)
+  const untouched = prev !== undefined && input.wasEnabled === asked && !again
   const enabled = untouched ? wasOn : asked
   const cleaned = { ...target, name, prompt, schedule, enabled }
   // Decided once for both: ending the runs under way, and the revision that refuses new attempts at the others.

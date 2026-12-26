@@ -62,8 +62,8 @@ export function cleanRoutine(input: RoutineInput, now: number): RoutineInput {
   const name = text(input.name, 80, 'core.routines.giveTheRoutineAName')
   const prompt = text(input.prompt, AGENT_LIMITS.input, 'core.routines.writeWhatTheAgentShouldDo')
   const schedule = cleanSchedule(input.schedule)
-  // A date that ran can still be edited with the routine off.
-  if (enabled && schedule.date && nextRun(schedule, now) === undefined) {
+  // A date that ran can still be edited with the routine off. One already saved is checked against its row (nextTime).
+  if (enabled && id === undefined && schedule.date && nextRun(schedule, now) === undefined) {
     throw datePassed(schedule)
   }
   return { ...(id ? { id } : {}), name, agentId, conversationId, prompt, schedule, enabled, ...(scope ? { scope } : {}) }

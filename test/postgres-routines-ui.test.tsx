@@ -247,6 +247,22 @@ describe('routines on PostgreSQL', () => {
     expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: once.id, name: 'Watering', enabled, wasEnabled: enabled } }]])
   })
 
+  // The server leaves it on or off as it is by then.
+  it.each([false, true])('saves another name when its date passes with the form open, but no other time that passed too (%s)', async (moved) => {
+    const date = { ...personal, schedule: { days: [3], time: '09:00', date: '2027-03-10', once: true } }
+    await render({ conversations: [dm], routines: [date] })
+    await click(find('.cal__ev'))
+    await click(icon('edit'))
+    vi.setSystemTime(new Date('2027-03-10T09:05:00Z'))
+    await type(document.querySelector('.routine-form input')!, 'Watering')
+    if (moved) {
+      await type(document.querySelector('.routine-form input[type=time]')!, '08:30')
+    }
+    expect(button('save')!.disabled).toBe(moved)
+    await click(button('save')!)
+    expect(call.mock.calls).toMatchObject(moved ? [] : [['saveRoutine', { routine: { id: date.id, name: 'Watering', wasEnabled: true, schedule: { date: '2027-03-10', time: '09:00' } } }]])
+  })
+
   it('turns a routine on or off as whoever clicks asks, with nothing of what was seen before', async () => {
     await render({ conversations: [dm], routines: [personal] })
     await click(find('.cal__ev'))

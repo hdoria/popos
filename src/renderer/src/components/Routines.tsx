@@ -157,7 +157,8 @@ export function when(at: number, now = Date.now()): string {
 
 type Repeat = 'week' | 'once' | 'date' | 'month'
 
-type Draft = RoutineInput & { copiedFrom?: string } // an empty conversationId means the agent's DM, opened on save
+// An empty conversationId means the agent's DM, opened on save. `opened`: the times of the one being edited, as the form opened.
+type Draft = RoutineInput & { copiedFrom?: string; opened?: Schedule }
 
 // A fresh copy to open in the form: same content, but no id (saves as new) and no owner (it's yours).
 // It starts off, so it doesn't run next to the original until it's turned on; a webhook gets its own address on save.
@@ -174,7 +175,7 @@ export function duplicateDraft(r: Routine): Draft {
 }
 
 // One to change in the form, with whether it was on as the form opened: by the time it is saved, it may have run.
-const editing = (r: Routine): Draft => ({ ...r, wasEnabled: r.enabled })
+const editing = (r: Routine): Draft => ({ ...r, wasEnabled: r.enabled, opened: r.schedule })
 
 // PostgreSQL accepts the clock and editable fields only. Ownership, watchers and run times come from the server.
 function inputOf(draft: Draft): RoutineInput {
@@ -1178,6 +1179,8 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const noDays = (mode === 'week' || mode === 'once') && days.length === 0
   const perWeek = days.length * times.length
   const past = mode === 'date' && !!draft.schedule.date && validTime(draft.schedule.time) && dateAt(draft.schedule.date, draft.schedule.time) <= calendarNow()
+  // One already saved whose date passed with the form open: the server leaves it on or off as it is, so the rest can change.
+  const sameTime = pg && draft.schedule === draft.opened
   const toggleDay = (d: number): void => set({ schedule: { ...draft.schedule, days: days.includes(d) ? days.filter((x) => x !== d) : [...days, d] } })
   // A lent computer isn't offered: a check that runs on its own would read it for someone else (core/routines.ts).
   const connectors = useStore((s) => s.connectors.filter((c) => !nodeOf(c.url) && c.tools.some((t) => t.cls === 'read' && t.enabled)))
@@ -1215,7 +1218,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const [source, setSource] = useState<Source | null>(() => (saved?.trigger?.kind === 'webhook' ? sourceOf(saved) : null))
   const [setup, setSetup] = useState<{ id: string; made?: string } | null>(null)
 
-  const invalidSchedule = !t ? noDays || !!timeError || (past && draft.enabled)
+  const invalidSchedule = !t ? noDays || !!timeError || (past && draft.enabled && !sameTime)
     : t.kind === 'poll' ? !!argsError || !t.tool : t.kind === 'webhook' && !source
   const cannotSave = locked || saving || !serves('saveRoutine') || !agent || missingTarget ||
     (!available && draft.enabled) || !draft.name.trim() || !draft.prompt.trim() || invalidSchedule

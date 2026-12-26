@@ -103,11 +103,11 @@ A save and the clock wait for each other, and each time still runs once:
 
 - **A time the clock took while the save waited** doesn't come back. The next one counts from that run.
 - **A time that came, and that the clock didn't take yet,** still runs, if the routine as it is saved has that time. Run now doesn't use it up either.
-- **Any other time** counts from the save.
+- **Otherwise,** the next time counts from the save.
 
-The clock turns off a routine that runs only once as its run starts, and a page opened before that still shows it on. So the form says whether the routine was on as it opened (`wasEnabled` in `saveRoutine`). When the person changed neither that nor its times, the save leaves the routine on or off as it is by then, and a new name is only a new name. Giving it another time turns it on for that time. Turning it on where it shows as off turns it on, as always.
+The clock turns off a routine that runs only once as its run starts, and a page opened before that still shows it on. So the form says whether the routine was on as it opened (`wasEnabled` in `saveRoutine`). When the person didn't change that, the save leaves the routine on or off as it is by then, and a new name is only a new name. Only another time for one that runs once turns it on again, since it was its run that turned it off. Turning it on where it shows as off turns it on, as always.
 
-A call without `wasEnabled` turns the routine on or off as `enabled` says. The phone apps and the pages from before it send none, and so do the buttons that only turn a routine on or off. A date that already passed is refused in a routine marked on: open it again and it shows as off.
+A call without `wasEnabled` turns the routine on or off as `enabled` says. The phone apps and the pages from before it send none, and so do the buttons that only turn a routine on or off. Turning on one whose date already passed is refused.
 
 `nextTime` in `src/core/postgres/routines.ts` decides the next time, from the row that the save has locked.
 
