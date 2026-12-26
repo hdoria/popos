@@ -18,12 +18,13 @@ extension String {
     }
 
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    var spaced: String { replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmed }
 
-    /// A name without what the server doesn't tell apart: capitals, accents, spaces.
+    /// A name without what the server doesn't tell apart: capitals, accents, spaces, what can't be seen.
     var nameKey: String {
         let marks: Set<Unicode.GeneralCategory> = [.nonspacingMark, .spacingMark, .enclosingMark]
-        let plain = precomposedStringWithCompatibilityMapping.decomposedStringWithCanonicalMapping.unicodeScalars.filter { !marks.contains($0.properties.generalCategory) }
-        return String(String.UnicodeScalarView(plain)).lowercased().replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmed
+        let plain = asServerKeeps.decomposedStringWithCanonicalMapping.unicodeScalars.filter { !marks.contains($0.properties.generalCategory) }
+        return String(String.UnicodeScalarView(plain)).lowercased().spaced
     }
 }
 
@@ -32,6 +33,15 @@ extension Agent {
     public var inTest: Bool { raw["testing"] == .bool(true) }
     /// Said to be in test: one in the archive is only archived.
     public var shownInTest: Bool { inTest && !archived }
+    /// On the team, for everyone: who a channel takes.
+    public var isReleased: Bool { isTeam && !inTest }
+
+    public enum WikiReading: Equatable, Sendable { case read, unknown }
+    /// What its page tells of the wiki. Nil: it reads none of it.
+    public var wikiReading: WikiReading? {
+        let wiki = raw["wiki"]?.text ?? AgentFields().wiki
+        return wiki == AgentFields().wiki ? nil : wiki == "read" ? .read : .unknown
+    }
 }
 
 /// How an agent looks: sent whole, as the server takes it. A finish only goes with a drawn character.
@@ -108,8 +118,10 @@ public struct AgentFields: Equatable, Sendable {
     public var readsWiki: Bool { wiki == "read" }
     /// This app can say what the agent reads of the wiki.
     public var wikiKnown: Bool { readsWiki || wiki == AgentFields().wiki }
-    /// Reading the wiki, or not. Not reading it again leaves one this app doesn't know as it was.
-    public mutating func take(wiki on: Bool, since was: AgentFields) { wiki = on ? "read" : was.readsWiki ? AgentFields().wiki : was.wiki }
+    public mutating func take(wiki on: Bool) { wiki = on ? "read" : AgentFields().wiki }
+    /// What to choose from when the agent opened, as here, with a wiki choice this app doesn't know: that one, not reading,
+    /// reading. None when it is on or off.
+    public var wikiChoices: [String] { wikiKnown ? [] : [wiki, AgentFields().wiki, "read"] }
 
     private var trimmedName: String { name.trimmed }
 
@@ -153,12 +165,44 @@ public struct AgentFields: Equatable, Sendable {
         }
     }
 
-    /// Saving would replace instructions that someone else changed since the form opened. Only those are
-    /// long enough to lose work in; the server keeps the last text it gets, trimmed.
-    public func overwrites(_ current: Agent, since was: AgentFields) -> Bool {
-        let theirs = (current.raw["instructions"]?.text ?? "").trimmed
-        return instructions != was.instructions && theirs != was.instructions.trimmed && theirs != instructions.trimmed
+    /// Every field `changes` sends, by its name there, in the order the form shows them.
+    public enum Sent: String, CaseIterable, Sendable { case name, handle, role, instructions, look, effort, web, wiki, ai }
+
+    /// The two are the same to the server, which trims a text, and keeps a name, and a role made one line, less what can't be seen.
+    private func same(_ field: Sent, as other: AgentFields) -> Bool {
+        switch field {
+        case .name: name.asServerKeeps == other.name.asServerKeeps
+        case .handle: handle == other.handle
+        case .role: role.spaced.asServerKeeps == other.role.spaced.asServerKeeps
+        case .instructions: instructions.trimmed == other.instructions.trimmed
+        case .look: look == other.look
+        case .effort: effort == other.effort
+        case .web: web == other.web
+        case .wiki: wiki == other.wiki
+        case .ai: ai == other.ai
+        }
     }
+
+    /// An agent this form needs no question about: one it saved itself, whole, or of the other person's only the fields
+    /// a question named, which the person chose to replace.
+    public struct Known: Sendable {
+        let fields: AgentFields
+        let named: [Sent]
+        public init(_ fields: AgentFields, only named: [Sent] = Sent.allCases) { self.fields = fields; self.named = named }
+    }
+
+    /// What saving would replace that someone else changed since the form opened. `known`: what the person already chose
+    /// to replace, and what this form saved itself. The server keeps the last it gets.
+    public func overwritten(_ current: Agent, since was: AgentFields, known: [Known] = []) -> [Sent] {
+        let sent = changes(current.id, since: was) ?? [:], theirs = AgentFields(current, in: [])
+        return Sent.allCases.filter { field in
+            sent[field.rawValue] != nil && !([Known(was), Known(self)] + known).contains { $0.named.contains(field) && $0.fields.same(field, as: theirs) }
+        }
+    }
+
+    /// Why an agent just made isn't shown: this person has no access to it, or the agents couldn't be read after it.
+    public enum Unseen: Equatable, Sendable { case noAccess, notRead, notReadNorPlaced }
+    public func unseen(read: Bool) -> Unseen { read ? .noAccess : testing || channels.isEmpty ? .notRead : .notReadNorPlaced }
 
     public enum Problem: Equatable, Sendable { case nameTaken, handle(AgentHandle.Problem) }
 
@@ -177,19 +221,29 @@ public struct AgentForm: Equatable, Sendable {
     public private(set) var draft: JobDraft?
     /// The last draft left alone something typed while it was being written.
     public private(set) var kept = false
-    private var asked: AgentFields? // as they were when the draft now being written was asked for
+    /// The draft now being written: which one, and the fields as they were when it was asked for.
+    private struct Asked: Equatable { let turn: Int; let fields: AgentFields }
+    private var asked: Asked?
+    private var turns = 0
 
     public init(_ fields: AgentFields = AgentFields()) { self.fields = fields }
 
     public var drafting: Bool { asked != nil }
-    public mutating func ask() { asked = fields }
-    /// It isn't waited for any more: it failed, or the form closed.
-    public mutating func drop() { asked = nil }
+    /// Which one it is, to take it or drop it by.
+    public mutating func ask() -> Int {
+        turns += 1
+        asked = Asked(turn: turns, fields: fields)
+        return turns
+    }
+    public func waits(for turn: Int) -> Bool { asked?.turn == turn }
+    /// It isn't waited for any more: that one failed, or the person gave up on whichever was being written.
+    public mutating func drop(_ turn: Int? = nil) { if turn == nil || asked?.turn == turn { asked = nil } }
 
-    /// The draft arrived: it fills what is as it was when asked for. What was typed since stays.
-    public mutating func take(_ draft: JobDraft) {
-        guard let asked else { return }
-        let role = fields.role == asked.role, instructions = fields.instructions == asked.instructions
+    /// The draft arrived: it fills what is as it was when asked for. What was typed since stays, and one no longer waited
+    /// for changes nothing.
+    public mutating func take(_ draft: JobDraft, _ turn: Int) {
+        guard let asked, asked.turn == turn else { return }
+        let role = fields.role == asked.fields.role, instructions = fields.instructions == asked.fields.instructions
         if role { fields.role = draft.role }
         if instructions { fields.instructions = draft.instructions }
         self.draft = draft
@@ -214,6 +268,12 @@ public struct LostCreation: Sendable {
     public func made(named name: String, among agents: [Agent]) -> Agent? {
         guard name.nameKey == asked.name.nameKey else { return nil }
         return agents.first { !before.contains($0.id) && $0.name.nameKey == name.nameKey && $0.raw["instructions"]?.text == asked.instructions.trimmed }
+    }
+
+    /// A name in use may be of the agent it made: this person sees only some of the agents, or they couldn't be read again
+    /// (`read`). Whoever sees them all, and just read them, would see it.
+    public func mayBeMade(named name: String, me: Person?, read: Bool) -> Bool {
+        name.nameKey == asked.name.nameKey && (!read || me?.limited != false)
     }
 }
 

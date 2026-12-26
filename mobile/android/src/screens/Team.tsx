@@ -16,7 +16,7 @@ import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { delay } from '../core/L';
 import { Author, at, obj, plain, type Agent, type Connector, type Routine } from '../core/Models';
-import { shownInTest } from '../core/AgentForm';
+import { shownInTest, wikiReading } from '../core/AgentForm';
 import { decodeChoice, modelOf } from '../core/AiOptions';
 import aiCatalog from '../generated/ai-catalog.json';
 import { AgentFace } from '../ui/Components';
@@ -33,6 +33,7 @@ import { AgentInTest, TestBadge } from './AgentTest';
 import { AgentExport, AgentImport } from './AgentTransfer';
 import { computerWord } from './Computers';
 import { startsInvites } from './Invites';
+import { AgentsPaused } from './Paused';
 import { PeopleContent } from './People';
 import { OpenRoutine, opens } from './OpenRoutine';
 import { RoutineEditor } from './RoutineEditor';
@@ -48,7 +49,8 @@ export function TeamScreen() {
   const insets = useSafeAreaInsets();
   const haptics = rememberHaptics();
   const { width } = useWindowDimensions();
-  const [part, setPart] = useState(0); // 0 Agentes, 1 Pessoas, 2 Wiki
+  const [picked, setPart] = useState(0); // 0 Agentes, 1 Pessoas, 2 Wiki
+  const part = picked === 2 && !store.has('wiki') ? 0 : picked;
   const [creating, setCreating] = useState(false);
   const [meeting, setMeeting] = useState(false); // the Tuca making a new agent with you
   const [importing, setImporting] = useState(false);
@@ -82,8 +84,9 @@ export function TeamScreen() {
             </View>
           ) : null}
         </View>
+        <AgentsPaused />
         <SegmentedTrack
-          titles={[t('Agentes'), t('Pessoas'), t('Wiki')]}
+          titles={[t('Agentes'), t('Pessoas'), ...(store.has('wiki') ? [t('Wiki')] : [])]}
           selected={part}
           onSelect={(i: number) => {
             if (part !== i) { haptics.selection(); setPart(i); }
@@ -178,7 +181,7 @@ function NewAgentCard({ onClick }: { onClick: () => void }) {
       <Image source={toucan} contentFit="cover" style={{ width: 52, height: 52, borderRadius: 17 }} />
       <View style={{ alignItems: 'center', gap: 4 }}>
         <Text style={[body(15, 'bold'), { color: T.text }]}>{t('Novo agente')}</Text>
-        <Text style={[body(13), { color: T.text2, textAlign: 'center' }]}>{t('A Tuca monta com você')}</Text>
+        <Text style={[body(13), { color: T.text2, textAlign: 'center' }]}>{t('Você diz o que ele faz e como trabalha')}</Text>
       </View>
     </Pressable>
   );
@@ -469,6 +472,7 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
   // Archived or brought back, who may use one is another list.
   useEffect(() => void computers.read(), [computers, a.archived]);
   const computer = computers.standing(a);
+  const wiki = wikiReading(a);
   const teal = T.agentText('teal');
   const tealSoft = T.agentSoft('teal');
   return (
@@ -478,6 +482,9 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
         {web ? <ToolRow icon={Icons.Language} tint={teal} fill={tealSoft} name={t('Web')} access={t('Liberado')} accessColor={teal} /> : null}
         {computer !== null ? (
           <ToolRow icon={Icons.DesktopWindows} tint={teal} fill={tealSoft} name={t('Computador')} access={computerWord(computer)} accessColor={computer === 'ready' ? teal : T.warn} />
+        ) : null}
+        {wiki !== null ? (
+          <ToolRow icon={Icons.MenuBook} tint={teal} fill={tealSoft} name={t('Wiki')} access={wiki === 'read' ? t('Só lê') : t('Acesso desconhecido')} accessColor={wiki === 'read' ? teal : T.warn} />
         ) : null}
         {grants.map(([c, level]) => {
           const writes = level === 'read_write';
@@ -493,7 +500,7 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
             />
           );
         })}
-        {!web && computer === null && grants.length === 0 ? (
+        {!web && computer === null && wiki === null && grants.length === 0 ? (
           <View style={{ alignSelf: 'stretch', minHeight: 54, justifyContent: 'center' }}>
             <Text style={[body(15), { color: T.text3 }]}>{t('Só conversa: não usa ferramentas.')}</Text>
           </View>
@@ -531,7 +538,7 @@ export function connectorIcon(name: string): IconName {
 function AgentRoutines({ store, a, edit }: { store: Store; a: Agent; edit: (r: Routine) => void }) {
   const T = useTheme();
   const mine = store.routines.filter((r) => r.agentId === a.id).sort((x, y) => (x.nextAt ?? Infinity) - (y.nextAt ?? Infinity) || 0);
-  if (mine.length === 0) return null;
+  if (mine.length === 0 || !store.has('routines')) return null;
   return (
     <View style={{ gap: 10 }}>
       <GroupLabel text={feminine(a) ? t('Faz sozinha') : t('Faz sozinho')} />

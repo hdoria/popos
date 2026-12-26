@@ -2226,8 +2226,9 @@ let openNext: { conversationId: string; until: number } | null = null
 // each call is a new send with an id of its own. Nothing here asks again by itself. `shareFiles`: on PostgreSQL, the
 // person chose to send this message's pictures and PDFs to the agents it calls (src/shared/agent-files.ts), or 'any'
 // file, when all of them have a computer. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
-// request alone; apart from `shareFiles`, and left out when not given.
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles: boolean | 'any' = false, sharePersonalDocs = false): Promise<boolean> => {
+// request alone; apart from `shareFiles`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
+// calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md).
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles: boolean | 'any' = false, sharePersonalDocs = false, searchWeb = false): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const conv = state.conversations.find((c) => c.id === conversationId)
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
@@ -2237,7 +2238,7 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(shareFiles === false ? {} : { shareFiles: true }), ...(shareFiles === 'any' ? { shareAnyFile: true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}) })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(shareFiles === false ? {} : { shareFiles: true }), ...(shareFiles === 'any' ? { shareAnyFile: true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
     sentTyped(conversationId, threadId)
     return true
   } catch (e) {
@@ -2487,6 +2488,10 @@ export const setClassifierKey = (id: string, key: string | null): Promise<void> 
 export const engineModels = (engine: EngineId): Promise<{ models: string[]; labels?: Record<string, { label: string; hint?: string }>; error?: string }> => call('engineModels', { engine })
 export const testEngine = (model: string): Promise<{ ok: boolean; message: string; seconds?: number }> => call('testEngine', { model })
 export const saveSkill = (skill: SkillInput, expectedAt?: number): Promise<Skill> => call('saveSkill', { skill, ...(expectedAt === undefined ? {} : { expectedAt }) })
+// What a save answered shows before the list is read again (syncSkills), never over a newer one.
+export const keepSkill = (saved: Skill): void => {
+  set((s) => ({ ...s, skills: s.skills.map((k) => (k.id === saved.id && k.updatedAt < saved.updatedAt ? saved : k)) }))
+}
 export const localSkills = (): Promise<LocalSkill[]> => call('localSkills')
 export const importSkill = (name: string, data: string): Promise<Skill> => call('importSkill', { name, data })
 // Several at once, for the same agents: what couldn't come says why.

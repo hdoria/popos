@@ -137,6 +137,21 @@ describe.skipIf(!builtServerReady)("a phone's line with the server", () => {
     ).resolves.toStrictEqual([]);
   }, 60_000);
 
+  it("has the four areas, and refuses by itself what the server doesn't list", async () => {
+    const { link, sent } = await phone(owner);
+    const { served } = await link.call("snapshot", {}, app.Snapshot);
+    const areas = ["memory", "routines", "skills", "wiki"] as const;
+    expect(areas.filter((area) => !served.has(area))).toStrictEqual([]);
+    expect(served.all("connectorCatalog")).toBeFalsy();
+    const before = sent.length;
+    await expect(link.call("connectorCatalog", {})).rejects.toBeInstanceOf(
+      app.Link.Failure.Refused
+    );
+    expect(sent).toHaveLength(before);
+    await expect(link.call("wiki", {})).resolves.toBeDefined();
+    expect(sent).toHaveLength(before + 1);
+  }, 60_000);
+
   it("lets a member leave", async () => {
     await server.admin.query(
       "INSERT INTO people (id, name, role, created_at) VALUES ('bia', 'Bia Lima', 'member', 1)"

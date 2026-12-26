@@ -34,7 +34,7 @@ public enum JSON: Codable, Hashable, Sendable {
         switch self {
         case .string(let s): return s
         case .number(let n): return n.rounded() == n ? String(Int(n)) : String(n)
-        case .bool(let b): return b ? String(localized: "sim", bundle: .main, comment: "a yes/no value, as an approval shows it") : String(localized: "não", bundle: .main, comment: "a yes/no value, as an approval shows it")
+        case .bool(let b): return b ? String(localized: "sim", bundle: Words.bundle, comment: "a yes/no value, as an approval shows it") : String(localized: "não", bundle: Words.bundle, comment: "a yes/no value, as an approval shows it")
         case .array(let a): let parts = a.compactMap(\.plain); return parts.count == a.count ? parts.joined(separator: ", ") : nil
         default: return nil
         }
@@ -186,13 +186,14 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var deleted: Bool // whoever wrote it took it back: only its place in the conversation is left
     public var conversationId: String
     public var author: Author
-    public var text: String
+    private var written: String // the words it came with; `text` is what shows
     public var at: Double
     public var threadId: String?
     public var failed: Bool // a note left in place of an answer: the reply failed
     public var asked: Bool // a question the agent asked, whose answer the inbox takes
+    public var noNews: Bool // a routine's request whose run found nothing new and ended without a message
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadSummary, deletedAt, failed, asked }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadSummary, deletedAt, failed, asked, noNews }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -203,17 +204,38 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         deleted = c.maybe(.deletedAt) as Double? != nil
         conversationId = c.value(.conversationId, "")
         author = c.value(.author, .system)
-        // It comes without words: every place that shows a message says so.
-        text = deleted ? String(localized: "Mensagem apagada", bundle: .main) : c.value(.text, "")
+        written = c.value(.text, "")
         at = c.value(.at, 0)
         threadId = c.maybe(.threadId)
         failed = c.value(.failed, false)
         asked = c.value(.asked, false)
+        noNews = c.value(.noNews, false)
+    }
+
+    /// One taken back comes without words: every place that shows a message says so, in the app's language now.
+    public var text: String {
+        get { deleted ? String(localized: "Mensagem apagada", bundle: Words.bundle) : written }
+        set { written = newValue }
     }
 
     /// What an agent wrote in answer: not a note that it failed, nor a question of its own, nor one taken back.
     public var isAnswer: Bool { author.agentId != nil && !failed && !asked && !deleted && !text.isEmpty }
     public var date: Date { Date(timeIntervalSince1970: at / 1000) }
+
+    /// What the phone keeps of it to read it offline, as the server would send it.
+    public var kept: [String: Any] {
+        let from: [String: String] = switch author {
+        case .me: ["kind": "me"]
+        case .system: ["kind": "system"]
+        case .person(let id): ["kind": "person", "id": id]
+        case .agent(let id): ["kind": "agent", "id": id]
+        case .routine(let id): ["kind": "routine", "id": id]
+        }
+        return ["id": id, "at": at, "conversationId": conversationId,
+                "text": deleted ? "" : written, "author": from, "threadId": threadId as Any,
+                "failed": failed, "asked": asked, "noNews": noNews,
+                "deletedAt": (deleted ? at : nil) as Any] // when doesn't matter: that it was
+    }
 }
 
 public struct Approval: Decodable, Identifiable, Hashable, Sendable {
@@ -805,34 +827,4 @@ public struct WikiReview: Decodable, Sendable {
     public var running: Bool?
     public var error: String?
     public var findings: [WikiFinding]?
-}
-
-public struct Account: Decodable, Identifiable, Hashable, Sendable {
-    public let id: String
-    public var engine: String
-    public var name: String
-    public var loggedIn: Bool?
-    public var detail: String?
-}
-
-/// A harness's sign-in running in the server's own terminal (loginEngine with screen): its screen as
-/// text, the page to open and the code to type there.
-public struct LoginScreen: Decodable, Hashable, Sendable, Identifiable {
-    public let id: String
-    public var engine: String
-    public var account: String?
-    public var lines: [String]
-    public var url: String?
-    public var code: String?
-    public var hint: String?
-    public var state: String // running, done, failed, cancelled
-    public var error: String?
-}
-
-public struct EngineStatus: Decodable, Hashable, Sendable {
-    public var installed: Bool?
-    public var loggedIn: Bool?
-    public var version: String?
-    public var account: String?
-    public var warning: String?
 }

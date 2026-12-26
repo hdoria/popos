@@ -45,7 +45,6 @@ import { momentOf, NO_PLACES, outcomeLine, proposalView, TOOL_LIMITS, TOOL_NAMES
 import type { Places, Proposal, ProposalStatus, ToolLimits, ToolName, ToolProposalView } from '../../shared/tool-approvals'
 import { audit, permissionsIn, shareAdministration } from './administration'
 import type { Asked } from './agent-access'
-import { stillAsked } from './agent-access'
 import type { KnowledgeRead } from './agent-knowledge'
 import { readsOnlyWiki } from './agent-knowledge'
 import { keepMemory } from './agent-memories'
@@ -60,6 +59,7 @@ import { DocumentProposals, foldersShown, PLACE_CHANGED, placesFor } from './doc
 import type { ShownFolder } from './document-proposals'
 import { drizzleOn } from './drizzle'
 import { namesRead } from './history'
+import { stillProposed } from './proposal-standing'
 import { Refusal } from './refusal'
 import { saveRoutine } from './routines'
 import { agentReplies, agents, toolApprovals } from './schema'
@@ -225,10 +225,8 @@ async function stillMay(c: PoolClient, row: Row, revision: number): Promise<Aske
   await shareAdministration(c)
   const db = drizzleOn(c)
   const [now] = await db.select({ status: toolApprovals.status }).from(toolApprovals).where(eq(toolApprovals.id, row.id)).for('update')
-  const [reply] = await db.select({ requestId: agentReplies.requestId }).from(agentReplies).where(eq(agentReplies.id, row.replyId))
-  return now?.status === 'running' && reply && (await neverPausedSince(c, revision))
-    ? await stillAsked(c, { requested_by: row.requestedBy, conversation_id: row.conversationId, agent_id: row.agentId, request_id: reply.requestId })
-    : undefined
+  const still = now?.status === 'running' && (await neverPausedSince(c, revision)) ? await stillProposed(c, row) : undefined
+  return still?.asked
 }
 
 interface Made {
@@ -395,10 +393,9 @@ export class ToolApprovals {
       }
       // Still waiting afterwards: it can be approved once agents work again, within its time.
       const revision = await refuseWhilePaused(c)
-      const [reply] = await db.select({ personal: agentReplies.sharesPersonalDocs, requestId: agentReplies.requestId }).from(agentReplies).where(eq(agentReplies.id, row.replyId))
-      const asked = reply && (await stillAsked(c, { requested_by: row.requestedBy, conversation_id: row.conversationId, agent_id: row.agentId, request_id: reply.requestId }))
+      const still = await stillProposed(c, row)
       if (proposal.tool === 'service_propose') {
-        const may = asked && this.o.services && !this.stopping.signal.aborted ? await mayAct(c, asked, proposal.args) : 'revoked'
+        const may = still && this.o.services && !this.stopping.signal.aborted ? await mayAct(c, still.asked, proposal.args) : 'revoked'
         if (may === 'yes') {
           return { row: await end('running', { decidedBy: actorId }), events: [], call: { action: proposal.args, revision } }
         }
@@ -406,13 +403,13 @@ export class ToolApprovals {
         return { row: await end(may, { decidedBy: actorId }), events: [] }
       }
       // A document's folder is looked at when it is saved, and the card then says that it changed.
-      if (!asked || !(proposal.tool === 'create_document' || (await stillOffered(c, asked, proposal.tool, reply.personal)))) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
+      if (!still || !(proposal.tool === 'create_document' || (await stillOffered(c, still.asked, proposal.tool, still.personal)))) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
       // What the screen's own rule refuses (a name taken in a channel they read, a board or a memory that is full, one
       // routine too many, a wiki page or a folder that changed) leaves nothing of the attempt.
       await c.query('SAVEPOINT tool_run')
       let made: Made
       try {
-        made = await make(c, row, proposal, { asked, documents: this.documents, personal: reply.personal, wiki: this.wiki }, now)
+        made = await make(c, row, proposal, { ...still, documents: this.documents, wiki: this.wiki }, now)
       } catch (error) {
         if (!(error instanceof Refusal)) throw error
         await c.query('ROLLBACK TO SAVEPOINT tool_run')

@@ -221,8 +221,8 @@ it('requests only the sections the server offers, with an empty state for each',
 })
 
 it('keeps ids and arbitrary details out of the text, even for unknown events or missing names', async () => {
-  // The name of a connector, a computer or a subscription is what its entries are about: they have a test of their own.
-  const kinds = AUDIT_KINDS.filter((kind) => !/^(?:connector|computer|ai\.account)/u.test(kind))
+  // The name of a connector, a computer, a subscription or a search service is what its entries are about: they have a test of their own.
+  const kinds = AUDIT_KINDS.filter((kind) => !/^(?:connector|computer|ai\.account|web\.(?:search|key))/u.test(kind))
   activity.mockResolvedValueOnce([...kinds, 'hidden.kind'].map((kind, i) => ({
     kind, id: String(i), at: 1, personId: 'hidden.actor', target: 'hidden.target', detail: { name: 'hidden.name', role: 'admin', to: 'member' }
   })))
@@ -259,7 +259,7 @@ it('says what happened to team documents and routines and offers their filters',
   }
 })
 
-test('says what happened to connectors, browsers, computers and subscriptions, by the names they had', async () => {
+test('says what happened to connectors, browsers, computers, subscriptions and web searches, by the names they had', async () => {
   const about = [
     ['connector.connected', { name: 'Linear' }, L('ui.teamHistory.connectedService', { name: 'Linear' })],
     ['connector.reconnected', { name: 'Linear' }, L('ui.teamHistory.reconnectedService', { name: 'Linear' })],
@@ -289,7 +289,12 @@ test('says what happened to connectors, browsers, computers and subscriptions, b
     ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
     ['ai.account_sign_in_undone', { name: 'Claude Ira' }, L('ui.teamHistory.undoneAiAccount', { name: 'Claude Ira' })],
     ['ai.account_removed', { name: 'Claude Ira' }, L('ui.teamHistory.removedAiAccount', { name: 'Claude Ira' })],
-    ['ai.account_renamed', { name: 'Claude pessoal', was: 'Claude Ira' }, L('ui.teamHistory.renamedAiAccount', { name: 'Claude pessoal', was: 'Claude Ira' })]
+    ['ai.account_renamed', { name: 'Claude pessoal', was: 'Claude Ira' }, L('ui.teamHistory.renamedAiAccount', { name: 'Claude pessoal', was: 'Claude Ira' })],
+    ['web.search', { agent: 'Clio', name: 'Exa' }, L('ui.teamHistory.webSearch', { agent: 'Clio', service: 'Exa' })],
+    ['web.key_connected', { name: 'Exa' }, L('ui.teamHistory.webSearchKey', { change: 'connected', service: 'Exa' })],
+    ['web.key_replaced', { name: 'Exa' }, L('ui.teamHistory.webSearchKey', { change: 'replaced', service: 'Exa' })],
+    ['web.key_checked', { name: 'Exa' }, L('ui.teamHistory.webSearchKey', { change: 'checked', service: 'Exa' })],
+    ['web.key_removed', { name: 'Exa' }, L('ui.teamHistory.webSearchKey', { change: 'removed', service: 'Exa' })]
   ] as const
   activity.mockResolvedValueOnce(about.map(([kind, detail], i) => ({ ...entry, id: String(i), kind, detail, target: undefined })))
   await open()

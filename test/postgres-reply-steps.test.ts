@@ -82,6 +82,15 @@ describe("the step a tool stands for", () => {
     ).toStrictEqual({ kind: "web" });
   });
 
+  it("says it searches the web, never for what, and that it reads what was found", () => {
+    expect(
+      stepOf({ name: "web_search", query: "team plans" }, [])
+    ).toStrictEqual({ kind: "search" });
+    expect(stepOf({ name: "web_open", result: 1 }, [])).toStrictEqual({
+      kind: "web",
+    });
+  });
+
   it("leaves no tool that reads out", () => {
     expect(KINDS.map(([tool]) => tool)).toStrictEqual(
       Object.keys(READ_TOOLS).toSorted()

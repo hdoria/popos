@@ -68,6 +68,25 @@ Nobody looks at what a run reads or sends, and it repeats, so give an agent that
 
 The [decision](adr/0011-conectores-remotos.md#rotinas) says why a routine may read by itself all the same.
 
+## A run with nothing new
+
+A routine that looks at something every hour mostly finds nothing. Each run is told to answer only "Nothing new." then, in the server's language, and an answer that is only that ends the run without a message. Nobody who follows the routine gets a notice or an unread marker. The request says "Nothing new." under it, for everyone who reads it, at once and when they open the conversation later. The routines page shows the same for that run.
+
+The mark says that the run ended with nothing new, and not what it read, where, or for whom.
+
+Anything more than the phrase is an answer and is posted as any other. These never end quietly:
+
+- **A run that failed**, ran out of time or came back empty leaves its [note](#dispatch-and-recovery).
+- **A run that didn't get something it looked up**, in a connected service or in the team's own knowledge: the service was down or refused, the team doesn't allow it, the page isn't there, or the answer had no room or time left for it. The agent is told to say what it could not check. If it answers only the phrase all the same, the phrase is posted. Asking for the same again and getting it makes up for it. So does the reading it was after, when the first try only had a wrong name or wrong arguments. Another kind of source never does.
+- **A run that couldn't reach something its agent was given** (`outOfReach` in `src/core/postgres/routine-reach.ts`): a connected service that isn't ready, as when it waits for a new sign-in, or that the channel can't have because someone there doesn't see the agent. Nor does a run whose writer [can no longer run it](#what-a-run-looks-up): it looks nothing up. It holds for every run while it lasts, whether the request was about that service or not, since the server can't tell. The agent is told to say that a source could not be checked, and never which one: not everyone in a channel may know. For the writer, it is told that the routine needs a review. If it answers only the phrase all the same, the phrase is posted.
+- **A new attempt or a continuation** at a routine's answer. Whoever asked for it waits for an answer.
+
+A quiet run passes the same checks as an answer about to be posted. If someone lost access, a source went or the agent left the channel meanwhile, the run ends without the mark. If a wiki page it read was edited meanwhile, it [reads the page again](postgres-agents.md#a-page-edited-meanwhile) first. It counts in the agent's usage, and Usage and limits lists it as any other run, for whoever reads the request there, and opens that request.
+
+What the server doesn't tell apart from nothing new: a source taken from the agent, a document in a folder that not everyone in the channel reads, a service that is ready and has no tool that only reads, and one that the run was offered and never asked for. [The routine's page](#what-its-page-says) says what it can look up by itself now.
+
+The phrase is recognized in Portuguese, English and Turkish, whatever the case, accents or punctuation (`isNoNews` in `src/shared/routine-news.ts`). An agent whose instructions ask it to always report something still does.
+
 ## Its place among the answers
 
 A run that looks things up can take 5 minutes, and more when it waits for its turn at a [subscription](postgres-agents.md#subscriptions). Meanwhile, runs never keep a message to an agent from being taken:
@@ -88,11 +107,11 @@ Deleting a routine ends what it is running. So does a save, when someone turns i
 - its agent or its destination changed;
 - someone else saved a shared one, even as it was. A run reads only what [both its people](#what-a-run-looks-up) may have, and now whoever wrote the request is another.
 
-A run that was waiting or under way then posts nothing, looks nothing else up and calls the provider no more. Its place goes to the next one that waits. On the page, whoever it ran for reads that the answer was cancelled because the routine was changed, turned off or deleted. The phone apps still say that access or the source material changed. A run that ends because someone lost access, or because what it read changed, says that instead, and so do the runs that a save had ended before the page told the two apart. The next run, on its schedule or with Run now, asks what the routine says by then. A provider can still charge for the call that was dropped.
+A run that was waiting or under way then posts nothing, looks nothing else up and calls the provider no more. Its place goes to the next one that waits. On the page and in the phone apps, whoever it ran for reads that the answer was cancelled because the routine was changed, turned off or deleted. A run that ends because someone lost access, or because what it read changed, says that instead, and so do the runs that a save had ended before the page told the two apart. The next run, on its schedule or with Run now, asks what the routine says by then. A provider can still charge for the call that was dropped.
 
 - **Any other save ends nothing:** one that changes nothing, or only the name or the times. The request counts as the server keeps it, so spaces around it are no change.
 - **One that was already off** isn't turned off by a save. That includes one that runs only once, which the clock turns off as its run starts: that run goes on when only the name or the date changes, or when the routine is turned on again. Another request still ends it, and so does turning the routine on and then off.
-- **A new attempt** at an answer from before a change that ends the runs is refused, and so is continuing one that was cut. An open page stops offering both once it hears of the change, and one that opens the conversation later doesn't offer them. One under way ends with the runs.
+- **A new attempt** at an answer from before a change that ends the runs is refused, and so is continuing one that was cut. An open page, or a conversation open in a phone app, stops offering both once it hears of the change, and one that opens the conversation later doesn't offer them. One under way ends with the runs.
 - **What was already posted** stays.
 - **Nor do these end a run:** watching the routine or not, and another run of the same routine.
 - **When whoever saved it leaves or is suspended,** the routine is turned off without being saved. Their own runs end. One that another administrator started goes on with [its request alone](#what-a-run-looks-up), if it had looked nothing up and taken no other message. Otherwise it ends too.
@@ -110,6 +129,8 @@ A save and the clock wait for each other, and each time still runs once:
 The clock turns off a routine that runs only once as its run starts, and a page opened before that still shows it on. So the form says whether the routine was on as it opened (`wasEnabled` in `saveRoutine`). When the person didn't change that, the save leaves the routine on or off as it is by then, and a new name is only a new name. One exception, for a routine that by then runs only once: when the form showed it on, another time turns it on, since its own run usually turned it off. What counts is another time than the one the form opened with, which it also sends (`wasSchedule`), since someone else may have given the routine a new one meanwhile. Turning it on where it shows as off turns it on, as always.
 
 A call without `wasEnabled` turns the routine on or off as `enabled` says. The phone apps and the pages from before it send none, and so do the buttons that only turn a routine on or off. Turning on one whose date already passed is refused.
+
+A routine that ran its only time can be turned on again where it is, in the list and on its card, once it has a date still to come by the server's clock. Another date doesn't turn it on by itself: its form says that it is off. One with no date can be turned on at any time, and runs once more on its next day. One whose only date is over has no such button, and its form asks for a day and time still to come (`finished` and `canTurnOn` in `src/renderer/src/components/routines-view.ts`).
 
 `nextTime` in `src/core/postgres/routines.ts` decides the next time, from the row that the save has locked.
 

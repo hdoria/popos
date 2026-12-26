@@ -48,6 +48,8 @@ let admin: PostgresAdministration;
 let outbox: EmailOutbox;
 let mails: Mail[] = [];
 let failure: Error | undefined;
+// The mail server takes the message, and its answer never comes.
+let lost = false;
 let log: string[] = [];
 // How many times the pages were told to read the invites again.
 let told = 0;
@@ -152,6 +154,9 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
             throw failure;
           }
           mails.push(mail);
+          if (lost) {
+            throw Object.assign(new Error("closed"), { code: "ECONNECTION" });
+          }
         },
       },
       secrets,
@@ -167,6 +172,7 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
     );
     mails = [];
     failure = undefined;
+    lost = false;
     held = undefined;
     log = [];
     told = 0;
@@ -381,6 +387,23 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       await waitFor("the pages to be told", () => told === 1);
       await expect(mailOf(id)).resolves.toBe("failed");
       expect(mails).toHaveLength(0);
+    },
+    LATE
+  );
+
+  // So the list can't say that it didn't go.
+  it(
+    "reads the same when it arrived and only the mail server's answer was lost",
+    async () => {
+      const email = address();
+      lost = true;
+      const { id } = await invite(email);
+      await pool.query("UPDATE email_outbox SET attempts = 4");
+      await emptied();
+      await waitFor("the pages to be told", () => told === 1);
+      expect(mailsTo(email)).toHaveLength(1);
+      expect(log).toStrictEqual(["[email] not sent, given up: ECONNECTION"]);
+      await expect(mailOf(id)).resolves.toBe("failed");
     },
     LATE
   );

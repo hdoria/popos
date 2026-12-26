@@ -72,7 +72,8 @@ public struct AiOptions: Decodable, Equatable, Sendable {
     public let accounts: [Account]
     public let standard: AiChoice? // what an agent with no choice of its own uses; nil when nothing does
 
-    public init() { providers = []; accounts = []; standard = nil }
+    public init() { self.init(providers: [], accounts: [], standard: nil) }
+    init(providers: [String], accounts: [Account], standard: AiChoice?) { self.providers = providers; self.accounts = accounts; self.standard = standard }
 
     public init(from d: Decoder) throws {
         let json = try JSON(from: d)

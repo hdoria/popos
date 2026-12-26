@@ -2,9 +2,10 @@
 // this server, whether this person makes and edits them, and the replies they asked for, conversation by
 // conversation, as the server last said. Kept apart from the store's state: only PostgreSQL sends them, and only
 // the agents' own lines read them. They decide what the page offers, never what the server allows.
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useRef, useSyncExternalStore } from 'react'
 import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
+import type { ToolProposalView } from '../../shared/tool-approvals'
 import type { Message } from '../../shared/types'
 import { call } from './rpc'
 import { serves } from './served'
@@ -136,6 +137,26 @@ export function useAgentBusy(id: string): boolean {
 
 export function useAgentReplies(conversationId: string): AgentReplyView[] {
   const read = useCallback(() => replies.get(conversationId) ?? NONE, [conversationId])
+  return useSyncExternalStore(subscribe, read, read)
+}
+
+// What the server last said of these proposals, by id: nothing of one that left its conversation's replies, and none at
+// all of a conversation this page didn't read. The same map until one of them changes, whatever is being written there.
+export function useProposalsSaid(asked: readonly { conversationId: string; id: string }[]): ReadonlyMap<string, ToolProposalView | undefined> {
+  const last = useRef<ReadonlyMap<string, ToolProposalView | undefined>>(new Map())
+  const read = (): ReadonlyMap<string, ToolProposalView | undefined> => {
+    const now = new Map<string, ToolProposalView | undefined>()
+    for (const { conversationId, id } of asked) {
+      const list = replies.get(conversationId)
+      if (list) {
+        now.set(id, list.find((r) => r.proposal?.id === id)?.proposal)
+      }
+    }
+    if (now.size !== last.current.size || [...now].some(([id, proposal]) => !last.current.has(id) || last.current.get(id) !== proposal)) {
+      last.current = now
+    }
+    return last.current
+  }
   return useSyncExternalStore(subscribe, read, read)
 }
 

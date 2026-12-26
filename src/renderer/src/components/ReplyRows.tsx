@@ -21,6 +21,7 @@ const STEPS: Record<Exclude<ReplyStep["kind"], "service">, [string, string]> = {
   documents: ["ui.replyRows.documents", "ui.postgresAgents.stepDocuments"],
   file: ["ui.replyRows.file", "ui.postgresAgents.stepFile"],
   memories: ["ui.replyRows.memories", "ui.postgresAgents.stepMemories"],
+  search: ["ui.replyRows.search", "ui.postgresAgents.stepSearch"],
   skills: ["ui.replyRows.skills", "ui.postgresAgents.stepSkills"],
   threads: ["ui.replyRows.threads", "ui.postgresAgents.stepThreads"],
   web: ["ui.replyRows.web", "ui.postgresAgents.stepWeb"],

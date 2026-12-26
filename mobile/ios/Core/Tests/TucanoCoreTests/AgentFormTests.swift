@@ -54,20 +54,35 @@ struct AgentFormTests {
         #expect([none, reads, newer].map(\.readsWiki) == [false, true, false])
         #expect([none, reads, newer].map(\.wikiKnown) == [true, true, false])
         var now = reads
-        now.take(wiki: false, since: reads)
+        now.take(wiki: false)
         #expect(now.changes("a", since: reads) == ["id": .string("a"), "wiki": .string("none")])
         now = none
-        now.take(wiki: true, since: none)
+        now.take(wiki: true)
         #expect(now.changes("a", since: none) == ["id": .string("a"), "wiki": .string("read")])
-        // One this app doesn't know goes with nothing else, and comes back when the person changes their mind.
+        // One this app doesn't know goes with nothing else.
         now = newer
         now.role = "Outra"
         #expect(now.changes("a", since: newer) == ["id": .string("a"), "role": .string("Outra")])
-        now = newer
-        now.take(wiki: true, since: newer)
-        #expect(now.changes("a", since: newer) == ["id": .string("a"), "wiki": .string("read")])
-        now.take(wiki: false, since: newer)
-        #expect(now.changes("a", since: newer) == nil)
+    }
+
+    @Test func fromAWikiChoiceTheAppDoesNotKnowNotReadingIsOneChoiceAwayAndSoIsLeavingIt() throws {
+        func opened(_ wiki: String) throws -> AgentFields { AgentFields(try read(#"{"id":"a","wiki":"\#(wiki)"}"#), in: []) }
+        let newer = try opened("write")
+        #expect(newer.wikiChoices == ["write", "none", "read"])
+        let sent = newer.wikiChoices.map { choice in var f = newer; f.wiki = choice; return f.changes("a", since: newer) }
+        #expect(sent == [nil, ["id": .string("a"), "wiki": .string("none")], ["id": .string("a"), "wiki": .string("read")]])
+        // Known, it is on or off.
+        #expect(try ["none", "read"].map { try opened($0).wikiChoices } == [[], []])
+    }
+
+    @Test func whatAnAgentReadsOfTheWikiIsToldAndOneTheAppDoesNotKnowIsNotToldAsNothing() throws {
+        let readings = try [#","wiki":"read""#, #","wiki":"none""#, "", #","wiki":"write""#].map { try read(#"{"id":"a"\#($0)}"#, Agent.self).wikiReading }
+        #expect(readings == [.read, nil, nil, .unknown])
+    }
+
+    @Test func aChannelTakesWhoIsOnTheTeamButForThoseInTest() throws {
+        let released = try ["", #","testing":true"#, #","archived":true"#, #","kind":"tuca""#].map { try read(#"{"id":"a"\#($0)}"#, Agent.self).isReleased }
+        #expect(released == [true, false, false, false])
     }
 
     @Test func anAgentInTestIsShownSoWhileItIsOnTheTeamNotInTheArchive() throws {
@@ -167,7 +182,7 @@ struct AgentFormTests {
         let limits = try JSONDecoder().decode([String: Int].self, from: Data(contentsOf: file))
         #expect(limits == [
             "name": AgentLimits.name, "role": AgentLimits.role, "handle": AgentLimits.handle, "instructions": AgentLimits.instructions,
-            "jobMin": AgentLimits.job.lowerBound, "jobMax": AgentLimits.job.upperBound,
+            "jobMin": AgentLimits.job.lowerBound, "jobMax": AgentLimits.job.upperBound, "memory": AgentMemory.limit,
         ])
     }
 
@@ -200,6 +215,9 @@ struct AgentFormTests {
         #expect(of { $0.name = "Ana"; $0.handle = "a" } == .handle(.invalid))
         #expect(of { $0.name = "Ana"; $0.handle = "lia" } == .handle(.taken))
         #expect(of { $0.name = " joão paulo "; $0.handle = "joao" } == .nameTaken)
+        // Without the accents and the capitals it is still that name.
+        #expect(of { $0.name = "JOAO PAULO"; $0.handle = "joao" } == .nameTaken)
+        #expect(of { $0.name = "Líá"; $0.handle = "outra" } == .nameTaken)
         #expect(of { $0.name = "Ana"; $0.handle = "ana" } == nil)
         // The agent's own name isn't taken, nor is one it already had.
         #expect(of("a1", from: was) { $0.role = "Outra" } == nil)
@@ -219,10 +237,10 @@ struct AgentFormTests {
         func saves(_ f: AgentForm) -> Bool { f.saves(since: AgentFields(), of: nil, among: team) }
         var ana = form { $0.name = "Ana"; $0.handle = "ana" }
         #expect(saves(ana))
-        ana.ask()
+        let turn = ana.ask()
         #expect(!saves(ana))
         var taken = ana
-        taken.take(draft)
+        taken.take(draft, turn)
         #expect(saves(taken))
         ana.drop()
         #expect(saves(ana))
@@ -232,41 +250,149 @@ struct AgentFormTests {
 
     @Test func aDraftFillsWhatWasAsItWasWhenAskedForAndKeepsWhatWasTypedMeanwhile() {
         var filled = form { $0.name = "Ana"; $0.role = "Antigo" }
-        filled.ask()
+        let turn = filled.ask()
         var typed = filled, named = filled
-        filled.take(draft)
+        filled.take(draft, turn)
         #expect([filled.fields.name, filled.fields.role, filled.fields.instructions] == ["Ana", "Pesquisa", "Pesquise."])
         #expect(filled.draft == draft && !filled.kept && !filled.drafting)
         typed.fields.name = "Bia"; typed.fields.instructions = "O que eu escrevi."
-        typed.take(draft)
+        typed.take(draft, turn)
         #expect([typed.fields.name, typed.fields.role, typed.fields.instructions] == ["Bia", "Pesquisa", "O que eu escrevi."])
         #expect(typed.kept)
         named.fields.role = "Redatora"
-        named.take(draft)
+        named.take(draft, turn)
         #expect([named.fields.role, named.fields.instructions] == ["Redatora", "Pesquise."])
         #expect(named.kept)
     }
 
-    @Test func aDraftThatArrivesAfterItStoppedBeingWaitedForChangesNothing() {
+    @Test func aDraftThatArrivesAfterItStoppedBeingWaitedForChangesNothingNotEvenOneAskedForSince() {
         var left = form()
-        left.ask()
+        let first = left.ask()
         left.drop()
-        left.take(draft)
-        #expect(left == form())
+        left.take(draft, first)
+        #expect(left.fields == AgentFields() && left.draft == nil && !left.drafting)
+        let second = left.ask()
+        left.take(draft, first)
+        #expect(left.fields == AgentFields() && left.waits(for: second) && !left.waits(for: first))
+        // Nor does the end of the one given up let the other go.
+        left.drop(first)
+        #expect(left.drafting)
+        left.take(draft, second)
+        #expect(left.fields.role == "Pesquisa" && !left.drafting)
     }
 
-    @Test func instructionsThatSomeoneElseChangedMeanwhileAreNotReplacedUnsaid() throws {
+    /// Lia as someone else left her.
+    private func theirs(_ more: [String: JSON]) throws -> Agent {
+        try JSONDecoder().decode(Agent.self, from: JSONEncoder().encode(JSON.object(try lia().raw.merging(more) { $1 })))
+    }
+    private func now(_ change: (inout AgentFields) -> Void) throws -> AgentFields {
+        var f = try opened()
+        change(&f)
+        return f
+    }
+
+    @Test(arguments: AgentFields.Sent.allCases) func savingOverWhatSomeoneElseDidMeanwhileIsTold(_ field: AgentFields.Sent) throws {
         let was = try opened()
-        func over(_ mine: String, _ theirs: String) throws -> Bool {
-            var now = was
-            now.instructions = mine
-            return now.overwrites(try read(#"{"id":"a1","instructions":"\#(theirs)"}"#), since: was)
+        let (mine, other): (AgentFields, Agent) = switch field {
+        case .name: (try now { $0.name = "Minha" }, try theirs(["name": .string("Dela")]))
+        case .handle: (try now { $0.handle = "minha" }, try theirs(["handle": .string("dela")]))
+        case .role: (try now { $0.role = "Meu" }, try theirs(["role": .string("Dela")]))
+        case .instructions: (try now { $0.instructions = "As minhas." }, try theirs(["instructions": .string("As dela.")]))
+        case .look: (try now { $0.look.take(color: "rose") }, try theirs(["customColor": .string("#445566")]))
+        case .effort: (try now { $0.effort = "high" }, try theirs(["effort": .string("low")]))
+        case .web: (try now { $0.web = false }, try theirs(["web": .bool(false)]))
+        case .wiki: (try now { $0.wiki = "read" }, try theirs(["wiki": .string("write")]))
+        case .ai: (try now { $0.ai = nil }, try theirs(["ai": .object(["provider": .string("openai"), "model": .string("outro")])]))
         }
-        #expect(try over("As minhas.", "As de outra pessoa."))
-        #expect(try !over("As minhas.", "Pesquise."))
-        #expect(try !over("Pesquise.", "As de outra pessoa."))
-        // Saved already, and asked again because a channel didn't take it: the server keeps it trimmed.
-        #expect(try !over("As minhas. ", "As minhas."))
+        // Of on and off, whoever changed it did the same.
+        #expect(mine.overwritten(other, since: was) == (field == .web ? [] : [field]))
+        // Not when only one of the two changed it, nor when both did the same.
+        #expect(mine.overwritten(try lia(), since: was) == [])
+        #expect(was.overwritten(other, since: was) == [])
+        #expect(AgentFields(other, in: []).overwritten(other, since: was) == [])
+    }
+
+    @Test func allThatWouldBeLostIsToldAtOnceAndWhatEachOneChangedApartIsNot() throws {
+        let mine = try now { $0.name = "Minha"; $0.role = "Meu"; $0.instructions = "As minhas." }
+        #expect(mine.overwritten(try theirs(["name": .string("Dela"), "role": .string("Dela"), "effort": .string("high")]), since: try opened()) == [.name, .role])
+    }
+
+    @Test func savedAlreadyAndAskedAgainBecauseAChannelDidNotTakeItThereIsNoOneElseToTellOf() throws {
+        // The server keeps the texts trimmed, and the spaces of a name as one.
+        let mine = try now { $0.name = " Ana  Lia "; $0.role = "Meu "; $0.instructions = "As minhas. " }
+        let saved = try theirs(["name": .string("Ana Lia"), "role": .string("Meu"), "instructions": .string("As minhas.")])
+        #expect(mine.overwritten(saved, since: try opened()) == [])
+        // Nor when it changes once more after that.
+        var again = mine
+        again.role = "Outro"
+        #expect(again.overwritten(saved, since: try opened(), known: [.init(mine)]) == [])
+    }
+
+    private struct NameCase: Decodable { let typed: String, kept: String }
+
+    /// The same table runs on the Android app, and there on the server's own rule too (Preferences.test.ts).
+    @Test func whatWasSavedIsNotSomeoneElsesThoughTheServerKeepsItWrittenAnotherWay() throws {
+        let mobile = (0..<5).reduce(URL(filePath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        let cases = try JSONDecoder().decode([NameCase].self, from: Data(contentsOf: mobile.appending(path: "name-cases.json")))
+        #expect(!cases.isEmpty)
+        let was = try opened()
+        for name in cases {
+            let shown = Comment(rawValue: "\(name.typed.unicodeScalars.map(\.value))")
+            #expect(try now { $0.name = name.typed }.overwritten(try theirs(["name": .string(name.kept)]), since: was) == [], shown)
+            // A tab parts two words of a role, and goes from a name.
+            let role = name.typed.contains("\t") ? "Ana Prado" : name.kept
+            #expect(try now { $0.role = name.typed }.overwritten(try theirs(["role": .string(role)]), since: was) == [], shown)
+            var asked = AgentFields()
+            asked.name = name.typed
+            let made = try theirs(["name": .string(name.kept), "instructions": .string("")])
+            #expect(LostCreation(asked: asked, before: []).made(named: name.typed, among: [made]) != nil, shown)
+        }
+        // One emoji is not another.
+        let mine = try now { $0.name = "Ana 👩‍💻"; $0.role = "Dev 👩‍💻" }
+        #expect(mine.overwritten(try theirs(["name": .string("Ana 👩‍🔬"), "role": .string("Dev 👩‍🔬")]), since: was) == [.name, .role])
+    }
+
+    @Test func whatThePersonChoseToReplaceIsAskedNoMoreAndWhatChangedAfterTheyChoseIs() throws {
+        let was = try opened(), mine = try now { $0.role = "Meu"; $0.instructions = "As minhas." }
+        let seen = try theirs(["role": .string("Dela")]), known = [AgentFields.Known(AgentFields(seen, in: []), only: [.role])]
+        #expect(mine.overwritten(seen, since: was, known: known) == [])
+        #expect(mine.overwritten(try theirs(["role": .string("Dela"), "instructions": .string("As dela.")]), since: was, known: known) == [.instructions])
+        #expect(mine.overwritten(try theirs(["role": .string("Outra vez")]), since: was, known: known) == [.role])
+    }
+
+    @Test func whatTheQuestionDidNotNameIsStillAskedAboutWhenThePersonChangesItLater() throws {
+        let was = try opened(), other = try theirs(["role": .string("Dela"), "instructions": .string("As dela.")])
+        var mine = try now { $0.instructions = "As minhas." }
+        let shown = mine.overwritten(other, since: was)
+        #expect(shown == [.instructions])
+        // Saving failed, and then the role is changed too.
+        let known = [AgentFields.Known(AgentFields(other, in: []), only: shown), .init(mine)]
+        mine.role = "Meu"
+        #expect(mine.overwritten(other, since: was, known: known) == [.role])
+    }
+
+    @Test func aNameInUseMayBeOfTheAgentWhoseAnswerNeverCameOnlyWhileThisPersonCouldNotSeeIt() throws {
+        var asked = AgentFields()
+        asked.name = "Ana"
+        let lost = LostCreation(asked: asked, before: [])
+        let picked: Person = try read(#"{"id":"me","name":"Eu","role":"member","access":{"mode":"picked"}}"#), sees = Person(id: "me", name: "Eu")
+        #expect(lost.mayBeMade(named: " ana", me: picked, read: true))
+        // Whoever sees every agent, and just read them, would see it.
+        #expect(!lost.mayBeMade(named: "Ana", me: sees, read: true))
+        #expect(lost.mayBeMade(named: "Ana", me: sees, read: false))
+        #expect(lost.mayBeMade(named: "Ana", me: nil, read: true))
+        #expect(!lost.mayBeMade(named: "Bia", me: picked, read: true))
+    }
+
+    @Test func anAgentMadeAndNotShownIsAMatterOfAccessOnlyWhenTheAgentsWereReadAfterIt() {
+        var f = AgentFields()
+        #expect(f.unseen(read: true) == .noAccess)
+        #expect(f.unseen(read: false) == .notRead)
+        f.channels = ["c"]
+        #expect(f.unseen(read: false) == .notReadNorPlaced)
+        // In test, it would go into no channel.
+        f.testing = true
+        #expect(f.unseen(read: false) == .notRead)
     }
 
     @Test func anAgentMadeByACallWhoseAnswerNeverCameIsFoundAgain() throws {

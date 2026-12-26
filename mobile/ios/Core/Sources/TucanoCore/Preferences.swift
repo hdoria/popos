@@ -12,7 +12,13 @@ public struct Picks: Sendable {
         var doubted = false // a whole state read meanwhile had another value: from before this one, or from after it
         var landed = false // the server took it: a state read from now on has it, or a later one
     }
+    /// A write whose answer never came: the server may have taken it.
+    private struct Doubt: Sendable {
+        let value: JSON
+        var told: Bool // the server spoke of it since: what it said shows, whichever it is
+    }
     private var picks: [String: Pick] = [:]
+    private var doubts: [String: Doubt] = [:]
     public init() {}
 
     /// What the end of a write leaves to do.
@@ -25,11 +31,16 @@ public struct Picks: Sendable {
         public var own: Bool?
         /// Refused, with nothing newer: what the server had shows again.
         public var failed = false
+        /// No answer, with nothing newer: it stays in view, and only the whole state, read again, says what the server has.
+        public var lost = false
+        /// That state couldn't be read, or has another value: nobody knows if it was saved.
+        public var unsure = false
     }
 
     /// Picked here. True: send it now. False: one is on its way, and this one follows it.
     public mutating func pick(_ key: String, _ value: JSON, own: Bool? = nil) -> Bool {
         guard var going = picks[key] else {
+            doubts[key] = nil
             picks[key] = Pick(wanted: value, sending: value, wantedOwn: own, own: own)
             return true
         }
@@ -40,28 +51,47 @@ public struct Picks: Sendable {
         return false
     }
 
-    /// One of them is on its way.
-    public func going(_ key: String) -> Bool { picks[key] != nil }
+    /// One of them is on its way, or nobody knows how it ended: the same one, picked again, is sent again.
+    public func going(_ key: String) -> Bool { picks[key] != nil || doubts[key]?.told == false }
 
     /// What goes with the one picked, on this phone only.
     public func own(_ key: String) -> Bool? { picks[key]?.wantedOwn }
 
     /// What to show, over what the server said.
-    public func shown(_ key: String, _ said: JSON?) -> JSON? { picks[key]?.wanted ?? said }
+    public func shown(_ key: String, _ said: JSON?) -> JSON? {
+        if let doubt = doubts[key], !doubt.told { return doubt.value }
+        return picks[key]?.wanted ?? said
+    }
 
     /// The server said the value of one of them. Whichever it is: a change overtaken by a later one
     /// from another device may come only as the later one, and what is said last is what the server has.
     public mutating func heard(_ key: String) {
+        doubts[key]?.told = true
         picks[key]?.told = true
         picks[key]?.doubted = false
     }
 
     /// The whole state was read: it may be from before what is on its way, until that landed.
     public mutating func reread(_ key: String, _ said: JSON) {
+        doubts[key]?.told = true
         guard let going = picks[key] else { return }
         let told = going.landed || going.sending == said
         picks[key]?.told = told
         picks[key]?.doubted = !told
+    }
+
+    /// The whole state was read, with these. One it leaves out is off, as a pause that ended.
+    public mutating func opened(_ said: [String: JSON]) {
+        for key in Set(picks.keys).union(doubts.keys) { reread(key, said[key] ?? .bool(false)) }
+    }
+
+    /// After the whole state was asked for again: whether to say that nobody knows if the one lost was saved.
+    /// Not when the server has it (`said`), nor when another one was picked since.
+    public mutating func unsure(_ key: String, _ said: JSON?) -> Bool {
+        guard let doubt = doubts[key] else { return false }
+        guard doubt.told else { return true }
+        doubts[key] = nil
+        return (said ?? .bool(false)) != doubt.value
     }
 
     /// The server took what is on its way. True: only the whole state, read again, says what it has now.
@@ -77,7 +107,9 @@ public struct Picks: Sendable {
         var end = Ended(keep: accepted && !going.told ? going.sending : nil, own: accepted || !answered ? going.own : nil)
         if going.wanted == going.sending {
             picks[key] = nil
-            end.failed = !accepted
+            end.lost = !accepted && !answered
+            end.failed = !accepted && answered
+            if end.lost { doubts[key] = Doubt(value: going.sending, told: going.told) }
         } else {
             going = Pick(wanted: going.wanted, sending: going.wanted, wantedOwn: going.wantedOwn, own: going.wantedOwn)
             picks[key] = going
@@ -110,8 +142,11 @@ public struct Preferences: Sendable {
     /// The whole state was read.
     public mutating func opened(_ said: Settings) {
         settings = said
-        for (key, value) in said.raw { picks.reread(key, value) }
+        picks.opened(said.raw)
     }
+
+    /// After a write without an answer, and the whole state asked for again: whether to say that nobody knows if it was saved.
+    mutating func unsure(_ key: String) -> Bool { picks.unsure(key, settings.raw[key]) }
 
     /// The person's own changed, here or on another device.
     public mutating func heard(_ said: Settings) {
@@ -157,14 +192,16 @@ public struct Preferences: Sendable {
     var preferences: Preferences { get set }
     /// Waits for the whole state, when it is on its way.
     func reread() async
-    /// The whole state again, as it is from now on.
-    func reload() async
+    /// The whole state again, as it is from now on, and whether it came.
+    @discardableResult func reload() async -> Bool
 }
 
 extension PreferenceKeeper {
     /// A preference picked here: it shows at once, the last pick stays, and one refused gives way to
-    /// what was there. `ended`: each write that ended, with what the server said against it, or ""
-    /// when it didn't answer. Nothing is told of a write whose access ended before it.
+    /// what was there. One without an answer stays in view until the server says what it has.
+    /// `ended`: each write that ended, with what the server said against it, or "" when it didn't
+    /// answer, and once more when nobody knows how it ended. Nothing is told of a write whose access
+    /// ended before it.
     public func choose(
         _ key: String, _ value: JSON, own: Bool? = nil,
         write: @MainActor (JSON) async throws -> Void, ended: @MainActor (Picks.Ended, String?) -> Void
@@ -174,7 +211,7 @@ extension PreferenceKeeper {
         while let sending = next {
             var refused: String?
             do { try await write(sending) } catch {
-                if case Link.Failure.refused(let why) = error { refused = why } else { refused = "" }
+                if case Link.Failure.refused(let why, _) = error { refused = why } else { refused = "" }
             }
             // A state asked for before this answer may be from before the change.
             await reread()
@@ -182,7 +219,25 @@ extension PreferenceKeeper {
             guard let end = preferences.ended(key, accepted: refused == nil, answered: refused != "", under: access) else { return }
             ended(end, refused)
             next = end.next
+            guard end.lost else { continue }
+            await reload()
+            guard access == preferences.access else { return }
+            if preferences.unsure(key) { ended(Picks.Ended(unsure: true), nil) }
         }
+    }
+
+    /// A change of the profile. Without an answer it may have been saved: the whole state, read again,
+    /// says so (`has`), and else nobody knows.
+    public func change(_ write: @MainActor () async throws -> Void, has: @MainActor () -> Bool) async -> ProfileWrite {
+        let access = preferences.access
+        do {
+            try await write()
+            return .saved
+        } catch Link.Failure.refused(let why, _) { return .refused(why) } catch {}
+        guard access == preferences.access else { return .left }
+        let read = await reload()
+        guard access == preferences.access else { return .left }
+        return read && has() ? .saved : .unsure
     }
 
     /// Light, dark, or as the phone, on every device. How dark is this phone's, kept with the theme it came with.
@@ -198,6 +253,25 @@ extension PreferenceKeeper {
             if let black = end.own { keepBlack(black) }
             ended(end, refused)
         }
+    }
+}
+
+/// How a change of the profile ended. `left`: the access it was asked under ended before it.
+public enum ProfileWrite: Equatable, Sendable { case saved, refused(String), unsure, left }
+
+/// What a person changes of their own profile: only what is sent.
+public struct ProfileChange: Sendable {
+    var name: String?
+    var about: String?
+    var picture: String??
+    public init(name: String, about: String? = nil) { self.name = name; self.about = about }
+    /// Nil takes it off.
+    public init(picture: String?) { self.picture = .some(picture) }
+
+    /// All that was sent is what the server has now: saved, though no answer said so.
+    public func saved(in me: Person?) -> Bool {
+        guard let me else { return false }
+        return (name.map(\.asServerKeeps) ?? me.name) == me.name && (about ?? me.about) == me.about && (picture ?? me.picture) == me.picture
     }
 }
 

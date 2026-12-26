@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
+import { cleanName as asServerKeeps } from "../../../../../src/shared/names";
 import { Settings } from "../Models";
 import {
   Picks,
@@ -12,6 +16,7 @@ import {
   openingGoes,
   openingLeaves,
   openingSteps,
+  profileHas,
 } from "../Preferences";
 
 describe("preferences picked here", () => {
@@ -90,6 +95,52 @@ describe("preferences picked here", () => {
     expect(picks.landed("theme")).toBe(false);
   });
 
+  it("stay in view when their answer is lost, until the server says", () => {
+    const picks = new Picks();
+    picks.pick("theme", "dark", true);
+    expect(picks.ended("theme", false, false)).toStrictEqual({
+      failed: false,
+      lost: true,
+      own: true,
+    });
+    expect([picks.shown("theme", "light"), picks.going("theme")]).toStrictEqual(
+      ["dark", true]
+    );
+    expect(picks.unsure("theme", "light")).toBe(true);
+    picks.opened({ theme: "light" });
+    expect([picks.shown("theme", "light"), picks.going("theme")]).toStrictEqual(
+      ["light", false]
+    );
+    expect(picks.unsure("theme", "light")).toBe(true);
+
+    picks.pick("theme", "dark");
+    picks.ended("theme", false, false);
+    picks.heard("theme");
+    expect(picks.unsure("theme", "dark")).toBe(false);
+  });
+
+  it("whose answer is lost say nothing of one picked since", () => {
+    const picks = new Picks();
+    picks.pick("theme", "dark");
+    picks.ended("theme", false, false);
+    expect(picks.pick("theme", "system")).toBe(true);
+    expect(picks.shown("theme", "light")).toBe("system");
+    expect(picks.unsure("theme", "light")).toBe(false);
+  });
+
+  it("take what a whole state leaves out for off", () => {
+    const picks = new Picks();
+    picks.pick("paused", false);
+    picks.ended("paused", false, false);
+    picks.opened({ theme: "light" });
+    expect(picks.unsure("paused", undefined)).toBe(false);
+    picks.pick("paused", true);
+    picks.ended("paused", false, false);
+    picks.opened({});
+    expect(picks.shown("paused", false)).toBe(false);
+    expect(picks.unsure("paused", undefined)).toBe(true);
+  });
+
   it("give way to a later one the server says instead of them", () => {
     const picks = new Picks();
     picks.pick("theme", "dark");
@@ -98,6 +149,33 @@ describe("preferences picked here", () => {
     expect(picks.ended("theme", true)).toStrictEqual({ failed: false });
     expect(picks.shown("theme", "light")).toBe("light");
   });
+});
+
+it("a profile was saved when all that was sent is what the server has", () => {
+  const me = { about: "Sales", name: "Ana", picture: null };
+  expect(profileHas(me, { about: "Sales", name: "Ana" })).toBe(true);
+  expect(profileHas(me, { about: "Support", name: "Ana" })).toBe(false);
+  expect(profileHas(me, { picture: null })).toBe(true);
+  expect(profileHas(me, { picture: "data:x" })).toBe(false);
+  expect(profileHas(null, { name: "Ana" })).toBe(false);
+});
+
+it("a name was saved when the server has it as it keeps names", () => {
+  // The same table runs on the iPhone's Core (PreferencesTests.swift).
+  const names: { kept: string; typed: string }[] = JSON.parse(
+    readFileSync(
+      path.join(import.meta.dirname, "../../../../name-cases.json"),
+      "utf-8"
+    )
+  );
+  const me = { about: "", picture: null };
+  for (const { kept, typed } of names) {
+    expect([typed, asServerKeeps(typed)]).toStrictEqual([typed, kept]);
+    expect([typed, profileHas({ ...me, name: kept }, { name: typed })]).toStrictEqual([typed, true]);
+  }
+  expect(profileHas({ ...me, name: "Ana Prado" }, { name: "AnaPrado" })).toBe(
+    false
+  );
 });
 
 describe("a text with a limit", () => {

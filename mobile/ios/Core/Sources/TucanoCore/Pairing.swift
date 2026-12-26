@@ -152,7 +152,7 @@ public struct Pairing: Equatable, Sendable {
         let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         if status == 200, let key = o?["key"] as? String, isKey(key) { return key }
         if let why = o?["error"] as? String, !why.isEmpty { throw RedeemError.said(why) }
-        if status == 429 { throw RedeemError.said(String(localized: "Tentativas demais. Espere uns minutos e tente de novo.", bundle: .main)) }
+        if status == 429 { throw RedeemError.said(String(localized: "Tentativas demais. Espere uns minutos e tente de novo.", bundle: Words.bundle)) }
         throw status == 400 || status == 410 ? RedeemError.refused : RedeemError.unreachable
     }
 
@@ -173,7 +173,7 @@ public struct Pairing: Equatable, Sendable {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 || status == 410 { throw RedeemError.refused }
         // Too many wrong or late codes from here: the server stops answering them for ten minutes.
-        if status == 429 { throw RedeemError.said(String(localized: "Tentativas demais. Espere uns minutos e tente de novo.", bundle: .main)) }
+        if status == 429 { throw RedeemError.said(String(localized: "Tentativas demais. Espere uns minutos e tente de novo.", bundle: Words.bundle)) }
         guard status == 200,
               let key = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["key"] as? String,
               isKey(key)

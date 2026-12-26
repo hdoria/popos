@@ -36,7 +36,11 @@ beforeAll(() => {
     entry,
     `import { appendFileSync } from "node:fs";
 process.once("message", (asked) => {
-  if (asked.name) { setTimeout(() => process.send("read " + asked.name), Number(asked.name.split("-")[1] ?? 0)); return; }
+  if (asked.name) {
+    if (asked.name === "log") appendFileSync(Buffer.from(asked.data).toString(), "asked " + process.pid + "\\n");
+    setTimeout(() => process.send("read " + asked.name), Number(asked.name.split("-")[1] ?? 0));
+    return;
+  }
   const at = new URL(asked.url).searchParams;
   const note = (what) => { if (at.get("log")) appendFileSync(at.get("log"), what + " " + process.pid + "\\n"); };
   note("asked");
@@ -59,11 +63,15 @@ afterEach(() => {
 const server = (
   o: {
     downloads?: number;
+    // Told which was given back, as it is.
+    given?: (name: "downloads" | "turns") => void;
     room?: (alone: boolean) => boolean;
     waitMs?: number;
   } = {}
 ) => {
   const seen = { downloads: 0, most: 0, turns: 0 };
+  // Whose each place to be downloaded was, in the order they came.
+  const places: string[] = [];
   const counting = (all: Turns, name: "downloads" | "turns"): Turns => ({
     ...all,
     take: async (who, limitMs) => {
@@ -71,10 +79,14 @@ const server = (
       seen[name] += 1;
       if (name === "downloads") {
         seen.most = Math.max(seen.most, seen.downloads);
+        places.push(who);
       }
       let given = false;
       return (unused) => {
-        seen[name] -= given ? 0 : 1;
+        if (!given) {
+          seen[name] -= 1;
+          o.given?.(name);
+        }
         given = true;
         give(unused);
       };
@@ -89,7 +101,7 @@ const server = (
       waitMs: o.waitMs ?? LONG,
     })
   );
-  return { openings, seen };
+  return { openings, places, seen };
 };
 
 const page = (o: Record<string, number | string> = {}): string =>
@@ -229,7 +241,9 @@ describe("a page that came", () => {
       const first = told();
       const reading = linkReader(entry)(
         page({ log: first.log, open: 4000 }),
-        ANY_DESTINATION
+        ANY_DESTINATION,
+        undefined,
+        "caio"
       );
       await until(() => first.steps().includes("asked"));
       await wait(300);
@@ -238,11 +252,13 @@ describe("a page that came", () => {
       ana();
       await until(() => first.steps().includes("open"));
       expect(seen.downloads).toBe(0);
-      // The next is downloaded while the first is opened.
+      // The next is downloaded while the first is opened, the same person's too.
       const second = told();
       const next = linkReader(entry)(
         page({ log: second.log }),
-        ANY_DESTINATION
+        ANY_DESTINATION,
+        undefined,
+        "caio"
       );
       await until(() => second.steps().includes("asked"));
       expect(first.alive()).toBeTruthy();
@@ -358,17 +374,34 @@ describe("a page that came", () => {
   );
 
   it(
+    "is opened in no more than what is left of the time for all of it",
+    async () => {
+      const { seen } = server({ waitMs: 500 });
+      const one = told();
+      // Each part has eight seconds, and all of it eight and a half. The site
+      // took five of them, and opening it takes five more.
+      await expect(
+        linkReader(entry, 8000)(
+          page({ log: one.log, open: 5000, site: 5000 }),
+          ANY_DESTINATION
+        )
+      ).resolves.toBeUndefined();
+      expect(one.steps()).toStrictEqual(["asked", "open"]);
+      expect(seen).toMatchObject(NOBODY);
+    },
+    LONG
+  );
+
+  it(
     "is not opened when it may no longer be read",
     async () => {
       const { seen } = server();
       const one = told();
-      const said = [true, false];
+      const said = [ANY_DESTINATION, undefined];
       await expect(
         linkReader(entry)(
           page({ log: one.log }),
-          ANY_DESTINATION,
-          undefined,
-          async () => await Promise.resolve(said.shift() ?? true)
+          async () => await Promise.resolve(said.shift())
         )
       ).resolves.toBeUndefined();
       expect(said).toStrictEqual([]);
@@ -380,6 +413,89 @@ describe("a page that came", () => {
   );
 });
 
+describe("someone with several slow links", () => {
+  it(
+    "holds up another person's by one of them, not by all",
+    async () => {
+      const { places, seen } = server();
+      // An agent's pages and the wiki's links are read by readers of their own.
+      const slow = [linkReader(entry, 1500), linkReader(entry, 1500)];
+      const theirs = [...slow, ...slow].map(
+        async (read) =>
+          await read(page({ site: LONG }), ANY_DESTINATION, undefined, "ana")
+      );
+      await until(() => seen.downloads === 1);
+      await expect(
+        linkReader(entry)(page(), ANY_DESTINATION, undefined, "bia")
+      ).resolves.toStrictEqual(OPENED);
+      await expect(Promise.all(theirs)).resolves.toStrictEqual(
+        Array.from({ length: theirs.length })
+      );
+      expect(places).toStrictEqual(["ana", "bia", "ana", "ana", "ana"]);
+      expect(seen).toStrictEqual({ ...NOBODY, most: 1 });
+    },
+    LONG
+  );
+
+  it(
+    "is told that the readers are busy at the third, and nobody else is",
+    async () => {
+      server();
+      const read = linkReader(entry);
+      const asker = new AbortController();
+      const link = async (who: string, site = 0, signal?: AbortSignal) =>
+        await read(page({ site }), ANY_DESTINATION, signal, who);
+      const theirs = [
+        link("ana", LONG, asker.signal),
+        link("ana", LONG, asker.signal),
+      ];
+      await expect(link("ana")).rejects.toBeInstanceOf(ReadersBusy);
+      const other = link("bia");
+      asker.abort();
+      await expect(other).resolves.toStrictEqual(OPENED);
+      await expect(Promise.all(theirs)).resolves.toStrictEqual([
+        undefined,
+        undefined,
+      ]);
+      // And may ask again once theirs ended.
+      await expect(link("ana")).resolves.toStrictEqual(OPENED);
+    },
+    LONG
+  );
+});
+
+// Its memory is free before anyone else takes what it had.
+test.each([
+  { had: "turns", reads: "a page that was opened" },
+  { had: "downloads", reads: "a page that never came" },
+  { had: "turns", reads: "a file" },
+])(
+  "$reads gives back its place among the $had only once its reader ended",
+  async ({ had, reads }) => {
+    const one = told();
+    const alive: boolean[] = [];
+    server({
+      given: (name) => {
+        if (name === had) {
+          alive.push(one.alive());
+        }
+      },
+    });
+    if (reads === "a file") {
+      await documentReader(entry)("log", Buffer.from(one.log));
+    } else {
+      const site = had === "downloads" ? LONG : 0;
+      await linkReader(entry, 5000)(
+        page({ log: one.log, site }),
+        ANY_DESTINATION
+      );
+    }
+    expect(one.steps()[0]).toBe("asked");
+    expect(alive).toStrictEqual([false]);
+  },
+  LONG
+);
+
 test(
   "no site is asked for a page that may not be read when its place comes",
   async () => {
@@ -388,9 +504,7 @@ test(
     await expect(
       linkReader(entry)(
         page({ log: one.log }),
-        ANY_DESTINATION,
-        undefined,
-        async () => await Promise.resolve(false)
+        async () => await Promise.resolve([ANY_DESTINATION].at(1))
       )
     ).resolves.toBeUndefined();
     expect(one.steps()).toStrictEqual([]);

@@ -6,6 +6,7 @@ import path from "node:path";
 import { expect, test } from "vitest";
 
 import { DRAFT_JOB } from "../src/shared/agent-draft";
+import { AGENT_MEMORY_LIMITS } from "../src/shared/agent-memories";
 import { AGENT_LIMITS, HANDLE } from "../src/shared/agents";
 
 const FILE = path.join(import.meta.dirname, "fixtures/agent-limits.json");
@@ -24,6 +25,7 @@ test("tells the phone apps the limits that the server holds an agent to", async 
     instructions: AGENT_LIMITS.instructions,
     jobMax: DRAFT_JOB.max,
     jobMin: DRAFT_JOB.min,
+    memory: AGENT_MEMORY_LIMITS.text,
     name: AGENT_LIMITS.name,
     role: AGENT_LIMITS.role,
   };

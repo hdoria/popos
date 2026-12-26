@@ -6,9 +6,9 @@ import type { Run } from './types'
 // those runs into one line instead of guessing from whatever the agent wrote.
 export const noNewsPhrase = (): string => L('shared.routineNews.nothingNew')
 
-// The phrase in either language, whatever the case, accents, punctuation or formatting around it
-// ("**Sem novidade.**", "sem novidades", "Nothing new"). Anything more than that is news.
-const PHRASES = new Set(['sem novidade', 'sem novidades', 'nothing new'])
+// The phrase in any of the languages, whatever the case, accents, punctuation or formatting around it
+// ("**Sem novidade.**", "sem novidades", "Nothing new", "Yeni bir şey yok"). Anything more than that is news.
+const PHRASES = new Set(['sem novidade', 'sem novidades', 'nothing new', 'yeni bir sey yok'])
 export function isNoNews(text: string): boolean {
   const plain = text
     .normalize('NFD')

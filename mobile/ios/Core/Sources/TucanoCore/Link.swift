@@ -5,12 +5,13 @@ import Foundation
 /// stream. Signed in with the server's cookie. A line that goes quiet (the phone slept, the network
 /// changed) is noticed by the beat the server sends every 25 s, and opened again.
 public actor Link {
-    public enum Failure: Error, Equatable { case offline, refused(String), timeout, signedOut, gone }
+    /// `code`: which refusal it is, when the app does something about it.
+    public enum Failure: Error, Equatable { case offline, refused(String, code: String? = nil), timeout, signedOut, gone }
 
     public nonisolated let origin: URL
     private let token: String
     private let home: Bool // a computer at home (pinned): reached on its Wi-Fi only, or not at all
-    private let session: URLSession
+    let session: URLSession
     private var client: String?
     private var seq = 0
     private var waiting: [Int: CheckedContinuation<JSON?, Error>] = [:]
@@ -21,6 +22,7 @@ public actor Link {
     private var continuation: AsyncStream<Incoming>.Continuation?
     private var generation = 0 // which run() is the current one: an old one, cancelled, leaves the state alone
     private var snapshots: Set<Int> = [] // requests for a snapshot, whose answer is marked in the stream (.synced)
+    private var served: Served? // what the server answers, by the last state this line brought; nil: none came yet
 
     /// pin: the certificate's fingerprint, for a computer at home (Pin); nil for a server with a real certificate.
     public init(origin: URL, token: String, pin: String? = nil, opening: TimeInterval = Link.OPENING, answer: TimeInterval = Link.ANSWER) {
@@ -169,10 +171,15 @@ public actor Link {
             if event == "wait" { waitedAt = heard }
             guard let incoming = Incoming.parse(event: event, data: data) else { continue }
             switch incoming {
-            case .hello(let id): client = id
-            case .response(let id, let result, let error):
-                if let c = waiting.removeValue(forKey: id) { error.map { c.resume(throwing: Failure.refused($0)) } ?? c.resume(returning: result) }
-                if snapshots.remove(id) != nil { continuation?.yield(.synced) }
+            case .hello(let id):
+                client = id
+                served = nil // it may be another version by now
+            case .response(let id, let result, let error, let code):
+                if let c = waiting.removeValue(forKey: id) { error.map { c.resume(throwing: Failure.refused($0, code: code)) } ?? c.resume(returning: result) }
+                if snapshots.remove(id) != nil {
+                    if error == nil { served = Served(snapshot: result) }
+                    continuation?.yield(.synced)
+                }
                 continue
             default: break
             }
@@ -239,6 +246,8 @@ public actor Link {
         if client == nil, params["shareFiles"] == .bool(true) { throw Failure.gone }
         for _ in 0..<50 where client == nil { try await Task.sleep(nanoseconds: 100_000_000) }
         guard let client else { throw Failure.offline }
+        // Not answered on this server: said here, without asking, as on the page (rpc.ts). Its state always is.
+        if method != "snapshot", served?.all([method]) == false { throw Failure.refused(String(localized: "Isso ainda não está disponível neste servidor.", bundle: Words.bundle)) }
         seq += 1
         let id = seq
         var req = URLRequest(url: URL(string: "rpc?c=\(client)", relativeTo: origin.appendingPathComponent(""))!)
@@ -276,7 +285,7 @@ public actor Link {
     }
 
     public func call<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type) async throws -> T {
-        guard let json = try await call(method, params) else { throw Failure.refused(String(localized: "vazio", bundle: .main, comment: "the server answered nothing")) }
+        guard let json = try await call(method, params) else { throw Failure.refused(String(localized: "vazio", bundle: Words.bundle, comment: "the server answered nothing")) }
         return try json.decode(T.self)
     }
 
@@ -290,6 +299,8 @@ public actor Link {
         guard status == 200 else { throw status == 401 ? Failure.signedOut : Failure.refused("HTTP \(status)") }
         return data
     }
+
+    func finishing(_ back: SignInReturn, language: String) -> URLRequest? { Self.finishing(back, at: origin, token: token, language: language) }
 
     /// A file up to the server (POST /upload): for a message it lands in ~/Enviados, where the
     /// agents find it. Returns where it landed.
@@ -317,8 +328,8 @@ public actor Link {
         case .file(let url): (body, response) = try await session.upload(for: req, fromFile: url)
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 413 { throw Failure.refused(String(localized: "O arquivo passa de 1 GB.", bundle: .main)) }
-        guard status == 200, case .object(let o)? = try? JSONDecoder().decode(JSON.self, from: body), let path = o["path"]?.plain else { throw Failure.refused(String(localized: "Não consegui enviar o arquivo.", bundle: .main)) }
+        if status == 413 { throw Failure.refused(String(localized: "O arquivo passa de 1 GB.", bundle: Words.bundle)) }
+        guard status == 200, case .object(let o)? = try? JSONDecoder().decode(JSON.self, from: body), let path = o["path"]?.plain else { throw Failure.refused(String(localized: "Não consegui enviar o arquivo.", bundle: Words.bundle)) }
         return path
     }
 

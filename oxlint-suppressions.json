@@ -11655,7 +11655,7 @@
   },
   "src/core/postgres/wiki-sources.ts": {
     "curly": {
-      "count": 21
+      "count": 19
     },
     "no-control-regex": {
       "count": 2
@@ -11688,16 +11688,13 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 7
-    },
-    "typescript/return-await": {
       "count": 6
     },
-    "typescript/strict-boolean-expressions": {
-      "count": 3
+    "typescript/return-await": {
+      "count": 5
     },
-    "unicorn/consistent-function-scoping": {
-      "count": 1
+    "typescript/strict-boolean-expressions": {
+      "count": 2
     },
     "unicorn/escape-case": {
       "count": 3
@@ -20223,13 +20220,13 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-confusing-void-expression": {
       "count": 3
     },
     "typescript/no-non-null-assertion": {
-      "count": 5
+      "count": 4
     },
     "typescript/strict-boolean-expressions": {
       "count": 1
@@ -20555,7 +20552,7 @@
       "count": 71
     },
     "typescript/no-non-null-assertion": {
-      "count": 13
+      "count": 12
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 4
@@ -20564,7 +20561,7 @@
       "count": 6
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 5
+      "count": 4
     },
     "typescript/strict-boolean-expressions": {
       "count": 70
@@ -24169,7 +24166,7 @@
       "count": 1
     },
     "curly": {
-      "count": 14
+      "count": 13
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -24214,7 +24211,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 32
+      "count": 31
     },
     "typescript/strict-boolean-expressions": {
       "count": 13
@@ -24228,7 +24225,7 @@
   },
   "src/renderer/src/components/leve/Logins.tsx": {
     "curly": {
-      "count": 3
+      "count": 2
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -24263,20 +24260,14 @@
     "promise/prefer-catch": {
       "count": 3
     },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    },
     "react/button-has-type": {
       "count": 3
-    },
-    "react/exhaustive-effect-dependencies": {
-      "count": 1
     },
     "require-unicode-regexp": {
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 19
+      "count": 18
     },
     "typescript/strict-boolean-expressions": {
       "count": 5
@@ -25479,7 +25470,7 @@
   },
   "src/renderer/src/components/leve/team/bits.tsx": {
     "curly": {
-      "count": 2
+      "count": 1
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -25503,7 +25494,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-non-null-assertion": {
       "count": 1
@@ -27529,9 +27520,6 @@
     "curly": {
       "count": 2
     },
-    "no-plusplus": {
-      "count": 2
-    },
     "promise/avoid-new": {
       "count": 1
     },
@@ -28390,7 +28378,7 @@
   },
   "src/server/postgres-people.ts": {
     "curly": {
-      "count": 21
+      "count": 18
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -50121,20 +50109,17 @@
     "unicorn/text-encoding-identifier-case": {
       "count": 1
     },
-    "vitest/no-conditional-expect": {
-      "count": 3
-    },
     "vitest/prefer-expect-resolves": {
       "count": 7
     },
     "vitest/prefer-strict-equal": {
-      "count": 29
+      "count": 25
     },
     "vitest/prefer-to-be-falsy": {
       "count": 2
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 9
+      "count": 5
     }
   },
   "test/postgres-suspension-ui.test.ts": {
@@ -55651,12 +55636,6 @@
     "no-plusplus": {
       "count": 1
     },
-    "no-promise-executor-return": {
-      "count": 5
-    },
-    "promise/param-names": {
-      "count": 5
-    },
     "typescript/consistent-return": {
       "count": 1
     },
@@ -55673,7 +55652,7 @@
       "count": 2
     },
     "typescript/strict-void-return": {
-      "count": 7
+      "count": 2
     },
     "unicorn/consistent-function-scoping": {
       "count": 3

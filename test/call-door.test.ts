@@ -226,7 +226,7 @@ describe("the door to a call", () => {
           identity: "u:ana",
           kind: "person",
           name: "Ana",
-          publish: { audio: true, screen: false, video: true },
+          publish: { audio: true, screen: true, video: true },
           reopen: false,
           ttlSeconds: 60,
         },

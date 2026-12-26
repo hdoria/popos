@@ -3,6 +3,7 @@ import { useVirtualRows } from '../virtual-rows'
 import { readingPosition, rememberReading } from '../session'
 import { captureThoughtLine, restoreThoughtLine, type ThoughtLine } from '../thought-reading'
 import { L, lang, locale } from '../../../shared/lang'
+import { noNewsPhrase } from '../../../shared/routine-news'
 import { overMonthlyLimit } from '../../../shared/limits'
 import { sectorName } from '../../../shared/org'
 import { seesChannel } from '../../../shared/access'
@@ -25,6 +26,8 @@ import { YouTubePreviewCard } from './VideoPreview'
 import { remarkLocalPaths } from '../../../shared/path-text'
 import { remarkMentions, splitMentions } from '../../../shared/mention-text'
 import { agentsMentioned, mentionedHandles } from '../../../shared/agents'
+import { WEB_LIMITS } from '../../../shared/agent-web-tools'
+import { SEARCH_SERVICE } from '../../../shared/web-search'
 import { asSaid, saidAt, type Run, type SkillChange } from '../../../shared/types'
 import { CUT, isWorkless, canContinue } from '../../../shared/run-progress'
 import { countedOutput, doingNow, failedRows, lastSaid, recentRows, stepsSummary, stepViews, type StepRowView } from '../../../shared/step-view'
@@ -182,10 +185,11 @@ import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
 import { ReplyRows } from './ReplyRows'
-import { WebPages } from './WebPages'
+import { WebPages, WebSearches } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
 import { filesWords, stands, useFilesChoice } from '../files-choice'
+import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
@@ -1337,6 +1341,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             </ReadingText>
           ) : null}
         </MessageWords>
+        {message.webSearches !== undefined && <WebSearches searches={message.webSearches} />}
         {message.webPages !== undefined && <WebPages pages={message.webPages} />}
         {message.run?.reach && <ReachNote message={message} />}
         {!resending && <Edited message={message} />}
@@ -1783,7 +1788,7 @@ function TryAgain({ messageId }: { messageId: string }): ReactNode {
   )
 }
 
-// What a routine asked, posted at its time; the agent's reply comes next.
+// What a routine asked, posted at its time; the agent's reply comes next, or here, that it found nothing new.
 function RoutineMessage({ message, replies }: { message: Message; replies?: Message[] }): ReactNode {
   const exists = useStore((s) => s.routines.some((r) => message.author.kind === 'routine' && r.id === message.author.id))
   const info = message.routine
@@ -1815,6 +1820,7 @@ function RoutineMessage({ message, replies }: { message: Message; replies?: Mess
         <div className="md">
           <MessageMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(message.text)}</MessageMarkdown>
         </div>
+        {message.noNews === true && <p className="msg__no-news">{noNewsPhrase()}</p>}
         {replies && <ThreadLink message={message} replies={replies} />}
       </div>
     </article>
@@ -4625,8 +4631,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const onComputers = allOn(computing)
   const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => onComputers || !isFile(a) || /\.pdf$/i.test(a.name))
   const offered = { any: onComputers, items: images, to: calleeIds }
-  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared } = useFilesChoice(draft, shareable, offered)
+  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared } = useFilesChoice({ draft, text }, shareable, offered)
   const words = filesWords(onComputers, callees.length)
+  // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
+  const searchers = callees.filter(searchesWeb)
+  const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
   // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
@@ -4685,7 +4694,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const agreed = shareFiles && stands(offered, { any: allOn(computingNow()), items: now.items, to: callsWith(now.text).map((a) => a.id).join(' ') })
     const share = agreed && offered.any ? 'any' : agreed
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
-    void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs), share, docs)
+    // Agreed for who gets it now, and never beside files.
+    const searchWeb = searches && share === false && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
+    void searchSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs, searchWeb), share, docs, searchWeb))
     setMention(null)
   }
 
@@ -4841,6 +4852,17 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           {onPostgres() && images.length > 0 && <span className="sr-only" role="status">{filesCleared && L('ui.postgresAgents.shareFilesCleared')}</span>}
           {docsOffered && (
             <ComposerConsent checked={sharePersonalDocs} hint={L('ui.agentKnowledge.personalHint')} label={L('ui.agentKnowledge.sharePersonal')} name="sharePersonalDocs" onChange={chooseDocs} what="personal-docs" />
+          )}
+          {agentsOff === undefined && searchers.length > 0 && (
+            <ComposerConsent
+              blocked={shareFiles ? L('ui.postgresAgents.searchWebFiles') : undefined}
+              checked={searches}
+              hint={L('ui.postgresAgents.searchWebHint', { count: searchers.length, max: WEB_LIMITS.searches, names: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(searchers.map((a) => a.name)), service: SEARCH_SERVICE })}
+              label={L('ui.postgresAgents.searchWeb')}
+              name="searchWeb"
+              onChange={chooseSearch}
+              what="web-search"
+            />
           )}
           {tools}
           <span className={`composer__hint ${note ? 'composer__hint--warn' : ''}`}>

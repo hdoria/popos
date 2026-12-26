@@ -171,6 +171,16 @@ it('shows receipt totals and configured model, with no billing, quotas or editin
   expect(store.getState().view).toEqual({ kind: 'conversation', id: room.id, message: 'answer' })
 })
 
+describe('a run with nothing new', () => {
+  it('opens the request that says so, as it left no answer to open', async () => {
+    api.executions.mockResolvedValue({ count: 1, rows: [{ ...attempt, ask: 'request', noWork: true, preview: 'Nothing new.', routine: true, status: 'done' }] })
+    await render(<Executions />)
+    await click(rootElement.querySelector('button.usage-receipt')!)
+    await click('Open in conversation')
+    expect(store.getState().view).toStrictEqual({ kind: 'conversation', id: room.id, message: 'request' })
+  })
+})
+
 async function opened(n: number) {
   await click(rootElement.querySelectorAll('button.usage-receipt')[n]!)
   return rootElement.querySelector('.exec-steps')?.textContent

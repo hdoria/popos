@@ -902,7 +902,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     await s.admin.removePerson(FIXTURE.owner, ana)
     third.answer('late answer for general')
     await s.settle()
-    expect(await repliesOf(inGeneral!.id)).toEqual([{ status: 'refused', reason: 'revoked', agent_id: agent.id }])
+    expect(await repliesOf(inGeneral!.id)).toEqual([{ status: 'cancelled', reason: null, agent_id: agent.id }])
     expect((await messagesIn(FIXTURE.general)).map((m) => m.text)).not.toContain('late answer for general')
   }, 60_000)
 

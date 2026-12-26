@@ -104,7 +104,7 @@ export type YouSectionOptions = { header?: string | null; footer?: string | null
  *
  *     <YouList>
  *       {youSection(<YouToggle … />)}
- *       {youSection({ header: t('Contas'), footer: … }, <>…rows…</>)}
+ *       {youSection({ header: t('Time'), footer: … }, <>…rows…</>)}
  *     </YouList>
  */
 export function youSection(content: ReactNode): ReactNode
@@ -487,6 +487,7 @@ export function YouField({
   onChange,
   style,
   secret = false,
+  suggestions = true,
   mono = false,
   singleLine = true,
   minLines = 1,
@@ -507,6 +508,8 @@ export function YouField({
   onChange: (v: string) => void
   style?: StyleProp<TextStyle>
   secret?: boolean
+  /** Off: the phone neither offers to fill it in nor to save it (a key, always; an address, a name of a service's). */
+  suggestions?: boolean
   mono?: boolean
   singleLine?: boolean
   minLines?: number
@@ -541,6 +544,7 @@ export function YouField({
       capitalization={secret ? 'none' : capitalization}
       autoCorrect={autocorrect && !secret}
       secureTextEntry={secret}
+      {...(secret || !suggestions ? { autoComplete: 'off', importantForAutofill: 'no', textContentType: 'none', spellCheck: false } : null)}
       keyboardType={keyboards[secret ? 'password' : keyboard]}
       imeAction={singleLine ? imeAction : 'default'}
       onDone={onDone ? () => onDone() : undefined}
@@ -552,7 +556,59 @@ export function YouField({
   )
 }
 
-/** A small round button on a row ("Entrar", "Testar"), the iPhone's bordered small one. */
+/** A search field on its soft capsule, with a way to clear it. */
+export function YouSearchField({
+  placeholder,
+  value,
+  onChange,
+  style,
+  modifier,
+}: {
+  placeholder: string
+  value: string
+  onChange: (v: string) => void
+  style?: StyleProp<ViewStyle>
+  /** Kotlin's `modifier`: the same as `style`. */
+  modifier?: StyleProp<ViewStyle>
+}) {
+  const T = useTheme()
+  const clear = t('Limpar a busca')
+  return (
+    <View
+      style={[
+        { alignSelf: 'stretch', minHeight: 44, borderRadius: 999, overflow: 'hidden', backgroundColor: T.sunk, paddingLeft: 14, paddingRight: 6, flexDirection: 'row', alignItems: 'center', gap: 8 },
+        modifier,
+        style,
+      ]}
+    >
+      <Icon name={Icons.Search} size={18} color={T.text3} />
+      <Field
+        value={value}
+        onValueChange={onChange}
+        placeholder={placeholder}
+        singleLine
+        numberOfLines={1}
+        textStyle={[body(16), { color: T.text }]}
+        autoCorrect={false}
+        capitalization="none"
+        imeAction="search"
+        style={{ flex: 1, minHeight: 44 }}
+      />
+      {value.length > 0 ? (
+        <Pressable
+          onPress={() => onChange('')}
+          accessibilityRole="button"
+          accessibilityLabel={clear}
+          style={{ width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Icon name={Icons.Close} size={18} color={T.text3} />
+        </Pressable>
+      ) : null}
+    </View>
+  )
+}
+
+/** A small round button on a row ("Conectar", "Trocar"), the iPhone's bordered small one. */
 export function YouSmallButton({ title, enabled = true, icon = null, color, onClick }: { title: string; enabled?: boolean; icon?: IconName | null; color?: Color; onClick: () => void }) {
   const T = useTheme()
   return <PillButton title={title} icon={icon} fill={T.chip} text={enabled ? (color ?? T.actionText) : T.text3} enabled={enabled} onClick={onClick} />

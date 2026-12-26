@@ -111,9 +111,14 @@ const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', se
 // Remember a send across a reconnect without persisting the names or bytes of the files.
 // Reselecting the same files may produce new objects and blob URLs.
 // `personalDocs`: the attempt carried the person's leave to read their personal Documents, so the same request asked
-// again is the same only with the same choice.
-export type KeptDraft = { text: string; clientId?: string; uploadHash?: string; personalDocs?: true }
+// again is the same only with the same choice. `searchWeb`: the same, of having the agents search the web.
+export type KeptDraft = { text: string; clientId?: string; uploadHash?: string; personalDocs?: true; searchWeb?: true }
 type Attempt = KeptDraft & { clientId: string }
+interface Choices { personalDocs: boolean; searchWeb: boolean }
+const requestOf = (text: string, hash: string | undefined, { personalDocs, searchWeb }: Choices): KeptDraft =>
+  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
+const sameRequest = (a: KeptDraft, b: KeptDraft): boolean =>
+  a.text === b.text && a.uploadHash === b.uploadHash && a.personalDocs === b.personalDocs && a.searchWeb === b.searchWeb
 
 async function uploadHash(uploads: ReturnType<typeof uploadsOf>, shareFiles: boolean | 'any'): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(shareFiles === false ? uploads : { ...uploads, shareFiles }))
@@ -145,7 +150,7 @@ export class MessageDraft {
   setItems = (items: SetStateAction<Attached[]>): void => this.update({ items: typeof items === 'function' ? items(this.state.items) : items })
   setNote = (note: string): void => this.update({ note })
 
-  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>, shareFiles: boolean | 'any' = false, personalDocs = false): Promise<boolean> {
+  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>, shareFiles: boolean | 'any' = false, personalDocs = false, searchWeb = false): Promise<boolean> {
     const { text, items, pending, sending } = this.state
     if (pending || sending || (!text.trim() && !items.length)) return false
     this.update({ sending: true })
@@ -153,9 +158,8 @@ export class MessageDraft {
       const uploads = uploadsOf(items)
       const hash = items.length ? await uploadHash(uploads, shareFiles) : undefined
       const previous = this.attempt
-      const attempt = previous && previous.text === text && previous.uploadHash === hash && !!previous.personalDocs === personalDocs
-        ? previous
-        : { clientId: crypto.randomUUID(), text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs: true as const } : {}) }
+      const request = requestOf(text, hash, { personalDocs, searchWeb })
+      const attempt = previous && sameRequest(previous, request) ? previous : { ...request, clientId: crypto.randomUUID() }
       this.attempt = attempt
       if (!(await deliver(text, uploads, attempt.clientId))) return false
       if (this.attempt === attempt) this.attempt = undefined

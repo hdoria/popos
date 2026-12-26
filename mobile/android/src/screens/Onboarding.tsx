@@ -460,6 +460,7 @@ function StepField({
   imeAction = 'done',
   onDone = () => {},
   inputRef,
+  editable,
 }: {
   placeholder: string;
   value: string;
@@ -469,6 +470,7 @@ function StepField({
   imeAction?: ImeAction;
   onDone?: () => void;
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
+  editable: boolean;
 }) {
   const T = useTheme();
   const [focused, setFocused] = useState(false);
@@ -481,6 +483,7 @@ function StepField({
     >
       <Field
         value={value}
+        editable={editable}
         onValueChange={onValueChange}
         placeholder={placeholder}
         singleLine
@@ -501,8 +504,13 @@ function YouStep({ back, step, of, next }: { back: () => void; step: number; of:
   const [name, setName] = useState(() => store.me?.name ?? '');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  // Held before the next drawing: a second tap doesn't send it again.
+  // Held before the next drawing: nothing is sent twice, nor typed over what is on its way.
   const holding = useRef(false);
+  // The save goes on to the next step by itself: until it ends, Android's back stays here too.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => holding.current);
+    return () => sub.remove();
+  }, []);
   const ready = name.trim().length > 0;
   const nameField = useRef<ComponentRef<typeof TextInput>>(null);
   useEffect(() => {
@@ -535,13 +543,13 @@ function YouStep({ back, step, of, next }: { back: () => void; step: number; of:
 
   return (
     <StepFrame
-      bar={<OnboardingBar back={back} step={step} of={of} />}
+      bar={<OnboardingBar back={() => { if (!holding.current) back(); }} step={step} of={of} />}
       bottom={<BigButton title={t('Continuar')} style={{ opacity: ready ? 1 : 0.5 }} enabled={!busy && ready} busy={busy} onClick={save} />}
     >
       <View style={{ paddingHorizontal: 24 }}>
         <Headline title={t('Primeiro, você')} subtitle={t('Os agentes usam isso pra saber com quem falam e pra quem trabalham.')} style={{ marginTop: 26 }} />
         <FieldLabel text={t('Como te chamam?')} style={{ marginTop: 26 }} />
-        <StepField placeholder={t('Seu nome')} value={name} onValueChange={(v) => setName((typed) => limited(typed, v, { max: 60, saved: store.me?.name ?? '' }))} style={{ marginTop: 8 }} inputRef={nameField} imeAction="go" onDone={save} />
+        <StepField placeholder={t('Seu nome')} value={name} editable={!busy} onValueChange={(v) => { if (!holding.current) setName((typed) => limited(typed, v, { max: 60, saved: store.me?.name ?? '' })); }} style={{ marginTop: 8 }} inputRef={nameField} imeAction="go" onDone={save} />
         {problem != null ? <ProblemLine text={problem} style={{ marginTop: 18 }} /> : null}
       </View>
     </StepFrame>

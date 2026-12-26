@@ -60,3 +60,74 @@ struct LiveReplyTests {
         await link.stop()
     }
 }
+
+/// Runs a routine twice and follows both, as the chat does. Only with TUCANO_TEST_QUIET, the id of a routine whose next run
+/// answers and whose one after that finds nothing new: test/postgres-phone-routine-runs.test.ts has the server for it.
+@Suite("A real routine", .enabled(if: ProcessInfo.processInfo.environment["TUCANO_TEST_QUIET"] != nil))
+struct LiveQuietRunTests {
+    @Test("a run with nothing new marks its request, live and when the app opens again; an answered one doesn't", .timeLimit(.minutes(1)))
+    func quiet() async throws {
+        let pairing = try #require(Pairing.parse(ProcessInfo.processInfo.environment["TUCANO_TEST_LINK"] ?? ""))
+        let token = try #require(pairing.token, "TUCANO_TEST_LINK: a link with a token or a device key, not a one-time code")
+        let id = try #require(ProcessInfo.processInfo.environment["TUCANO_TEST_QUIET"])
+        let link = Link(origin: pairing.origin, token: token, pin: pairing.pin)
+        var events = await link.incoming().makeAsyncIterator()
+        guard case .hello = await events.next() else { Issue.record("no hello"); return }
+        var history = History()
+        let asked = history.asking()
+        let snap = try await link.call("snapshot", as: Snapshot.self)
+        history.open(snap, asked: asked, keep: false)
+        let chat = try #require(snap.routines.first { $0.id == id }).conversationId
+
+        try await link.call("runRoutine", ["id": .string(id)])
+        var answered = false
+        while !answered, let next = await events.next() {
+            switch next {
+            case .event(.message(let m)):
+                history.heard(m)
+                answered = m.conversationId == chat && m.isAnswer
+            case .event(.messageChanged(let m)): history.changed(m)
+            default: break
+            }
+        }
+        #expect(marks(history, chat) == [false])
+
+        try await link.call("runRoutine", ["id": .string(id)])
+        var before: [Bool] = [], marked = false
+        while !marked, let next = await events.next() {
+            switch next {
+            case .event(.message(let m)):
+                history.heard(m)
+                before = marks(history, chat)
+            case .event(.messageChanged(let m)):
+                history.changed(m)
+                marked = m.conversationId == chat && m.noNews
+            default: break
+            }
+        }
+        #expect(before == [false, false])
+        #expect(marks(history, chat) == [false, true])
+        await link.stop()
+
+        // The app opens again: first with the copy on the phone, then with what the server says.
+        var again = History()
+        again.restore(try history.messages.values.map { try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: $0.kept)) })
+        #expect(marks(again, chat) == [false, true])
+        let anew = Link(origin: pairing.origin, token: token, pin: pairing.pin)
+        var more = await anew.incoming().makeAsyncIterator()
+        guard case .hello = await more.next() else { Issue.record("no hello again"); return }
+        var fresh = History()
+        let then = fresh.asking()
+        fresh.open(try await anew.call("snapshot", as: Snapshot.self), asked: then, keep: false)
+        #expect(marks(fresh, chat) == [false, true])
+        await anew.stop()
+    }
+
+    /// Whether each request of a routine there is marked, the oldest first.
+    private func marks(_ history: History, _ conversationId: String) -> [Bool] {
+        history.messages.values
+            .filter { if case .routine = $0.author { $0.conversationId == conversationId } else { false } }
+            .sorted { $0.at < $1.at }
+            .map(\.noNews)
+    }
+}

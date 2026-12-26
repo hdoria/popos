@@ -46,6 +46,7 @@ import type { AiSource } from '../core/postgres/ai-services'
 import type { PostgresComputers } from '../core/postgres/computers'
 import type { PostgresConnectors } from '../core/postgres/connectors'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
+import type { PostgresWebSearch } from '../core/postgres/web-search'
 import type { ReadPage } from '../core/postgres/web-use'
 import { firstSetup } from '../core/postgres/first-setup'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
@@ -271,7 +272,7 @@ export class PostgresChatPages {
     revocations: RevocationLog,
     // arrived: hears of each message once written (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
+    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
   ) {
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
@@ -298,6 +299,7 @@ export class PostgresChatPages {
       ...(o.agents?.computers ? { computers: o.agents.computers } : {}),
       // A reader of its own: the wiki's links and the pages agents open don't wait for each other.
       readPage: o.agents?.readPage ?? linkReader(),
+      search: o.agents?.search,
       receiptFailed: (e) => this.log('reply-receipt', e),
       fileFailed: (e) => {
         this.log('made-file', e)
@@ -627,9 +629,12 @@ export class PostgresChatPages {
     }
   }
 
-  // Every line of this person ends now (they were removed): their pages start over, and sign-in refuses them. One
-  // whose sign-in was checked before the removal committed opens nothing after this either.
-  closePerson(personId: string, leaving = false): void {
+  // Every line of this person ends now (they were removed or suspended): their pages start over, and sign-in refuses
+  // them. One whose sign-in was checked before that committed opens nothing after this either. `stopped`: the calls made
+  // for them end too, and nothing asked with one of these devices is answered any more, even once a suspended account is
+  // open again.
+  closePerson(personId: string, { leaving = false, stopped }: { leaving?: boolean | undefined; stopped?: Stopped | undefined } = {}): void {
+    for (const device of stopped?.devices ?? []) this.goneDevices.add(device)
     this.gone.add(personId)
     this.accessMoved()
     for (const line of [...this.lines.values()]) {
@@ -639,13 +644,9 @@ export class PostgresChatPages {
       if (leaving) setImmediate(line.end)
       else line.end()
     }
-  }
-
-  // This person's account was suspended: their lines end, the calls made for them stop, and nothing asked with one of
-  // their devices is answered any more, even once the account is open again.
-  suspendPerson(personId: string, stopped: Stopped): void {
-    for (const device of stopped.devices) this.goneDevices.add(device)
-    this.closePerson(personId)
+    if (!stopped) {
+      return
+    }
     this.replies.archived(stopped.replies)
     if (stopped.routines) this.tell({ type: 'routines_changed' })
   }

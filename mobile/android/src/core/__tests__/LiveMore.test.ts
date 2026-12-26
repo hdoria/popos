@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
-  EngineStatus, Snapshot, UsageReport, WikiChange, WikiIndex, WikiReview, WikiSource, WikiVersion, at, obj, plain,
+  Snapshot, UsageReport, WikiChange, WikiIndex, WikiReview, WikiSource, WikiVersion, plain,
 } from '../Models'
 import { env, liveLink } from './live'
 
@@ -38,19 +38,6 @@ describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_MORE'))('LiveMoreT
     }
     const applied = await link.call('wikiChanges', { state: 'applied' }, WikiChange.list)
     console.log(`applied wiki changes: ${applied.length}`)
-    const engines = obj(at(snap.settings.raw, 'engines'))
-    if (engines !== undefined) {
-      const words: string[] = []
-      for (const [k, v] of Object.entries(engines)) {
-        try {
-          const it = EngineStatus.decode(v)
-          words.push(`${k}=${it.installed === true ? (it.loggedIn === true ? 'ok' : 'no login') : 'missing'}`)
-        } catch {
-          /* not one the app reads */
-        }
-      }
-      console.log('engines: ' + words.sort().join(' '))
-    }
     const path = await link.upload(new TextEncoder().encode('teste do app Android\n'), 'teste-app-android.txt', true)
     console.log(`uploaded to ${path}`)
     expect(path.endsWith('.txt')).toBe(true)

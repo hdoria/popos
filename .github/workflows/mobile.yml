@@ -2,16 +2,18 @@
 # screen, `swift test` on a Mac), the types of the whole iPhone app, and the Android app's
 # tests, types and generated texts. Also on a change to the list of what the server answers and
 # to its limits for an agent, which tests compare with what the apps call and take.
+# And on a change to how the server keeps a name (src/shared/names.ts): each app has a copy
+# of that rule, and a pull request that changes only the server's has to meet them.
 # None of them talks to a real server here: those tests only run with TUCANO_TEST_LINK
 # set, on a developer's machine.
 name: Mobile
 
 on:
   pull_request:
-    paths: ['mobile/**', 'test/fixtures/tucano-rpc.json', 'test/fixtures/agent-limits.json', '.github/workflows/mobile.yml']
+    paths: ['mobile/**', 'test/fixtures/tucano-rpc.json', 'test/fixtures/agent-limits.json', 'src/shared/names.ts', '.github/workflows/mobile.yml']
   push:
     branches: [main]
-    paths: ['mobile/**', 'test/fixtures/tucano-rpc.json', 'test/fixtures/agent-limits.json', '.github/workflows/mobile.yml']
+    paths: ['mobile/**', 'test/fixtures/tucano-rpc.json', 'test/fixtures/agent-limits.json', 'src/shared/names.ts', '.github/workflows/mobile.yml']
 
 permissions:
   contents: read

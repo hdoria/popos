@@ -23,12 +23,13 @@ export interface AgentRow {
   updated_at: string
   testing: boolean
   web: boolean
+  web_search: boolean
   archived_at: string | null
   deleted_at: string | null
 }
 
 // What every read of an agent selects, for toRecord.
-export const AGENT_COLUMNS = 'id, name, handle, role, look, effort, instructions, wiki, ai_provider, ai_model, ai_account, testing, web, created_at, updated_at, archived_at, deleted_at'
+export const AGENT_COLUMNS = 'id, name, handle, role, look, effort, instructions, wiki, ai_provider, ai_model, ai_account, testing, web, web_search, created_at, updated_at, archived_at, deleted_at'
 
 // A look saved before the plush may still name the fur it replaced.
 function savedLook({ avatarFinish, ...look }: AgentLook): AgentLook {
@@ -50,6 +51,7 @@ export const toRecord = (r: AgentRow): AgentRecord => ({
   archived: r.archived_at != null,
   ...(r.testing ? { testing: true } : {}),
   ...(r.web ? { web: true } : {}),
+  ...(r.web_search ? { webSearch: true } : {}),
   ...(r.deleted_at != null ? { deleted: true } : {}),
   createdAt: Number(r.created_at),
   updatedAt: Number(r.updated_at)

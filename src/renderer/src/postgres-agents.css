@@ -308,6 +308,10 @@
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
+/* Words that take several lines, as on a phone, keep off the edges. One line is as tall as before. */
+.agent-status__line > .grow {
+  padding-block: 6px;
+}
 .agent-status__line.is-fail {
   border-left: 3px solid var(--danger);
 }
@@ -321,6 +325,21 @@
   margin: 0 auto 8px;
   box-sizing: border-box;
 }
+/* Where the window has no room for all the cards they scroll, and the field stays in sight under them. As wide as the
+   others, with the room for the shadows inside. */
+.tool-proposals--stack {
+  width: 100%;
+  max-width: calc(var(--chat-w) + 40px);
+  margin-bottom: 0;
+  padding: 0 20px 8px;
+  overflow-y: auto;
+}
+/* Decided, with others beside it: its words were read, and leave them the room. They still scroll. */
+.tool-proposals
+  .tool-proposals__item--told
+  :is(.approval__notes, .approval__sent) {
+  max-height: 72px;
+}
 /* As wide as its card at most (.approval, in styles.css: --hang in a conversation), for the close button to be in the
    card's corner. */
 .tool-proposals__item {
@@ -332,6 +351,13 @@
   /* The card starts 10px down. */
   top: 14px;
   right: 4px;
+}
+/* In "For you" (components/Pages.tsx), as wide as the cards there, which start at the top. */
+.stack-list .tool-proposals__item {
+  max-width: 640px;
+}
+.stack-list .tool-proposals__close {
+  top: 4px;
 }
 /* The lines of a wiki page that go and those that come in their place (components/ProposedPage.tsx). */
 .approval__passage {
@@ -397,6 +423,50 @@
   gap: 12px;
   margin-bottom: 12px;
   font-size: 13px;
+}
+/* A channel or a skill, with its switch (components/AgentPicks.tsx). */
+.table__row.agent-page__pick {
+  padding-block: 0;
+}
+.agent-page__pick-name {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  min-width: 0;
+  min-height: 44px;
+  padding-block: 6px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+/* A long note goes under the name instead of squeezing it. */
+.agent-page__pick-name > .grow {
+  flex: 1 1 140px;
+}
+.agent-page__pick-name:hover > .grow {
+  text-decoration: underline;
+}
+.agent-page__pick .toggle {
+  flex: none;
+}
+/* A finger's width around the switch. */
+.agent-page__pick .toggle::before {
+  content: "";
+  position: absolute;
+  inset: -13px -14px;
+}
+.agent-page__others {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+.agent-page__others svg {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.agent-page__others[aria-expanded="true"] svg {
+  transform: rotate(90deg);
 }
 .agent-page__model {
   padding: 16px 18px;
@@ -540,4 +610,27 @@
 }
 .web-pages a {
   color: var(--text-2);
+}
+/* What was searched shows whole, however long, and each apart from the next. With little room beside whom it went to, as
+   on a phone, it goes under. */
+.web-pages--searches {
+  flex-wrap: wrap;
+}
+.web-pages--searches .web-pages__label {
+  flex-shrink: 1;
+}
+.web-pages--searches ul {
+  flex: 1 1 240px;
+}
+.web-pages--searches li {
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  white-space: normal;
+}
+.web-pages--searches li + li {
+  margin-top: 4px;
+}
+/* What a switch does, or why it is locked, under it. */
+.agent-page__reads-why {
+  margin: -8px 0 12px;
 }

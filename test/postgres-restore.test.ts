@@ -352,8 +352,9 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     const target = join(work, 'restored')
     try {
       await source.query(`
-        INSERT INTO agents (id, name, handle, created_at, updated_at, archived_at, wiki, web)
-        VALUES ('active', 'Active', 'active', 1, 1, NULL, 'read', true), ('archived', 'Archived', 'archived', 1, 1, 2, 'read', true);
+        INSERT INTO agents (id, name, handle, created_at, updated_at, archived_at, wiki, web, web_search)
+        VALUES ('active', 'Active', 'active', 1, 1, NULL, 'read', true, true), ('archived', 'Archived', 'archived', 1, 1, 2, 'read', true, false);
+        INSERT INTO web_search (id, sealed_key, last4, status, checked_at, created_at) VALUES ('key', 'v1.sealed', '4417', 'ready', 1, 1);
         INSERT INTO document_folders (id, parent_id, name, team, created_at, own_access, everyone, all_agents)
         VALUES ('root', NULL, 'Root', true, 1, true, 'view', 'read'),
                ('child', 'root', 'Child', true, 2, true, NULL, 'read'),
@@ -385,9 +386,11 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
       const { installation } = await restoreBackup(snapshot, target, defaultRevocations(root))
       const back = admin(installation)
       try {
-        expect((await back.query('SELECT id, wiki, web FROM agents ORDER BY id')).rows).toEqual([
-          { id: 'active', wiki: 'none', web: false }, { id: 'archived', wiki: 'none', web: false }
+        expect((await back.query('SELECT id, wiki, web, web_search FROM agents ORDER BY id')).rows).toEqual([
+          { id: 'active', wiki: 'none', web: false, web_search: false }, { id: 'archived', wiki: 'none', web: false, web_search: false }
         ])
+        const { rows: searchKeys } = await back.query('SELECT last4, status FROM web_search')
+        expect(searchKeys).toStrictEqual([{ last4: '4417', status: 'review' }])
         expect((await back.query('SELECT * FROM document_folder_agent_access')).rows).toEqual([])
         expect((await back.query('SELECT id, own_access, everyone, all_agents FROM document_folders ORDER BY id')).rows).toEqual([
           { id: 'child', own_access: true, everyone: null, all_agents: null },

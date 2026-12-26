@@ -35,7 +35,6 @@ import { t, tp } from '../ui/L10n';
 import { BarAction, Confirm, Screen, Sheet } from '../ui/Scaffolds';
 import { alpha, body, useTheme } from '../ui/Theme';
 import { When } from '../ui/When';
-import { YouSearchField } from './Connectors';
 import {
   rememberYouSuccess,
   YouAction,
@@ -60,6 +59,7 @@ import {
   YouText,
   YouUnavailable,
   youWords,
+  YouSearchField,
 } from './YouForms';
 
 // MARK: the wiki (WikiScreens.swift)
