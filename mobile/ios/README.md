@@ -22,7 +22,7 @@ colado, ou aberto pelo sistema. O link de acesso do navegador (`https://…/?tok
 | `Core/` (`TucanoCore`) | O que não depende de tela, testado no Mac com `swift test`: o pareamento, por onde a página do servidor pode navegar, os modelos, o fluxo `/events` e as chamadas `/rpc` (`Link`), o Markdown em blocos |
 | `Tucano/Store.swift` | Um servidor ao vivo: o `snapshot` quando a linha abre, mantido pelos eventos; todas as ações |
 | `Tucano/Today.swift`, `Chat.swift`, `Screens.swift`, `WikiScreens.swift`, `Root.swift` | As quatro abas Hoje, Conversas, Time e Você, além das telas da wiki |
-| `Tucano/AgentEditor.swift`, `RoutineEditor.swift`, `Channels.swift`, `ConnectorScreens.swift`, `ServiceSheet.swift`, `SkillScreens.swift`, `SettingsScreen.swift`, `WikiReview.swift` | Criar e mudar: agentes (do zero ou pelo cartão da Tuca), rotinas, canais, conectores, skills, configurações, as mudanças pendentes da wiki e editar páginas |
+| `Tucano/AgentEditor.swift`, `RoutineEditor.swift`, `Channels.swift`, `ConnectorScreens.swift`, `ServiceSheet.swift`, `AiAccountScreens.swift`, `SkillScreens.swift`, `SettingsScreen.swift`, `WikiReview.swift` | Criar e mudar: agentes (do zero ou pelo cartão da Tuca), rotinas, canais, conectores, contas de IA, skills, configurações, as mudanças pendentes da wiki e editar páginas |
 | `Tucano/Avatars.swift`, `Resources/avatar.js`, `Resources/avatars.json` | Os personagens desenhados (open-bot-avatar, MIT): parados viram imagem em cache, vivos são uma página WebKit transparente |
 | `Tucano/WebView.swift` | "Tucano completo": a tela do servidor, sem nenhuma ponte do app, presa no servidor |
 | `Tucano/Servers.swift` | Os servidores pareados; cada token no Keychain, só deste aparelho |

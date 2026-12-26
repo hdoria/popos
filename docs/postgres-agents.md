@@ -229,6 +229,8 @@ The owner and administrators connect Claude, ChatGPT and Grok subscriptions in *
 2. Open the sign-in page, sign in and authorize. The first time, the server fetches the provider's program, Claude Code, Codex or Grok Build, before it shows the page.
 3. For Claude, paste the code the page shows and finish. For ChatGPT and Grok, enter on the page the code the dialog shows. Grok's page may open with it filled in: allow the access only if it is the same one. The dialog closes by itself.
 
+In the phone apps, the same steps are in **You**, under **AI accounts**, with the providers' keys and the default model. The sign-in page opens in the phone's browser, and only at an `https` address. A key or a code goes straight to the server and isn't kept on the phone. The [month's limit](postgres-reports.md#monthly-limit) is set in the browser.
+
 Claude Team and Enterprise accounts work as personal ones. The page says, as such an account is connected and in the list, that the rules its administrator set for Claude may apply, except those that run commands, and that they may have access to the conversations.
 
 The server has one sign-in under way at a time, since each keeps a program running until the person is done. While someone signs in to another subscription, connecting one or signing in again is refused with a note to try later. A sign-in left open ends by itself 10 minutes after its page is shown. The first one with a provider may take up to 15 minutes more, while its program is fetched. Whoever starts a second one leaves their own first one.
@@ -262,7 +264,7 @@ A subscription belongs to the person who signed in to it, and starts out answeri
 | Make it answer only its person | yes | yes |
 | Remove the account | yes | yes |
 
-Someone who is no longer an administrator still finds the accounts they connected in **People and roles**, under **Your subscriptions**, and can remove them.
+Someone who is no longer an administrator still finds the accounts they connected in **People and roles**, under **Your subscriptions**, and can remove them. In the phone apps, **Your subscriptions** is in **You**.
 
 The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, and checks it again after a call waited for its turn, just before anything leaves. For Grok that is just before its program starts with the conversation, because it asks its model at once. Other people's messages may be in the context.
 
