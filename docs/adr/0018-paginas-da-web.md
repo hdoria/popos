@@ -123,7 +123,7 @@ O endereço do serviço (`api.exa.ai`) entra nos [destinos permitidos](../postgr
 
 ### O que fica à mostra
 
-Embaixo da resposta vai **o texto de cada busca, como saiu**, posto pelo servidor, mesmo quando a resposta falha. Ele é escrito na transação que confere a permissão e entrega o pedido: se não dá para escrever, a busca não sai. Quando não há mensagem, o registro fica só com a resposta no banco (`agent_replies.web_searches`): se a pessoa a parou, ou se ela terminou recusada porque a pesquisa foi desligada, ou a pessoa perdeu o acesso, depois que a busca saiu. Só um servidor que cai no instante entre a entrega e o fim da transação deixa uma busca sem registro. As páginas lidas entram nas páginas consultadas.
+Embaixo da resposta vai **o texto de cada busca, como saiu**, posto pelo servidor, mesmo quando a resposta falha. Ele é escrito na transação que confere a permissão e entrega o pedido: se não dá para escrever, a busca não sai. Quando não há mensagem, o registro fica só com a resposta no banco (`agent_replies.web_searches`): se a pessoa a parou, ou se ela terminou recusada por algo que mudou depois que a busca saiu, como a pesquisa desligada, o agente arquivado ou o acesso que a pessoa perdeu. Só um servidor que cai no instante entre a entrega e o fim da transação deixa uma busca sem registro. As páginas lidas entram nas páginas consultadas.
 
 Mudar ou apagar uma mensagem que o agente leu impede a busca, até com a conexão já aberta. Mudar depois que ela saiu não apaga o registro, porque numa busca não há como saber o que ainda está no texto. Apagar a mensagem que pediu apaga o registro aqui, não no serviço. Apagar outra não apaga, como não apaga a resposta que a repete.
 

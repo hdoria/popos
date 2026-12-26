@@ -902,31 +902,38 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
-    it("searches when what changed is not what it read", async () => {
-      const d = await setup([], { limits: { contextMessages: 2 } });
-      const colleague = await withColleague(d);
-      const [far, near] = [
-        await colleague.write("The launch costs 4417"),
-        await colleague.write("The plans cost 4417"),
-      ];
-      // Changed before it read them, too far back for it to read, or written after the question.
-      await colleague.edit(near);
-      d.next([
-        during(async () => {
-          await colleague.edit(far);
-          await colleague.remove(await colleague.write("Something else"));
-        }, search("team plans")),
-        says("Ten a month."),
-      ]);
-      const { said } = await d.ask(
-        `@${d.handle} what do team plans cost?`,
-        {},
-        closed
-      );
-      expect(JSON.stringify(d.sent[0]?.input)).toContain("Never mind that");
-      expect(JSON.stringify(d.sent)).not.toContain("4417");
-      expect(said?.searches).toStrictEqual(["team plans"]);
-    }, 60_000);
+    it.each([
+      { limits: { contextMessages: 2 }, room: "2 messages" },
+      { limits: { context: 200 }, room: "200 characters" },
+    ])(
+      "searches when what changed is not what it read, with room for $room",
+      async ({ limits }) => {
+        const d = await setup([], { limits });
+        const colleague = await withColleague(d);
+        const [far, near] = [
+          await colleague.write(`The launch costs 4417${"!".repeat(200)}`),
+          await colleague.write("The plans cost 4417"),
+        ];
+        // Changed before it read them, too far back for it to read, or written after the question.
+        await colleague.edit(near);
+        d.next([
+          during(async () => {
+            await colleague.edit(far);
+            await colleague.remove(await colleague.write("Something else"));
+          }, search("team plans")),
+          says("Ten a month."),
+        ]);
+        const { said } = await d.ask(
+          `@${d.handle} what do team plans cost?`,
+          {},
+          closed
+        );
+        expect(JSON.stringify(d.sent[0]?.input)).toContain("Never mind that");
+        expect(JSON.stringify(d.sent)).not.toContain("4417");
+        expect(said?.searches).toStrictEqual(["team plans"]);
+      },
+      60_000
+    );
 
     it("takes the key out of what comes back, and leaves out an address with it", async () => {
       service.results = () => [

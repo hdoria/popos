@@ -206,12 +206,14 @@ describe("a request to the search service", () => {
       hitsIn({
         results: [
           {
-            text: " Ten\u200B\u{E0041} a month\u2800 \r\nfor\ta team\n\nTwenty\u2028more\u202E ",
+            text: " Ten\u200B\u{E0041} a month\u2800 \r\nfor\ta team\n\nTwenty\u2028more\u202E \nVer\u00ADtrag, m\u200Dore",
             url: "https://a.example/",
           },
         ],
       }) ?? [];
-    expect(found?.text).toBe("Ten a month\nfor a team\n\nTwenty\nmore");
+    expect(found?.text).toBe(
+      "Ten a month\nfor a team\n\nTwenty\nmore\nVertrag, more"
+    );
   });
 
   it("says that a page goes on, also once what can't be seen is out of it", async () => {

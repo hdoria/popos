@@ -44,8 +44,10 @@ const PROBLEMS: Record<number, SearchProblem> = {
 // What it says of each page goes without what can't be seen, and the page itself line by line. None of it is checked
 // further here.
 const LINE_END = /\r\n?|[\n\u0085\u2028\u2029]/u;
+// A page has these inside its words, where a space would break them: the hyphen that may show, and joiners.
+const IN_WORDS = /\u00AD|[\u200B-\u200D]|\u2060|\uFEFF/gu;
 const linesOf = (text: string): string =>
-  text.split(LINE_END).map(seenIn).join("\n").trim();
+  text.replaceAll(IN_WORDS, "").split(LINE_END).map(seenIn).join("\n").trim();
 
 // `most`: the characters of the page that were asked for. As many came, and it may have more.
 function hitOf(v: unknown, most: number): Hit | undefined {
