@@ -181,6 +181,8 @@ the server kept when the sign-in started. An app from before this link says that
   `test/postgres-calls-desktop.test.ts` has a call between the built app and a browser, over a real LiveKit, with
   Chromium's fake devices and a real window shared. It needs a screen that is on and unlocked, and a Mac has to let the
   program that runs it see the screen. CI skips it.
+- `test/screen-share.test.ts` checks what ends a shared screen, and `test/screen-share-desktop.test.ts` checks in a real
+  Electron that the sign stays while a page keeps any copy of it. It needs the same as the call above, and CI skips it.
 - `test/desktop-client.e2e.mjs` drives the built app with Playwright against a stand-in server on `127.0.0.1`, in a
   temporary data folder, with `--use-mock-keychain` so the system's keychain is not touched. It covers start-up without
   a core, pairing and the spent code, the bar, isolation, the sealed key, reconnecting, restart, forgetting, the logs
