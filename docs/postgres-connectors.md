@@ -10,7 +10,7 @@ Pick it in the catalog, or give its MCP address. There are three ways to sign in
 
 | Way | What happens |
 | --- | --- |
-| The service's page (OAuth) | The server registers itself with the service and gives a link to its page. After signing in, the person comes back to `<TUCANO_URL>/connectors/callback` |
+| The service's page (OAuth) | The server registers itself with the service, and **Connect** opens the service's page in the browser. A browser that blocks the new tab leaves a link to it in the window. After signing in, the person comes back to `<TUCANO_URL>/connectors/callback` |
 | A token | It is pasted once, and sent to that service only |
 | None | For a service open to whoever reaches it |
 
