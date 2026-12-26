@@ -290,7 +290,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
             {threadRootId == null && conversation != null ? (
               <MoreMenu openGallery={() => showGallery(true)} openFavorites={() => showFavorites(true)} c={conversation} agent={dmAgent} openChannel={() => setChannelSettings(true)} openSummary={() => setSummary(true)} />
             ) : null}
-            {threadRootId != null ? (
+            {threadRootId != null && !store.hidesSummary(threadRootId) ? (
               <Pressable
                 onPress={() => setSummary(true)}
                 accessibilityRole="button"
@@ -724,7 +724,7 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
 function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): void {
   store.launch(async () => {
     try {
-      const said = plain(await store.request('wikiKeepMessage', { messageId: message.id }));
+      const said = await store.keepInWiki(message.id);
       const d = said != null && said.length > 0 ? Number(said) : NaN;
       const n = Number.isFinite(d) ? Math.trunc(d) : 0;
       haptic.performHapticFeedback('confirm');

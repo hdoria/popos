@@ -132,6 +132,18 @@ public enum Decisions {
     }
 }
 
+/// How a question stands for whoever has it open.
+public enum AskedState: Sendable {
+    case open
+    case unknown // an access changed and the inbox is still to be read again: nothing can be answered or closed yet, and nothing typed is lost
+    case over // answered elsewhere, or no longer this person's
+
+    /// `known`: what is asked here is what the server says now (Store.inboxKnown).
+    public init(of id: String, asked: [Question], known: Bool) {
+        self = asked.contains { $0.id == id } ? .open : known ? .over : .unknown
+    }
+}
+
 public extension Question {
     /// What it asks, in a line: the first decision (and how many more), or the text of one from before decisions.
     var headline: String {

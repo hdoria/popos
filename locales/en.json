@@ -9531,6 +9531,7 @@
   "ui.postgresAgents.retryNote": "Instructions for {name} (optional)",
   "ui.postgresAgents.attemptHint": "The AI service receives the conversation text and any new instructions. Everyone here can see the answer. This attempt uses no tools, documents or attachments. It reads the wiki only if a page the answer was using was edited meanwhile.",
   "ui.postgresAgents.cancelled": "{name}'s answer was cancelled because access or the source material changed.",
+  "ui.postgresAgents.routineChanged": "{name}'s answer was cancelled because the routine was changed, turned off or deleted.",
   "ui.postgresAgents.serviceOffEditor": "No AI service is set up on this server yet: the agent shows up for everyone, but won't answer.",
   "ui.postgresAgents.serviceOffDm": "Agents don't answer on this server right now. Your messages to {name} are saved, but no reply will come.",
   "ui.postgresAgents.serviceOffMention": "Agents don't answer on this server right now.",

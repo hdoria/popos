@@ -1,83 +1,28 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { speakAs } from '../../app/Account'
 import { shareExport, writeExport } from '../../app/ExportFile'
-import { pickedSource } from '../../app/PickedFile'
+import { Links } from '../../app/Links'
 import { Offline, eraseOffline } from '../../app/Offline'
+import { pickedSource } from '../../app/PickedFile'
 import { Servers } from '../../app/Servers'
+import { disk, provider, storage } from '../../app/__tests__/phone'
 import { Snapshot } from '../Models'
 
-const disk = vi.hoisted(() => new Map<string, string>())
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, multiRemove: async () => {} } }))
+vi.mock('@react-native-async-storage/async-storage', () => import('../../app/__tests__/phone'))
+vi.mock('expo-crypto', () => import('../../app/__tests__/phone'))
+vi.mock('expo-file-system', () => import('../../app/__tests__/phone'))
+vi.mock('../../ui/L10n', () => ({ L10n: {}, t: (text: string) => text }))
+vi.mock('expo-linking', () => ({}))
 vi.mock('expo-device', () => ({}))
 vi.mock('../../app/Help', () => ({ Help: {} }))
 vi.mock('../../app/Secrets', () => ({ Secrets: {} }))
-vi.mock('../../ui/L10n', () => ({ t: (text: string) => text }))
-vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
-vi.mock('expo-file-system', () => {
-  class Directory {
-    path: string
-    constructor(...path: string[]) {
-      this.path = path.join('/')
-    }
-    get exists() {
-      return this.list().length > 0
-    }
-    create() {}
-    list() {
-      return [...disk.keys()]
-        .filter((p) => p.startsWith(this.path + '/'))
-        .map((p) => new File(this, p.slice(this.path.length + 1)))
-    }
-    delete() {
-      for (const f of this.list()) f.delete()
-    }
-  }
-  class File {
-    constructor(
-      public folder: Directory,
-      public name: string,
-    ) {}
-    get path() {
-      return this.folder.path + '/' + this.name
-    }
-    get exists() {
-      return disk.has(this.path)
-    }
-    /** What a provider that gives no size says. */
-    get size() {
-      return 0
-    }
-    open() {
-      if (provider.closed) throw new Error('no handle')
-      provider.open += 1
-      return { size: provider.size, close: () => (provider.open -= 1) }
-    }
-    create() {}
-    write(value: string) {
-      this.writeSync(value)
-    }
-    writeSync(value: string) {
-      disk.set(this.path, value)
-    }
-    textSync() {
-      return disk.get(this.path)
-    }
-    moveSync(other: File) {
-      other.writeSync(this.textSync()!)
-      this.delete()
-      this.name = other.name
-    }
-    delete() {
-      disk.delete(this.path)
-    }
-  }
-  return { File, Directory, FileMode: { ReadOnly: 'r' }, Paths: { document: 'doc', cache: 'cache' } }
-})
 
 const media = { images: [], docs: [{ size: 3, mime: 'text/plain', name: 'nota.txt', data: 'YWJj', thumbnail: null }] }
-/** The app a file is picked from: the size its open file has, and how many are open. */
-const provider = vi.hoisted(() => ({ closed: false, open: 0, size: 0 as number | null }))
 const exported = () => [...disk.keys()].filter((p) => p.startsWith('cache/'))
-beforeEach(() => disk.clear())
+beforeEach(() => {
+  disk.clear()
+  storage.clear()
+})
 
 test('restarting keeps a queued thread reply, but never automatically retries an interrupted request', () => {
   const box = new Offline('server')
@@ -126,6 +71,12 @@ test('only the latest 300 messages are cached, without settings, run data or unr
   expect([...disk.values()].join('')).not.toContain('secret')
 })
 
+test('a message that was taken back is still one offline', () => {
+  const box = new Offline('one')
+  box.cache(Snapshot.decode({ messages: [{ id: 'kept', text: 'note', at: 1 }, { id: 'taken', text: '', at: 2, deletedAt: 3 }] }))
+  expect(box.recent()?.messages.map((m) => [m.id, m.deleted])).toEqual([['taken', true], ['kept', false]])
+})
+
 test('what the server answers is cached, so that offline the app offers what it did', () => {
   const box = new Offline('one')
   box.cache(Snapshot.decode({ postgres: { methods: ['send'] } }))
@@ -155,6 +106,22 @@ test('what agents keep, and what they propose to keep, never goes to the disk', 
   )
   expect(box.recent()?.messages).toHaveLength(1)
   expect([...disk.values()].join('')).not.toContain('memory-secret')
+})
+
+test('leaving a server takes the look of who was there, and not how dark this phone is', () => {
+  Links.setBlack(true)
+  Links.setAppearance('oled')
+  eraseOffline('one')
+  expect([Links.appearance, Links.black]).toEqual(['system', true])
+})
+
+test('leaving a server takes the language of who was there, and not the one of another server', async () => {
+  const opensWith = (server: string) => new Promise((speak) => speakAs(server, undefined, speak))
+  speakAs('one', 'en', () => {})
+  speakAs('two', 'en', () => {})
+  expect([await opensWith('one'), await opensWith('two')]).toEqual(['en', 'en'])
+  eraseOffline('one')
+  expect([await opensWith('one'), await opensWith('two')]).toEqual([null, 'en'])
 })
 
 test('a file of agents stays only while it is shared: gone when that ends, at the next one, and signed out', () => {

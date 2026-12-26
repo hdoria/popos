@@ -69,11 +69,14 @@ function modelLabel(e: AiEntry): string {
  */
 export function AgentEditor({
   existing,
+  first = false,
   job: said = '',
   onDismiss,
   created = () => {},
 }: {
   existing: Agent | null;
+  /** The installation's first agent. */
+  first?: boolean;
   /** What the person said the new agent will do: a draft is made of it at once. */
   job?: string;
   onDismiss: () => void;
@@ -160,7 +163,7 @@ export function AgentEditor({
     store.launch(async () => {
       try {
         let made: string | null = null;
-        if (existing === null) made = await store.createAgent(f, handleTyped);
+        if (existing === null) made = await store.createAgent(f, handleTyped, first);
         else await store.updateAgent(existing, was, f);
         haptics.success();
         setBusy(false);

@@ -26,6 +26,7 @@ enum Characters {
 struct AgentEditor: View {
     var existing: Agent?
     var job = "" // what the person said the new agent will do: a draft is made of it at once
+    var first = false // the installation's first agent
     var created: (String?) -> Void = { _ in } // made: its id, or nil when this person doesn't see it yet
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -52,11 +53,11 @@ struct AgentEditor: View {
     private var testing: Bool { current?.inTest == true }
 
     /// The team's colors, each by its name.
-    private static let colors: [(id: String, name: String)] = [
+    private static var colors: [(id: String, name: String)] { [
         ("sky", String(localized: "Azul")), ("indigo", String(localized: "Índigo")), ("violet", String(localized: "Violeta")), ("rose", String(localized: "Rosa")),
         ("amber", String(localized: "Âmbar")), ("green", String(localized: "Verde")), ("teal", String(localized: "Verde-água")), ("graphite", String(localized: "Grafite")),
-    ]
-    private static let efforts: [(id: String, label: String)] = [("low", String(localized: "Baixo")), ("medium", String(localized: "Médio")), ("high", String(localized: "Alto"))]
+    ] }
+    private static var efforts: [(id: String, label: String)] { [("low", String(localized: "Baixo")), ("medium", String(localized: "Médio")), ("high", String(localized: "Alto"))] }
     static func effortName(_ id: String) -> String { efforts.first { $0.id == id }?.label ?? id }
 
     // Keep the original swatch selectable, even when it overrides the same named preset.
@@ -316,7 +317,7 @@ struct AgentEditor: View {
         busy = true
         defer { busy = false }
         do {
-            if let a = existing { try await store.updateAgent(a.id, from: was, to: f) } else { created(try await store.createAgent(f, handleTyped: handleTyped)) }
+            if let a = existing { try await store.updateAgent(a.id, from: was, to: f) } else { created(try await store.createAgent(f, handleTyped: handleTyped, first: first)) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch { self.error = error.localizedDescription }

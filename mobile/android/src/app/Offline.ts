@@ -3,6 +3,7 @@ import { randomUUID } from 'expo-crypto'
 import { Snapshot, type JSON, type Message } from '../core/Models'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { eraseExports } from './ExportFile'
+import { Links } from './Links'
 
 export type Attachment = { name: string; mime: string; data: string; size: number; thumbnail: string | null }
 export type MediaDraft = { images: Attachment[]; docs: Attachment[] }
@@ -14,12 +15,16 @@ export type PendingSend = MediaDraft & {
   created: number
   state: 'queued' | 'sending' | 'failed'
 }
+/** What is here now, for the next time the app opens without a line. */
+export type Kept = Pick<Snapshot, 'you' | 'people' | 'agents' | 'conversations' | 'served'> & { readonly messages: Iterable<Message> }
 const directory = (id: string) => new Directory(Paths.document, 'tucano-offline', id)
 export function eraseOffline(id: string) {
+  // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
+  Links.setAppearance('system')
   const folder = directory(id)
   if (folder.exists) folder.delete()
   eraseExports()
-  void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id]).catch(() => {})
+  void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id, 'app:language-' + id]).catch(() => {})
 }
 
 // One file per outgoing message. A crash after the network request is ambiguous:
@@ -67,12 +72,20 @@ export class Offline {
     if (file.exists) file.delete()
   }
   private key(chat: string, thread: string | null) {
-    return (
-      'media-' +
-      encodeURIComponent(JSON.stringify([chat, thread]))
-        .replaceAll('_', '%5F')
-        .replaceAll('%', '_')
-    )
+    return 'media-' + encodeURIComponent(JSON.stringify([chat, thread])).replaceAll('_', '%5F').replaceAll('%', '_')
+  }
+  /** Whose draft a key, or the file of one, is. */
+  private owner(name: string): string | null {
+    if (!name.startsWith('media-')) return null
+    try {
+      const key: unknown = JSON.parse(decodeURIComponent(name.slice('media-'.length).replace(/\.json$/, '').replaceAll('_', '%')))
+      return Array.isArray(key) && typeof key[0] === 'string' ? key[0] : null
+    } catch {
+      return null
+    }
+  }
+  private files(): File[] {
+    return this.folder.exists ? this.folder.list().filter((f) => f instanceof File) : []
   }
   draft(chat: string, thread: string | null): MediaDraft {
     const key = this.key(chat, thread)
@@ -109,6 +122,17 @@ export class Offline {
   discard(item: PendingSend) {
     this.remove('send-' + item.id)
     this.pending = this.pending.filter((p) => p.id !== item.id)
+  }
+  /** The conversations with something kept here: files of a draft, or what waits to go. */
+  conversations(): Set<string> {
+    const owners = [...this.media.keys(), ...this.files().map((f) => f.name)].map((name) => this.owner(name))
+    return new Set([...owners.filter((id) => id !== null), ...this.pending.map((p) => p.conversation)])
+  }
+  /** This person lost a conversation: nothing kept for it stays. One being sent ends where it is (Store.flushQueue). */
+  leave(chat: string) {
+    for (const key of [...this.media.keys()]) if (this.owner(key) === chat) this.media.delete(key)
+    for (const file of this.files()) if (this.owner(file.name) === chat) file.delete()
+    for (const item of this.pending) if (item.conversation === chat && item.state !== 'sending') this.discard(item)
   }
   reset() {
     this.pending = []
@@ -150,12 +174,23 @@ export class Offline {
       return null
     }
   }
-  cache(s: Snapshot) {
+  /** When it can't be written, the one from before goes: what left since would still be in it. */
+  cache(s: Kept) {
+    try {
+      this.keep(s)
+    } catch {
+      this.remove('recent')
+    }
+  }
+  private keep(s: Kept) {
     // Only enough to read recent conversations. No account settings, credentials or tool arguments.
     const messages = Array.from(s.messages)
       .sort((a, b) => b.at - a.at)
       .slice(0, 300)
-      .map(({ id, at, conversationId, text, author, threadId, failed, asked }: Message) => ({ id, at, conversationId, text, author, threadId, failed, asked }))
+      .map(({ id, at, conversationId, text, author, threadId, failed, asked, deleted }: Message) => ({
+        id, at, conversationId, text, author, threadId, failed, asked,
+        deletedAt: deleted ? at : null, // when doesn't matter: that it was
+      }))
     const data: JSON = {
       you: s.you,
       people: s.people.map(({ id, name, role }) => ({ id, name, role })),

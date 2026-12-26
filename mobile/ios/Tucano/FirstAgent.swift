@@ -8,7 +8,10 @@ import UIKit
 struct FirstAgentFlow: View {
     @Environment(Store.self) private var store
     let done: () -> Void
+    var later: (() -> Void)? // they chose to do it later; without it, `done` too
 
+    // Asked again as the first, the server answers the one it made. Decided once: making it changes what the server says.
+    @State private var first: Bool?
     @State private var born: AgentPlan? // a template, ready: the agent being born
     @State private var picked: AgentTemplate.Kind?
     @State private var text = ""
@@ -23,17 +26,18 @@ struct FirstAgentFlow: View {
     var body: some View {
         Group {
             if let plan = Binding($born) {
-                AgentBirth(plan: plan, back: { withAnimation(.spring(duration: 0.4)) { born = nil } }, done: done)
+                AgentBirth(plan: plan, first: first == true, back: { withAnimation(.spring(duration: 0.4)) { born = nil } }, done: done)
                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
             } else {
                 choosing.transition(.opacity)
             }
         }
         .background(Theme.bg.ignoresSafeArea())
+        .onAppear { if first == nil { first = store.lacksFirstAgent } }
         .onDisappear { dictation.stop() }
         .onChange(of: dictation.problem) { if let p = dictation.problem { problem = p; dictation.problem = nil } }
         .sheet(item: $form, onDismiss: { if made { done() } }) {
-            AgentEditor(existing: nil, job: $0.job) { _ in made = true }
+            AgentEditor(existing: nil, job: $0.job, first: first == true) { _ in made = true }
         }
     }
 
@@ -71,7 +75,7 @@ struct FirstAgentFlow: View {
                 Text("monta agentes pra você").font(.system(size: 13)).foregroundStyle(Theme.text2)
             }
             Spacer()
-            Button("Depois") { dictation.stop(); done() }
+            Button("Depois") { dictation.stop(); (later ?? done)() }
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text2)
                 .frame(minWidth: 44, minHeight: 44).padding(.horizontal, 4)
         }
@@ -220,6 +224,7 @@ struct AgentPlan: Equatable {
 
 private struct AgentBirth: View {
     @Binding var plan: AgentPlan
+    let first: Bool
     let back: () -> Void
     let done: () -> Void
     @Environment(Store.self) private var store
@@ -355,7 +360,7 @@ private struct AgentBirth: View {
         busy = true
         defer { busy = false }
         do {
-            _ = try await store.createAgent(fields, handleTyped: true)
+            _ = try await store.createAgent(fields, handleTyped: true, first: first)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             done()
         } catch {
