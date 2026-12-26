@@ -669,7 +669,12 @@ describe.skipIf(!ready)("calls on the page", () => {
       .getByRole("button", { exact: true, name: "Iniciar" })
       .focus();
     await ana.tab.keyboard.press("Enter");
-    await button(ana, "Desligar o microfone").waitFor();
+    // The call's own: the window before it has one with that name too.
+    const mute = stage(ana).getByRole("button", {
+      exact: true,
+      name: "Desligar o microfone",
+    });
+    await mute.waitFor();
     const place = async (): Promise<string> =>
       await ana.tab.evaluate(() => {
         const one = document.activeElement;
@@ -686,7 +691,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await ask(ana, "startCall", { conversationId: id });
     await button(ana, "Entrar por aqui").focus();
     await ana.tab.keyboard.press("Enter");
-    await button(ana, "Desligar o microfone").waitFor();
+    await mute.waitFor();
     await expect(place()).resolves.toBe("A reunião em que você está");
     await button(ana, "Sair da reunião").focus();
     await ana.tab.keyboard.press("Enter");
@@ -698,6 +703,39 @@ describe.skipIf(!ready)("calls on the page", () => {
     await expect(
       ana.tab.locator("main").getAttribute("tabindex")
     ).resolves.toBeNull();
+  }, 60_000);
+
+  it("keeps the way back under the keyboard when the microphone opens only after", async () => {
+    const id = await channel("demorado");
+    await open(ana, id, "demorado");
+    await ana.tab.evaluate(() => {
+      window.devicesMs = 1000;
+    });
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await stage(ana).getByText("Só você está aqui.").waitFor();
+    const before = await ana.tab.evaluate(() => window.tracks.length);
+    await ask(ana, "startCall", { conversationId: id });
+    await button(ana, "Entrar por aqui").focus();
+    await waitFor("the microphone to open, and to be let go of", async () => {
+      const now = await ana.tab.evaluate(() => window.tracks.length);
+      const on = await devicesOn(ana);
+      return now > before && on.length === 0;
+    });
+    // What the page does about it, it has done.
+    await wait(500);
+    await ana.tab.evaluate(() => {
+      window.devicesMs = 0;
+    });
+    await expect(
+      ana.tab.evaluate(() => document.activeElement?.textContent)
+    ).resolves.toBe("Entrar por aqui");
+    await ana.tab.keyboard.press("Enter");
+    await stage(ana)
+      .getByRole("button", { exact: true, name: "Desligar o microfone" })
+      .waitFor();
+    await button(ana, "Sair da reunião").click();
+    await stage(ana).waitFor({ state: "detached" });
   }, 60_000);
 
   it("keeps the call at hand, and rings, while the first setup is open", async () => {

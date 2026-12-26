@@ -51,8 +51,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
   }, [])
 
   const out = Icons.AutoMirrored.Rounded.OpenInNew
-  const pending = store.serves('decideMemory') ? store.memories.filter((m) => m.state === 'pending').length : 0
-  const approvals = store.pendingApprovals.length
+  const approvals = store.pendingApprovals.length + store.proposedMemories().length
 
   return (
     <>
@@ -74,7 +73,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
           <Link
             title={t('Memória')}
             icon={Icons.Psychology}
-            detail={pending > 0 ? t('%lld esperando', pending) : `${store.memories.filter((m) => m.state === 'active').length}`}
+            detail={`${store.memories.filter((m) => m.state === 'active').length}`}
             onClick={() => nav.open(Route.Memory)}
           />
           <Link title={t('Skills')} icon={Icons.AutoFixHigh} detail={`${store.library.active.length}`} onClick={() => nav.open(Route.Skills)} />

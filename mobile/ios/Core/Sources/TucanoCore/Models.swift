@@ -508,6 +508,7 @@ public struct Snapshot: Decodable, Sendable {
     public var atWork: [AtWork]
     public var served: Served // the methods it answers: an older one sends no list at all
     public var agentAccess: AgentAccess // what this person may do with agents
+    public var proposedIn: [String] // the conversations with a proposal waiting for this person
 
     enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres }
     public init(from d: Decoder) throws {
@@ -536,6 +537,7 @@ public struct Snapshot: Decodable, Sendable {
         agentAccess = AgentAccess(postgres?["agents"])
         replies = ReplyAccess(available: agentAccess.answers, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(postgres, conversations)
+        proposedIn = proposedAtOpening(postgres)
     }
 }
 

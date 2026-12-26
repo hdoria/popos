@@ -330,6 +330,21 @@ describe("the devices of a call", () => {
     expect(made.map((track) => track.stopped)).toStrictEqual([true, true]);
   });
 
+  it("says once that LiveKit gave up, whatever opens after", async () => {
+    const allowed = latch();
+    opening = allowed.opened;
+    const media = await come();
+    const asked = media.turn("microphone", true);
+    says("Disconnected");
+    expect(news?.line).toBe("lost");
+    news = undefined;
+    allowed.open();
+    await asked;
+    says("ActiveSpeakersChanged");
+    expect(news).toBeUndefined();
+    expect(made[0]?.stopped).toBeTruthy();
+  });
+
   it("stops a microphone that is back on only after the call was left", async () => {
     const media = await come();
     await media.turn("microphone", true);

@@ -22,17 +22,28 @@ type Handler = (
   details: Details
 ) => void;
 
-type Listener = (event: object, details: object) => void;
+type Listener = (event: object, ...details: unknown[]) => void;
 
 // A page, as far as these tests go.
-const contents = () => ({
-  close: vi.fn<() => void>(),
-  focus: vi.fn<() => void>(),
-  isDestroyed: () => false,
-  loadURL: vi.fn<(url: string) => Promise<void>>().mockResolvedValue(),
-  on: vi.fn<(event: string, listener: Listener) => void>(),
-  setWindowOpenHandler: vi.fn<() => void>(),
-});
+const contents = () => {
+  const on = vi.fn<(event: string, listener: Listener) => void>();
+  return {
+    close: vi.fn<() => void>(),
+    focus: vi.fn<() => void>(),
+    isDestroyed: () => false,
+    // It answers at once.
+    loadURL: async (url: string): Promise<void> => {
+      for (const [event, listener] of on.mock.calls) {
+        if (event === "did-navigate") {
+          listener({}, url, 200);
+        }
+      }
+      await Promise.resolve();
+    },
+    on,
+    setWindowOpenHandler: vi.fn<() => void>(),
+  };
+};
 
 const fake = vi.hoisted(() => ({
   // Until when the person thinks about it.
@@ -141,10 +152,10 @@ const open = async (): Promise<void> => {
 };
 // What Electron says of a page.
 type Contents = ReturnType<typeof contents> | undefined;
-const say = (page: Contents, said: string, details: object = {}): void => {
+const say = (page: Contents, said: string, ...details: unknown[]): void => {
   for (const [event, listener] of page?.on.mock.calls ?? []) {
     if (event === said) {
-      listener({}, details);
+      listener({}, ...details);
     }
   }
 };
@@ -219,6 +230,7 @@ describe("the devices a server's page gets", () => {
   it.each([
     ["a frame inside it", { ...page, mainFrame: false }, own],
     ["an agent's page", { ...page, frameUrl: `${ANA}/preview/5173/` }, own],
+    ["any other address", { ...page, frameUrl: `${ANA}/doc/1` }, own],
     ["a window of its own", page, { ...own, own: false }],
   ])("gives %s the microphone, never the camera", (_who, asking, where) => {
     expect(mediaGiven({ ...asking, types: ["audio"] }, where)).toStrictEqual([
@@ -403,6 +415,20 @@ describe("the question about a server's camera", () => {
     await expect(ask("ana", [])).resolves.toBeFalsy();
     expect(fake.asked).toStrictEqual([]);
   });
+});
+
+describe("the page of a server's view", () => {
+  it.each([`${ANA}/preview/5173/`, `${ANA}/doc/1`, `${BIA}/`])(
+    "gets no camera when it was loaded from %s",
+    async (url) => {
+      say(pageOf("ana"), "did-navigate", url, 200);
+      await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+      await expect(ask("ana", ["audio"])).resolves.toBeTruthy();
+      expect(fake.asked).toStrictEqual([]);
+      say(pageOf("ana"), "did-navigate", `${ANA}/`, 200);
+      await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    }
+  );
 });
 
 describe("what a Mac asks the person", () => {

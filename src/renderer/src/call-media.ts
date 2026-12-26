@@ -183,7 +183,13 @@ export async function openMedia(
   // Whoever has the microphone on, while this page has a line to hear them by.
   const speaks = (one: RemoteParticipant): boolean =>
     line === "on" && one.isMicrophoneEnabled;
+  // It ended, and the page was told: what comes after, as a device that only
+  // then opened, would tell it again, and draw anew the button to come back.
+  let over = false;
   const tell = (): void => {
+    if (over) {
+      return;
+    }
     // Muted, gone or out of reach: it starts over when they are back.
     const now = new Set(
       [...room.remoteParticipants.values()]
@@ -314,6 +320,7 @@ export async function openMedia(
   room.on(RoomEvent.Disconnected, () => {
     stopAll();
     now("lost")();
+    over = true;
   });
   // One at a time for each device, so what was asked last is how it stays.
   const turning: Record<DeviceKind, Promise<void>> = {
