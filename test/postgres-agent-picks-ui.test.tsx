@@ -144,8 +144,12 @@ let lost = new Set<string>();
 let refused = new Map<string, string>();
 // Runs right before the server takes the call, as another person's change.
 let before: () => void = nothing;
-// The answers to listSkills that wait for `arrive`, while the page has none.
-let onTheWay: (() => void)[] | undefined;
+// The answers to one method that wait for `arrive`, with what the server says
+// before them, while the page has none.
+let onTheWay: { late: (() => void)[]; of: string } | undefined;
+const hold = (of: string): void => {
+  onTheWay = { late: [], of };
+};
 const sent: [string, unknown][] = [];
 
 interface Asked {
@@ -203,7 +207,15 @@ const setMembers = (p: { agentIds: string[]; id: string }): void => {
   );
   const now = db.channels.find((c) => c.id === p.id);
   if (now !== undefined) {
-    emit({ conversation: structuredClone(now), type: "conversation" });
+    const conversation = structuredClone(now);
+    const say = (): void => {
+      emit({ conversation, type: "conversation" });
+    };
+    if (onTheWay?.of === "setChannelMembers") {
+      onTheWay.late.push(say);
+    } else {
+      say();
+    }
   }
 };
 const snapshot = () => ({
@@ -228,7 +240,10 @@ const answers: Record<string, (params: never) => unknown> = {
   saveSkill,
   setChannelMembers: setMembers,
   snapshot,
-  updateAgent: (params: Partial<Agent>) => ({ ...agentOf("desk"), ...params }),
+  updateAgent: (params: Partial<Agent>) => {
+    takes("desk");
+    return { ...agentOf("desk"), ...params };
+  },
 };
 const answerTo = ({ method, params }: Asked): object => {
   if (method !== "snapshot" && method !== "listSkills") {
@@ -248,8 +263,8 @@ port.postMessage = (asked) => {
   const answer = (): void => {
     port.onmessage({ data: { id: asked.id, ...reply } });
   };
-  if (onTheWay !== undefined && asked.method === "listSkills") {
-    onTheWay.push(answer);
+  if (onTheWay?.of === asked.method) {
+    onTheWay.late.push(answer);
   } else {
     queueMicrotask(answer);
   }
@@ -336,7 +351,7 @@ const hear = async (event: CoreEvent): Promise<void> => {
   });
 };
 const arrive = async (): Promise<void> => {
-  const late = onTheWay ?? [];
+  const late = onTheWay?.late ?? [];
   onTheWay = undefined;
   await settle(() => {
     for (const answer of late) {
@@ -371,6 +386,21 @@ const recipe = (id: string, agents: string[]) => ({
     name: id,
   },
 });
+
+// Each switch, the call that saves it, and what it is turned to first.
+const SENT = [
+  ["#money", "setChannelMembers", true],
+  ["#buying", "setChannelMembers", false],
+  ["report", "saveSkill", true],
+  ["shared", "saveSkill", false],
+] as const;
+// Whether the server has the agent there.
+const has = (name: string): boolean =>
+  name.startsWith("#")
+    ? db.channels.some(
+        (c) => `#${c.name}` === name && c.members.includes("desk")
+      )
+    : db.skills.some((k) => k.name === name && k.agents.includes("desk"));
 
 describe("the channels and skills on an agent's page", () => {
   beforeAll(async () => {
@@ -592,7 +622,7 @@ describe("the channels and skills on an agent's page", () => {
       editAgent(agentOf("desk"), { role: "Sales", "skill:report": true });
     });
     // Any change among the people takes the skills away until they are read again.
-    onTheWay = [];
+    hold("listSkills");
     before = () => {
       before = nothing;
       emit({ people: snapshot().people, type: "people" });
@@ -671,6 +701,191 @@ describe("the channels and skills on an agent's page", () => {
     expect(unsaved()).toBeFalsy();
   });
 
+  it.each(SENT)(
+    "keeps %s turned back while its save was on its way, and saves it next",
+    async (name, method, on) => {
+      await others();
+      await flip(name);
+      hold(method);
+      await save();
+      await flip(name);
+      // The server still has what the switch says, and is about to change it.
+      expect(switches()[name]).toBe(!on);
+      expect(unsaved()).toBeTruthy();
+      await arrive();
+      expect(has(name)).toBe(on);
+      expect(switches()[name]).toBe(!on);
+      expect(text()).toContain(L("ui.agentPage.unsaved"));
+      expect(saidSaved()).toBeFalsy();
+      await save();
+      expect(has(name)).toBe(!on);
+      expect(switches()[name]).toBe(!on);
+      expect(unsaved()).toBeFalsy();
+      expect(saidSaved()).toBeTruthy();
+    }
+  );
+
+  it.each(SENT)(
+    "is done with %s turned back when its save is refused, and says why",
+    async (name, method, on) => {
+      refused.set(name.replace("#", ""), "Not yours to change");
+      await others();
+      await flip(name);
+      hold(method);
+      await save();
+      await flip(name);
+      await arrive();
+      expect(switches()[name]).toBe(!on);
+      expect(editsOf("desk")).toStrictEqual({});
+      expect(why()).toBe(`${name}: Not yours to change`);
+      // Nothing is left to save, only the reason to read.
+      await click(L("ui.teams.discard"));
+      expect(why()).toBeUndefined();
+      expect(unsaved()).toBeFalsy();
+    }
+  );
+
+  it.each(SENT)(
+    "sends %s turned back again when no answer says whether it was saved",
+    async (name, method, on) => {
+      const id = name.replace("#", "");
+      lost.add(id);
+      await others();
+      await flip(name);
+      hold(method);
+      await save();
+      await flip(name);
+      await arrive();
+      expect(why()).toBe(`${name}: ${L("ui.rpc.noConfirmation")}`);
+      expect(saidSaved()).toBeFalsy();
+      expect(switches()[name]).toBe(!on);
+      // Without the network it is still to save, and doesn't pass for saved.
+      await save();
+      expect(why()).toBe(`${name}: ${L("ui.rpc.noConfirmation")}`);
+      lost.clear();
+      await save();
+      expect(sent.map(([asked]) => asked)).toStrictEqual([
+        method,
+        method,
+        method,
+      ]);
+      expect(has(name)).toBe(!on);
+      expect(editsOf("desk")).toStrictEqual({});
+      expect(unsaved()).toBeFalsy();
+      expect(saidSaved()).toBeTruthy();
+    }
+  );
+
+  it("is done with a pick that got no answer once the page hears it was saved", async () => {
+    lost.add("money");
+    await others();
+    await flip("#money");
+    await save();
+    expect(unsaved()).toBeTruthy();
+    await membersNow("money", ["books", "desk"]);
+    expect(editsOf("desk")).toStrictEqual({});
+    expect(unsaved()).toBeFalsy();
+    // And is an edit like any other from there on.
+    await flip("#money");
+    await flip("#money");
+    expect(unsaved()).toBeFalsy();
+  });
+
+  it("is done with a pick turned back when someone else undid its save", async () => {
+    await others();
+    await flip("#money");
+    hold("setChannelMembers");
+    await save();
+    await flip("#money");
+    onTheWay?.late.splice(1, 0, () => {
+      emit({ conversation: channel("money", ["books"]), type: "conversation" });
+    });
+    await arrive();
+    expect(editsOf("desk")).toStrictEqual({});
+    expect(unsaved()).toBeFalsy();
+    // It doesn't come back when they change their mind.
+    await membersNow("money", ["books", "desk"]);
+    expect(switches()["#money"]).toBeTruthy();
+    expect(unsaved()).toBeFalsy();
+  });
+
+  it("sends no channel or skill when the agent's own fields are refused", async () => {
+    refused.set("desk", "Another agent has this name");
+    await others();
+    await settle(() => {
+      editAgent(agentOf("desk"), { name: "Front" });
+    });
+    await flip("#money");
+    await flip("report");
+    await save();
+    expect(sent.map(([method]) => method)).toStrictEqual(["updateAgent"]);
+    expect(why()).toBe("Another agent has this name");
+    expect(saidSaved()).toBeFalsy();
+    expect(editsOf("desk")).toStrictEqual({
+      "channel:money": true,
+      name: "Front",
+      "skill:report": true,
+    });
+  });
+
+  it("says it stopped when the network goes halfway, and what was turned back is done", async () => {
+    lost.add("desk");
+    await others();
+    await settle(() => {
+      editAgent(agentOf("desk"), { name: "Front" });
+    });
+    await flip("#money");
+    await flip("report");
+    hold("updateAgent");
+    await save();
+    // None of the channels or skills had left.
+    await flip("report");
+    await arrive();
+    expect(sent.map(([method]) => method)).toStrictEqual(["updateAgent"]);
+    expect(why()).toBe(L("ui.rpc.noConfirmation"));
+    expect(saidSaved()).toBeFalsy();
+    expect(editsOf("desk")).toStrictEqual({
+      "channel:money": true,
+      name: "Front",
+    });
+  });
+
+  it("never puts a late answer about a skill over a newer one", async () => {
+    await others();
+    await flip("report");
+    hold("saveSkill");
+    await save();
+    await skillNow("report", { agents: ["books"], body: "New steps" });
+    await arrive();
+    expect(switches().report).toBeFalsy();
+    expect(
+      store.getState().skills.find((k) => k.id === "report")
+    ).toMatchObject({ agents: ["books"], body: "New steps", updatedAt: 12 });
+    // The next save goes over the newer one.
+    await flip("report");
+    await save();
+    expect(why()).toBeUndefined();
+    expect(db.skills.find((k) => k.id === "report")).toMatchObject({
+      agents: ["books", "desk"],
+      body: "New steps",
+    });
+  });
+
+  it("takes the old reason off the screen when it is saved again", async () => {
+    refused.set("buying", "Not yours to change");
+    await flip("#buying");
+    await save();
+    expect(why()).toContain("Not yours to change");
+    refused.clear();
+    hold("setChannelMembers");
+    await save();
+    expect(why()).toBeUndefined();
+    expect(text()).toContain(L("ui.pages.saving"));
+    await arrive();
+    expect(unsaved()).toBeFalsy();
+    expect(saidSaved()).toBeTruthy();
+  });
+
   it("offers a member who manages agents only the channels they look after", async () => {
     await as("member");
     await hear({
@@ -728,12 +943,12 @@ describe("the channels and skills on an agent's page", () => {
 
   it("gives the keyboard back when the list returns, unless they went on", async () => {
     switchOf("shared").focus();
-    onTheWay = [];
+    hold("listSkills");
     await as("admin");
     expect(document.activeElement).toBe(document.body);
     await arrive();
     expect(document.activeElement).toBe(switchOf("shared"));
-    onTheWay = [];
+    hold("listSkills");
     await as("admin");
     // To something out of the list, and then to nothing.
     button(L("ui.agentPage.open", { place: "Skills" })).focus();

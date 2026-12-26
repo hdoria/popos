@@ -21,6 +21,7 @@ import {
   editsWhere,
   fieldsOf,
   savingEdits,
+  unansweredPicks,
   useAgentEdits,
   useSavingEdits,
 } from "../agent-edits";
@@ -307,7 +308,7 @@ export const SaveEdits = ({
       }
     } catch (error) {
       if (error instanceof NoAnswer) {
-        editsUnanswered(agent.id, edits);
+        editsUnanswered(agent, edits);
       } else {
         editsRefused(agent, edits);
       }
@@ -315,12 +316,16 @@ export const SaveEdits = ({
       return;
     }
     const picks = picksOf(edits);
-    const { done, failed, lost } = await sendPicks(agent.id, picks);
-    if (lost) {
-      editsUnanswered(agent.id, edits, { ...fields, ...done });
-    } else {
+    const { done, failed, lost } = await sendPicks(
+      agent.id,
+      picks,
+      unansweredPicks(agent.id)
+    );
+    if (lost === undefined) {
       const now = saved ?? agentById(getState(), agent.id) ?? agent;
       editsSaved(now, edits, { ...fields, ...done });
+    } else {
+      editsUnanswered(agent, edits, { ...fields, ...done }, lost);
     }
     if (failed.length > 0) {
       refuse(
@@ -328,7 +333,12 @@ export const SaveEdits = ({
           .map(({ error, key }) => `${nameOf(key)}: ${message(error)}`)
           .join(" ")
       );
-    } else if (Object.keys(done).length === picks.length) {
+    } else if (
+      // Not while something of it was changed again, or never left.
+      !Object.keys(edits).some((field) =>
+        Object.hasOwn(editsOf(agent.id), field)
+      )
+    ) {
       toast(L("ui.pages.saved"), undefined, "ok");
     }
   };

@@ -154,7 +154,7 @@ describe("what is not saved on an agent's page", () => {
     const sent = page.editsOf("a1");
     page.savingEdits("a1", sent);
     page.editAgent(agent, { wiki: "none" });
-    page.editsUnanswered("a1", sent);
+    page.editsUnanswered(agent, sent);
     expect(page.editsOf("a1")).toStrictEqual({ wiki: "none" });
   });
 
@@ -196,7 +196,7 @@ describe("what is not saved on an agent's page", () => {
     [
       "unanswered",
       (sent) => {
-        page.editsUnanswered("a1", sent);
+        page.editsUnanswered(agent, sent);
       },
     ],
   ])(

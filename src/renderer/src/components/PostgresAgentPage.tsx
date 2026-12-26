@@ -519,7 +519,7 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
   const rows = usePickRows(agent);
   const all = [...rows.channels, ...rows.skills];
   // An archived agent is shown as it is, and what was not saved waits for it.
-  const edits = agent.archived ? {} : editsStanding(unsaved, all);
+  const edits = agent.archived ? {} : editsStanding(agent.id, unsaved, all);
   const runs = role === "owner" || role === "admin";
   const tabs = tabsOf(runs);
   const tab = useTab("agent", tabs);

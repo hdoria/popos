@@ -151,7 +151,8 @@ const skillWith = async (
 const sendPick = async (
   agentId: string,
   key: PickKey,
-  on: boolean
+  on: boolean,
+  again: boolean
 ): Promise<boolean> => {
   const s = getState();
   const agent = agentById(s, agentId);
@@ -159,7 +160,7 @@ const sendPick = async (
   if (agent === undefined || row === undefined) {
     return false;
   }
-  if (row.on === on) {
+  if (row.on === on && !again) {
     return true;
   }
   if (!row.may) {
@@ -186,26 +187,28 @@ export interface PicksAnswer {
   // What is not here nor in `failed` never left, and is still to save.
   done: Picks;
   failed: { error: unknown; key: PickKey }[];
-  // The network went: the one that failed may be saved, and the rest never left.
-  lost: boolean;
+  // The network went with this one, which may be saved, and the rest never left.
+  lost?: PickKey;
 }
 
-// One at a time: a refusal keeps only its own from being saved.
+// One at a time: a refusal keeps only its own from being saved. What an earlier
+// save got no answer for (`unanswered`) goes even if it seems to change nothing.
 export const sendPicks = async (
   agentId: string,
-  picks: [PickKey, boolean][]
+  picks: [PickKey, boolean][],
+  unanswered: Picks
 ): Promise<PicksAnswer> => {
-  const answer: PicksAnswer = { done: {}, failed: [], lost: false };
+  const answer: PicksAnswer = { done: {}, failed: [] };
   for (const [key, on] of picks) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- in turn, so a lost network ends it at the first
-      if (await sendPick(agentId, key, on)) {
+      if (await sendPick(agentId, key, on, Object.hasOwn(unanswered, key))) {
         answer.done[key] = on;
       }
     } catch (error) {
       answer.failed.push({ error, key });
       if (error instanceof NoAnswer) {
-        answer.lost = true;
+        answer.lost = key;
         break;
       }
     }
