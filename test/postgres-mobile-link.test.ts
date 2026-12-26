@@ -7,59 +7,18 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-
-// What this test uses of the app. Its code is checked with the app's own types
-// (mobile/android/tsconfig.json), so it is loaded by its path, not imported.
-type Decoder<T> = { decode: (json: never) => T } | ((json: never) => T);
-interface PhoneLink {
-  call: <T>(method: string, params: object, as?: Decoder<T>) => Promise<T>;
-  incoming: (hear: () => void) => () => void;
-  stop: () => void;
-}
-interface Asked {
-  body?: unknown;
-}
-interface Http {
-  request: (asked: Asked) => Promise<unknown>;
-  stream: (asked: Asked) => Promise<unknown>;
-}
-interface Summary {
-  changed: (text: string) => object;
-  text: string;
-}
-const { fetchHttp } = await vi.importActual<{ fetchHttp: Http }>(
-  "../mobile/android/src/core/Http"
-);
-const { Link } = await vi.importActual<{
-  Link: {
-    new (
-      origin: string,
-      key: string,
-      pin: null,
-      opening: number,
-      http: Http
-    ): PhoneLink;
-    Failure: { Refused: new () => Error };
-    OPENING: number;
-  };
-}>("../mobile/android/src/core/Link");
-const { Inbox, Routine, Snapshot } = await vi.importActual<{
-  Inbox: Decoder<object> & (new () => object);
-  Routine: { list: Decoder<object[]> };
-  Snapshot: Decoder<{
-    conversations: { id: string; isChannel: boolean }[];
-    served: { methods: Set<string> | null };
-  }>;
-}>("../mobile/android/src/core/Models");
-const { ChannelSummary, OpenSummary } = await vi.importActual<{
-  ChannelSummary: Decoder<object>;
-  OpenSummary: { channel: (id: string, summary: object) => Summary };
-}>("../mobile/android/src/core/Summaries");
+import { phoneApp } from "./helpers/phone-app";
+import type {
+  PhoneApp,
+  PhoneHttp,
+  PhoneLink,
+  PhoneSummary,
+} from "./helpers/phone-app";
 
 const root = path.join(import.meta.dirname, "..");
 const WITHOUT_PARAMS = {
@@ -78,6 +37,7 @@ const calledBare = (folder: string, pattern: RegExp): string[] =>
     .flatMap((source) => [...source.matchAll(pattern)])
     .map((found) => found.groups?.name ?? "");
 
+let app: PhoneApp;
 let server: BuiltServer;
 const links: PhoneLink[] = [];
 
@@ -91,7 +51,8 @@ const phone = async (
     [hashSecret(key), personId, Date.now()]
   );
   const sent: string[] = [];
-  const http: Http = {
+  const { Link, fetchHttp } = app;
+  const http: PhoneHttp = {
     request: async (asked) => {
       if (typeof asked.body === "string") {
         sent.push(asked.body);
@@ -100,7 +61,7 @@ const phone = async (
     },
     stream: fetchHttp.stream.bind(fetchHttp),
   };
-  const link = new Link(server.url, key, null, Link.OPENING, http);
+  const link = new Link(server.url, key, null, undefined, http);
   links.push(link);
   link.incoming(() => {
     // Only the answers matter here.
@@ -112,6 +73,7 @@ describe.skipIf(!builtServerReady)("a phone's line with the server", () => {
   let owner = "";
 
   beforeAll(async () => {
+    app = await phoneApp();
     server = await builtServer("Pomar");
     server.command("owner", "Ana Prado");
     await server.start({});
@@ -130,7 +92,7 @@ describe.skipIf(!builtServerReady)("a phone's line with the server", () => {
 
   it("answers every call the apps make with no parameters", async () => {
     const { link, sent } = await phone(owner);
-    const { served } = await link.call("snapshot", {}, Snapshot);
+    const { served } = await link.call("snapshot", {}, app.Snapshot);
     const bare = new Set([
       ...calledBare("mobile/android/src", WITHOUT_PARAMS[".ts"]),
       ...calledBare("mobile/ios/Tucano", WITHOUT_PARAMS[".swift"]),
@@ -166,9 +128,11 @@ describe.skipIf(!builtServerReady)("a phone's line with the server", () => {
     }
     expect(refused).toStrictEqual([]);
     // What these answer is what the apps read.
-    await expect(link.call("inbox", {}, Inbox)).resolves.toBeInstanceOf(Inbox);
+    await expect(link.call("inbox", {}, app.Inbox)).resolves.toBeInstanceOf(
+      app.Inbox
+    );
     await expect(
-      link.call("listRoutines", {}, Routine.list)
+      link.call("listRoutines", {}, app.Routine.list)
     ).resolves.toStrictEqual([]);
   }, 60_000);
 
@@ -177,7 +141,7 @@ describe.skipIf(!builtServerReady)("a phone's line with the server", () => {
       "INSERT INTO people (id, name, role, created_at) VALUES ('bia', 'Bia Lima', 'member', 1)"
     );
     const { link } = await phone("bia");
-    await link.call("snapshot", {}, Snapshot);
+    await link.call("snapshot", {}, app.Snapshot);
     await link.call("leave", {});
     const { rows } = await server.admin.query(
       "SELECT 1 FROM people WHERE id = 'bia' AND active"
@@ -187,19 +151,23 @@ describe.skipIf(!builtServerReady)("a phone's line with the server", () => {
 
   it("takes a channel's summary with the time it was read at", async () => {
     const { link } = await phone(owner);
-    const { conversations } = await link.call("snapshot", {}, Snapshot);
+    const { conversations } = await link.call("snapshot", {}, app.Snapshot);
     const conversationId = conversations.find((c) => c.isChannel)?.id ?? "";
-    const read = async (): Promise<Summary> =>
-      OpenSummary.channel(
+    const read = async (): Promise<PhoneSummary> =>
+      app.OpenSummary.channel(
         conversationId,
-        await link.call("channelSummary", { conversationId }, ChannelSummary)
+        await link.call(
+          "channelSummary",
+          { conversationId },
+          app.ChannelSummary
+        )
       );
     const first = await read();
     await link.call("editSummary", first.changed("One"));
     // Read before that one: refused, and nothing is lost.
     await expect(
       link.call("editSummary", first.changed("Two"))
-    ).rejects.toBeInstanceOf(Link.Failure.Refused);
+    ).rejects.toBeInstanceOf(app.Link.Failure.Refused);
     const second = await read();
     expect(second.text).toBe("One");
     await link.call("editSummary", second.changed("Two"));
