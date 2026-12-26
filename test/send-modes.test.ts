@@ -418,7 +418,8 @@ describe('a steer reaches the agent between two tool calls', () => {
     db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] })
     const r = runnerWith(engine)
     await r.send('d1', 'quais tarefas?')
-    await called.opened
+    // A reply that fails before its first call is over ends the wait too, and the checks below say what is missing.
+    await Promise.race([called.opened, r.idle()])
     await r.send('d1', 'mude de plano: só as abertas', [], undefined, undefined, { mode: 'steer' })
     written.open()
     await r.idle()
@@ -435,13 +436,15 @@ describe('a steer reaches the agent between two tool calls', () => {
 })
 
 describe('a steer the reply ended without taking', () => {
-  // An engine that records what each reply was told, so a test can say "this text did reach the agent".
-  function told(rec: string[]): Engine {
+  // An engine that records what each reply was told, so a test can say "this text did reach the agent", and answers
+  // only when the test lets it.
+  function told(rec: string[], until: Promise<void>): Engine {
     const base = fakeEngine('claude', { delayMs: 1 })
     return {
       id: 'claude',
       async *run(turn: Turn) {
         rec.push(turn.prompt)
+        await until
         yield* base.run(turn)
       }
     }
@@ -451,11 +454,13 @@ describe('a steer the reply ended without taking', () => {
     db.saveAgent(agent())
     db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] })
     const rec: string[] = []
-    const r = runnerWith(told(rec))
-    await r.send('d1', 'conte uma história, demore 1 s')
+    const written = latch()
+    const r = runnerWith(told(rec, written.opened))
+    await r.send('d1', 'conte uma história')
     await running(1) // with no tool call ahead of it
     await r.send('d1', 'mude de plano', [], undefined, undefined, { mode: 'steer' })
     expect(mine()).toHaveLength(1) // nothing of it is posted
+    written.open()
     await r.idle()
     const replies = agentMessages()
     expect(replies).toHaveLength(1) // no reply of its own: a steer is the running reply's, not a prompt
@@ -468,12 +473,14 @@ describe('a steer the reply ended without taking', () => {
   it('never goes into a reply running in another thread, nor a thread, seen from the channel', async () => {
     db.saveAgent(agent())
     db.createConversation({ id: 'd1', kind: 'channel', name: 'time', members: ['a1'], threads: true })
-    const r = runnerWith(fakeEngine('claude', { delayMs: 1 }))
-    await r.send('d1', 'comece uma thread, demore 1 s')
+    const written = latch()
+    const r = runnerWith(told([], written.opened))
+    await r.send('d1', 'comece uma thread')
     await running(1) // inside that thread
     await r.send('d1', 'outra coisa, no canal', [], undefined, undefined, { mode: 'steer' })
     const second = mine()[1]!
     expect(second.sendMode).toBeUndefined() // not handed over: it isn't the reply's place
+    written.open()
     await r.idle()
     expect(agentMessages()).toHaveLength(2) // it got a reply of its own
     expect(agentMessages()[1]?.run?.replyTo).toBe(second.id)

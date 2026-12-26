@@ -40,7 +40,7 @@ function seen(list: AccessList, person: string): string[] {
 }
 
 // For the lists made at random, which ask it over a hundred thousand times. An `expect` costs far more than the rule it
-// checks, so only what may be wrong gets to one, and that decides and says it.
+// checks, so only what may be wrong gets to one, and that one decides and reports it.
 const same = (got: unknown, wanted: unknown, where: number | string): void => {
   if (!isDeepStrictEqual(got, wanted)) {
     expect(got, `lists ${where}`).toStrictEqual(wanted)
@@ -115,7 +115,8 @@ describe('what a restore takes away', () => {
       same(lesser(here, structuredClone(here)), here, n)
     }
     expect(cuts).toBeGreaterThan(500)
-  })
+    // 0.3 s on an idle machine, and up to 13.5 s on one of GitHub's with eight other programs for each core.
+  }, 60_000)
 
   it('leaves an admin nothing for later: made a member, they hold no more than they would have', () => {
     const as = (l: AccessList, role: 'admin' | 'member'): AccessList => ({ ...l, people: l.people.map((p) => (p.id === 'bia' ? { ...p, role } : p)) })
