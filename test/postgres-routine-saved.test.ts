@@ -437,6 +437,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
+    it("ends the run of a person's own routine when they delete it", async () => {
+      let change = nothing;
+      const d = await setup(
+        during(async (signal) => {
+          await change(signal);
+        }, answer)
+      );
+      const mine = await d.routines.save(d.writer, {
+        ...d.input,
+        name: "Mine",
+        scope: "me",
+      });
+      const start = await d.chat.runRoutine({ id: d.writer }, mine.id);
+      const ended: unknown[] = [];
+      change = async (signal) => {
+        const told = await d.toldBy(async () => {
+          await expect(
+            d.routines.remove(owner, mine.id)
+          ).rejects.toBeInstanceOf(Refusal);
+          ended.push(await d.reply(start));
+          await d.routines.remove(d.writer, mine.id);
+        });
+        ended.push(await d.reply(start), signal.aborted, told);
+      };
+      await expect(d.settled(start)).resolves.toMatchObject(GONE);
+      expect(ended).toMatchObject([
+        { status: "running" },
+        GONE,
+        true,
+        [{ conversationId: d.channel, personId: d.writer }],
+      ]);
+    }, 60_000);
+
     it("never sends a run that was still waiting when the routine was deleted", async () => {
       const d = await setup();
       await d.replies.stop();
