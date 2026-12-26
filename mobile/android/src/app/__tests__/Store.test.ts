@@ -836,13 +836,13 @@ describe('the look, picked while something else happens', () => {
     server.settings.theme = look.theme
     await store.reload()
     let black = look.black
-    let answer = (_accepted: boolean): void => {}
+    let answer = (_no?: Error | InstanceType<typeof Refused>): void => {}
     let bring: (() => void) | null = null
     let held = false
     const others = line.call
     line.call = (name, params) => {
       const known = others(name, params)
-      if (name === 'setMyTheme') return new Promise((done, fail) => { answer = (accepted) => (accepted ? done(null) : fail(new Refused('no'))) })
+      if (name === 'setMyTheme') return new Promise((done, fail) => { answer = (no) => (no === undefined ? done(null) : fail(no)) })
       if (name !== 'snapshot' || !held) return known
       held = false
       return new Promise((done) => { bring = () => done(known) })
@@ -851,9 +851,10 @@ describe('the look, picked while something else happens', () => {
     const steps: Record<string, (what: string) => unknown> = {
       pick: (what) => void store.setLook(what as Look, (dark) => { black = dark }),
       take,
-      answer: () => answer(true),
-      accept: () => { take(); answer(true) },
-      refuse: () => answer(false),
+      answer: () => answer(),
+      accept: () => { take(); answer() },
+      refuse: () => answer(new Refused('no')),
+      lose: () => answer(new Error('the line went')),
       elsewhere: (theme) => { server.settings.theme = theme },
       told: () => news({ type: 'settings', settings: { workspaceName: 'Me', theme: server.settings.theme!, language: 'pt' } }),
       reload: () => store.reload(),

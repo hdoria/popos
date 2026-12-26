@@ -1335,7 +1335,7 @@ export class Store {
       await this.reloading
       if (picks === this.picks && !this.closed && refused === null && picks.landed(key)) await this.reload()
       if (picks !== this.picks || this.closed) return
-      const end = picks.ended(key, refused === null)
+      const end = picks.ended(key, refused === null, refused !== '')
       if (end.own !== undefined) here?.keep(end.own)
       if (end.keep !== undefined) this.settle(key, end.keep)
       if (end.failed) this.problem = `${t('Não consegui salvar a configuração.')} ${refused ?? ''}`.trim()

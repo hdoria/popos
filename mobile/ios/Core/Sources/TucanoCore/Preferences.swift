@@ -21,7 +21,7 @@ public struct Picks: Sendable {
         public var keep: JSON?
         /// Picked while the other was on its way: send this one now.
         public var next: JSON?
-        /// Accepted: what went with it on this phone, to be kept now.
+        /// Not refused: what went with it on this phone, to be kept now.
         public var own: Bool?
         /// Refused, with nothing newer: what the server had shows again.
         public var failed = false
@@ -70,10 +70,11 @@ public struct Picks: Sendable {
         return picks[key]?.doubted == true
     }
 
-    /// The write on its way ended.
-    public mutating func ended(_ key: String, accepted: Bool) -> Ended {
+    /// The write on its way ended. `answered`: false when the line went before the server's word. It may
+    /// have taken it, so what goes with it here is kept: it only shows with a value that the server has.
+    public mutating func ended(_ key: String, accepted: Bool, answered: Bool = true) -> Ended {
         guard var going = picks[key] else { return Ended() }
-        var end = Ended(keep: accepted && !going.told ? going.sending : nil, own: accepted ? going.own : nil)
+        var end = Ended(keep: accepted && !going.told ? going.sending : nil, own: accepted || !answered ? going.own : nil)
         if going.wanted == going.sending {
             picks[key] = nil
             end.failed = !accepted
@@ -131,9 +132,9 @@ public struct Preferences: Sendable {
     public mutating func landed(_ key: String, under access: Int) -> Bool { access == self.access && picks.landed(key) }
 
     /// The write on its way ended. Nil: the access it was asked under ended before it, and nothing changes.
-    public mutating func ended(_ key: String, accepted: Bool, under access: Int) -> Picks.Ended? {
+    public mutating func ended(_ key: String, accepted: Bool, answered: Bool = true, under access: Int) -> Picks.Ended? {
         guard access == self.access else { return nil }
-        let end = picks.ended(key, accepted: accepted)
+        let end = picks.ended(key, accepted: accepted, answered: answered)
         if let keep = end.keep { settings = settings.having(key, keep) }
         return end
     }
@@ -173,7 +174,7 @@ extension PreferenceKeeper {
             // A state asked for before this answer may be from before the change.
             await reread()
             if refused == nil, preferences.landed(key, under: access) { await reload() }
-            guard let end = preferences.ended(key, accepted: refused == nil, under: access) else { return }
+            guard let end = preferences.ended(key, accepted: refused == nil, answered: refused != "", under: access) else { return }
             ended(end, refused)
             next = end.next
         }

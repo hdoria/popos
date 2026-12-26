@@ -21,7 +21,7 @@ export interface Ended {
   readonly keep?: JSON;
   /** Picked while the other was on its way: send this one now. */
   readonly next?: JSON;
-  /** Accepted: what went with it on this phone, to be kept now. */
+  /** Not refused: what went with it on this phone, to be kept now. */
   readonly own?: boolean;
   /** Refused, with nothing newer: what the server had shows again. */
   readonly failed: boolean;
@@ -104,15 +104,19 @@ export class Picks {
     return going.doubted;
   }
 
-  /** The write on its way ended. */
-  ended(key: string, accepted: boolean): Ended {
+  /**
+   * The write on its way ended. `answered`: false when the line went before the server's word. It may
+   * have taken it, so what goes with it here is kept: it only shows with a value that the server has.
+   */
+  ended(key: string, accepted: boolean, answered = true): Ended {
     const going = this.picks.get(key);
     if (going === undefined) {
       return { failed: false };
     }
     const keep = {
       ...(accepted && !going.told && { keep: going.sending }),
-      ...(accepted && going.own !== undefined && { own: going.own }),
+      ...((accepted || !answered) &&
+        going.own !== undefined && { own: going.own }),
     };
     if (deepEqual(going.wanted, going.sending)) {
       this.picks.delete(key);

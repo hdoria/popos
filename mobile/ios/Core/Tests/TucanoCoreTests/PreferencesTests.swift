@@ -231,7 +231,7 @@ struct PreferencesTests {
     var refused = false
     private var theme: String // what the server has
     private(set) var sent: [String] = []
-    private var answer: CheckedContinuation<Bool, Never>?
+    private var answer: CheckedContinuation<Void, any Error>?
     private var held = false, bringing: CheckedContinuation<Void, Never>?
     private var reading: Task<Void, Never>?
     private var signedOut = false
@@ -262,7 +262,7 @@ struct PreferencesTests {
         Task {
             await choose(look, keepBlack: { self.black = $0 }, write: { value in
                 if case .string(let theme) = value { self.sent.append(theme) }
-                guard await withCheckedContinuation({ self.answer = $0 }) else { throw Link.Failure.refused("no") }
+                try await withCheckedThrowingContinuation { self.answer = $0 }
             }, ended: { end, _ in if end.failed { self.refused = true } })
         }
     }
@@ -272,9 +272,10 @@ struct PreferencesTests {
         switch words.first {
         case "pick": pick(try #require(Look(rawValue: what)))
         case "take": theme = try #require(sent.last)
-        case "answer": answer?.resume(returning: true); answer = nil
+        case "answer": answer?.resume(); answer = nil
         case "accept": try await self.step("take"); try await self.step("answer")
-        case "refuse": answer?.resume(returning: false); answer = nil
+        case "refuse": answer?.resume(throwing: Link.Failure.refused("no")); answer = nil
+        case "lose": answer?.resume(throwing: URLError(.networkConnectionLost)); answer = nil
         case "elsewhere": theme = what
         case "told": preferences.heard(state)
         case "reload": await reload()
