@@ -392,7 +392,7 @@ const targetTitle = (target: ServiceTarget | null): string => {
  * Connects a service: which one, what it asks for, and its own page when it wants a sign-in there. With `again`,
  * signs in again to one that is connected. What is typed goes up and nowhere else, and leaves with the sheet.
  */
-function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismiss: () => void }) {
+export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismiss: () => void }) {
   const store = useStore();
   const [form, setForm] = useState(() => ServiceForm.open(again === undefined ? null : { kind: 'again', connection: again, entry: catalog().entry(again.catalog) }));
   const { target, typed, waited } = form;

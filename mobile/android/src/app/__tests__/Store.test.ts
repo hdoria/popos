@@ -653,7 +653,7 @@ describe('the connected services', () => {
 
   test('a sign-in that came back by the browser is finished here, and says how it ended', async () => {
     await as('admin')
-    const back = { origin: 'http://localhost', code: 'c', state: 's' }
+    const back = { origin: 'http://localhost', code: 'the-code', state: 's' }
     const ends: Json[] = [{ kind: 'connected', name: 'Linear' }, { kind: 'refused', why: 'Too late.' }, { kind: 'inDoubt' }]
     const others = line.call
     line.call = (method, params) => { const x = others(method, params); return method.startsWith('GET') ? ends.shift() : x }
@@ -668,6 +668,7 @@ describe('the connected services', () => {
     expect(store.refusedSignIn).toEqual({ state: 's', why: 'Too late.' })
     expect(await store.finishSignIn(back)).toEqual({ kind: 'inDoubt' })
     expect(store.problem).not.toBe('Too late.')
+    expect(store.problem).not.toContain('the-code')
     await people('member')
     expect(store.refusedSignIn).toBeNull()
   })
