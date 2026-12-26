@@ -75,6 +75,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         throw new Error("An installation is needed");
       }
       sql = new Pool(connection(alpha, "admin"));
+      sql.on("error", () => {});
       pool = await startInstallation(alpha);
       const service: AgentService = {
         model: "test",
@@ -167,7 +168,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return {
         agentId: agent.id,
         conversationId: channel,
-        enabled: true,
+        // Run by hand only: the clock has no part here.
+        enabled: false,
         name: "Calls",
         prompt: "Sum up the open calls",
         schedule: { days: [1], time: "09:00" },
@@ -199,7 +201,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const { id } = await save(boss, input);
         await boss.call("runRoutine", { id });
         await waitFor("the call to the provider", () => calls.length === 1);
-        // Everything is written by then, the end of its runs too: only the commit is left.
+        // When it fires, everything is written, the end of its runs too: only the commit is left.
         await sql.query(`
           CREATE FUNCTION fail_routine() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN RAISE EXCEPTION 'routine commit failed' USING ERRCODE = '${FAILURE}'; END $$;
