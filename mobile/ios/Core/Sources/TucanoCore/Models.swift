@@ -381,20 +381,16 @@ public struct ConnectorTool: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// A recipe agents follow for a kind of task. One an agent proposes waits for the person.
+/// A recipe agents follow for a kind of task.
 public struct Skill: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var name: String
     public var description: String
     public var body: String
     public var agents: [String]
-    public var state: String // active, pending, archived
-    public var replaces: String?
-    public var proposedBy: String?
-    public var reason: String?
-    public var source: String?
+    public var state: String // active, archived
     public var updatedAt: Double
-    enum K: String, CodingKey { case id, name, description, body, agents, state, replaces, proposedBy, reason, source, updatedAt }
+    enum K: String, CodingKey { case id, name, description, body, agents, state, updatedAt }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -403,10 +399,6 @@ public struct Skill: Decodable, Identifiable, Hashable, Sendable {
         body = c.value(.body, "")
         agents = c.value(.agents, [])
         state = c.value(.state, "active")
-        replaces = c.maybe(.replaces)
-        proposedBy = c.maybe(.proposedBy)
-        reason = c.maybe(.reason)
-        source = c.maybe(.source)
         updatedAt = c.value(.updatedAt, 0)
     }
 }
@@ -516,6 +508,7 @@ public struct Snapshot: Decodable, Sendable {
     public var atWork: [AtWork]
     public var served: Served // the methods it answers: an older one sends no list at all
     public var agentAccess: AgentAccess // what this person may do with agents
+    public var proposedIn: [String] // the conversations with a proposal waiting for this person
 
     enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres }
     public init(from d: Decoder) throws {
@@ -544,6 +537,7 @@ public struct Snapshot: Decodable, Sendable {
         agentAccess = AgentAccess(postgres?["agents"])
         replies = ReplyAccess(available: agentAccess.answers, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(postgres, conversations)
+        proposedIn = proposedAtOpening(postgres)
     }
 }
 
@@ -830,14 +824,6 @@ public struct WikiReview: Decodable, Sendable {
 }
 
 // MARK: from the server's own Claude Code and Codex
-
-public struct LocalSkill: Decodable, Identifiable, Hashable, Sendable {
-    public var source: String
-    public var name: String
-    public var description: String?
-    public var origin: String?
-    public var id: String { source }
-}
 
 public struct HarnessMcp: Decodable, Identifiable, Hashable, Sendable {
     public var key: String

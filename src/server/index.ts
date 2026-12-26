@@ -31,6 +31,7 @@ import { PostgresChatPages } from './postgres-chat'
 import { PostgresWhatsApp } from './postgres-whatsapp'
 import { whatsappConfig } from './whatsapp-config'
 import { mailConfig } from './mail-config'
+import { answerVoice, isBridgePath } from './voice-bridge'
 import { voiceConfig } from './voice-config'
 import { startCalls } from './calls'
 import type { Calls } from './calls'
@@ -465,6 +466,18 @@ function atRunnerDoor(req: IncomingMessage, res: ServerResponse, url: URL): bool
   return true
 }
 
+// The voice service, asking for what an agent needs in a call (voice-bridge.ts): its token is its own too.
+function atVoiceBridge(req: IncomingMessage, res: ServerResponse, url: URL): boolean {
+  const bridge = calls?.bridge
+  if (!bridge || !isBridgePath(url.pathname)) {
+    return false
+  }
+  answerVoice(bridge, req, res, url).catch(unavailable(req, res))
+  return true
+}
+
+const forPrograms = (req: IncomingMessage, res: ServerResponse, url: URL): boolean => atRunnerDoor(req, res, url) || atVoiceBridge(req, res, url)
+
 function handle(req: IncomingMessage, res: ServerResponse): void {
   const url = new URL(req.url ?? '/', 'http://x')
   const ip = addressOf(req)
@@ -474,7 +487,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     if (peer !== '127.0.0.1' && peer !== '::1' && peer !== '::ffff:127.0.0.1') return void res.writeHead(404, BASE_HEADERS).end()
     return void checkDatabase().then(() => res.writeHead(204, BASE_HEADERS).end(), unavailable(req, res))
   }
-  if (forAnyone(req, res, url, ip) || atRunnerDoor(req, res, url)) return
+  if (forAnyone(req, res, url, ip) || forPrograms(req, res, url)) return
   if (!OPEN_PATHS.has(url.pathname) && !signedInPath(url.pathname)) return notOnPostgresYet(req, res)
   // A one-time code (pair-codes.ts), traded for a key of the device's own: the phone posts it here,
   // and so does the page a browser's /?code= opens (opening it spends nothing: see pair-http.ts).
@@ -1051,7 +1064,7 @@ try {
   serveWikiChanges(postgresChat, pool)
   serveWikiReview(postgresChat, pool)
   if (voice) {
-    calls = startCalls(postgresChat, pool, { config: voice, installationId: database.installation.id, who: signedInHere })
+    calls = startCalls(postgresChat, pool, { config: voice, installation: { id: database.installation.id, name: workspaceName }, services: service, who: signedInHere })
   } else {
     await endCalls(pool)
   }

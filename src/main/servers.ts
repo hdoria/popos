@@ -15,7 +15,7 @@ import { isOutsideLink } from '../shared/links'
 import { frameMayLeave } from '../shared/mini-app-kit'
 import { CALM_MS, isPreviewOf, isServerFile, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage } from '../shared/servers'
 import type { ServerFace, ServerNote } from '../shared/servers'
-import { mediaGiven } from '../shared/server-media'
+import { isOwnPage, mediaGiven } from '../shared/server-media'
 import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
 import { cameraOff } from './camera-off'
@@ -103,6 +103,8 @@ const notFinished = async (detail: string): Promise<void> => {
 
 export class Servers {
   private views = new Map<string, WebContentsView>() // kept while the app runs: going back and forth is instant
+  // What the server answered each view with last, by its address then.
+  private readonly loaded = new WeakMap<WebContents, string>()
   private owned = new Set<string>() // the servers whose page draws the way back itself, as it is now
   // How each server's page last said it shows.
   private readonly faces = new Map<string, ServerFace>()
@@ -368,7 +370,7 @@ export class Servers {
     const ses = session.fromPartition(`persist:server-${s.id}`)
     if (!this.guarded.has(ses)) {
       guard(ses, s.origin, {
-        is: (sender) => this.views.get(s.id)?.webContents === sender,
+        is: (sender) => this.views.get(s.id)?.webContents === sender && isOwnPage(this.loaded.get(sender) ?? '', s.origin),
         mayUseCamera: async () => await this.mayUseCamera(s.id),
         seen: () => this.seen(s.id)
       })
@@ -400,7 +402,7 @@ export class Servers {
         return { action: 'deny' }
       })
     }
-    // One of the server's files (a PDF, say): in this view it would replace the page, with no way back,
+    // One of the server's files (a PDF, say) or an agent's page: in this view it would replace the page, with no way back,
     // so it gets a window of its own, on screen once there's something to show. One that isn't shown but
     // saved (a .docx) is downloaded from this view, as before, and leaves no empty window behind.
     const openFile = (url: string): void => {
@@ -430,7 +432,7 @@ export class Servers {
     })
     wc.on('did-create-window', fence)
     const stay = (event: { preventDefault: () => void }, url: string): void => {
-      const file = isServerFile(url, s.origin)
+      const file = isServerFile(url, s.origin) || (onServer(url, s.origin) && new URL(url).pathname.startsWith('/preview/'))
       if (onServer(url, s.origin) && !file) return
       event.preventDefault()
       if (file) openFile(url)
@@ -476,6 +478,7 @@ export class Servers {
     // the server's address too, but never gets here). Unless what answered is the proxy in front of
     // a server that isn't up yet (502, 503): a blank page otherwise, so taken as not loading.
     wc.on('did-navigate', (_e, url, code) => {
+      this.loaded.set(wc, url)
       this.unhang(s.id)
       this.own(s.id, false)
       if (!onServer(url, s.origin)) return
