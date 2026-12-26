@@ -232,7 +232,7 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         case .routine(let id): ["kind": "routine", "id": id]
         }
         return ["id": id, "at": at, "conversationId": conversationId,
-                "text": text, "author": from, "threadId": threadId as Any,
+                "text": deleted ? "" : written, "author": from, "threadId": threadId as Any,
                 "failed": failed, "asked": asked, "noNews": noNews,
                 "deletedAt": (deleted ? at : nil) as Any] // when doesn't matter: that it was
     }
