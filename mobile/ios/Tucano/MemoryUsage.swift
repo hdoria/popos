@@ -178,7 +178,7 @@ struct UsageScreen: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Por modelo").font(.headline)
                             ForEach(models, id: \.model) { m in
-                                HStack { Text(Models.label(m.model)).font(.subheadline); Spacer(); Text(UsageBar.tokens(m.tokens)).font(.caption.monospacedDigit()).foregroundStyle(Theme.text2) }
+                                HStack { Text(m.model.isEmpty ? String(localized: "padrão") : AiCatalog.shared.name(of: m.model)).font(.subheadline); Spacer(); Text(UsageBar.tokens(m.tokens)).font(.caption.monospacedDigit()).foregroundStyle(Theme.text2) }
                             }
                         }
                         .card()

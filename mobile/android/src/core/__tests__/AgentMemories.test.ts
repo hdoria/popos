@@ -44,7 +44,7 @@ describe('what agents keep of the conversations', () => {
     const all = new MemoryShelf(server)
     const reading = all.load()
     void new MemoryShelf(server, 'vera').load()
-    expect(server.calls.map((c) => [c.method, c.params])).toEqual([['agentMemories', {}], ['agentMemories', { agentId: 'vera' }]])
+    expect(server.calls.map((c) => [c.method, c.params])).toEqual([['agentMemories', { agentId: null }], ['agentMemories', { agentId: 'vera' }]])
     expect(all.list).toBeNull()
     server.calls[0].answer({ more: true, memories: [memory('m2', { editedBy: 'bia', editedAt: 9, used: false, canEdit: false }), memory('m1')] })
     await reading
@@ -170,6 +170,41 @@ describe('what agents keep of the conversations', () => {
     server.calls[3].answer(list(memory('m1')))
     expect(await second).toBe(true)
     expect(ids(shelf)).toEqual(['m1'])
+  })
+
+  test('signed out, nothing read stays, and what was on its way brings nothing back', async () => {
+    const { server, shelf, one } = await shelfWith(memory('m1'), memory('m2'))
+    shelf.editing = one('m1')
+    const removing = shelf.remove(one('m2'))
+    const reading = shelf.load()
+    shelf.forget()
+    expect([shelf.list, shelf.editing]).toEqual([null, null])
+    server.calls[1].answer(list(memory('m1'), memory('m2')))
+    server.calls[0].answer()
+    await Promise.all([reading, removing])
+    expect([shelf.list, shelf.failed]).toEqual([null, false])
+    expect(server.calls).toHaveLength(2)
+  })
+
+  test('out of a conversation, its memories go at once, with the one being changed, and the rest is read again', async () => {
+    const { server, shelf, one } = await shelfWith(memory('m1', { conversationId: 'closed' }), memory('m2'))
+    const before = shelf.load()
+    shelf.editing = one('m1')
+    const leaving = shelf.left('closed')
+    expect([ids(shelf), shelf.editing]).toEqual([['m2'], null])
+    server.calls[0].answer(list(memory('m1', { conversationId: 'closed' }), memory('m2')))
+    await settle()
+    expect(ids(shelf)).toEqual(['m2'])
+    server.calls[1].answer(list(memory('m2'), memory('m3')))
+    await Promise.all([before, leaving])
+    expect(ids(shelf)).toEqual(['m2', 'm3'])
+  })
+
+  test('out of another conversation, the one being changed stays open', async () => {
+    const { shelf, one } = await shelfWith(memory('m1'))
+    shelf.removing = one('m1')
+    void shelf.left('closed')
+    expect(shelf.removing?.id).toBe('m1')
   })
 
   test('whoever shows it hears each change', async () => {

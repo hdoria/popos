@@ -504,7 +504,6 @@ struct Composer: View {
     @FocusState private var focused: Bool
     @State private var pickPhotos = false
     @State private var pickFiles = false
-    @State private var kept: Set<String> = [] // replies handed to the wiki from here
 
     var body: some View {
         VStack(spacing: 10) {
@@ -532,21 +531,6 @@ struct Composer: View {
                     }
                     .padding(.horizontal, 12)
                 }
-            } else if let reply = keepable {
-                // What to do with the reply that just came: hand it to the wiki.
-                HStack(spacing: 8) {
-                    Button {
-                        kept.insert(reply.id)
-                        MessageRow.keep(reply, store)
-                    } label: {
-                        Label("Guardar na wiki", systemImage: "books.vertical").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                            .padding(.horizontal, 12).frame(minHeight: 36).background(Theme.panel, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .transition(.opacity)
             }
             if let sending = draft.sending {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Enviando \(sending)…").font(.caption).foregroundStyle(Theme.text2); Spacer() }.padding(.horizontal, 16)
@@ -662,19 +646,11 @@ struct Composer: View {
         .padding(.top, 10)
         .background(Theme.bg)
         .tint(Theme.accent)
-        .animation(.spring(duration: 0.3), value: keepable?.id)
         .disabled(draft.posting)
         .onDisappear { dictation.stop() }
     }
 
     private var canSend: Bool { draft.hasContent }
-
-    /// The conversation's last word, when it's an agent's answer nobody kept yet.
-    private var keepable: Message? {
-        guard thread == nil, draft.text.isEmpty, draft.images.isEmpty, draft.docs.isEmpty, let m = store.last(in: conversationId),
-              m.isAnswer, !kept.contains(m.id) else { return nil }
-        return m
-    }
 
     private var placeholder: String {
         guard let c = store.conversation(conversationId) else { return String(localized: "Mensagem") }
@@ -768,20 +744,21 @@ extension UIImage {
 
 
 /// Takes the view along while the reply being written grows, only when the person is at the end:
-/// someone reading further up isn't pulled down. Only this redraws as the words arrive.
+/// someone reading further up isn't pulled down. Only this redraws as the words arrive. iOS 17 can't
+/// tell where the person is reading, so there the view stays where it is.
 private struct FollowTail: View {
     let live: LiveText
     let atBottom: Bool
     let proxy: ScrollViewProxy
     var body: some View {
         Color.clear
-            .onChange(of: live.text) { if atBottom { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: live.text) { if #available(iOS 18.0, *), atBottom { proxy.scrollTo("end", anchor: .bottom) } }
     }
 }
 
 /// Whether the end of the conversation is on screen, from where the scroll is (iOS 18), and the
 /// view kept there while what's below grows (a reply, a picture that loads). iOS 17 can't read the
-/// scroll: there the view follows the end always.
+/// scroll: there only a new message takes the view to the end.
 private struct FollowsEnd: ViewModifier {
     @Binding var atBottom: Bool
     let proxy: ScrollViewProxy

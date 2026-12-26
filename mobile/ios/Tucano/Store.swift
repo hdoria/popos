@@ -42,11 +42,13 @@ final class Store {
                 routines = []
                 artifacts = []
                 connectors = []
-                skills = []
+                skillBook.left()
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
-                replyBook = ReplyBook()
+                // The same book: a new one starts its clock over, and a read from before would pass for a later one.
+                replyBook.open(ReplyAccess(available: false, paused: false))
+                for shelf in shelves.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
                 visit += 1
@@ -61,21 +63,19 @@ final class Store {
     }
     var settings = Settings()
     private(set) var served = Served() // the methods this Tucano answers
+    private(set) var agentAccess = AgentAccess() // what this person may do with agents
     var agents: [Agent] = []
     var conversations: [Conversation] = []
     var approvals: [Approval] = []
     var routines: [Routine] = []
     var memories: [Memory] = []
     var connectors: [Connector] = []
-    var skills: [Skill] = []
     var artifacts: [Artifact] = []
     var computers: [String: ComputerInfo] = [:] // by agent
     var browsers: [String: BrowserView] = [:] // by agent
     var isolatedComputers = false // agents can have an isolated Linux computer (Docker is there)
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
-    var asks: [Ask] = [] // work handed down the tree (OrgScreen), open or just ended
-    var org = false // this Tucano knows who answers to whom (an older one doesn't: nothing of it shows)
     var people: [Person] = []
     var former: [Person] = [] // those who left, for what they wrote before
     var you: String?
@@ -85,6 +85,7 @@ final class Store {
     @ObservationIgnored private var replyBook = ReplyBook()
     private var replyNews = 0 // goes up with every change to the replies but their words
     private let deciding = Turns() // proposals with a decision on its way
+    @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxReads = Reread()
     var inbox: Inbox? // nil: an older server
@@ -97,7 +98,11 @@ final class Store {
     private(set) var revision = 0 // goes up with every change to the messages, for the lists that read them
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
+    private var lostCreation: LostCreation?
     var wikiRevision = 0 // goes up when the wiki changed
+    var peopleRevision = 0 // goes up when the server tells of the people, the same ones too (a permission changed)
+    var invitesRevision = 0 // goes up when the open invites changed, or may have (a new snapshot)
+    private(set) var aiRevision = 0 // goes up when what agents may answer through changed
     /// The conversations on screen, the top one last (a thread's sheet over its channel): their
     /// notifications stay quiet, and the server keeps the top one read.
     private(set) var onScreen: [String] = []
@@ -111,7 +116,7 @@ final class Store {
     @ObservationIgnored private var reloading: Task<Void, Never>? // the snapshot on its way, for whoever asks meanwhile
     var problem: String? // an action that didn't go through, for a banner
     var notice: String? // something that went well, for a moment
-    @ObservationIgnored private var loaded = false // a snapshot came, at least once
+    private(set) var loaded = false // a snapshot came, at least once: what is here isn't from the cache
 
     init(server: Server, token: String) {
         let local = Offline(server.id)
@@ -269,13 +274,14 @@ final class Store {
             guard !stopped, phase != .signedOut else { return }
             settings = snap.settings
             served = snap.served
+            agentAccess = snap.agentAccess
             agents = snap.agents
             conversations = snap.conversations
             approvals = snap.approvals
             routines = snap.routines
             memories = snap.memories
             connectors = snap.connectors
-            skills = snap.skills
+            skillBook.opened(snap.skills)
             isolatedComputers = snap.isolatedComputers
             artifacts = snap.artifacts
             computers = Dictionary(snap.computers.map { ($0.agentId, $0) }, uniquingKeysWith: { $1 })
@@ -309,13 +315,12 @@ final class Store {
             needsName = snap.needsName
             inboxReads.told()
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
-            asks = snap.asks
-            org = snap.org
             serverZone = snap.serverZone
             replyBook.open(snap.replies, snap.atWork)
             lives.removeAll()
             replyNews += 1
             revision += 1
+            invitesRevision += 1
             loaded = true
             phase = .live
             loadOpenReplies(snap.proposedIn)
@@ -331,6 +336,7 @@ final class Store {
     }
 
     private func apply(_ e: Event) {
+        if case .agent(let a) = e { skillBook.heard(e, was: agent(a.id)) } else { skillBook.heard(e) }
         switch e {
         case .message(let m):
             index.put(m)
@@ -354,6 +360,7 @@ final class Store {
             conversations.removeAll { $0.id == id }
             replyBook.forget(id)
             repliesChanged(id)
+            if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
         case .messagesRemoved(let ids):
             index.remove(ids)
             bump()
@@ -364,35 +371,37 @@ final class Store {
         case .memoryRemoved(let id): memories.removeAll { $0.id == id }
         case .connector(let c): upsert(&connectors, c)
         case .connectorRemoved(let id): connectors.removeAll { $0.id == id }
-        case .skill(let k): upsert(&skills, k)
-        case .skillRemoved(let id): skills.removeAll { $0.id == id }
         case .artifact(let a): upsert(&artifacts, a)
         case .computer(let c): computers[c.agentId] = c
         case .browser(let b): browsers[b.agentId] = b
         case .settings(let s): settings = s
         case .wiki: wikiRevision += 1
+        case .invites: invitesRevision += 1
         case .people(let list, let gone):
             people = list
+            peopleRevision += 1
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
         case .inbox(let i?):
             inboxReads.told()
             inbox = i
         case .inbox(nil): Task { await readInbox() }
-        case .asks(let list): asks = list
+        case .ai: aiRevision += 1
         case .agentReplies(let id, let list):
             // A question asked, answered or closed says so only here: the server sends no inbox with it.
             if replyBook.heard(id, list) { Task { await readInbox() } }
             repliesChanged(id)
         // Only the row that shows the words redraws.
         case .agentDraft(let id, let replyId, let draft): if replyBook.wrote(id, replyId, draft) { showWords(id) }
-        case .agentAccess(let available):
-            replyBook.access.available = available
+        case .agentAccess(let access):
+            agentAccess = access
+            replyBook.access.available = access.answers
             replyNews += 1
             loadOpenReplies()
         case .agentsPaused(let paused):
             replyBook.access.paused = paused
             replyNews += 1
+        case .skillsChanged: break // the SkillBook heard it
         case .other: break
         }
     }
@@ -415,6 +424,13 @@ final class Store {
 
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
     func serves(_ need: String...) -> Bool { served.all(need) }
+    /// May create agents and change them: the server says who, whatever their role.
+    var managesAgents: Bool { agentAccess.manage && serves("createAgent", "updateAgent") }
+    /// An AI service can write what a new agent does, from a few words.
+    var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
+    /// What may be done to this agent: its form, bringing it back, or nothing.
+    func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
+    func editsChannel(_ c: Conversation) -> Bool { c.edited(by: you, among: people) }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -587,10 +603,10 @@ final class Store {
             .filter { $0.attempt == .goOn ? serves("continueAgentReply") : serves("retryAgentReply") }
     }
 
-    /// The server cancelled it: there is nothing to try.
-    func refusedReply(_ conversationId: String, thread: String?) -> AgentReply? {
+    /// Ended badly, with nothing to try.
+    func replyOver(_ conversationId: String, thread: String?) -> AgentReply? {
         _ = replyNews
-        return phase == .live ? replyBook.refused(conversationId, thread: thread) : nil
+        return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
     }
 
     /// Another go at it would be refused: it was repeated already, here or on another device.
@@ -692,6 +708,14 @@ final class Store {
     var typedWords: [String: [String: String]] = [:]
 
     @ObservationIgnored private var visit = 0 // goes up when this phone is signed out
+
+    /// The memories a screen shows, of every agent or of one: what it read goes when this person may no longer read it.
+    func memoryShelf(agentId: String?) -> MemoryShelf {
+        let shelf = MemoryShelf(self, agentId: agentId)
+        shelves.add(shelf)
+        return shelf
+    }
+
     func isDeciding(_ reply: AgentReply) -> Bool { deciding.has(reply.proposal?.id ?? "") }
 
     enum Decided { case ended(ToolProposal), unconfirmed }
@@ -758,12 +782,6 @@ final class Store {
         try await request("setMyName", ["name": .string(name), "about": .string(about)])
         needsName = false
     }
-    /// Someone answers and approves for me until then; nil ends it.
-    func delegate(to person: String?, until: Date?) async throws {
-        var p: [String: JSON] = ["to": person.map(JSON.string) ?? .null]
-        if let until { p["until"] = .number((until.timeIntervalSince1970 * 1000).rounded()) }
-        try await request("setDelegation", p)
-    }
     /// Leaving this Tucano for good: access ends, and what was mine alone (DMs, memories, my routines) goes now.
     func leave() async throws { try await request("leave") }
     func watch(_ r: Routine, _ on: Bool) async { await act("watchRoutine", ["id": .string(r.id), "on": .bool(on)], failed: String(localized: "Não consegui mudar o aviso.")) }
@@ -825,14 +843,19 @@ final class Store {
 
     // MARK: what the "Tucano completo" did, now here: the same calls its page makes
 
-    /// A call whose refusal the form shows: it throws the server's own words.
+    /// A call whose refusal the form shows: it throws the server's own words. `late`: what to say when
+    /// the answer takes too long, for a call that may.
     @discardableResult
-    func request(_ method: String, _ params: [String: JSON] = [:]) async throws -> JSON? {
-        do { return try await link.call(method, params) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
+    func request(_ method: String, _ params: [String: JSON] = [:], late: String? = nil) async throws -> JSON? {
+        do { return try await link.call(method, params) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
     }
 
-    func request<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type) async throws -> T {
-        guard let json = try await request(method, params) else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
+    /// As the invites ask (InviteLine): a protocol takes no default.
+    @discardableResult
+    func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? { try await request(method, params, late: nil) }
+
+    func request<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type, late: String? = nil) async throws -> T {
+        guard let json = try await request(method, params, late: late) else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
         return try json.decode(T.self)
     }
 
@@ -851,38 +874,59 @@ final class Store {
     }
 
     // agents
-    /// An agent's whole record, as the server keeps it, with the person's changes on top.
-    func saveAgent(_ agent: [String: JSON], channels: [String]) async throws {
-        try await request("saveAgent", ["agent": .object(agent), "channelIds": .array(channels.map(JSON.string))])
+    /// Makes the agent and puts it in its channels: its id, or nil when this person doesn't see it.
+    /// Made, it stays, even when a channel doesn't take it.
+    func createAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String? {
+        let id = try await makeAgent(f, handleTyped: handleTyped)
+        let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if agent(id) == nil { await reload() }
+        guard agent(id) != nil else {
+            // The server would leave it out of the channels too, and say nothing.
+            problem = String(localized: "\(name) foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.")
+            return nil
+        }
+        var left: [String] = []
+        for c in f.channelChanges(id, since: AgentFields(), in: conversations) {
+            do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
+        }
+        if !left.isEmpty { problem = String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
+        return id
     }
-    /// Whom an agent answers to (nil: no one), keeping everything else of it and its channels.
-    func setBoss(_ agent: Agent, _ boss: String?) async throws {
-        var r = agent.raw
-        r["reportsTo"] = boss.map(JSON.string)
-        try await saveAgent(r, channels: conversations.filter { $0.isChannel && $0.members.contains(agent.id) }.map(\.id))
+    /// The agent with this name that a creation made though its answer never came.
+    func madeBefore(_ name: String) -> Agent? { lostCreation?.made(named: name, among: agents) }
+    /// Makes the agent; asked again after an answer that never came, goes on with the one it made.
+    private func makeAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String {
+        if let lost = lostCreation {
+            if madeBefore(f.name) == nil { await reload() }
+            if let made = madeBefore(f.name) {
+                var was = lost.asked
+                was.name = made.name; was.handle = handleTyped ? made.handle : f.handle
+                if let p = f.changes(made.id, since: was) { try await request("updateAgent", p) }
+                lostCreation = nil
+                return made.id
+            }
+        }
+        let before = Set(agents.map(\.id))
+        do {
+            return try await request("createAgent", f.creation(handleTyped: handleTyped), as: Agent.self).id
+        } catch let r as Refusal where r.offline {
+            lostCreation = LostCreation(asked: f, before: before)
+            throw r
+        }
     }
-    /// Whether an agent is the person's entry point, over the sectors, keeping everything else of it.
-    func setEntry(_ agent: Agent, _ on: Bool) async throws {
-        var r = agent.raw
-        r["entry"] = .bool(on)
-        try await saveAgent(r, channels: conversations.filter { $0.isChannel && $0.members.contains(agent.id) }.map(\.id))
+    /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves.
+    func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields) async throws {
+        if let p = now.changes(id, since: was) { try await request("updateAgent", p) }
+        for c in now.channelChanges(id, since: was, in: conversations) { try await setMembers(c.id, c.agentIds) }
     }
-    /// A sector's name and what it solves, kept on its head (empty: none), with everything else of it as it was.
-    func setSector(_ head: Agent, name: String, does: String) async throws {
-        var r = head.raw
-        r["sectorName"] = .string(name)
-        r["sectorDoes"] = .string(does)
-        try await saveAgent(r, channels: conversations.filter { $0.isChannel && $0.members.contains(head.id) }.map(\.id))
+    /// What an agent for this job would be told. Nothing is saved.
+    func draftAgent(_ job: String, ai: AiChoice?) async throws -> JobDraft {
+        var p: [String: JSON] = ["job": .string(job.trimmingCharacters(in: .whitespacesAndNewlines))]
+        if let ai { p["ai"] = ai.json }
+        return try await request("draftAgent", p, as: JobDraft.self, late: String(localized: "O rascunho está demorando demais. Tente de novo daqui a pouco."))
     }
-    /// The work handed down that is still out, between agents this person sees.
-    var openAsks: [Ask] { asks.filter { $0.isOpen && agent($0.from) != nil && agent($0.to) != nil } }
-    /// Where a piece of handed work was delivered, as a list names it: "#dados", or "DM".
-    func place(_ conversationId: String) -> String? {
-        guard let c = conversation(conversationId) else { return nil }
-        return c.isChannel ? "#\(c.name)" : String(localized: "DM")
-    }
-    /// Opens a request where it lives: its thread in a channel, or the direct conversation it is in.
-    func open(_ ask: Ask) { open(conversation: ask.conversationId, root: ask.workThread) }
+    /// What is connected here for an agent to answer through.
+    func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }
     /// Opens where an agent is at work.
     func openWork(_ w: AtWork) {
         if let thread = w.threadId { open(conversation: w.conversationId, root: thread) } else { go(.chat(w.conversationId)) }
@@ -892,11 +936,6 @@ final class Store {
         go(c.isChannel ? .thread(id, root) : .chat(id))
     }
     func archiveAgent(_ id: String, _ archived: Bool) async throws { try await request("archiveAgent", ["id": .string(id), "archived": .bool(archived)]) }
-    /// The Tuca's conversation: where agents get made by talking.
-    func tuca() async throws -> String? {
-        guard case .object(let o)? = try await request("ensureTuca") else { return nil }
-        return o["conversationId"]?.plain
-    }
 
     // channels
     func createChannel(_ name: String) async throws -> String? { try await request("createChannel", ["name": .string(name)])?.plain }
@@ -920,8 +959,26 @@ final class Store {
     func updateTool(_ connector: String, _ tool: String, _ patch: [String: JSON]) async { await act("updateTool", ["connectorId": .string(connector), "name": .string(tool), "patch": .object(patch)], failed: String(localized: "Não consegui mudar a ferramenta.")) }
 
     // skills
-    func saveSkill(_ skill: [String: JSON]) async throws { try await request("saveSkill", ["skill": .object(skill)]) }
-    func skillVersions(_ id: String) async throws -> [SkillVersion] { try await request("skillVersions", ["skillId": .string(id)], as: [SkillVersion].self) }
+    @ObservationIgnored private lazy var skillBook = SkillBook { [weak self] method, params in try await self?.request(method, params) }
+    /// The skills as this person may see and change them.
+    var library: SkillLibrary { SkillLibrary(skillBook.skills, admin: isAdmin) }
+    func readSkills() async { await skillBook.read() }
+    /// Throws the server's words, for the form.
+    func saveSkill(_ form: SkillForm) async throws { try await skillBook.save(form) }
+    func skillVersions(_ id: String) async throws -> [SkillVersion] { try await skillBook.versions(id, admin: isAdmin) }
+    func archiveSkill(_ s: Skill, _ archived: Bool) async -> Bool { said(await skillBook.archive(s, archived), failed: String(localized: "Não consegui arquivar.")) }
+    func removeSkill(_ s: Skill) async -> Bool { said(await skillBook.remove(s), failed: String(localized: "Não consegui apagar.")) }
+    func restoreSkill(_ s: Skill, _ v: SkillVersion) async -> Bool { said(await skillBook.restore(s, v), failed: String(localized: "Não consegui voltar.")) }
+    /// Whether it went through; what the server refused goes to the banner.
+    private func said(_ end: SkillChange, failed: String) -> Bool {
+        switch end {
+        case .done: return true
+        case .busy: return false
+        case .failed(let error):
+            if let no = error as? Refusal, !no.offline { problem = "\(failed) \(no.why)" } else { problem = failed }
+            return false
+        }
+    }
 
     // settings
     func updateSettings(_ patch: [String: JSON]) async { await act("updateSettings", ["patch": .object(patch)], failed: String(localized: "Não consegui salvar a configuração.")) }

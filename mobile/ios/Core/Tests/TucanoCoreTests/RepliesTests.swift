@@ -134,13 +134,38 @@ struct RepliesTests {
     @Test("one the server cancelled is said, with nothing to try, unless nobody asked for it")
     func refused() throws {
         let b = book(try reply("r2", "refused", #""reason":"revoked","threadId":"t""#, request: "m2"), try reply("r1", "failed"))
-        #expect(b.refused("c", thread: nil)?.id == "r2")
-        #expect(b.refused("c", thread: "t")?.id == "r2")
-        #expect(b.refused("c", thread: "u") == nil)
+        #expect(b.over("c", thread: nil, archived: none)?.id == "r2")
+        #expect(b.over("c", thread: "t", archived: none)?.id == "r2")
+        #expect(b.over("c", thread: "u", archived: none) == nil)
         #expect(b.attempts("c", thread: nil, archived: none).isEmpty)
-        #expect(book(try reply("r1", "refused", #""picked":"lead""#)).refused("c", thread: nil) == nil)
-        #expect(book(try reply("r2", "done"), try reply("r1", "refused")).refused("c", thread: nil) == nil)
-        #expect(book(try reply("r2", "running", #""picked":"lead","reading":true"#), try reply("r1", "refused")).refused("c", thread: nil)?.id == "r1")
+        #expect(book(try reply("r1", "refused", #""picked":"lead""#)).over("c", thread: nil, archived: none) == nil)
+        #expect(book(try reply("r2", "done"), try reply("r1", "refused")).over("c", thread: nil, archived: none) == nil)
+        #expect(book(try reply("r2", "running", #""picked":"lead","reading":true"#), try reply("r1", "refused")).over("c", thread: nil, archived: none)?.id == "r1")
+    }
+
+    @Test("one that failed and takes no other go is still said: access changed, or its agent was archived")
+    func over() throws {
+        let late = #""reason":"timeout""#
+        let shut = book(try reply("r1", "failed", late + #","attemptUnavailable":true"#))
+        #expect(shut.attempts("c", thread: nil, archived: none).isEmpty)
+        #expect(shut.over("c", thread: nil, archived: none)?.id == "r1")
+        let put = book(try reply("r1", "failed", late))
+        #expect(put.over("c", thread: nil, archived: none) == nil)
+        #expect(put.attempts("c", thread: nil, archived: { _ in true }).isEmpty)
+        #expect(put.over("c", thread: nil, archived: { _ in true })?.id == "r1")
+        // The choice held that agent, and there may be others to choose: it still has its go.
+        #expect(book(try reply("r1", "failed", late + #","picked":"choosing""#)).over("c", thread: nil, archived: { _ in true }) == nil)
+        #expect(book(try reply("r1", "failed", #""reason":"revoked""#)).over("c", thread: nil, archived: none) == nil)
+        #expect(book(try reply("r1", "cancelled", #""attemptUnavailable":true"#)).over("c", thread: nil, archived: none) == nil)
+    }
+
+    @Test("a failure someone has to see to is told from one that passes")
+    func lasting() throws {
+        for reason in ["not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit"] {
+            #expect(try reply("r", "failed", #""reason":"\#(reason)""#).lasting)
+        }
+        for reason in ["timeout", "empty", "interrupted", "something-new"] { #expect(try !reply("r", "failed", #""reason":"\#(reason)""#).lasting) }
+        #expect(try !reply("r", "failed").lasting)
     }
 
     @Test("one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so")
@@ -192,6 +217,21 @@ struct RepliesTests {
         #expect(AgentReply.fit("a" + faces).utf16.count == 999)
     }
 
+    @Test("a read asked for before signing out does not reach the next session")
+    func signingOut() throws {
+        var b = book()
+        for _ in 0..<5 { _ = b.reading() }
+        let before = b.reading()
+        b.open(ReplyAccess(available: false, paused: false))
+        b.open(ReplyAccess(available: true, paused: false))
+        b.read("c", since: before, [try reply("old", "running")])
+        #expect(b.going("c", thread: nil).isEmpty)
+        let after = b.reading()
+        b.read("c", since: after, [try reply("new", "running")])
+        b.read("c", since: before, [try reply("old", "running")])
+        #expect(b.going("c", thread: nil).map(\.id) == ["new"])
+    }
+
     @Test("of two reads on their way, the one that went out last stands")
     func overlappingReads() throws {
         var b = book()
@@ -232,8 +272,8 @@ struct RepliesTests {
         if case .event(.inbox(let inbox))? = Incoming.parse(event: "message", data: #"{"event":{"type":"inbox"}}"#) {
             #expect(inbox == nil)
         } else { Issue.record("inbox") }
-        if case .event(.agentAccess(let available))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_access","access":{"service":"unavailable","manage":false}}}"#) {
-            #expect(!available)
+        if case .event(.agentAccess(let access))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_access","access":{"service":"unavailable","manage":false}}}"#) {
+            #expect(!access.answers)
         } else { Issue.record("agent_access") }
         if case .event(.agentsPaused(let paused))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agents_paused","paused":true}}"#) {
             #expect(paused)
@@ -353,6 +393,37 @@ struct RepliesTests {
         let went15 = try b.answered(message("Já vi"))
         #expect(went15)
         #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
+    }
+
+    @Test("the words that became a message are not shown again, even if their reply is still at work")
+    func wordsGone() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "Bom dia")
+        let went = try b.answered(message("Bom dia, Ana."))
+        #expect(went)
+        // It answered someone else: this one goes on.
+        let since = b.reading()
+        b.read("c", since: since, [try reply("r1", "running", #""draft":"Bom dia""#)])
+        #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
+        #expect(b.words("c", "r1").isEmpty)
+    }
+
+    @Test("the message ends a reply still said to be waiting")
+    func answeredWaiting() throws {
+        var b = book(try reply("r1", "pending"))
+        let went = try b.answered(message("Bom dia, Ana."))
+        #expect(went)
+        #expect(b.going("c", thread: nil).isEmpty)
+    }
+
+    @Test("words of a conversation this person left are not kept for when they come back")
+    func wordsLeft() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "De antes")
+        b.forget("c")
+        let since = b.reading()
+        b.read("c", since: since, [try reply("r1", "running", #""draft":"De agora""#)])
+        #expect(b.words("c", "r1") == "De agora")
     }
 
     @Test("who is at work, wherever it is: from the opening, then from the news")

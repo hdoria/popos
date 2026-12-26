@@ -13,7 +13,7 @@ import { AgentFace, PersonFace } from '../ui/Components';
 import { Field, Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { alpha, body, useTheme } from '../ui/Theme';
-import { AnimatedVisibility, DropdownMenu, MenuItem, Spinner, keepInWiki, useHapticFeedback } from './Chat';
+import { AnimatedVisibility, DropdownMenu, MenuItem, Spinner, useHapticFeedback } from './Chat';
 import { rememberDictation, type Dictation } from './TalkDictation';
 
 /** A photo ready to go with a message: as the agents get it (a JPEG, base64), and its thumbnail. A file that isn't a photo too, as it is. */
@@ -70,7 +70,6 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
   const [attach, setAttach] = useState(false);
   const attachAnchor = useRef<ComponentRef<typeof View>>(null);
   const [sending, setSending] = useState<string | null>(null); // a file going up, by name
-  const [kept, setKept] = useState<ReadonlySet<string>>(new Set()); // replies handed to the wiki from here
   const [loadingPhotos, setLoadingPhotos] = useState(0); // photos still being read
   const [readingFiles, setReadingFiles] = useState(false);
 
@@ -172,13 +171,6 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
     store.keepDraft('',conversationId,thread);
   };
 
-  // The conversation's last word, when it's an agent's answer nobody kept yet.
-  let keepable = null;
-  if (thread == null && text.length === 0 && images.length === 0 && docs.length === 0) {
-    const m = store.last(conversationId);
-    if (m?.isAnswer === true && !kept.has(m.id)) keepable = m;
-  }
-
   // What's typed after the last @, while it's being typed.
   let mentionQuery: string | null = null;
   {
@@ -222,21 +214,6 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
         {options.map((a) => <MentionChip key={`agent-${a.id}`} name={a.name} face={<AgentFace agent={a} size={24} />} onClick={() => mention(a.handle)} />)}
         {people.map((p) => <MentionChip key={`person-${p.id}`} name={p.name} face={<PersonFace person={p} size={24} />} onClick={() => mention(p.handle)} />)}
       </ScrollView>
-    );
-  } else if (keepable != null) {
-    const m = keepable;
-    // What to do with the reply that just came: hand it to the wiki.
-    suggestions = (
-      <View style={{ alignSelf: 'stretch', paddingHorizontal: 12, flexDirection: 'row' }}>
-        <Pressable
-          onPress={() => { setKept(new Set([...kept, m.id])); keepInWiki(m, store, haptic); }}
-          accessibilityRole="button"
-          style={{ minHeight: 36, borderRadius: 18, overflow: 'hidden', backgroundColor: T.panel, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}
-        >
-          <Icon name={Icons.AutoMirrored.Rounded.LibraryBooks} size={16} color={T.text} />
-          <Text style={[body(13, 'semibold'), { color: T.text }]}>{t('Guardar na wiki')}</Text>
-        </Pressable>
-      </View>
     );
   }
 

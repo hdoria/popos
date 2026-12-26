@@ -71,7 +71,11 @@ public final class MemoryShelf {
     private let server: any MemoryServer
     private let agentId: String?
     private let turns = Turns()
+    /// The one whose words are being changed, and the one asked about before it goes for good.
+    public var editing: AgentMemory?
+    public var removing: AgentMemory?
     @ObservationIgnored private var reads = Reread()
+    @ObservationIgnored private var forgotten = 0
     @ObservationIgnored private var reading: Task<Void, Never>?
 
     public init(_ server: any MemoryServer, agentId: String? = nil) {
@@ -82,6 +86,28 @@ public final class MemoryShelf {
     /// That one has a change on its way.
     public func busy(_ id: String) -> Bool { turns.has(id) }
 
+    /// This phone was signed out: nothing read stays, nor comes in with an answer still on its way.
+    public func forget() {
+        forgotten += 1
+        reads = Reread()
+        list = nil
+        failed = false
+        editing = nil
+        removing = nil
+    }
+
+    /// This person reads that conversation no more: what is from there goes at once, and the server says what is left.
+    public func left(_ conversationId: String) async {
+        if editing?.conversationId == conversationId { editing = nil }
+        if removing?.conversationId == conversationId { removing = nil }
+        if var now = list {
+            now.memories.removeAll { $0.conversationId == conversationId }
+            list = now
+        }
+        reads.told()
+        await load()
+    }
+
     /// Read from the server: over when nothing is left to read, for everyone who asked meanwhile. A read is shared, so
     /// a screen that goes away doesn't stop it.
     public func load() async {
@@ -90,8 +116,10 @@ public final class MemoryShelf {
     }
 
     private func read() async {
-        let answer = try? await server.request("agentMemories", agentId.map { ["agentId": .string($0)] } ?? [:])
+        let before = forgotten
+        let answer = try? await server.request("agentMemories", ["agentId": agentId.map(JSON.string) ?? .null])
         let read = try? answer?.decode(AgentMemoryList.self)
+        guard before == forgotten else { return }
         let (keep, again) = reads.ended()
         if keep, let read { list = read }
         if !again { failed = read == nil }
@@ -118,6 +146,7 @@ public final class MemoryShelf {
     /// again before it lets go.
     private func change(_ id: String, _ ask: @MainActor () async throws -> Void, done: (inout [AgentMemory]) -> Void) async throws -> Bool {
         let went = try await turns.run(id) {
+            let before = forgotten
             var refused: Error?
             do {
                 try await ask()
@@ -126,8 +155,10 @@ public final class MemoryShelf {
                     list = now
                 }
             } catch { refused = error }
-            reads.told()
-            await load()
+            if before == forgotten {
+                reads.told()
+                await load()
+            }
             if let refused { throw refused }
             return true
         }

@@ -20,6 +20,7 @@ export function useMemoryShelf(agentId: string | null = null): MemoryShelf {
   const shown = useTabShown();
   const [shelf] = useState(() => new MemoryShelf(store, agentId));
   useSyncExternalStore(shelf.subscribe, shelf.getVersion);
+  useEffect(() => store.shows(shelf), [store, shelf]);
   const live = store.phase === 'live' && store.serves('agentMemories');
   useEffect(() => {
     if (live && shown) void shelf.load();
@@ -38,10 +39,8 @@ export function AgentMemories({ shelf, named }: { shelf: MemoryShelf; named: boo
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
-  const [editing, setEditing] = useState<AgentMemory | null>(null);
-  const [removing, setRemoving] = useState<AgentMemory | null>(null);
   if (!store.serves('agentMemories')) return null;
-  const { list } = shelf;
+  const { list, editing, removing } = shelf;
   const waiting = list === null && !shelf.failed;
 
   const remove = (m: AgentMemory) =>
@@ -79,22 +78,22 @@ export function AgentMemories({ shelf, named }: { shelf: MemoryShelf; named: boo
             <Line store={store} m={m} named={named} />
             {m.canEdit ? (
               <View style={{ flexDirection: 'row', gap: 8, paddingTop: 2 }}>
-                <SmallButton title={t('Editar')} enabled={!shelf.busy(m.id)} onClick={() => setEditing(m)} />
-                <SmallButton title={t('Apagar')} destructive enabled={!shelf.busy(m.id)} onClick={() => setRemoving(m)} />
+                <SmallButton title={t('Editar')} enabled={!shelf.busy(m.id)} onClick={() => { shelf.editing = m; }} />
+                <SmallButton title={t('Apagar')} destructive enabled={!shelf.busy(m.id)} onClick={() => { shelf.removing = m; }} />
               </View>
             ) : null}
           </View>
         ))}
         {list?.more === true ? <Text style={[body(13), { color: T.text3, paddingVertical: 10 }]}>{t('Há memórias mais antigas que não aparecem aqui.')}</Text> : null}
       </View>
-      {editing !== null ? <AgentMemoryEditor key={editing.id} shelf={shelf} memory={editing} onDismiss={() => setEditing(null)} /> : null}
+      {editing !== null ? <AgentMemoryEditor key={editing.id} shelf={shelf} memory={editing} onDismiss={() => { shelf.editing = null; }} /> : null}
       {removing !== null ? (
         <Confirm
           title={t('Apagar esta memória?')}
           message={t('Não dá pra desfazer.')}
           action={t('Apagar de vez')}
           destructive
-          onDismiss={() => setRemoving(null)}
+          onDismiss={() => { shelf.removing = null; }}
           onConfirm={() => remove(removing)}
         />
       ) : null}

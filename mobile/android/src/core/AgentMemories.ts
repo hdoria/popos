@@ -73,7 +73,8 @@ export class MemoryShelf {
   /** The last read didn't come: what shows may be old. */
   failed = false
   private readonly turns = new Turns()
-  private readonly reads = new Reread()
+  private reads = new Reread()
+  private open: { readonly editing?: AgentMemory; readonly removing?: AgentMemory } = {}
   private reading = Promise.resolve()
   private version = 0
   private readonly listeners = new Set<() => void>()
@@ -95,6 +96,39 @@ export class MemoryShelf {
     return this.turns.has(id)
   }
 
+  /** The one whose words are being changed. */
+  get editing(): AgentMemory | null { return this.open.editing ?? null }
+  set editing(memory: AgentMemory | null) {
+    this.open = memory === null ? {} : { editing: memory }
+    this.changed()
+  }
+
+  /** The one asked about before it goes for good. */
+  get removing(): AgentMemory | null { return this.open.removing ?? null }
+  set removing(memory: AgentMemory | null) {
+    this.open = memory === null ? {} : { removing: memory }
+    this.changed()
+  }
+
+  /** This phone was signed out: nothing read stays, nor comes in with an answer still on its way. */
+  forget(): void {
+    this.reads = new Reread()
+    this.list = null
+    this.failed = false
+    this.open = {}
+    this.changed()
+  }
+
+  /** This person reads that conversation no more: what is from there goes at once, and the server says what is left. */
+  left(conversationId: string): Promise<void> {
+    const kept = (m: AgentMemory | undefined): boolean => m?.conversationId !== conversationId
+    if (!kept(this.open.editing ?? this.open.removing)) this.open = {}
+    if (this.list !== null) this.list = { ...this.list, memories: this.list.memories.filter(kept) }
+    this.changed()
+    this.reads.told()
+    return this.load()
+  }
+
   /** Read from the server: over when nothing is left to read, for everyone who asked meanwhile. */
   load(): Promise<void> {
     if (this.reads.ask()) this.reading = this.read()
@@ -102,17 +136,19 @@ export class MemoryShelf {
   }
 
   private async read(): Promise<void> {
+    const { reads } = this
     let list: AgentMemoryList | null
     try {
-      list = decodeList(await this.server.request('agentMemories', this.agentId === null ? {} : { agentId: this.agentId }))
+      list = decodeList(await this.server.request('agentMemories', { agentId: this.agentId }))
     } catch {
       list = null
     }
-    const { keep, again } = this.reads.ended()
+    if (reads !== this.reads) return
+    const { keep, again } = reads.ended()
     if (keep && list !== null) this.list = list
     if (!again) this.failed = list === null
     this.changed()
-    if (again && this.reads.ask()) await this.read()
+    if (again && reads.ask()) await this.read()
   }
 
   /** New words for it: from then on it is for whoever reads the conversation now. */
@@ -132,13 +168,16 @@ export class MemoryShelf {
   private async change(id: string, ask: () => Promise<unknown>, done: (all: readonly AgentMemory[]) => readonly AgentMemory[]): Promise<boolean> {
     try {
       const went = await this.turns.run(id, async () => {
+        const { reads } = this
         this.changed()
         try {
           await ask()
           if (this.list !== null) this.list = { ...this.list, memories: done(this.list.memories) }
         } finally {
-          this.reads.told()
-          await this.load()
+          if (reads === this.reads) {
+            reads.told()
+            await this.load()
+          }
         }
         return true
       })

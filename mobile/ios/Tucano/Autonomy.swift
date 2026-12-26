@@ -2,43 +2,30 @@ import SwiftUI
 import TucanoCore
 
 /// How far agents go on their own, as on the computer (src/shared/actions.ts in the app): a level,
-/// the guard against text from outside, and a rule per kind of action. For every agent (Settings),
-/// or for one, where "Padrão" follows Settings; plus, for one agent, the tools approved for good.
+/// the guard against text from outside, and a rule per kind of action. For every agent: on this
+/// server none has its own.
 struct AutonomyScreen: View {
-    var agentId: String? // nil: every agent (Settings)
     @Environment(Store.self) private var store
-    @State private var confirmingFree: String?? // the level waiting on the "no guardrails" yes (nil inside: Padrão)
+    @State private var confirmingFree = false
 
-    private var agent: Agent? { agentId.flatMap { store.agent($0) } }
     private var settings: [String: JSON] { store.settings.raw }
-    private var own: [String: JSON] { agentId == nil ? settings : (agent?.raw ?? [:]) }
     private var readOnly: Bool { !store.isAdmin }
-
-    private var globalLevel: String { settings["autonomy"]?.plain ?? "normal" }
-    private var level: String? { own["autonomy"]?.plain } // the agent's own, or Settings'
-    private var effective: String { level ?? globalLevel }
+    private var level: String { settings["autonomy"]?.plain ?? "normal" }
     private var guardOn: Bool {
-        // As guardOf on the computer: the nearest switch says; unsaid, on, unless it acts with no guardrails.
-        if case .bool(let b)? = own["outsideGuard"] { return b }
-        if agentId != nil {
-            if level == "free" { return false }
-            if case .bool(let b)? = settings["outsideGuard"] { return b }
-        }
-        return effective != "free"
+        // As guardOf on the computer: unsaid, on, unless they act with no guardrails.
+        if case .bool(let b)? = settings["outsideGuard"] { return b }
+        return level != "free"
     }
-    private var rules: [String: String] { if case .object(let o)? = own["actionRules"] { o.compactMapValues(\.plain) } else { [:] } }
-    private var globalRules: [String: String] { if case .object(let o)? = settings["actionRules"] { o.compactMapValues(\.plain) } else { [:] } }
+    private var rules: [String: String] { if case .object(let o)? = settings["actionRules"] { o.compactMapValues(\.plain) } else { [:] } }
 
     var body: some View {
         Form {
             Section {
-                if agentId != nil { levelRow(nil) }
                 ForEach(Autonomy.levels, id: \.self) { levelRow($0) }
-            } header: { Text(agentId == nil ? String(localized: "Todos os agentes") : String(localized: "Quanto \(agent?.name ?? "") faz por conta própria")) } footer: {
+            } header: { Text("Todos os agentes") } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(Autonomy.hint(effective))
-                    if effective == "free" && store.isShared { Text("Vale quando quem pede é quem cuida do agente, quem cobre essa pessoa ou um admin. Num pedido de outra pessoa, o que é sensível espera o ok de quem cuida.") }
-                    if agentId != nil && level == nil { Text("“Padrão” segue Configurações: \(Autonomy.label(globalLevel).lowercased()).") }
+                    Text(Autonomy.hint(level))
+                    if level == "free" && store.isShared { Text("Vale quando quem pede é quem cuida do agente, quem cobre essa pessoa ou um admin. Num pedido de outra pessoa, o que é sensível espera o ok de quem cuida.") }
                 }
             }
             Section {
@@ -51,72 +38,53 @@ struct AutonomyScreen: View {
             }
             Section {
                 NavigationLink {
-                    ActionRulesScreen(rules: rules, fallback: fallback, readOnly: readOnly) { patch("actionRules", .object($0.mapValues(JSON.string))) }
+                    ActionRulesScreen(rules: rules, fallback: Autonomy.levelMode(level), readOnly: readOnly) { patch("actionRules", .object($0.mapValues(JSON.string))) }
                 } label: {
                     LabeledContent("Ajustar ação por ação", value: rules.isEmpty ? String(localized: "pelo nível") : String(localized: "\(rules.count) ajustadas"))
                 }
             } footer: { Text("Commit, push, apagar, enviar, publicar, pagar…: cada um pode pedir antes, ser feito sozinho ou nunca.") }
-            if let a = agent { AlwaysAllowed(agent: a) }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Autonomia")
         .navigationBarTitleDisplayMode(.inline)
         .tint(Theme.accent)
-        .confirmationDialog("Deixar agir sem travas?", isPresented: Binding(get: { confirmingFree != nil }, set: { if !$0 { confirmingFree = nil } }), titleVisibility: .visible) {
-            Button("Sem travas", role: .destructive) { if let l = confirmingFree { set(l) }; confirmingFree = nil }
+        .confirmationDialog("Deixar agir sem travas?", isPresented: $confirmingFree, titleVisibility: .visible) {
+            Button("Sem travas", role: .destructive) { patch("autonomy", .string("free")) }
         } message: {
             Text("Envia, apaga, publica, paga e clica sem te perguntar. Só pede o que você marcou pra pedir: uma ferramenta de alto risco ou uma regra sua. A proteção contra texto de fora fica desligada: um e-mail ou uma página podem trazer instruções de outra pessoa, e ele pode agir por elas. Dá pra ligar de novo logo abaixo. Tudo fica nos passos de cada resposta.")
         }
     }
 
-    /// One level (nil: "Padrão", an agent following Settings), checked when it's the one.
-    private func levelRow(_ l: String?) -> some View {
-        let on = agentId == nil ? effective == l : level == l
-        return Button {
-            guard !on, !readOnly else { return }
+    private func levelRow(_ l: String) -> some View {
+        Button {
+            guard l != level, !readOnly else { return }
             // Going to "Sem travas" asks first, as on the computer.
-            if (l ?? globalLevel) == "free" && effective != "free" { confirmingFree = .some(l) } else { set(l) }
+            if l == "free" { confirmingFree = true } else { patch("autonomy", .string(l)) }
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(l.map(Autonomy.label) ?? String(localized: "Padrão")).foregroundStyle(Theme.text)
-                    if let l { Text(Autonomy.short(l)).font(.caption).foregroundStyle(Theme.text3) }
+                    Text(Autonomy.label(l)).foregroundStyle(Theme.text)
+                    Text(Autonomy.short(l)).font(.caption).foregroundStyle(Theme.text3)
                 }
                 Spacer()
-                if on { Image(systemName: "checkmark").foregroundStyle(Theme.actionText).fontWeight(.semibold) }
+                if l == level { Image(systemName: "checkmark").foregroundStyle(Theme.actionText).fontWeight(.semibold) }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? [.isSelected] : [])
-    }
-
-    private func set(_ l: String?) { patch("autonomy", l.map(JSON.string) ?? .null) }
-
-    /// What a kind does when its own rule says nothing (the app's actionMode, without the agent's own rule).
-    private func fallback(_ kind: String) -> String? {
-        if agentId == nil { return Autonomy.levelMode(globalLevel) }
-        if let l = level, l != "normal" { return Autonomy.levelMode(l) }
-        return globalRules[kind] ?? (level == nil ? Autonomy.levelMode(globalLevel) : nil)
+        .accessibilityAddTraits(l == level ? [.isSelected] : [])
     }
 
     private func patch(_ key: String, _ value: JSON) {
         guard !readOnly else { return }
-        if agentId == nil { Task { await store.updateSettings([key: value]) }; return }
-        guard let a = agent else { return }
-        var r = a.raw
-        r[key] = value == .null ? nil : value
-        let channels = store.conversations.filter { $0.isChannel && $0.members.contains(a.id) }.map(\.id)
-        Task {
-            do { try await store.saveAgent(r, channels: channels) } catch { store.problem = error.localizedDescription }
-        }
+        Task { await store.updateSettings([key: value]) }
     }
 }
 
 /// One row per action that matters, each with what the agent does about it; "Pelo nível" clears the row.
 struct ActionRulesScreen: View {
     @State var rules: [String: String]
-    let fallback: (String) -> String?
+    let fallback: String? // what a kind does when its own rule says nothing; nil: it depends on the tool
     let readOnly: Bool
     let save: ([String: String]) -> Void
 
@@ -145,46 +113,8 @@ struct ActionRulesScreen: View {
     }
 
     private func byLevel(_ kind: String) -> String {
-        if let m = fallback(kind) { return Autonomy.mode(m).lowercased() }
+        if let m = fallback { return Autonomy.mode(m).lowercased() }
         return kind == "browser" || kind == "apps" ? Autonomy.mode("ask").lowercased() : String(localized: "pede só se a ferramenta for sensível")
-    }
-}
-
-/// The sensitive tools approved for good from an approval ("Sempre permitir"): each can go back to asking.
-struct AlwaysAllowed: View {
-    let agent: Agent
-    @Environment(Store.self) private var store
-
-    private var list: [String] { if case .array(let a)? = agent.raw["autoApprove"] { a.compactMap(\.plain) } else { [] } }
-
-    var body: some View {
-        Section {
-            if list.isEmpty {
-                Text("Nada. Quando você aprova com “Sempre permitir”, a ferramenta aparece aqui.").font(.callout).foregroundStyle(Theme.text3)
-            }
-            ForEach(list, id: \.self) { rule in
-                let parts = rule.split(separator: ":", maxSplits: 1).map(String.init)
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text((parts.count > 1 ? parts[1] : rule).replacingOccurrences(of: "_", with: " ")).font(.subheadline.weight(.medium))
-                        Text(store.connectors.first { $0.id == parts.first }?.name ?? (parts.first == "computador" ? String(localized: "Computador") : String(localized: "conector"))).font(.caption).foregroundStyle(Theme.text3)
-                    }
-                    Spacer()
-                    if store.isAdmin {
-                        Button("Voltar a pedir") { revoke(rule) }.font(.caption.weight(.semibold)).buttonStyle(.bordered).controlSize(.small)
-                    }
-                }
-            }
-        } header: { Text("Sempre permitido, sem pedir") }
-    }
-
-    private func revoke(_ rule: String) {
-        var r = agent.raw
-        r["autoApprove"] = .array(list.filter { $0 != rule }.map(JSON.string))
-        let channels = store.conversations.filter { $0.isChannel && $0.members.contains(agent.id) }.map(\.id)
-        Task {
-            do { try await store.saveAgent(r, channels: channels) } catch { store.problem = error.localizedDescription }
-        }
     }
 }
 

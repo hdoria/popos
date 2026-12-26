@@ -18,6 +18,7 @@ const MB = 1024 * 1024;
 
 // Half the soft ceiling is 100, and a person's share of it 50.
 const room: Room = {
+  downloadsAtOnce: 1,
   hardBytes: 400,
   lineBytes: 60,
   lineCalls: 3,
@@ -56,6 +57,7 @@ describe(mayOpen, () => {
 
   it("runs with a soft ceiling of 128 MB, eight shares and a hard limit of 256 MB", () => {
     expect(OPENING_ROOM).toStrictEqual({
+      downloadsAtOnce: 1,
       hardBytes: 256 * MB,
       lineBytes: 32 * MB,
       lineCalls: 16,

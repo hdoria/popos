@@ -15,10 +15,10 @@ import { NameSheet } from '../screens/Join'
 import { MemoryScreen, UsageScreen } from '../screens/MemoryUsage'
 import { MoreScreen } from '../screens/More'
 import { OnboardingFlow } from '../screens/Onboarding'
-import { OrgScreen } from '../screens/OrgScreen'
 import { PeopleScreen } from '../screens/People'
 import { SettingsScreen } from '../screens/Settings'
 import { SkillScreen, SkillsScreen } from '../screens/Skills'
+import { TextLink } from '../core/TextLink'
 import { AgentScreen, RoutinesScreen, TeamScreen } from '../screens/Team'
 import { InboxScreen, TodayScreen } from '../screens/Today'
 import {
@@ -200,16 +200,19 @@ function Tabs({ switchServer }: { switchServer: () => void }) {
   const openUrl = useCallback(
     (url: string) => {
       const reach = store.reachable(url)
-      let host: string | null = null
-      let serverHost: string | null = null
-      try {
-        host = new URL(url).hostname
-        serverHost = new URL(store.server.origin).hostname
-      } catch {}
-      if (reach !== null) store.page = reach
-      else if (host !== null && host === serverHost) store.page = url
-      else if (url.startsWith('tucano-wiki:')) nav.open(Route.Wiki(decodeURIComponent(url.slice('tucano-wiki:'.length))))
-      else void Linking.openURL(url).catch(() => {})
+      if (reach !== null) {
+        store.page = reach
+        return
+      }
+      const to = TextLink.decide(url, store.server.origin)
+      switch (to.kind) {
+        case 'wiki': nav.open(Route.Wiki(to.title)); break
+        case 'chat': if (store.conversation(to.id) !== null) nav.open(Route.Chat(to.id)); break
+        case 'agent': if (store.agent(to.id) !== null) nav.open(Route.Agent(to.id)); break
+        case 'server': store.page = url; break
+        case 'outside': void Linking.openURL(url).catch(() => {}); break
+        case 'refuse': break
+      }
     },
     [store, nav],
   )
@@ -315,7 +318,6 @@ function Destination({ entry }: { entry: Entry }) {
     case 'thread': return <ChatScreen conversationId={route.conversationId} threadRootId={route.rootId} />
     case 'agent': return <AgentScreen agentId={route.id} />
     case 'wiki': return <WikiPageScreen title={route.title} />
-    case 'org': return <OrgScreen />
     case 'routines': return <RoutinesScreen />
     case 'memory': return <MemoryScreen />
     case 'approvals': return <ApprovalsScreen />
@@ -335,7 +337,7 @@ function Destination({ entry }: { entry: Entry }) {
     case 'wikiSchema': return <WikiSchemaScreen />
     case 'wikiHistory': return <WikiHistoryScreen title={route.title} />
     case 'autonomy': return <AutonomyScreen />
-    case 'actionRules': return <ActionRulesScreen agentId={route.agentId} />
+    case 'actionRules': return <ActionRulesScreen />
     case 'browser': return <BrowserScreen agentId={route.agentId} />
   }
 }

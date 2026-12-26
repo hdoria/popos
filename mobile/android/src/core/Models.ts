@@ -1,5 +1,6 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
+import { AgentAccess } from './AgentAccess'
 import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
 import { Served } from './Served'
@@ -330,17 +331,9 @@ export class Agent {
   readonly computerKind: string | null
   readonly browser: boolean
   readonly kind: string | null
-  /** The agent it answers to (Org.ts): that one hands it work. */
-  readonly reportsTo: string | null
-  /** On a sector's head: the sector's name; unset: "Setor de <name>". */
-  readonly sectorName: string | null
-  /** On a sector's head: what the sector solves, in a line, read by the other heads. */
-  readonly sectorDoes: string | null
-  /** The person chose it as an entry point (Org.entries): over the sectors, in none. */
-  readonly entry: boolean
   /** A drawn character (open-bot-avatar), as its page draws it. */
   readonly avatar: JSON | null
-  /** Everything the server sent, kept so a save sends back the fields the app doesn't show. */
+  /** Everything the server sent: the form reads from it what no other screen shows. */
   readonly raw: Record<string, JSON>
 
   constructor(f: AgentInit) {
@@ -360,10 +353,6 @@ export class Agent {
     this.computerKind = f.computerKind ?? null
     this.browser = f.browser ?? false
     this.kind = f.kind ?? null
-    this.reportsTo = f.reportsTo ?? null
-    this.sectorName = f.sectorName ?? null
-    this.sectorDoes = f.sectorDoes ?? null
-    this.entry = f.entry ?? false
     this.avatar = f.avatar ?? null
     this.raw = f.raw ?? {}
   }
@@ -406,10 +395,6 @@ export class Agent {
       computerKind: c.str('computerKind'),
       browser: c.bool('browser', false),
       kind: c.str('kind'),
-      reportsTo: c.str('reportsTo'),
-      sectorName: c.str('sectorName'),
-      sectorDoes: c.str('sectorDoes'),
-      entry: c.bool('entry', false),
       avatar: c.maybe('avatar', Decodable.json),
       raw: c.o,
     })
@@ -435,6 +420,10 @@ export class Conversation {
   readonly owner: string | null
   /** A channel's maker. */
   readonly createdBy: string | null
+  /** A channel only its own people read. */
+  readonly closed: boolean
+  /** A conversation between two people, with no agents of its own. */
+  readonly pair: boolean
   /** Who answers a message that names no agent (lead | auto), and which one leads. */
   readonly answers: string | null
   readonly lead: string | null
@@ -450,6 +439,8 @@ export class Conversation {
     this.summary = f.summary ?? null
     this.owner = f.owner ?? null
     this.createdBy = f.createdBy ?? null
+    this.closed = f.closed ?? false
+    this.pair = f.pair ?? false
     this.answers = f.answers ?? null
     this.lead = f.lead ?? null
     this.archived = f.archived ?? false
@@ -484,6 +475,8 @@ export class Conversation {
       summary: c.str('summary'),
       owner: c.str('owner'),
       createdBy: c.str('createdBy'),
+      closed: arr(at(c.o, 'people')) !== undefined,
+      pair: c.bool('pair', false),
       answers: c.str('answers'),
       lead: c.str('lead'),
       archived: c.bool('archived', false),
@@ -540,83 +533,6 @@ export const Author = {
         return { kind: 'system' }
     }
   },
-}
-
-export type AskInit = Init<Ask, 'id', 'isOpen' | 'workThread'>
-
-/**
- * Work an agent handed to one below it: a thread in that one's channel (or DM), which goes back to
- * where it was asked from when it ends.
- */
-export class Ask {
-  readonly id: string
-  readonly from: string
-  readonly to: string
-  readonly conversationId: string
-  readonly rootId: string
-  readonly text: string
-  /** open | done | failed | cancelled */
-  readonly state: string
-  /** The message with a question that waits on whoever asked. */
-  readonly asking: string | null
-  /** The approval its work last stopped on (Tucano 0.2.34): shown, and approved, where it was asked. */
-  readonly approval: string | null
-  /** The thread it's worked in, when asked inside another's. */
-  readonly threadId: string | null
-  readonly createdAt: number
-  readonly dueAt: number | null
-
-  constructor(f: AskInit) {
-    this.id = f.id
-    this.from = f.from ?? ''
-    this.to = f.to ?? ''
-    this.conversationId = f.conversationId ?? ''
-    this.rootId = f.rootId ?? ''
-    this.text = f.text ?? ''
-    this.state = f.state ?? 'open'
-    this.asking = f.asking ?? null
-    this.approval = f.approval ?? null
-    this.threadId = f.threadId ?? null
-    this.createdAt = f.createdAt ?? 0
-    this.dueAt = f.dueAt ?? null
-  }
-
-  get isOpen(): boolean {
-    return this.state === 'open'
-  }
-
-  /** The thread the work happens in: its own, or the one it was asked inside. */
-  get workThread(): string {
-    return this.threadId ?? this.rootId
-  }
-
-  copy(p: Partial<AskInit> = {}): Ask {
-    return new Ask({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): Ask {
-    const c = keyed(json)
-    return new Ask({
-      id: c.need('id', Decodable.string),
-      from: c.str('from', ''),
-      to: c.str('to', ''),
-      conversationId: c.str('conversationId', ''),
-      rootId: c.str('rootId', ''),
-      text: c.str('text', ''),
-      state: c.str('state', 'open'),
-      asking: c.str('asking'),
-      approval: c.str('approval'),
-      threadId: c.str('threadId'),
-      createdAt: c.dbl('createdAt', 0),
-      dueAt: c.dbl('dueAt'),
-    })
-  }
-
-  static list: Decodable<Ask[]> = (json) => listOf(Ask)(json)
 }
 
 export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer'>
@@ -1044,19 +960,15 @@ export class ConnectorTool {
 
 export type SkillInit = Init<Skill, 'id'>
 
-/** A recipe agents follow for a kind of task. One an agent proposes waits for the person. */
+/** A recipe agents follow for a kind of task. */
 export class Skill {
   readonly id: string
   readonly name: string
   readonly description: string
   readonly body: string
   readonly agents: string[]
-  /** active, pending, archived */
+  /** active, archived */
   readonly state: string
-  readonly replaces: string | null
-  readonly proposedBy: string | null
-  readonly reason: string | null
-  readonly source: string | null
   readonly updatedAt: number
 
   constructor(f: SkillInit) {
@@ -1066,10 +978,6 @@ export class Skill {
     this.body = f.body ?? ''
     this.agents = f.agents ?? []
     this.state = f.state ?? 'active'
-    this.replaces = f.replaces ?? null
-    this.proposedBy = f.proposedBy ?? null
-    this.reason = f.reason ?? null
-    this.source = f.source ?? null
     this.updatedAt = f.updatedAt ?? 0
   }
 
@@ -1090,10 +998,6 @@ export class Skill {
       body: c.str('body', ''),
       agents: c.strs('agents'),
       state: c.str('state', 'active'),
-      replaces: c.str('replaces'),
-      proposedBy: c.str('proposedBy'),
-      reason: c.str('reason'),
-      source: c.str('source'),
       updatedAt: c.dbl('updatedAt', 0),
     })
   }
@@ -1302,13 +1206,12 @@ export class Snapshot {
   readonly needsName: boolean
   readonly inbox: Inbox | null
   /** Work handed down the tree, open or just ended; none from an older server. */
-  readonly asks: Ask[]
-  /** This server knows who answers to whom: an older one sends no list at all. */
-  readonly org: boolean
   readonly replies: ReplyAccess
   readonly atWork: AtWork[]
   /** The methods it answers: an older server sends no list at all. */
   readonly served: Served
+  /** What this person may do with agents. */
+  readonly agentAccess: AgentAccess
   /** The conversations with a proposal waiting for this person. */
   readonly proposedIn: string[]
   /** The time zone the server's clock is in, which routines run by. */
@@ -1334,11 +1237,10 @@ export class Snapshot {
     this.you = f.you ?? null
     this.needsName = f.needsName ?? false
     this.inbox = f.inbox ?? null
-    this.asks = f.asks ?? []
-    this.org = f.org ?? false
     this.replies = f.replies ?? { available: false, paused: false }
     this.atWork = f.atWork ?? []
     this.served = f.served ?? new Served()
+    this.agentAccess = f.agentAccess ?? new AgentAccess()
     this.proposedIn = f.proposedIn ?? []
     this.serverZone = f.serverZone ?? null
   }
@@ -1356,6 +1258,8 @@ export class Snapshot {
     const bounds = obj(c.maybe('since', Decodable.json))
     const settings = c.value('settings', new Settings(), Settings)
     const conversations = c.value('conversations', [], Conversation.list)
+    const postgres = at(c.o, 'postgres')
+    const agentAccess = AgentAccess.decode(at(obj(postgres), 'agents') ?? null)
     return new Snapshot({
       since: bounds ? Object.fromEntries(Object.entries(bounds).filter((pair): pair is [string, number] => typeof pair[1] === 'number')) : null,
       settings,
@@ -1376,11 +1280,10 @@ export class Snapshot {
       you: c.str('you'),
       needsName: c.bool('needsName', false),
       inbox: c.maybe('inbox', Inbox),
-      asks: c.value('delegations', [], Ask.list),
-      org: c.maybe('delegations', Ask.list) !== null,
-      replies: { available: at(obj(at(obj(at(c.o, 'postgres')), 'agents')), 'service') === 'available', paused: at(settings.raw, 'paused') === true },
-      atWork: atWorkAtOpening(at(c.o, 'postgres'), conversations),
+      replies: { available: agentAccess.answers, paused: at(settings.raw, 'paused') === true },
+      atWork: atWorkAtOpening(postgres, conversations),
       served: c.maybe('postgres', Served) ?? new Served(),
+      agentAccess,
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
       serverZone: str(at(obj(at(c.o, 'postgres')), 'timeZone')) ?? null,
     })
@@ -1406,6 +1309,8 @@ export class Person {
   readonly delegateUntil: number | null
   readonly seenAt: number | null
   readonly devices: number | null
+  /** A member who sees only what was picked for them (src/shared/access.ts restricted). */
+  readonly limited: boolean
 
   constructor(f: PersonInit) {
     this.id = f.id
@@ -1416,6 +1321,7 @@ export class Person {
     this.delegateUntil = f.delegateUntil ?? null
     this.seenAt = f.seenAt ?? null
     this.devices = f.devices ?? null
+    this.limited = f.limited ?? false
   }
 
   get isAdmin(): boolean {
@@ -1469,6 +1375,7 @@ export class Person {
       delegateUntil: c.dbl('delegateUntil'),
       seenAt: c.dbl('seenAt'),
       devices: c.int('devices'),
+      limited: c.str('role') === 'member' && at(obj(at(c.o, 'access')) ?? {}, 'mode') === 'picked',
     })
   }
 
@@ -2324,41 +2231,6 @@ export class WikiReview {
 }
 
 // from the server's own Claude Code and Codex
-
-export type LocalSkillInit = Init<LocalSkill, 'source' | 'name', 'id'>
-
-export class LocalSkill {
-  readonly source: string
-  readonly name: string
-  readonly description: string | null
-  readonly origin: string | null
-
-  constructor(f: LocalSkillInit) {
-    this.source = f.source
-    this.name = f.name
-    this.description = f.description ?? null
-    this.origin = f.origin ?? null
-  }
-
-  get id(): string {
-    return this.source
-  }
-
-  copy(p: Partial<LocalSkillInit> = {}): LocalSkill {
-    return new LocalSkill({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): LocalSkill {
-    const c = keyed(json, true)
-    return new LocalSkill({ source: c.need('source', Decodable.string), name: c.need('name', Decodable.string), description: c.str('description'), origin: c.str('origin') })
-  }
-
-  static list: Decodable<LocalSkill[]> = (json) => listOf(LocalSkill)(json)
-}
 
 export type HarnessMcpInit = Init<HarnessMcp, 'key' | 'name', 'id'>
 

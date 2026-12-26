@@ -24,6 +24,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import { FollowsEnd } from '../core/FollowsEnd';
 import { Author, deepEqual, plain, type Agent, type Conversation, type Message, type Routine } from '../core/Models';
 import { Help } from '../app/Help';
 import { Route, useNav, useTabShown } from '../app/Nav';
@@ -334,11 +335,9 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
   const scrollRetries = useRef(0)
   const [highlight,setHighlight] = useState<string | null>(null)
   const [shownCount, setShownCount] = useState(50); // the latest ones; earlier ones on demand
-  const atBottom = useRef(true); // the end of the conversation is on screen
   const [placed, setPlaced] = useState(false); // opened at the end: shown only once it's there
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const metrics = useRef({ content: 0, viewport: 0, offset: 0 });
   const dragging = useRef(false);
   const lastY = useRef(0);
 
@@ -347,12 +346,13 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
   const more = all.length > messages.length || (threadRootId == null && !store.wholeHistory.has(conversationId) && all.length >= 50);
 
   const toEnd = (animated: boolean) => list.current?.scrollToEnd({ animated });
+  const [follow] = useState(() => new FollowsEnd(() => list.current?.scrollToEnd({ animated: false }), requestAnimationFrame));
   useEffect(() => {
     if (!focus || !placed) return
     const index = all.findIndex(m => m.id === focus)
     if (index < 0) return
     if (all.length - index > shownCount) { setShownCount(all.length - index); return }
-    atBottom.current = false
+    follow.atEnd = false
     scrollRetries.current = 0
     setHighlight(focus)
     const timer = setTimeout(() => {
@@ -361,8 +361,6 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
     }, 240)
     return () => clearTimeout(timer)
   },[focus,placed,shownCount,all.length,store])
-  const threshold = 60;
-  const maxOffset = () => Math.max(0, metrics.current.content - metrics.current.viewport);
 
   // A new last message: down to it when the person is at the end, or when they sent it.
   const last = all.length > 0 ? all[all.length - 1] : null;
@@ -370,13 +368,13 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
   useEffect(() => {
     if (last == null || last.id === seenLast.current) return;
     seenLast.current = last.id;
-    if (atBottom.current || store.isMine(last.author)) requestAnimationFrame(() => toEnd(true));
+    if (follow.atEnd || store.isMine(last.author)) requestAnimationFrame(() => toEnd(true));
   }, [last?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Fifty more from what's here, or from the server once what's here is all shown; the view keeps its place. */
   const earlier = () => {
     const grow = () => {
-      atBottom.current = false;
+      follow.atEnd = false;
       setShownCount((n) => n + 50);
     };
     if (all.length > messages.length) { grow(); return; }
@@ -393,9 +391,7 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
     const y = contentOffset.y;
-    metrics.current = { content: contentSize.height, viewport: layoutMeasurement.height, offset: y };
-    // Whether the end of the conversation is on screen, from where the scroll is.
-    atBottom.current = y >= contentSize.height - layoutMeasurement.height - threshold;
+    follow.scrolled(contentSize.height, layoutMeasurement.height, y);
     // Dragging the list down puts the keyboard away, as the iPhone's does.
     if (dragging.current && lastY.current - y > 6) Keyboard.dismiss();
     lastY.current = y;
@@ -474,15 +470,10 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
       onScroll={onScroll}
       onScrollBeginDrag={(e) => { dragging.current = true; lastY.current = e.nativeEvent.contentOffset.y; }}
       onScrollEndDrag={() => { dragging.current = false; }}
-      onLayout={(e) => {
-        metrics.current.viewport = e.nativeEvent.layout.height;
-        // Less room (the keyboard came up): the end stays on screen.
-        if (atBottom.current) requestAnimationFrame(() => toEnd(false));
-      }}
-      // The view kept at the end while what's below grows (a reply, a picture that loads). The first time, it goes to the end.
+      onLayout={(e) => follow.resized(e.nativeEvent.layout.height)}
+      // The first time, it goes to the end.
       onContentSizeChange={(_w, h) => {
-        metrics.current.content = h;
-        if (atBottom.current && metrics.current.offset < maxOffset()) toEnd(false);
+        follow.grew(h);
         if (!placed) requestAnimationFrame(() => setPlaced(true));
       }}
       refreshControl={
@@ -730,7 +721,7 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
 }
 
 /** Hands a message to the wiki's curator, and says what came of it. */
-export function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): void {
+function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): void {
   store.launch(async () => {
     try {
       const said = plain(await store.request('wikiKeepMessage', { messageId: message.id }));
