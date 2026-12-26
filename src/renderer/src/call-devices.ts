@@ -1,6 +1,8 @@
 // The camera and the microphone of this device: whether they can be used, what
 // went wrong with one, and how the person last came into a call with them.
 export type DeviceKind = "camera" | "microphone";
+// What someone puts in a call. The screen is no device: it is chosen each time.
+export type SharedKind = DeviceKind | "screen";
 
 // `unsent`: the device works, and what it hears or sees didn't reach the call.
 export type Trouble = "blocked" | "busy" | "insecure" | "missing" | "unsent";
@@ -18,15 +20,75 @@ export const inTheApp = (): boolean => "tucanoDesktop" in window;
 
 // The desktop app says that it gives the camera (src/preload/server.ts). One
 // from before that refuses it.
-export function cameraOffered(): boolean {
+const appGives = (what: "camera" | "screen"): boolean => {
   const app: unknown = Reflect.get(window, "tucanoDesktop");
   return (
-    !inTheApp() ||
-    (typeof app === "object" &&
-      app !== null &&
-      "camera" in app &&
-      app.camera === true)
+    typeof app === "object" && app !== null && Reflect.get(app, what) === true
   );
+};
+export const cameraOffered = (): boolean => !inTheApp() || appGives("camera");
+
+// A phone's browser can't show its screen, and has no way to ask.
+export const screenOffered = (): boolean =>
+  window.isSecureContext &&
+  "getDisplayMedia" in navigator.mediaDevices &&
+  (!inTheApp() || appGives("screen"));
+
+// The desktop app's window closed, and it lets no camera stay on: `off` has it
+// off here too, instead of broken. Returns how to stop hearing. An app from
+// before doesn't tell.
+export function onCameraOff(off: () => void): () => void {
+  const app: unknown = Reflect.get(window, "tucanoDesktop");
+  if (
+    typeof app === "object" &&
+    app !== null &&
+    "onWindowClosed" in app &&
+    typeof app.onWindowClosed === "function"
+  ) {
+    const stop: unknown = Reflect.apply(app.onWindowClosed, app, [off]);
+    return () => {
+      if (typeof stop === "function") {
+        Reflect.apply(stop, undefined, []);
+      }
+    };
+  }
+  return () => {
+    // Nothing was heard.
+  };
+}
+
+// The app answers at once. The person waits outside the call meanwhile, so one
+// that never does isn't waited for.
+const ANSWER_MS = 3000;
+
+// Whether the desktop app's window closed since this server last got the
+// camera, which nobody told a page that was opening again just then. Not known,
+// it did: nobody is seen without having asked to be.
+export async function closedSinceCamera(): Promise<boolean> {
+  if (!inTheApp()) {
+    return false;
+  }
+  try {
+    const app: unknown = Reflect.get(window, "tucanoDesktop");
+    if (
+      typeof app === "object" &&
+      app !== null &&
+      "windowClosed" in app &&
+      typeof app.windowClosed === "function"
+    ) {
+      const closed: unknown = await Promise.race([
+        Reflect.apply(app.windowClosed, app, []),
+        // oxlint-disable-next-line promise/avoid-new -- a timer has a callback, not a promise
+        new Promise((resolve) => {
+          setTimeout(resolve, ANSWER_MS);
+        }),
+      ]);
+      return closed !== false;
+    }
+  } catch {
+    // The app didn't say.
+  }
+  return true;
 }
 
 // Outside HTTPS and localhost a browser gives a page neither.
@@ -55,6 +117,21 @@ export function troubleOf(error: unknown): Trouble {
   return name === "NotFoundError" || name === "OverconstrainedError"
     ? "missing"
     : "busy";
+}
+
+// Undefined: they chose to show nothing, which is no trouble. A Mac that doesn't
+// let the browser see the screen is told apart only by the browser's words, and
+// Firefox then finds no screen at all.
+export function screenTrouble(error: unknown): Trouble | undefined {
+  const { message, name } =
+    error instanceof Error ? error : { message: "", name: "" };
+  if (name === "NotFoundError" || /by system/u.test(message)) {
+    return "blocked";
+  }
+  if (name === "AbortError" || name === "NotAllowedError") {
+    return undefined;
+  }
+  return name === "NetworkError" ? "unsent" : "busy";
 }
 
 export async function listen(

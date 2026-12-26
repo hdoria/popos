@@ -35,6 +35,7 @@ struct ChatsScreen: View {
                     .accessibilityLabel("Nova conversa")
                 }
                 .padding(.top, 8)
+                if store.paused { AgentsPaused().padding(.top, 14) }
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -265,6 +266,7 @@ struct TeamScreen: View {
                     action
                 }
                 .frame(minHeight: 44)
+                AgentsPaused()
                 picker
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, part == 0 ? 0 : 10)
@@ -820,7 +822,8 @@ enum Route: Hashable {
     case wikiHistory(String)
     case connector(String)
     case skill(String)
-    case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, advanced, people, computers
+    case aiAccount(String)
+    case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, advanced, aiAccounts, people, computers
 
     /// A conversation or a thread: their own bottom (the composer), no tab bar.
     var isConversation: Bool {

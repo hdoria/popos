@@ -390,7 +390,7 @@ private struct YouStep: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            OnboardingBar(back: back, step: step, of: of).padding(.horizontal, 24).padding(.top, 8)
+            OnboardingBar(back: back, step: step, of: of).disabled(busy).padding(.horizontal, 24).padding(.top, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Headline(title: String(localized: "Primeiro, você"), subtitle: String(localized: "Os agentes usam isso pra saber com quem falam e pra quem trabalham."))
@@ -401,6 +401,7 @@ private struct YouStep: View {
                         .textContentType(.name).autocorrectionDisabled().submitLabel(.continue)
                         .onSubmit(save)
                         .onChange(of: name) { before, now in name = limited(before, now, max: 60, saved: store.me?.name ?? "") }
+                        .disabled(busy)
                         .padding(.top, 8)
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle.fill")

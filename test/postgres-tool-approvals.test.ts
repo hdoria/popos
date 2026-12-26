@@ -316,11 +316,11 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     await s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: FIXTURE.closed, people: [FIXTURE.owner] })
     expect(agent.id).toBeTruthy()
 
-    // Removed from the installation: nothing runs in her name.
+    // Removed from the installation: nothing runs in her name, and the proposal ended with her access.
     const d = await ask(s, ana)
     const pd = (await proposalOf(s, ana, d.dm.id))!
     await s.admin.removePerson(FIXTURE.owner, ana)
-    expect(await s.tools.decide(ana, pd.id, 'approved')).toMatchObject({ status: 'revoked' })
+    expect(await s.tools.decide(ana, pd.id, 'approved')).toMatchObject({ status: 'expired' })
     expect(await channelsNamed('gone-later')).toEqual([])
   }, 120_000)
 

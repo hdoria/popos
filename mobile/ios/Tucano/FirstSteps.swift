@@ -42,14 +42,14 @@ private struct FirstStepsCard: View {
         .sheet(isPresented: $makingAgent) { FirstAgentFlow { makingAgent = false } }
     }
 
-    /// What this Tucano can do. An older server has no one else to invite; one whose AI comes with it has nothing to connect.
+    /// What this Tucano can do. An older server has no one else to invite.
     private func offered(_ s: Step) -> Bool {
         switch s {
-        case .ai: needsAi && AdvancedSections(store).ai
+        case .ai: store.aiReach == .installation && store.ai != nil
         case .agent: store.managesAgents
         case .task: !store.team.isEmpty || store.managesAgents
         case .invite: store.startsInvites
-        case .tool: ConnectorsScreen.offered(by: store)
+        case .tool: store.managesConnections && store.serves("connectService")
         case .alerts: store.serves("setPush")
         }
     }
@@ -132,7 +132,7 @@ private struct FirstStepsCard: View {
 
     private func subtitle(_ s: Step) -> String {
         switch s {
-        case .ai: String(localized: "Claude, ChatGPT, Gemini…: os agentes pensam com a assinatura que você já tem")
+        case .ai: String(localized: "Claude, ChatGPT, Grok ou uma chave de API: é por ela que os agentes respondem")
         case .agent: String(localized: "Você diz o que ele faz e como trabalha")
         case .task: String(localized: "Peça algo a um agente, ele começa na hora")
         case .invite: String(localized: "Cada pessoa ganha conversas próprias")
@@ -147,22 +147,13 @@ private struct FirstStepsCard: View {
         case .agent: !store.team.isEmpty
         case .task: askedSomething
         case .invite: store.people.count > 1
-        case .tool: store.connectors.contains { $0.status == "connected" }
+        case .tool: store.connections?.list.isEmpty == false
         case .alerts: alerts == .authorized || alerts == .provisional || alerts == .ephemeral
         }
     }
 
-    /// The AI is the person's own (not one that comes with the Tucano), on a server that says which harnesses it has.
-    private var needsAi: Bool {
-        guard store.settings.raw["managedLlm"] != .bool(true), case .object? = store.settings.raw["engines"] else { return false }
-        return true
-    }
-
-    /// Some harness is signed in, so the agents have an AI to think with.
-    private var aiConnected: Bool {
-        guard case .object(let o)? = store.settings.raw["engines"] else { return true }
-        return o.values.contains { (try? $0.decode(EngineStatus.self))?.loggedIn == true }
-    }
+    /// The agents have an account to answer through.
+    private var aiConnected: Bool { store.ai.map { !$0.keys.isEmpty || $0.accounts.contains { $0.signedInAt != nil } } ?? false }
 
     /// Something I wrote in a conversation with the team (the Tuca's, where agents get made, doesn't count).
     private var askedSomething: Bool {
@@ -173,7 +164,7 @@ private struct FirstStepsCard: View {
 
     private func go(_ s: Step) {
         switch s {
-        case .ai: store.go(.advanced)
+        case .ai: store.go(.aiAccounts)
         case .agent: makingAgent = true
         case .task:
             Task {

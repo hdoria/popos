@@ -33,6 +33,7 @@ import { AgentInTest, TestBadge } from './AgentTest';
 import { AgentExport, AgentImport } from './AgentTransfer';
 import { computerWord } from './Computers';
 import { startsInvites } from './Invites';
+import { AgentsPaused } from './Paused';
 import { PeopleContent } from './People';
 import { OpenRoutine, opens } from './OpenRoutine';
 import { RoutineEditor } from './RoutineEditor';
@@ -82,6 +83,7 @@ export function TeamScreen() {
             </View>
           ) : null}
         </View>
+        <AgentsPaused />
         <SegmentedTrack
           titles={[t('Agentes'), t('Pessoas'), t('Wiki')]}
           selected={part}

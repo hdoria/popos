@@ -17,6 +17,7 @@ import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
 import type { ChannelAnswers, MiniApp } from './types'
+import type { WebSearchSettings } from './web-search'
 
 // What a mini-app's call comes back as (src/core/mini-apps.ts callMiniApp).
 export type MiniAppCallResult = { ok: true; result: unknown } | { ok: false; error: string; confirm?: true }
@@ -116,7 +117,9 @@ export interface Api {
   // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, send this
   // message's pictures and PDFs to the AI service of the agents it calls (src/shared/agent-files.ts); off unless asked, each message.
   // shareAnyFile, with it: every other file too, to the computer of each of them (docs/agent-computers.md)
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareAnyFile?: boolean; sharePersonalDocs?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  // searchWeb: those of them that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md); off
+  // unless asked, each message, since what is on the conversation may then be in the words that go out.
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareAnyFile?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
@@ -178,7 +181,7 @@ export interface Api {
   exportAgents: (p: { agentIds: string[] }) => Promise<AgentFileExport>
   previewAgentFile: (p: { text: string }) => Promise<AgentFilePreview>
   importAgentFile: (p: { text: string }) => Promise<AgentFileImport>
-  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; ai?: AiChoice | null }): Agent
+  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   // PostgreSQL: stop every agent at once, or let them work again.
   pauseAgents: (p: { paused: boolean }) => void
@@ -588,6 +591,15 @@ export interface Api {
   setConnectionAccess: (p: { id: string; agentId: string; level: ConnectionLevel }) => void
   // Where agents may reach (docs/postgres-destinations.md). Answers what was kept; revision: the one the person changed.
   setDestinations: (p: { restricted: boolean; domains: string[]; revision: number }) => DestinationRules
+  // The installation's key at the service agents search the web with (docs/adr/0018-paginas-da-web.md), PostgreSQL's. The
+  // owner's and administrators' alone. The key goes in and is never given back. Pages read it again on 'connections'.
+  webSearch: () => WebSearchSettings
+  // Checked with the service, then kept in place of the one it had.
+  setWebSearchKey: (p: { key: string }) => void
+  // The kept key, asked of the service again. What a restored copy waits for.
+  checkWebSearchKey: () => void
+  // Forgotten: no agent searches until there is another.
+  removeWebSearchKey: () => void
   // Where agents run code (docs/agent-computers.md), PostgreSQL's. The owner's and administrators' alone. Pages read it
   // again on 'agent_computers'.
   agentComputers: () => ComputersView

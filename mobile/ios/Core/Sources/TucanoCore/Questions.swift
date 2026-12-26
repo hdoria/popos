@@ -109,10 +109,10 @@ public extension Decision {
 
     /// What was chosen, in words: "Aprovar divisão", "A, B, Outra coisa: …", or the text.
     func label(of answer: Answer) -> String {
-        if answer.skipped == true { return String(localized: "(pulou)", bundle: .main, comment: "a decision the person skipped") }
+        if answer.skipped == true { return String(localized: "(pulou)", bundle: Words.bundle, comment: "a decision the person skipped") }
         if kind == .text { return answer.text ?? "" }
         var parts = (answer.chosen ?? []).sorted().compactMap { i in options.flatMap { i >= 0 && i < $0.count ? $0[i].label : nil } }
-        if let other = answer.other, !other.isEmpty { parts.append(String(localized: "Outra coisa: \(other)", bundle: .main, comment: "an answer written in Something else")) }
+        if let other = answer.other, !other.isEmpty { parts.append(String(localized: "Outra coisa: \(other)", bundle: Words.bundle, comment: "an answer written in Something else")) }
         return parts.joined(separator: ", ")
     }
 

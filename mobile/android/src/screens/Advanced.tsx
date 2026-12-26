@@ -1,133 +1,44 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Platform, Pressable, ScrollView, Text, View } from 'react-native'
+import { useState, type ReactNode } from 'react'
+import { ScrollView, Text, View } from 'react-native'
 import { useNav } from '../app/Nav'
 import { type Store, useStore } from '../app/Store'
-import { delay } from '../core/L'
-import {
-  Account,
-  EngineStatus,
-  LoginScreen,
-  at,
-  bool,
-  obj,
-  plain,
-  type JSON,
-} from '../core/Models'
-import { BigButton, Icon, Icons, Pill, PillButton, type IconName } from '../ui/Design'
+import { at, bool, obj, plain, type JSON } from '../core/Models'
+import { Icons } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds'
-import { alpha, body, useDark, useTheme } from '../ui/Theme'
+import { body, useTheme } from '../ui/Theme'
 import {
-  YouAction,
   YouDivider,
   YouErrorLine,
   YouField,
   YouList,
-  YouPicker,
   YouRow,
-  YouRows,
   YouSection,
   YouSmallButton,
   YouSwipe,
   YouSwipeRow,
   YouText,
   rememberYouSuccess,
-  youCopy,
-  youOpenInApp,
   youSection,
   youWords,
 } from './YouForms'
 
-const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
-
-const engineNames: Record<string, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  opencode: 'OpenCode',
-  pi: 'Pi',
-  gemini: 'Gemini',
-  cursor: 'Cursor',
-  grok: 'Grok',
-  antigravity: 'Antigravity CLI',
-  cline: 'Cline CLI',
-  hermes: 'Hermes',
-  dsh: 'DeepSeek Harness',
-}
-const testModel: Record<string, string> = { claude: 'sonnet', codex: 'gpt-5.6-luna' }
-
-/** A LoginScreen from what the server sent, or null when it isn't one. */
-function loginScreenOf(j: JSON | undefined | null): LoginScreen | null {
-  if (j === undefined || j === null) return null
-  try {
-    return LoginScreen.decode(j)
-  } catch {
-    return null
-  }
-}
-
-/** The parts of "Contas e integrações" this Tucano answers. With none, nothing leads to the screen. */
+/** The parts of "Integrações" this Tucano answers. With none, nothing leads to the screen. */
 export function advancedSections(store: Store) {
-  const ai = store.serves('refreshEngines', 'installEngine', 'loginEngine', 'testEngine')
-  const accounts = store.serves('addAccount', 'loginAccount', 'removeAccount')
   const github = store.serves('setGithubToken')
   const telegram = store.serves('setTelegramToken', 'unpairTelegram')
   const jev = store.serves('setJevKey')
-  const integrations = github || telegram || jev
-  return { ai, accounts, github, telegram, jev, integrations, any: ai || accounts || integrations }
+  return { github, telegram, jev, any: github || telegram || jev }
 }
 
 /**
- * What the agents run on (Claude Code, Codex…), their logins, and the services the Tucano talks to:
- * GitHub, Telegram, Jev. (Advanced.swift)
+ * The services the Tucano talks to: GitHub, Telegram, Jev. (Advanced.swift)
  */
 export function AdvancedScreen() {
   const store = useStore()
   const nav = useNav()
-  const T = useTheme()
-  const [command, setCommand] = useState<string | null>(null) // a command to run on the server, shown to copy
-  const [signingIn, setSigningIn] = useState<LoginScreen | null>(null) // a sign-in in the server's own terminal, shown here
-  const [testing, setTesting] = useState<string | null>(null)
-  const [tested, setTested] = useState<Record<string, string>>({})
-  const [addingAccount, setAddingAccount] = useState(false)
   const [token, setToken] = useState<string | null>(null) // the kind whose token is asked
-  const [removingAccount, setRemovingAccount] = useState<Account | null>(null) // asked first
   const [disconnecting, setDisconnecting] = useState<[string, string] | null>(null) // kind, name: asked first
-
-  /** A sign-in: on a server it runs in its own terminal and shows here (LoginSheet); else a command to run there. */
-  const signIn = (method: string, params: Record<string, JSON>) => {
-    store.launch(async () => {
-      try {
-        const o = obj(await store.request(method, params))
-        if (o === undefined) return
-        const sc = loginScreenOf(at(o, 'screen'))
-        if (sc != null) {
-          setSigningIn(sc)
-          return
-        }
-        if (bool(at(o, 'opened')) !== true) setCommand(plain(at(o, 'command')) ?? null)
-      } catch (e) {
-        store.problem = youWords(e)
-      }
-    })
-  }
-
-  const test = (id: string, model: string) => {
-    setTesting(id)
-    store.launch(async () => {
-      try {
-        const o = obj(await store.request('testEngine', { model }))
-        if (o === undefined) return
-        const message = plain(at(o, 'message')) ?? ''
-        const words = bool(at(o, 'ok')) === true ? t('Funcionou: %@', message) : t('Falhou: %@', message)
-        setTested((m) => ({ ...m, [id]: words }))
-      } catch (e) {
-        const words = youWords(e)
-        setTested((m) => ({ ...m, [id]: words }))
-      } finally {
-        setTesting(null)
-      }
-    })
-  }
 
   const disconnect = (kind: string) => {
     store.launch(async () => {
@@ -150,93 +61,11 @@ export function AdvancedScreen() {
   }
 
   const s = store.settings.raw
-  const accountList = accounts(s)
   const shown = advancedSections(store)
   return (
-    <Screen title={t('Contas e integrações')} onBack={() => nav.back()}>
+    <Screen title={t('Integrações')} onBack={() => nav.back()}>
       <YouList>
-        {bool(at(s, 'managedLlm')) === true ? (
-          youSection(
-            { header: t('Inteligência artificial') },
-            <YouRow>
-              <Icon name={Icons.AutoAwesome} size={20} color={T.accent} />
-              <Text style={[body(15), { color: T.text, flex: 1 }]}>{t('A IA já vem com este Tucano: sem login, sem chave e nada pra instalar.')}</Text>
-            </YouRow>,
-          )
-        ) : (
-          <>
-            {shown.ai && youSection(
-              { header: t('Onde os agentes rodam') },
-              <>
-                <YouRows
-                  items={engines(s)}
-                  keyOf={([id]) => id}
-                  row={([id, e]) => {
-                    const ok = e.installed === true && e.loggedIn === true
-                    const m = testModel[id]
-                    return (
-                      <View style={{ alignSelf: 'stretch', paddingHorizontal: 16, paddingVertical: 10, gap: 6 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                          <Text style={[body(16, 'semibold'), { color: T.text, flex: 1 }]}>{id === 'endpoint' ? t('Endpoint próprio') : (engineNames[id] ?? id)}</Text>
-                          {/* An endpoint is set up, not installed (an address and a key, in Settings on the computer or in the browser). */}
-                          <Pill
-                            text={e.installed !== true ? (id === 'endpoint' ? t('não configurado') : t('não instalado')) : e.loggedIn === true ? t('conectado') : t('sem login')}
-                            color={ok ? T.good : T.warn}
-                          />
-                        </View>
-                        {e.account != null ? <Text style={[body(12), { color: T.text2 }]}>{e.account}</Text> : null}
-                        {e.warning != null ? <Text style={[body(12), { color: T.warn }]}>{e.warning}</Text> : null}
-                        {e.version != null ? <Text style={[body(11), { color: T.text3 }]}>{t('versão %@', e.version)}</Text> : null}
-                        {tested[id] != null ? <Text style={[body(12), { color: T.text2 }]}>{tested[id]}</Text> : null}
-                        {id === 'endpoint' && e.loggedIn !== true ? (
-                          <Text style={[body(12), { color: T.text3 }]}>
-                            {t('OpenRouter, OmniRoute, Ollama… sem instalar nada. Configure em Configurações › Modelos, no computador ou no navegador.')}
-                          </Text>
-                        ) : null}
-                        <View style={{ flexDirection: 'row', gap: 8 }}>
-                          {id === 'endpoint' ? null : e.installed !== true ? (
-                            <YouSmallButton title={t('Instalar')} onClick={() => signIn('installEngine', { engine: id })} />
-                          ) : e.loggedIn !== true ? (
-                            <YouSmallButton title={t('Entrar')} onClick={() => signIn('loginEngine', { engine: id, screen: true })} />
-                          ) : null}
-                          {e.installed === true && m != null ? (
-                            <YouSmallButton title={testing === id ? t('Testando…') : t('Testar')} enabled={testing == null} onClick={() => test(id, m)} />
-                          ) : null}
-                        </View>
-                      </View>
-                    )
-                  }}
-                />
-                <YouDivider />
-                <YouAction title={t('Verificar de novo')} icon={Icons.Refresh} onClick={() => store.launch(() => store.perform('refreshEngines', {}, t('Não consegui verificar.')))} />
-              </>,
-            )}
-            {shown.accounts && youSection(
-              { header: t('Contas'), footer: t('Outro login do Claude Code ou do Codex (o do trabalho, por exemplo), pra um agente usar.') },
-              <>
-                <YouRows
-                  items={accountList}
-                  keyOf={(a) => a.id}
-                  row={(a) => (
-                    <YouSwipeRow end={YouSwipe(t('Remover'), Icons.Delete, T.danger, () => setRemovingAccount(a))}>
-                      <YouRow>
-                        <View style={{ flex: 1, gap: 2 }}>
-                          <Text style={[body(15, 'medium'), { color: T.text }]}>{a.name}</Text>
-                          <Text style={[body(12), { color: T.text3 }]}>{`${engineNames[a.engine] ?? a.engine} · ${a.loggedIn === true ? (a.detail ?? t('conectada')) : t('sem login')}`}</Text>
-                        </View>
-                        {a.loggedIn !== true ? <YouSmallButton title={t('Entrar')} onClick={() => signIn('loginAccount', { id: a.id, screen: true })} /> : null}
-                      </YouRow>
-                    </YouSwipeRow>
-                  )}
-                />
-                {accountList.length > 0 ? <YouDivider /> : null}
-                <YouAction title={t('Adicionar conta')} icon={Icons.Add} onClick={() => setAddingAccount(true)} />
-              </>,
-            )}
-          </>
-        )}
-        {shown.integrations && youSection(
-          { header: t('Integrações') },
+        {shown.any && youSection(
           <>
             {shown.github ? <IntegrationRow name="GitHub" state={github(s)} onConnect={() => setToken('github')} onDisconnect={() => setDisconnecting(['github', 'GitHub'])} /> : null}
             {shown.github && shown.telegram ? <YouDivider /> : null}
@@ -255,27 +84,6 @@ export function AdvancedScreen() {
           </>,
         )}
       </YouList>
-
-      {command != null ? (
-        <Confirm
-          title={t('Rode no servidor')}
-          message={t('O servidor não tem tela: rode este comando no terminal dele (ssh) e volte aqui.\n\n%@', command)}
-          action={t('Copiar comando')}
-          cancel="OK"
-          onDismiss={() => setCommand(null)}
-          onConfirm={() => youCopy(command)}
-        />
-      ) : null}
-      {removingAccount != null ? (
-        <Confirm
-          title={t('Remover a conta %@?', removingAccount.name)}
-          message={t('Os agentes que usam essa conta voltam pra conta principal.')}
-          action={t('Remover')}
-          destructive
-          onDismiss={() => setRemovingAccount(null)}
-          onConfirm={() => store.launch(() => store.perform('removeAccount', { id: removingAccount.id }, t('Não consegui remover.')))}
-        />
-      ) : null}
       {disconnecting != null ? (
         <Confirm
           title={t('Desconectar %@?', disconnecting[1])}
@@ -286,8 +94,6 @@ export function AdvancedScreen() {
           onConfirm={() => disconnect(disconnecting[0])}
         />
       ) : null}
-      {addingAccount ? <AddAccountSheet onDismiss={() => setAddingAccount(false)} /> : null}
-      {signingIn != null ? <LoginSheet screen={signingIn} name={engineNames[signingIn.engine] ?? signingIn.engine} onDismiss={() => setSigningIn(null)} /> : null}
       {token != null ? <TokenSheet kind={token} onDismiss={() => setToken(null)} /> : null}
     </Screen>
   )
@@ -325,92 +131,12 @@ function telegram(s: Record<string, JSON>): string | null {
   return bot !== undefined ? t('%@, falta parear', bot) : null
 }
 
-function engines(s: Record<string, JSON>): [string, EngineStatus][] {
-  const o = obj(at(s, 'engines'))
-  if (o === undefined) return []
-  const order = ['claude', 'codex', 'opencode', 'pi', 'gemini', 'cursor', 'grok']
-  const out: [string, EngineStatus][] = []
-  for (const k of Object.keys(o)) {
-    try {
-      out.push([k, EngineStatus.decode(o[k])])
-    } catch {}
-  }
-  const rank = (k: string) => {
-    const i = order.indexOf(k)
-    return i < 0 ? 9 : i
-  }
-  return out.sort((a, b) => rank(a[0]) - rank(b[0]))
-}
-
-function accounts(s: Record<string, JSON>): Account[] {
-  const j = at(s, 'accounts')
-  if (j === undefined) return []
-  try {
-    return Account.list(j)
-  } catch {
-    return []
-  }
-}
-
 /** A sheet's form, scrolling, with room under it. */
 function SheetColumn({ children }: { children?: ReactNode }) {
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
       {children}
     </ScrollView>
-  )
-}
-
-/** Another login of Claude Code or Codex. Closes once the server added it; a refusal or no connection shows here. */
-export function AddAccountSheet({ onDismiss }: { onDismiss: () => void }) {
-  const store = useStore()
-  const [engine, setEngine] = useState('claude')
-  const [name, setName] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  return (
-    <Sheet
-      onDismiss={onDismiss}
-      title={t('Nova conta')}
-      confirm={t('Adicionar')}
-      confirmEnabled={name.trim().length > 0}
-      busy={busy}
-      dismissable={!busy}
-      onCancel={() => {
-        if (!busy) onDismiss()
-      }}
-      onConfirm={() => {
-        setBusy(true)
-        setError(null)
-        store.launch(async () => {
-          try {
-            await store.request('addAccount', { engine, name })
-            onDismiss()
-          } catch (e) {
-            setError(t('Não consegui adicionar. %@', youWords(e)))
-          } finally {
-            setBusy(false)
-          }
-        })
-      }}
-    >
-      <SheetColumn>
-        <YouSection>
-          <YouPicker
-            title={t('De')}
-            options={[
-              ['claude', 'Claude Code'],
-              ['codex', 'Codex'],
-            ]}
-            selected={engine}
-            onSelect={setEngine}
-          />
-          <YouDivider />
-          <YouField placeholder={t('Nome (ex.: Trabalho)')} value={name} onChange={setName} capitalization="words" />
-        </YouSection>
-        {error != null ? <YouErrorLine text={error} /> : null}
-      </SheetColumn>
-    </Sheet>
   )
 }
 
@@ -470,239 +196,5 @@ export function TokenSheet({ kind, onDismiss }: { kind: string; onDismiss: () =>
         {error != null ? <YouErrorLine text={error} /> : null}
       </SheetColumn>
     </Sheet>
-  )
-}
-
-/** Whether the screen is still there, for what an async step sets after it. */
-function useAlive() {
-  const alive = useRef(true)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
-  return alive
-}
-
-/**
- * A harness's sign-in on a Tucano server (Claude Code, Codex, Gemini…): the server runs the CLI's
- * own login in a terminal of its own, and this shows its screen, the page to open and the code to
- * type there, and sends back what the person types. (LoginSheet.swift)
- */
-export function LoginSheet({ screen, name, onDismiss }: { screen: LoginScreen; name: string; onDismiss: () => void }) {
-  const store = useStore()
-  const T = useTheme()
-  const dark = useDark()
-  const alive = useAlive()
-  const [sc, setScState] = useState(screen)
-  const scRef = useRef(sc)
-  const setSc = (v: LoginScreen) => {
-    scRef.current = v
-    setScState(v)
-  }
-  // A new screen given (another sign-in): this one starts from it.
-  const given = useRef(screen.id)
-  if (given.current !== screen.id) {
-    given.current = screen.id
-    scRef.current = screen
-    setScState(screen)
-  }
-  const [text, setText] = useState('')
-  const [copied, setCopied] = useState(false)
-  const running = sc.state === 'running'
-  const accent = T.panel
-
-  const input = (p: Record<string, JSON>) => {
-    const params: Record<string, JSON> = { ...p, id: scRef.current.id }
-    store.launch(async () => {
-      try {
-        const now = loginScreenOf(await store.request('loginInput', params))
-        if (now != null && alive.current) setSc(now)
-      } catch (e) {
-        store.problem = youWords(e)
-      }
-    })
-  }
-  const send = (value: string) => {
-    const v = value.trim()
-    setText('')
-    input(v.length === 0 ? { enter: true } : { text: v, enter: true })
-  }
-  const again = () => {
-    const cur = scRef.current
-    const method = cur.account == null ? 'loginEngine' : 'loginAccount'
-    const params: Record<string, JSON> = cur.account != null ? { id: cur.account, screen: true } : { engine: cur.engine, screen: true }
-    store.launch(async () => {
-      try {
-        const o = obj(await store.request(method, params))
-        if (o === undefined) return
-        const next = loginScreenOf(at(o, 'screen'))
-        if (next == null || !alive.current) return
-        setCopied(false)
-        setSc(next)
-      } catch (e) {
-        store.problem = youWords(e)
-      }
-    })
-  }
-
-  // How it goes, every second while it runs; once in, the harnesses are checked again.
-  useEffect(() => {
-    let active = true
-    void (async () => {
-      while (active && scRef.current.state === 'running') {
-        await delay(1000)
-        if (!active) return
-        let now: LoginScreen | null = null
-        try {
-          now = loginScreenOf(await store.request('loginScreen'))
-        } catch {
-          now = null
-        }
-        if (!active) return
-        if (now == null) continue
-        // Another sign-in started (one at a time): this one is over.
-        if (now.id !== scRef.current.id) {
-          setSc(scRef.current.copy({ state: 'cancelled', error: t('Outro login começou no lugar deste.') }))
-          break
-        }
-        setSc(now)
-      }
-      if (active && scRef.current.state === 'done') await store.perform('refreshEngines', {}, t('Não consegui verificar.'))
-    })()
-    return () => {
-      active = false
-    }
-  }, [sc.id, store])
-
-  // The terminal: dark in both looks, as a terminal is.
-  const terminal = dark ? T.raised : T.ink
-  const ink = dark ? T.text : T.onInk
-  const screenLabel = t('A tela do login')
-
-  return (
-    <Sheet
-      onDismiss={onDismiss}
-      title={t('Entrar no %@', name)}
-      cancel={null}
-      confirm={running ? t('Cancelar') : t('Fechar')}
-      onConfirm={() => {
-        if (running) {
-          const id = sc.id
-          store.launch(async () => {
-            try {
-              await store.request('stopLogin', { id })
-            } catch {}
-          })
-        }
-        onDismiss()
-      }}
-      dismissable={!running}
-      onCancel={() => {
-        if (!running) onDismiss()
-      }}
-    >
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 16 }}>
-        {sc.state === 'done' ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Icon name={Icons.CheckCircle} color={T.good} />
-            <Text style={[body(17, 'semibold'), { color: T.good, flexShrink: 1 }]}>{t('Pronto: o %@ está conectado.', name)}</Text>
-          </View>
-        ) : running ? (
-          <>
-            <Text style={[body(15), { color: T.text2 }]}>
-              {sc.hint ??
-                (sc.code != null
-                  ? t('Abra a página, entre na sua conta e digite o código abaixo.')
-                  : t('Abra a página e entre na sua conta. Se ela mostrar um código no fim, copie e cole aqui embaixo.'))}
-            </Text>
-            {sc.url != null ? <BigButton title={t('Abrir a página de login')} icon={Icons.Language} onClick={() => youOpenInApp(sc.url ?? '', accent)} /> : null}
-            {sc.code != null
-              ? (() => {
-                  const code = sc.code
-                  return (
-                    <Pressable
-                      onPress={() => {
-                        youCopy(code)
-                        setCopied(true)
-                      }}
-                      accessible
-                      accessibilityRole="button"
-                      accessibilityLabel={t('Código %@. Toque para copiar.', code)}
-                      android_ripple={{ color: alpha(T.text, 0.12) }}
-                      style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', borderRadius: 12, overflow: 'hidden', backgroundColor: T.panel, padding: 12 }}
-                    >
-                      <Text style={[body(22, 'semibold'), { fontFamily: MONO, color: T.text, flex: 1 }]}>{code}</Text>
-                      <Icon name={copied ? Icons.Check : Icons.ContentCopy} size={18} color={T.actionText} />
-                      <View style={{ width: 6 }} />
-                      <Text style={[body(15), { color: T.actionText }]}>{copied ? t('Copiado') : t('Copiar')}</Text>
-                    </Pressable>
-                  )
-                })()
-              : null}
-          </>
-        ) : null}
-
-        <Text
-          selectable
-          accessibilityLabel={screenLabel}
-          style={[body(11), { fontFamily: MONO, color: ink, alignSelf: 'stretch', backgroundColor: terminal, borderRadius: 10, overflow: 'hidden', padding: 10 }]}
-        >
-          {sc.lines.length === 0 ? t('Abrindo…') : sc.lines.join('\n')}
-        </Text>
-
-        {running ? (
-          <>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <View style={{ flex: 1, borderRadius: 10, overflow: 'hidden', backgroundColor: T.panel }}>
-                <YouField
-                  placeholder={t('Cole o código ou digite aqui')}
-                  value={text}
-                  onChange={setText}
-                  mono
-                  capitalization="none"
-                  autocorrect={false}
-                  imeAction="send"
-                  onDone={() => send(text)}
-                />
-              </View>
-              <YouSmallButton title={t('Enviar')} onClick={() => send(text)} />
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <KeyButton icon={Icons.ArrowUpward} label={t('Para cima')} onClick={() => input({ key: 'up' })} />
-              <KeyButton icon={Icons.ArrowDownward} label={t('Para baixo')} onClick={() => input({ key: 'down' })} />
-              <KeyButton icon={Icons.AutoMirrored.Rounded.KeyboardReturn} label="Enter" onClick={() => input({ key: 'enter' })} />
-              <KeyButton icon={null} label="Esc" onClick={() => input({ key: 'esc' })} />
-            </View>
-          </>
-        ) : null}
-
-        {sc.state === 'failed' || sc.state === 'cancelled' ? (
-          <>
-            <Text style={[body(15), { color: T.warn }]}>{sc.error ?? t('O login foi interrompido.')}</Text>
-            <View style={{ alignSelf: 'flex-start' }}>
-              <PillButton title={t('Tentar de novo')} icon={Icons.Refresh} fill={T.action} text="#ffffff" onClick={again} />
-            </View>
-          </>
-        ) : null}
-      </ScrollView>
-    </Sheet>
-  )
-}
-
-/** A key of the terminal's (↑, ↓, Enter, Esc). */
-function KeyButton({ icon, label, onClick }: { icon: IconName | null; label: string; onClick: () => void }) {
-  const T = useTheme()
-  return (
-    <Pressable
-      onPress={onClick}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      android_ripple={{ color: alpha(T.text, 0.12) }}
-      style={{ flex: 1, minHeight: 34, borderRadius: 999, overflow: 'hidden', backgroundColor: T.chip, alignItems: 'center', justifyContent: 'center' }}
-    >
-      {icon != null ? <Icon name={icon} size={16} color={T.actionText} /> : <Text style={[body(13, 'semibold'), { color: T.actionText }]}>{label}</Text>}
-    </Pressable>
   )
 }

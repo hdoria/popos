@@ -10,8 +10,8 @@ import type {
   ServiceCall,
   ServiceTool,
 } from "../../shared/agent-service-tools";
-import { WEB_TOOL, webCall } from "../../shared/agent-web-tools";
-import type { WebCall } from "../../shared/agent-web-tools";
+import { isWebTool, webCall } from "../../shared/agent-web-tools";
+import type { WebCall, WebTool } from "../../shared/agent-web-tools";
 import type { ProposalRefusal } from "../../shared/proposal-refusals";
 import { unreadAlone } from "../../shared/proposal-refusals";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
@@ -29,6 +29,10 @@ export interface Lookup {
   // The same thing asked earlier in this round: looked up once, for both.
   same?: Lookup;
   output?: string;
+  // Not made, though its arguments made sense: what it would have looked up.
+  wanted?: Ask;
+  // Nobody could tell what it would have looked up, or it wasn't offered: with which tool.
+  tool?: string;
   // An action its service can't take: why, for whoever asked. `output` tells the model.
   refused?: ProposalRefusal["why"];
 }
@@ -87,12 +91,14 @@ export const asksService = (ask: Ask | undefined): ask is ServiceCall =>
 export const asksRun = (ask: Ask | undefined): ask is RunCall =>
   ask?.name === RUN_TOOL;
 export const asksWeb = (ask: Ask | undefined): ask is WebCall =>
-  ask?.name === WEB_TOOL;
+  ask !== undefined && isWebTool(ask.name);
 const looksUp = (name: string): boolean =>
   name === RUN_TOOL ||
-  name === WEB_TOOL ||
+  isWebTool(name) ||
   Object.hasOwn(READ_TOOLS, name) ||
   (Object.hasOwn(SERVICE_TOOLS, name) && name !== "service_propose");
+const toolOf = ({ name }: ToolCall): Pick<Lookup, "tool"> =>
+  looksUp(name) ? { tool: name } : {};
 const isRead = (ask: Ask | undefined): ask is ReadCall =>
   ask !== undefined && Object.hasOwn(READ_TOOLS, ask.name);
 
@@ -129,8 +135,8 @@ export function roundOf(
     services: readonly ServiceTool[];
     // All it was offered, by name.
     tools: readonly FunctionTool[];
-    // Whether it may open a web page.
-    web: boolean;
+    // What it may do with the web.
+    web: readonly WebTool[];
   }
 ): Round | undefined {
   const asks = calls.map(
@@ -138,7 +144,7 @@ export function roundOf(
       readCall([call], offered.reads) ??
       serviceCall([call], offered.services) ??
       (offered.runs ? runCall([call]) : undefined) ??
-      (offered.web ? webCall([call]) : undefined)
+      webCall([call], offered.web)
   );
   if (calls.length === 1) {
     const [ask] = asks;
@@ -149,7 +155,10 @@ export function roundOf(
     }
     if (ask === undefined) {
       return looksUp(call.name) || unreadAlone(call, offered) === "unclear"
-        ? { items, lookups: [{ callId, output: NOT_MADE.invalid }] }
+        ? {
+            items,
+            lookups: [{ callId, output: NOT_MADE.invalid, ...toolOf(call) }],
+          }
         : undefined;
     }
     return { items, lookups: [{ ask, callId }] };
@@ -199,7 +208,11 @@ export function roundOf(
     }
     const output = against(call, ask);
     if (output !== undefined || ask === undefined) {
-      return { callId, output: output ?? NOT_MADE.invalid };
+      return {
+        callId,
+        output: output ?? NOT_MADE.invalid,
+        ...(ask === undefined ? toolOf(call) : { wanted: ask }),
+      };
     }
     source ??= sourceOf(ask);
     const lookup = { ask, callId };

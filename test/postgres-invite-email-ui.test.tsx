@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import type { AccessView, PendingInvite } from "../src/shared/administration";
-import { L } from "../src/shared/lang";
+import { inLang, L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 
 const noop = (): void => {};
@@ -265,7 +265,7 @@ test("the list says what became of each email, and the news of one is read again
   expect(tags()).toStrictEqual([]);
 });
 
-test("one that was not sent stands out, with what to do, and another link sends it again", async () => {
+test("one no one knows was sent stands out, with what to do, and another link sends it again", async () => {
   await show(pending({ mail: "failed" }));
   expect(tags()).toStrictEqual([L("ui.invite.mailFailed")]);
   expect(row()).toContain(L("ui.invite.mailFailedHow"));
@@ -279,10 +279,50 @@ test("one that was not sent stands out, with what to do, and another link sends 
   );
 });
 
-test("who can't make another link reads only that it was not sent", async () => {
+test("who can't make another link reads that it is not known to be sent, and nothing to do", async () => {
   await show(pending({ canRenew: false, mail: "failed" }));
   expect(tags()).toStrictEqual([L("ui.invite.mailFailed")]);
+  expect(row()).toContain(L("ui.invite.mailUnconfirmed"));
   expect(row()).not.toContain(L("ui.invite.mailFailedHow"));
+  expect(row()).not.toMatch(/link/iu);
+});
+
+// The mail server may have taken it, and only its answer was lost. What a
+// language lacks is said in English, so each is read for every claim.
+const CLAIMS =
+  /wasn't sent|not sent|can(?:'t|not) be sent|couldn't be sent|não (?:foi|puder ser) enviado|não saiu|gönderilmedi|gönderilemedi|gönderemedik/iu;
+
+test.each([
+  [
+    "en",
+    "Not confirmed as sent",
+    "We couldn't confirm that the email was sent",
+  ],
+  ["pt", "Envio não confirmado", "Não conseguimos confirmar o envio do e-mail"],
+  ["tr", "Gönderim doğrulanmadı", "E-postanın gönderildiğini doğrulayamadık"],
+] as const)(
+  "the list never says in %s that the email didn't go",
+  (lang, mark, words) => {
+    const says = inLang(lang, () => ({
+      how: L("ui.invite.mailFailedHow"),
+      mark: L("ui.invite.mailFailed"),
+      promise: L("ui.invite.emailWaiting", { email: EMAIL }),
+      what: L("ui.invite.mailUnconfirmed"),
+    }));
+    expect(says.mark).toBe(mark);
+    expect(says.what).toBe(words);
+    expect(says.how.startsWith(`${words}. `)).toBeTruthy();
+    expect(Object.values(says).join(" ")).not.toMatch(CLAIMS);
+  }
+);
+
+test("a screen reader hears of it what the row shows", async () => {
+  await show(pending({ mail: "failed" }));
+  expect(row()).toContain(L("ui.invite.mailFailed"));
+  const heardOtherwise = document.querySelectorAll(
+    ".people-roles__invite [aria-hidden], .people-roles__invite [aria-label]"
+  );
+  expect(heardOtherwise).toHaveLength(0);
 });
 
 test("an expired one says only that, and one never emailed reads as before", async () => {

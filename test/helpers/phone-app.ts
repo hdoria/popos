@@ -25,14 +25,50 @@ export type PhoneDecoder<T> =
   | { decode: (json: never) => T }
   | ((json: never) => T);
 
+export interface PhoneConnection {
+  access: Record<string, string>;
+  id: string;
+  name: string;
+  reads: number;
+  writes: number;
+}
+
+export interface PhoneConnections {
+  callback: string;
+  find: (id: string) => PhoneConnection | null;
+  list: PhoneConnection[];
+  signedIn: string[];
+}
+
+/** What came of asking for a service: connected, or a page to sign in at. */
+export type PhoneOutcome =
+  | { kind: "connected" }
+  | { kind: "needsApp" }
+  | { kind: "page"; page: string; signIn: string };
+
+export type PhoneSignInEnd =
+  | { kind: "connected"; name: string }
+  | { kind: "inDoubt" }
+  | { kind: "refused"; why: string }
+  | { kind: "signedOut" };
+
+export type PhoneServiceTarget =
+  | { connection: PhoneConnection; entry: null; kind: "again" }
+  | { kind: "address" };
+
 /** What the tests look at of the Link: the root's types don't reach the phone's packages. */
 export interface PhoneLink {
-  call: <T = unknown>(
-    method: string,
-    params?: object,
-    as?: PhoneDecoder<T>
-  ) => Promise<T>;
-  incoming: (hear: () => void) => () => void;
+  // The one without parameters first: the other would take its decoder for them.
+  call: (<T>(method: string, as: PhoneDecoder<T>) => Promise<T>) &
+    (<T = unknown>(
+      method: string,
+      params?: object,
+      as?: PhoneDecoder<T>
+    ) => Promise<T>);
+  finishSignIn: (back: object, language: string) => Promise<PhoneSignInEnd>;
+  incoming: (
+    hear: (incoming: { event?: { kind: string }; kind: string }) => void
+  ) => () => void;
   stop: () => void;
 }
 
@@ -49,6 +85,25 @@ export interface PhoneSummary {
 export interface PhoneProposal {
   decidable: boolean;
   id: string;
+  status: string;
+}
+
+export interface PhoneReply {
+  attempt: "continue" | "retry" | null;
+  conversationId: string;
+  id: string;
+  proposal: PhoneProposal | null;
+  refusal: "access" | "routine" | "unknown" | null;
+}
+
+export interface PhoneMessage {
+  at: number;
+  author: { kind: string };
+  conversationId: string;
+  id: string;
+  /** A routine's request whose run found nothing new. */
+  noNews: boolean;
+  text: string;
 }
 
 export interface PhoneShelf {
@@ -104,6 +159,30 @@ export interface PhoneAgent {
   raw: Record<string, unknown>;
 }
 
+export interface PhoneSkill {
+  agents: string[];
+  body: string;
+  description: string;
+  id: string;
+  name: string;
+  updatedAt: number;
+}
+
+interface PhoneSkillForm {
+  body: string;
+  excess: number;
+  with: (written: Partial<PhoneSkill>) => PhoneSkillForm;
+}
+
+/** A form open on a phone, for a skill or for a new one. */
+export interface PhoneSkillDesk {
+  edit: (write: (form: PhoneSkillForm) => PhoneSkillForm) => void;
+  form: PhoneSkillForm;
+  notice: { kind: string; now?: PhoneSkill } | null;
+  save: () => Promise<boolean>;
+  saveOver: () => Promise<boolean>;
+}
+
 /** A file attached to a message: its bytes in base64. */
 export interface PhoneFile {
   data: string;
@@ -150,12 +229,16 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
-  conversations: { id: string }[];
+  conversations: { id: string; isChannel: boolean; name: string }[];
   createAgent: (
     fields: Record<string, unknown>,
     handleTyped: boolean,
     first: boolean
   ) => Promise<string | null>;
+  decideProposal: (
+    reply: PhoneReply,
+    approve: boolean
+  ) => Promise<PhoneProposal | "unconfirmed" | null>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
   enqueue: (
@@ -171,23 +254,45 @@ export interface PhoneStore {
     files: readonly PhoneFile[]
   ) => { leave: PhoneLeave | null } | null;
   firstSetup: { agentId: string | null; later: boolean } | null;
+  isAdmin: boolean;
   keepDraft: (
     text: string,
     conversationId: string,
     thread: string | null
   ) => void;
+  keepInWiki: (message: PhoneMessage) => Promise<boolean>;
+  keepsInWiki: (message: PhoneMessage) => boolean;
   lacksFirstAgent: boolean;
   language: string | null;
   leftStep: (step: string, later?: boolean) => Promise<void>;
+  library: { active: readonly PhoneSkill[]; standing: string };
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
-  messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  messageById: (id: string) => PhoneMessage | null;
+  messages: ReadonlyMap<string, PhoneMessage>;
+  notice: string | null;
   offline: { pending: PhoneSend[] };
+  /** This conversation came on screen. */
+  opened: (conversationId: string) => void;
   paused: boolean;
+  pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
   problem: string | null;
+  proposals: (conversationId?: string) => PhoneReply[];
   putOffFirstSetup: () => Promise<void>;
+  reload: () => Promise<void>;
+  removeSkill: (skill: PhoneSkill) => Promise<boolean>;
+  /** What shows a button to try again or to go on. */
+  replyAttempts: (
+    conversationId: string,
+    thread: string | null
+  ) => PhoneReply[];
+  /** What ended badly, with nothing to try: only said. */
+  replyOver: (
+    conversationId: string,
+    thread: string | null
+  ) => PhoneReply | null;
   request: (
     method: string,
     params?: Record<string, unknown>
@@ -200,6 +305,8 @@ export interface PhoneStore {
   setPaused: (paused: boolean) => Promise<void>;
   servesSources: boolean;
   settings: { raw: Record<string, unknown> };
+  skillDesk: (existing: PhoneSkill | null) => PhoneSkillDesk;
+  skillVersions: (id: string) => Promise<{ body: string }[]>;
   /** Reads it now, and again with the news. Returns how to end it. */
   showsSources: (shelf: PhoneSourcesShelf) => () => void;
   start: () => void;
@@ -214,14 +321,34 @@ export interface PhoneStore {
   ) => Promise<void>;
 }
 
+/** The AI accounts connected, as one of the two readings brings them. */
+export interface PhoneAiHere {
+  accounts: { id: string; name: string; state: string }[];
+}
+
+/** A sign-in to a subscription, open on a phone. */
+export interface PhoneSignInDesk {
+  connect: (provider: string, base: string) => Promise<void>;
+  finish: (code: string) => Promise<void>;
+  leave: () => Promise<void>;
+  name: string;
+  step: { kind: string; url?: string; why?: string };
+}
+
 export interface PhoneApp {
   Agent: { decode: (json: unknown) => PhoneAgent };
-  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  AgentReply: { list: (json: unknown) => PhoneReply[] };
+  AiHere: {
+    installation: PhoneDecoder<PhoneAiHere>;
+    own: PhoneDecoder<PhoneAiHere>;
+  };
   AgentReleases: new (
     server: { request: PhoneLink["call"] },
     changed: () => void
   ) => PhoneReleases;
   ChannelSummary: PhoneDecoder<object>;
+  ConnectionTool: { list: PhoneDecoder<{ name: string; reads: boolean }[]> };
+  Connections: PhoneDecoder<PhoneConnections>;
   ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
   ImportDesk: new (team: PhoneTeam) => PhoneImport;
   Inbox: PhoneDecoder<object> & (new () => object);
@@ -239,6 +366,14 @@ export interface PhoneApp {
     server: { request: PhoneLink["call"]; you: string },
     agentId: string | null
   ) => PhoneShelf;
+  Pairing: {
+    join: (origin: string, invite: string, name: string) => Promise<string>;
+    redeem: (origin: string, code: string, name: string) => Promise<string>;
+  };
+  SignInDesk: new (line: {
+    request: (method: string, params: object) => Promise<unknown>;
+  }) => PhoneSignInDesk;
+  SignInReturn: { parse: (link: string) => object | null };
   SourcesShelf: new (store: PhoneStore, routine: object) => PhoneSourcesShelf;
   OpenSummary: { channel: (id: string, summary: object) => PhoneSummary };
   Routine: {
@@ -265,6 +400,11 @@ export interface PhoneApp {
   creation: (
     fields: PhoneAgentFields,
     handleTyped: boolean
+  ) => Record<string, unknown>;
+  connectOutcome: (json: unknown) => PhoneOutcome;
+  connectParams: (
+    target: PhoneServiceTarget,
+    typed: Record<string, string>
   ) => Record<string, unknown>;
   /** Every file the app wrote, by its path. */
   disk: Map<string, string>;
@@ -296,19 +436,27 @@ const FROM = {
     "withWiki",
   ],
   "core/AgentRelease.ts": ["AgentReleases"],
+  "core/AiAccounts.ts": ["AiHere"],
+  "core/SignInDesk.ts": ["SignInDesk"],
   "core/index.ts": [
     "Agent",
     "AgentReply",
     "ChannelSummary",
+    "ConnectionTool",
+    "Connections",
     "ExportDesk",
     "ImportDesk",
     "Inbox",
     "Link",
     "MemoryShelf",
     "OpenSummary",
+    "Pairing",
     "Routine",
+    "SignInReturn",
     "Snapshot",
     "SourcesShelf",
+    "connectOutcome",
+    "connectParams",
     "fetchHttp",
   ],
 };

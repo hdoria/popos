@@ -17,6 +17,7 @@ import { CONNECT_CSP, CONNECT_URL, connectPage } from './connect-page'
 import { Door } from './door'
 import { doorAction, markOf, sealsSafely, thisDoor } from './door-parts'
 import { chosenServer } from './server-setting'
+import { keepNoCameraList } from './camera-off'
 import { BUTTONS_IN_BAR, Servers } from './servers'
 import { Updates } from './updates'
 import { placement } from './window-placement'
@@ -30,6 +31,7 @@ const background = process.argv.includes('--background')
 // chose a store with --password-store keeps it. The servers' access is sealed with it (safeStorage).
 const passwordStore = electronPasswordStore()
 if (passwordStore && !app.commandLine.hasSwitch('password-store')) app.commandLine.appendSwitch('password-store', passwordStore)
+keepNoCameraList()
 // Windows shows notifications only for an app with an id, the same as the installer's.
 if (process.platform === 'win32') app.setAppUserModelId(IDENTITY.appId)
 
@@ -136,6 +138,8 @@ const fromServer = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => {
   return !!frame && frame === e.sender.mainFrame && !!servers.serverOf(e.sender, frame.url)
 }
 ipcMain.handle('server:update-state', (e) => (fromServer(e) ? updates.get() : null))
+// Only a clear no has a page come back seen, and one that isn't known gets none.
+ipcMain.handle('server:closed-since-camera', (e) => !fromServer(e) || servers.closedSinceCamera(e.sender))
 ipcMain.on('server:update-check', (e) => fromServer(e) && updates.check())
 ipcMain.on('server:update-install', (e) => {
   const state = updates.get()
@@ -152,6 +156,7 @@ ipcMain.on('server:update-install', (e) => {
 })
 
 function createWindow(): BrowserWindow {
+  servers.windowOpening()
   const path = join(dataDir(), 'window.json')
   let bounds
   let maximized = false
@@ -188,6 +193,7 @@ function createWindow(): BrowserWindow {
   win.webContents.once('did-finish-load', () => servers.place())
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
+    servers.windowClosed()
     stillOpen()
   })
   // The window only ever shows the connection page: web and mail links go to the system, anything else nowhere.

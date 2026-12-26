@@ -33,7 +33,7 @@ The first page uses `OPENING_PAGE` (100) and includes the following messages.
 
 - The newest 100 messages outside threads, plus every message in the same millisecond as the oldest of them. The next page starts strictly before that millisecond, so a tie never splits across pages.
 - The threads of the conversation's newest 100 replies, each with all its replies, wherever the thread started. An old message with a recent reply comes back with its thread.
-- Every routine request, with the first reply from the routine's agent after it, each with its replies.
+- Every routine request, with the first reply from the routine's agent after it, each with its replies. A run [with nothing new](postgres-routines.md#a-run-with-nothing-new) left no reply, so its request comes alone.
 
 For each conversation with older visible messages outside threads, `since` gives the time of the page's oldest timeline message.
 

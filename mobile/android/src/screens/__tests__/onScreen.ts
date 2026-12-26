@@ -52,11 +52,17 @@ export interface Props {
   label?: string
   enabled?: boolean
   numberOfLines?: number
+  maxLength?: number
   style?: unknown
   onClick?: () => void
   onPress?: () => void
   disabled?: boolean
   onConfirm?: () => void
+  onCancel?: () => void
+  back?: () => void
+  busy?: boolean
+  dismissable?: boolean
+  editable?: boolean
   onDismiss?: () => void
   onValueChange?: (text: string) => void
   value?: string
