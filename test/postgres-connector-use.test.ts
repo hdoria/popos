@@ -2319,7 +2319,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const fake = await service();
       const s = await server();
       const d = await shared(s, fake);
-      const gone = { reason: "revoked", status: "refused", text: null };
+      const gone = { reason: "interrupted", status: "refused", text: null };
       const { rows } = await sql.query<{ id: string }>(
         "SELECT id FROM routines WHERE conversation_id = $1",
         [d.channel]

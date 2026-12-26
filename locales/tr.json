@@ -6889,6 +6889,7 @@
   "ui.postgresAgents.failProgram": "{name} yanıt veremedi: aboneliğinin programı bu sunucuda çalışamıyor.",
   "ui.postgresAgents.failManaged": "{name} yanıt veremedi: aboneliğinin çalışma alanı kendi ayarlarını dayatıyor, bu yüzden burada kullanılamaz.",
   "ui.postgresAgents.failPrivate": "{name} kendisi için seçilen abonelikle sana yanıt veremez.",
+  "ui.postgresAgents.routineChanged": "{name} yanıtını tamamlamadı: rutin değiştirildi, kapatıldı ya da silindi.",
   "ui.teamHistory.connectedAi": "{provider} yapay zekâ sağlayıcısını bağladı",
   "ui.teamHistory.replacedAiKey": "{provider} anahtarını değiştirdi",
   "ui.teamHistory.checkedAiKey": "{provider} anahtarını doğruladı",

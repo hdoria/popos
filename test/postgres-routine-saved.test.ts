@@ -1,7 +1,7 @@
-// A routine that is saved, or turned off, once a run of it began (docs/postgres-routines.md, "Changed while it runs"), on
-// a real queue and PostgreSQL. When it was turned off, or says something else, that run ends there, posts nothing and is
-// not taken up again, and the next one asks what the routine says now. When it says the same, the run goes on. The
-// provider is the test's own: it does what each step says, and keeps what it was sent.
+// A routine that is saved, turned off or deleted once a run of it began (docs/postgres-routines.md, "Changed while it
+// runs"), on a real queue and PostgreSQL. When it was turned off or deleted, or says something else, that run ends there,
+// posts nothing and is not taken up again, and the next one asks what the routine says now. When it says the same, the run
+// goes on. The provider is the test's own: it does what each step says, and keeps what it was sent.
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -57,7 +57,8 @@ const NEW = "Sum up the closed calls";
 const OTHER = "Sum up every call";
 const ONCE = { days: [1], once: true, time: "09:00" };
 const ANSWER = "Seven calls wait";
-const GONE = { reason: "revoked", status: "refused", text: null };
+// Not `revoked`, which is of whoever lost access: the routine is what changed.
+const GONE = { reason: "interrupted", status: "refused", text: null };
 
 const answer: Step = () => ({ cut: false, ok: true, text: ANSWER, tokens: 1 });
 const cut: Step = () => ({ cut: true, ok: true, text: ANSWER, tokens: 1 });
@@ -86,7 +87,7 @@ const asked = (request?: ReplyRequest): string | undefined =>
   request?.input.at(-1)?.text;
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
-  "a routine saved while it runs, on PostgreSQL",
+  "a routine saved or deleted while it runs, on PostgreSQL",
   () => {
     let root = "";
     let alpha: ProofInstallation;
@@ -227,6 +228,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         person = writer
       ): Promise<Routine> =>
         await routines.save(person, { ...input, id, ...change });
+      const remove = async (person = writer): Promise<boolean> =>
+        await routines.remove(person, id);
       const start = async (person: string = owner): Promise<Message> => {
         const message = await chat.runRoutine({ id: person }, id);
         if (message === undefined) {
@@ -293,6 +296,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         input,
         offered,
         reader,
+        remove,
         replies,
         reply,
         revision,
@@ -367,10 +371,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         };
         await expect(d.settled(await d.start())).resolves.toMatchObject(GONE);
         expect(ended).toMatchObject([
-          { reason: "revoked", status: "refused" },
+          { reason: "interrupted", status: "refused" },
           true,
           [{ conversationId: d.channel, personId: owner }],
-          { reason: "revoked", status: "refused" },
+          { reason: "interrupted", status: "refused" },
         ]);
         expect(d.sent).toHaveLength(1);
         expect(asked(d.sent[0])).toBe(OLD);
@@ -403,9 +407,97 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it.each([
+      { step: lookup, when: "looks something up" },
+      { step: answer, when: "writes its answer" },
+    ])(
+      "ends a run at once when the routine is deleted while it $when",
+      async ({ step }) => {
+        let change = nothing;
+        const d = await setup(
+          during(async (signal) => {
+            await change(signal);
+          }, step)
+        );
+        const start = await d.start();
+        const ended: unknown[] = [];
+        change = async (signal) => {
+          const told = await d.toldBy(async () => await d.remove());
+          // Before the provider comes back: the call was dropped too.
+          ended.push(await d.reply(start), signal.aborted, told);
+        };
+        await expect(d.settled(start)).resolves.toMatchObject(GONE);
+        expect(ended).toMatchObject([
+          GONE,
+          true,
+          [{ conversationId: d.channel, personId: owner }],
+        ]);
+        expect(d.sent).toHaveLength(1);
+        await expect(d.start()).rejects.toBeInstanceOf(Refusal);
+      },
+      60_000
+    );
+
+    it("never sends a run that was still waiting when the routine was deleted", async () => {
+      const d = await setup();
+      await d.replies.stop();
+      const start = await d.start();
+      await d.remove();
+      await expect(d.reply(start)).resolves.toMatchObject(GONE);
+      await d.replies.start();
+      await expect(d.settled(start)).resolves.toMatchObject(GONE);
+      expect(d.sent).toStrictEqual([]);
+    }, 60_000);
+
+    it("gives the places of a deleted routine's runs to the ones that wait", async () => {
+      // As a provider does: it comes back when the call is dropped.
+      const wait: Step = during(async (signal) => {
+        await new Promise((resolve) => {
+          signal.addEventListener("abort", resolve);
+        });
+      }, answer);
+      const d = await setup(wait, wait, answer);
+      const other = await d.routines.save(d.writer, {
+        ...d.input,
+        name: "Another",
+        prompt: OTHER,
+      });
+      const runs = [await d.start(), await d.start(d.writer)];
+      await expect.poll(() => d.sent.length, { timeout: 5000 }).toBe(2);
+      const next = await d.chat.runRoutine({ id: owner }, other.id);
+      await expect(d.reply(next)).resolves.toMatchObject({ status: "pending" });
+      await d.remove();
+      await expect
+        .poll(async () => await d.reply(next), { timeout: 5000 })
+        .toMatchObject({ status: "done", text: ANSWER });
+      expect(d.sent.map(asked)).toStrictEqual([OLD, OLD, OTHER]);
+      for (const run of runs) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await expect(d.reply(run)).resolves.toMatchObject(GONE);
+      }
+    }, 60_000);
+
+    const attempts = [
       { attempt: "retry" as const, ended: "failed", step: failing },
       { attempt: "continue" as const, ended: "was cut", step: cut },
-    ])(
+    ];
+
+    it.each(attempts)(
+      "takes no new attempt ($attempt) at a run that $ended before the routine was deleted",
+      async ({ attempt, step }) => {
+        const d = await setup(step);
+        const first = await d.settled(await d.start());
+        await expect(d.offered()).resolves.toBeTruthy();
+        await d.remove();
+        await expect(d.offered()).resolves.toBeFalsy();
+        await expect(
+          d.replies[attempt](owner, first?.id ?? "")
+        ).rejects.toMatchObject({ code: "not-found" });
+        expect(d.sent).toHaveLength(1);
+      },
+      60_000
+    );
+
+    it.each(attempts)(
       "takes no new attempt ($attempt) at a run that $ended before someone else saved the routine",
       async ({ attempt, step }) => {
         const d = await setup(step, step);
@@ -466,6 +558,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
+    it("ends a new attempt under way at once when the routine is deleted", async () => {
+      let change = nothing;
+      const ended: unknown[] = [];
+      const d = await setup(
+        failing,
+        during(async (signal) => {
+          await change(signal);
+        }, answer)
+      );
+      const start = await d.start();
+      const failed = await d.settled(start);
+      await expect(d.offered()).resolves.toBeTruthy();
+      change = async (signal) => {
+        await d.remove();
+        // Before the provider comes back.
+        ended.push(await d.reply(start), signal.aborted);
+      };
+      await d.replies.retry(owner, failed?.id ?? "");
+      await expect(d.settled(start)).resolves.toMatchObject(GONE);
+      expect(ended).toMatchObject([GONE, true]);
+    }, 60_000);
+
     const harmless: { save: (d: Setup) => Promise<unknown>; what: string }[] = [
       {
         save: async (d) => await d.save(),
@@ -520,6 +634,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ).rejects.toBeInstanceOf(Refusal);
         },
         what: "someone who may not change it tries to",
+      },
+      {
+        save: async (d) => {
+          await expect(d.remove(d.reader)).rejects.toBeInstanceOf(Refusal);
+        },
+        what: "someone who may not delete it tries to",
+      },
+      {
+        save: async (d) => {
+          const other = await d.routines.save(d.writer, {
+            ...d.input,
+            name: "Another",
+          });
+          await d.routines.remove(d.writer, other.id);
+        },
+        what: "another routine of the same agent there is deleted",
       },
     ];
 
@@ -724,53 +854,72 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
-    it("posts the whole answer when the save comes while it is being posted", async () => {
-      const d = await setup(
-        during(async () => {
-          // The answer waits to be written, holding the conversation.
-          await holder.query("BEGIN");
-          await holder.query("LOCK TABLE messages IN SHARE MODE");
-        }, answer)
-      );
-      const start = await d.start();
-      await expect.poll(waiting, { timeout: 5000 }).toBe(1);
-      const saved = d.save({ enabled: false });
-      await expect.poll(waiting, { timeout: 5000 }).toBe(2);
-      await holder.query("COMMIT");
-      await expect(saved).resolves.toMatchObject({ enabled: false });
-      await expect(d.settled(start)).resolves.toMatchObject({
-        reason: null,
-        status: "done",
-        text: ANSWER,
-      });
-    }, 60_000);
+    const races: {
+      end: (d: Setup) => Promise<unknown>;
+      what: string;
+    }[] = [
+      {
+        end: async (d) => await d.save({ enabled: false }),
+        what: "turned off",
+      },
+      { end: async (d) => await d.remove(), what: "deleted" },
+    ];
 
-    it("posts nothing when the answer comes while the routine is being saved", async () => {
-      let saved: Promise<Routine> | undefined;
-      let change = nothing;
-      const d = await setup(
-        during(async (signal) => {
-          await change(signal);
-        }, answer)
-      );
-      change = async () => {
-        // The save waits to be recorded, holding the conversation and the routine.
-        await holder.query("BEGIN");
-        await holder.query("LOCK TABLE activity IN SHARE MODE");
-        saved = d.save({ enabled: false });
+    it.each(races)(
+      "posts the whole answer when the routine is $what while it is being posted",
+      async ({ end }) => {
+        const d = await setup(
+          during(async () => {
+            // The answer waits to be written, holding the conversation.
+            await holder.query("BEGIN");
+            await holder.query("LOCK TABLE messages IN SHARE MODE");
+          }, answer)
+        );
+        const start = await d.start();
         await expect.poll(waiting, { timeout: 5000 }).toBe(1);
-      };
-      const start = await d.start();
-      await expect.poll(waiting, { timeout: 5000 }).toBe(2);
-      await holder.query("COMMIT");
-      await expect(saved).resolves.toMatchObject({ enabled: false });
-      await expect(d.settled(start)).resolves.toMatchObject(GONE);
-      expect(d.heard.map(({ event }) => event)).not.toContainEqual(
-        expect.objectContaining({
-          message: expect.objectContaining({ text: ANSWER }) as unknown,
-        })
-      );
-    }, 60_000);
+        const over = end(d);
+        await expect.poll(waiting, { timeout: 5000 }).toBe(2);
+        await holder.query("COMMIT");
+        await over;
+        await expect(d.settled(start)).resolves.toMatchObject({
+          reason: null,
+          status: "done",
+          text: ANSWER,
+        });
+      },
+      60_000
+    );
+
+    it.each(races)(
+      "posts nothing when the answer comes while the routine is being $what",
+      async ({ end }) => {
+        let over: Promise<unknown> | undefined;
+        let change = nothing;
+        const d = await setup(
+          during(async (signal) => {
+            await change(signal);
+          }, answer)
+        );
+        change = async () => {
+          // The change waits to be recorded, holding the conversation and the routine.
+          await holder.query("BEGIN");
+          await holder.query("LOCK TABLE activity IN SHARE MODE");
+          over = end(d);
+          await expect.poll(waiting, { timeout: 5000 }).toBe(1);
+        };
+        const start = await d.start();
+        await expect.poll(waiting, { timeout: 5000 }).toBe(2);
+        await holder.query("COMMIT");
+        await over;
+        await expect(d.settled(start)).resolves.toMatchObject(GONE);
+        expect(d.heard.map(({ event }) => event)).not.toContainEqual(
+          expect.objectContaining({
+            message: expect.objectContaining({ text: ANSWER }) as unknown,
+          })
+        );
+      },
+      60_000
+    );
 
     it("goes by the first version for a run from before they kept one", async () => {
       let change = nothing;

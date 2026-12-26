@@ -10795,7 +10795,7 @@
       "count": 7
     },
     "typescript/promise-function-async": {
-      "count": 6
+      "count": 5
     },
     "typescript/return-await": {
       "count": 1
@@ -29111,7 +29111,7 @@
       "count": 1
     },
     "no-inline-comments": {
-      "count": 39
+      "count": 38
     },
     "require-unicode-regexp": {
       "count": 6
