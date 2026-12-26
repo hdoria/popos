@@ -27,8 +27,7 @@ private struct FirstStepsCard: View {
     private enum Step: CaseIterable { case ai, agent, task, invite, tool, alerts }
 
     var body: some View {
-        // An older server has no one else to invite; a Tucano whose AI comes with it has nothing to connect.
-        let steps: [Step] = store.isAdmin ? Step.allCases.filter { ($0 != .invite || store.you != nil) && ($0 != .ai || needsAi) } : [.alerts]
+        let steps = (store.isAdmin ? Step.allCases : [.alerts]).filter(offered)
         let done = steps.filter(isDone)
         let next = steps.first { !isDone($0) }
         VStack(spacing: 0) { // a container even when empty, so the checks below still run
@@ -41,6 +40,18 @@ private struct FirstStepsCard: View {
         .onChange(of: scenePhase) { if $1 == .active { Task { await readAlerts() } } }
         .sheet(isPresented: $inviting) { InviteMaker() }
         .sheet(isPresented: $makingAgent) { FirstAgentFlow { makingAgent = false } }
+    }
+
+    /// What this Tucano can do. An older server has no one else to invite; one whose AI comes with it has nothing to connect.
+    private func offered(_ s: Step) -> Bool {
+        switch s {
+        case .ai: needsAi && AdvancedSections(store).ai
+        case .agent: store.managesAgents
+        case .task: !store.team.isEmpty || store.managesAgents
+        case .invite: store.startsInvites
+        case .tool: ConnectorsScreen.offered(by: store)
+        case .alerts: store.serves("setPush")
+        }
     }
 
     private func card(steps: [Step], done: Int, next: Step?) -> some View {
@@ -166,7 +177,7 @@ private struct FirstStepsCard: View {
         case .agent: makingAgent = true
         case .task:
             Task {
-                if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c)) } else { makingAgent = true }
+                if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c)) } else if store.managesAgents { makingAgent = true }
             }
         case .invite: inviting = true
         case .tool: store.go(.connectors)

@@ -4,7 +4,6 @@ export type RequestTarget =
   | { kind: 'agent'; agent: Agent }
   | { kind: 'channel'; channel: Conversation }
   | { kind: 'invalid'; handle: string }
-  | { kind: 'assistant' }
 
 export function resolveTarget(text: string, selected: string | null, team: Agent[], channels: Conversation[]): RequestTarget {
   const trimmed = text.trim()
@@ -27,5 +26,5 @@ export function resolveTarget(text: string, selected: string | null, team: Agent
   if (team.length === 1) return { kind: 'agent', agent: team[0] }
   const channel = channels.find((c) => ['geral', 'general'].includes(c.name.toLowerCase())) ?? channels[0]
   if (channel) return { kind: 'channel', channel }
-  return team[0] ? { kind: 'agent', agent: team[0] } : { kind: 'assistant' }
+  return team[0] ? { kind: 'agent', agent: team[0] } : { kind: 'invalid', handle: '' }
 }

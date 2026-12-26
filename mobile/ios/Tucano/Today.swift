@@ -54,7 +54,7 @@ struct TodayScreen: View {
         .background(Theme.bg)
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await store.reload() }
-        .safeAreaInset(edge: .bottom, spacing: 0) { askBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if asks { askBar } }
         // Dictation that couldn't start says why (a permission, the microphone in a call).
         .onChange(of: dictation.problem) { if let p = dictation.problem { store.problem = p; dictation.problem = nil } }
         .onDisappear { dictation.stop() }
@@ -131,27 +131,16 @@ struct TodayScreen: View {
         switch busy.count {
         case 0: return String(localized: "Seu time está livre")
         case 1:
-            if Activity.searching(store.activeRun(of: busy[0].id)) { return String(localized: "**\(names[0])** está pesquisando na web") }
-            if let step = currentStep(of: busy[0]) { return String(localized: "**\(names[0])** está trabalhando · \(step)") }
+            if store.working.contains(where: { $0.agentId == busy[0].id && $0.searching }) { return String(localized: "**\(names[0])** está pesquisando na web") }
             return String(localized: "**\(names[0])** está trabalhando")
         case 2: return String(localized: "**\(names[0])** e **\(names[1])** estão trabalhando")
         default: return String(localized: "**\(names[0])**, **\(names[1])** e mais \(busy.count - 2) estão trabalhando")
         }
     }
 
-    /// What it's doing now, as its reply's steps say it ("Leu · relatorio.md"), when it says something.
-    private func currentStep(of agent: Agent) -> String? {
-        guard let run = store.working.first(where: { $0.author.agentId == agent.id })?.run,
-              let s = run.steps.last(where: { $0.status == "running" }) ?? run.steps.last,
-              !s.label.isEmpty, !s.label.contains("_"), s.label != "Pensando", s.label != "Thinking" else { return nil }
-        let label = s.label.prefix(1).lowercased() + s.label.dropFirst()
-        guard let detail = s.detail?.replacingOccurrences(of: "\n", with: " "), !detail.isEmpty, detail.count <= 40 else { return label.markdownSafe }
-        return "\(label) \(detail)".markdownSafe
-    }
-
     /// Into whoever's working (where they're working), or the first one's conversation.
     private func openTeam() {
-        if let a = busyAgents.first, let m = store.working.first(where: { $0.author.agentId == a.id }) { openConversation = m.conversationId; return }
+        if let a = busyAgents.first, let w = store.working.first(where: { $0.agentId == a.id }) { openConversation = w.conversationId; return }
         guard let a = team.first else { return }
         Task { if let id = await store.dm(with: a) { openConversation = id } }
     }
@@ -159,12 +148,12 @@ struct TodayScreen: View {
     // MARK: what needs you, one card at a time
 
     private enum Need: Identifiable {
-        case approval(Approval), question(Message), ask(Question), document(WaitingDocument)
-        var id: String { switch self { case .document(let d): "d" + d.id; case .approval(let a): "a" + a.id; case .question(let m): "q" + m.id; case .ask(let q): "k" + q.id } }
+        case approval(Approval), ask(Question), document(WaitingDocument)
+        var id: String { switch self { case .document(let d): "d" + d.id; case .approval(let a): "a" + a.id; case .ask(let q): "k" + q.id } }
     }
 
     // Questions first: an agent is paused until someone answers.
-    private var needs: [Need] { store.asked.map(Need.ask) + store.pendingApprovals.map(Need.approval) + store.questions.map(Need.question) + store.waitingDocuments.map(Need.document) }
+    private var needs: [Need] { store.asked.map(Need.ask) + store.pendingApprovals.map(Need.approval) + store.waitingDocuments.map(Need.document) }
 
     private var index: Int { needs.firstIndex { $0.id == current } ?? 0 }
 
@@ -212,7 +201,6 @@ struct TodayScreen: View {
         switch n {
         case .document(let d): shell { DocumentReview(item: d) }
         case .ask(let q): questionCard(q)
-        case .question(let m): legacyQuestionCard(m)
         case .approval(let a): approvalCard(a)
         }
     }
@@ -263,13 +251,10 @@ struct TodayScreen: View {
         // One choice asked with options: each one answers with a tap; anything more opens the card.
         let one = q.decisions.count == 1 && q.decisions[0].kind == .single ? q.decisions[0].options ?? [] : []
         return shell {
-            who(q.agentId, q.needsConfirm ? String(localized: "**\(name)** quer perguntar a \(store.name(ofPerson: q.askedTo))") : String(localized: "**\(name)** pergunta"))
+            who(q.agentId, String(localized: "**\(name)** pergunta"))
             big(plain(parts.question))
             VStack(spacing: 8) {
-                if q.needsConfirm {
-                    inkButton(String(localized: "Pode perguntar"), disabled: busy == q.id) { confirm(q, true) }
-                    softButton(String(localized: "Não"), disabled: busy == q.id) { confirm(q, false) }
-                } else if !one.isEmpty {
+                if !one.isEmpty {
                     ForEach(Array(one.enumerated()), id: \.offset) { i, o in inkButton(o.label, disabled: busy == q.id) { choose(q, i) } }
                     softButton(String(localized: "Responder do meu jeito")) { answering = q }
                 } else if !q.decisions.isEmpty {
@@ -283,16 +268,9 @@ struct TodayScreen: View {
                         softButton(String(localized: "Abrir a conversa")) { openConversation = c }
                     }
                 }
+                softButton(String(localized: "Dispensar"), disabled: busy == q.id) { dismiss(q) }
             }
             .padding(.top, 18)
-        }
-    }
-
-    private func legacyQuestionCard(_ m: Message) -> some View {
-        shell {
-            who(m.author.agentId, String(localized: "**\(agentName(m.author.agentId))** pergunta"))
-            big(plain(m.run?.question ?? m.text))
-            inkButton(String(localized: "Responder")) { openConversation = m.conversationId }.padding(.top, 18)
         }
     }
 
@@ -337,10 +315,10 @@ struct TodayScreen: View {
         }
     }
 
-    private func confirm(_ q: Question, _ ok: Bool) {
+    private func dismiss(_ q: Question) {
         busy = q.id
         Task {
-            do { try await store.confirm(q, ok) } catch { store.problem = error.localizedDescription }
+            do { try await store.dismiss(q) } catch { store.problem = error.localizedDescription }
             busy = nil
         }
     }
@@ -438,6 +416,8 @@ struct TodayScreen: View {
     private var channels: [Conversation] {
         store.conversations.filter { c in c.isChannel && c.members.contains { id in store.team.contains { $0.id == id } } }
     }
+    /// With no agent and no channel there is no one to ask.
+    private var asks: Bool { !store.team.isEmpty || !channels.isEmpty }
     private var requestTarget: RequestTarget {
         .resolve(ask, selected: selected, team: store.team, channels: channels)
     }
@@ -447,7 +427,6 @@ struct TodayScreen: View {
         case .invalid: return String(localized: "Menção inválida. Escolha o destino")
         case .agent(let id): name = store.agent(id)?.name ?? ""
         case .channel(let id): name = "#" + (store.conversation(id)?.name ?? "")
-        case .assistant: name = "Tuca"
         }
         return String(localized: "Enviar para \(name)")
     }
@@ -465,7 +444,6 @@ struct TodayScreen: View {
             guard let a = store.agent(id) else { return nil }
             return await store.dm(with: a)
         case .invalid: return nil
-        case .assistant: return try? await store.tuca()
         }
     }
 
@@ -510,22 +488,6 @@ struct InboxScreen: View {
                 }
                 ForEach(store.waitingDocuments) { DocumentReview(item: $0).card() }
                 ForEach(store.pendingApprovals) { ApprovalCard(approval: $0) }
-                ForEach(store.questions) { m in
-                    let a = store.agent(m.author.agentId)
-                    NavigationLink(value: Route.chat(m.conversationId)) {
-                        HStack(alignment: .top, spacing: 12) {
-                            AgentFace(agent: a, size: 32)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("\(a?.name ?? String(localized: "Um agente")) perguntou").font(.subheadline.weight(.semibold))
-                                Text(m.run?.question ?? m.text).font(.callout).foregroundStyle(Theme.text).lineLimit(5).multilineTextAlignment(.leading)
-                                Text("Responder").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .card()
-                    }
-                    .buttonStyle(.plain)
-                }
             }
             .padding(20)
             .animation(.spring(duration: 0.35), value: store.approvals)

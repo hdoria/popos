@@ -47,8 +47,8 @@ struct LiveManageTests {
         print("skill versions: \(versions.count)")
         try await link.call("removeSkill", ["id": .string(skill.id)])
 
-        // an agent saved as it is: the whole record goes back
-        try await link.call("saveAgent", ["agent": .object(agent.raw), "channelIds": .array(snap.conversations.filter { $0.isChannel && $0.members.contains(agent.id) }.map { .string($0.id) })])
+        // an agent whose role is set to what it already is
+        if snap.agentAccess.manage { try await link.call("updateAgent", ["id": .string(agent.id), "role": .string(agent.role)]) }
 
         // a setting set to what it already is
         if let ttl = snap.settings.raw["approvalTtlHours"] { try await link.call("updateSettings", ["patch": .object(["approvalTtlHours": ttl])]) }

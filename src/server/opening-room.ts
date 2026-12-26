@@ -4,6 +4,9 @@
 // are all that decides, from the bytes unsent for everyone and for the person.
 
 export interface Room {
+  // How many pages are downloaded at a time, or wait downloaded for their turn
+  // to be opened, for the whole server. Each is a process beside the turns.
+  downloadsAtOnce: number;
   // Above this nobody's opening is read.
   hardBytes: number;
   // From this much unsent on one line, that line's next call waits for some of
@@ -40,6 +43,10 @@ export interface Room {
 const MB = 1024 * 1024;
 
 export const OPENING_ROOM: Room = {
+  // Measured: such a process takes 40 MB, and 74 MB with the largest page it
+  // takes. After many openings the default container has about 100 MB left
+  // beside the reader of a large file (`readersBelowBytes`): room for one.
+  downloadsAtOnce: 1,
   // Measured in the default container (1 CPU, 1 GB): reading two openings at
   // once peaks near 480 MB, and each line that sleeps keeps about 4 MB more in
   // the system's own buffers, which nothing here can count. 256 MB of unsent
@@ -67,7 +74,7 @@ export const OPENING_ROOM: Room = {
   // and a reader of a large file takes up to 320 MB beside it, measured. With
   // no more than this unsent, one reading at a time and no second opening read
   // meanwhile (they take the same turns), the default container of 1 GB holds
-  // them.
+  // them, and one page being downloaded beside them (`downloadsAtOnce`).
   readersBelowBytes: 64 * MB,
   shares: 8,
   softBytes: 128 * MB,

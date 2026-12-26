@@ -5,7 +5,7 @@
 import { L, locale } from '../../../shared/lang'
 import type { BoardReplyProgress } from '../../../shared/agents'
 import { nodeOf } from '../../../shared/node-link'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   agentById,
   checkTrigger,
@@ -60,6 +60,7 @@ import { AgentFaces, FACES } from './AgentFaces'
 import { Select } from './Select'
 import { calledWords, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
+import { RoutineSources } from './RoutineSources'
 
 // Sunday first, seven separated by commas in each catalog.
 const DAYS = (): string[] => L('ui.routines.dayInitials').split(',')
@@ -972,7 +973,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   useEffect(() => setWhole(false), [occ.key])
 
   // Beside the block, inside the window; closes on a click elsewhere.
-  useLayoutEffect(() => {
+  const place = useCallback(() => {
     const el = ref.current
     if (!el) return
     const w = el.offsetWidth
@@ -980,7 +981,8 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
     const left = rect.right + 10 + w < window.innerWidth - 12 ? rect.right + 10 : Math.max(12, rect.left - 10 - w)
     const top = Math.min(Math.max(12, rect.top - 12), window.innerHeight - h - 12)
     setPos({ left, top })
-  }, [rect, occ.key, whole])
+  }, [rect])
+  useLayoutEffect(place, [place, occ.key, whole])
   useEffect(() => {
     const away = (e: MouseEvent): void => {
       if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest('.cal__ev, .cal-watch__chip, .rt-open, .rt-more, .modal')) onClose()
@@ -1023,6 +1025,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
         {!r && <span className="cal-pop__rule">{L('ui.routines.thisRoutineWasDeleted')}</span>}
       </p>
       {r && <RoutinePrompt text={r.prompt} className="cal-pop__prompt" lines={5} perLine={52} open={whole} onOpen={setWhole} />}
+      {r && <RoutineSources routine={r} onSize={place} />}
       {access.pg && r?.scope === 'channel' && serves('watchRoutine') && (
         <div className="key-row">
           <span className="grow">{L('ui.routines.letMeKnow')}</span>

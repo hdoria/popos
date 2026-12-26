@@ -7,12 +7,13 @@ import { publicAddress } from '../shared/public-address'
 
 const isAsked = (request: unknown): request is ReadRequest => typeof request === 'object' && request !== null && ('url' in request || 'name' in request)
 
-export async function read(request: ReadRequest): Promise<unknown> {
+// `turn`: waited for between downloading a page and opening it.
+export async function read(request: ReadRequest, turn?: () => Promise<void>): Promise<unknown> {
   if ('url' in request) {
     const { url, destinations } = request
     try {
       // The same addresses a connector may reach.
-      return await extractPublicPage(url, safeFetch({ blocked: (ip) => !publicAddress(ip), standardPortsOnly: true, destinations }))
+      return await extractPublicPage(url, safeFetch({ blocked: (ip) => !publicAddress(ip), standardPortsOnly: true, destinations }), turn)
     } catch (error) {
       if (error instanceof DestinationError) {
         return { blocked: error.place }
@@ -25,4 +26,4 @@ export async function read(request: ReadRequest): Promise<unknown> {
 }
 
 // Only document-reader.ts starts this file, and says what to read.
-void readOne(async (request) => isAsked(request) ? await read(request) : undefined)
+void readOne(async (request, turn) => isAsked(request) ? await read(request, turn) : undefined)

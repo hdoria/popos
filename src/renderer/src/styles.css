@@ -10095,6 +10095,22 @@ div.usage-receipt {
 .rt-prompt__more {
   font-size: 12.5px;
 }
+/* what a routine can look up by itself (RoutineSources) */
+.rt-sources {
+  overflow-wrap: anywhere;
+}
+.rt-sources p {
+  margin: 0;
+}
+.rt-sources p + p {
+  margin-top: 2px;
+}
+.cal-pop .rt-sources {
+  margin-bottom: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
 .cal-pop__error {
   margin: 0 0 12px;
   font-size: 12.5px;

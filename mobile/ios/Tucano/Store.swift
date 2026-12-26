@@ -46,6 +46,10 @@ final class Store {
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
+                // The same book: a new one starts its clock over, and a read from before would pass for a later one.
+                replyBook.open(ReplyAccess(available: false, paused: false))
+                lives.removeAll()
+                replyNews += 1
                 conversations = []
                 agents = []
                 revision += 1
@@ -54,6 +58,8 @@ final class Store {
         }
     }
     var settings = Settings()
+    private(set) var served = Served() // the methods this Tucano answers
+    private(set) var agentAccess = AgentAccess() // what this person may do with agents
     var agents: [Agent] = []
     var conversations: [Conversation] = []
     var approvals: [Approval] = []
@@ -67,27 +73,31 @@ final class Store {
     var isolatedComputers = false // agents can have an isolated Linux computer (Docker is there)
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
-    var asks: [Ask] = [] // work handed down the tree (OrgScreen), open or just ended
-    var org = false // this Tucano knows who answers to whom (an older one doesn't: nothing of it shows)
     var people: [Person] = []
     var former: [Person] = [] // those who left, for what they wrote before
     var you: String?
     var needsName = false // the owner hasn't said their name yet
-    var inbox: Inbox? // nil: an older server, where what waits is read from the messages
+    // The replies this person asked for, by conversation: read when it opens, then kept by the server's news. Read only
+    // through `replyNews`: the words of one being written change its own LiveText (live(_:)), and nothing else redraws.
+    @ObservationIgnored private var replyBook = ReplyBook()
+    private var replyNews = 0 // goes up with every change to the replies but their words
+    @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
+    @ObservationIgnored private var inboxReads = Reread()
+    var inbox: Inbox? // nil: an older server
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
-    // The messages, read only through `revision`: a reply streaming in word by word changes its
-    // own LiveText (live(_:)), not every screen that lists messages, and the other changes come
-    // together at most ten times a second (bump). The screens stay still while agents write.
+    // The messages, read only through `revision`: their changes come together at most ten times
+    // a second (bump). The screens stay still while agents write.
     @ObservationIgnored private var index = MessageIndex()
     private var stored: [String: Message] { index.messages }
     var messages: [String: Message] { _ = revision; return stored }
     private(set) var revision = 0 // goes up with every change to the messages, for the lists that read them
-    @ObservationIgnored private var lives: [String: LiveText] = [:]
-    @ObservationIgnored private var pendingText: [String: String] = [:]
-    @ObservationIgnored private var flushing = false
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
+    private var lostCreation: LostCreation?
     var wikiRevision = 0 // goes up when the wiki changed
+    var peopleRevision = 0 // goes up when the server tells of the people, the same ones too (a permission changed)
+    var invitesRevision = 0 // goes up when the open invites changed, or may have (a new snapshot)
+    private(set) var aiRevision = 0 // goes up when what agents may answer through changed
     /// The conversations on screen, the top one last (a thread's sheet over its channel): their
     /// notifications stay quiet, and the server keeps the top one read.
     private(set) var onScreen: [String] = []
@@ -98,11 +108,10 @@ final class Store {
     /// Conversations whose whole history is here (the snapshot brings only the latest).
     private var cursors: [String: Double] = [:]
     private(set) var wholeHistory: Set<String> = []
-    @ObservationIgnored private var syncing = false // a snapshot is on its way: text chunks before it are in it
-    @ObservationIgnored private var reloading: Task<Void, Never>? // that snapshot, for whoever asks meanwhile
+    @ObservationIgnored private var reloading: Task<Void, Never>? // the snapshot on its way, for whoever asks meanwhile
     var problem: String? // an action that didn't go through, for a banner
     var notice: String? // something that went well, for a moment
-    @ObservationIgnored private var loaded = false // a snapshot came, at least once
+    private(set) var loaded = false // a snapshot came, at least once: what is here isn't from the cache
 
     init(server: Server, token: String) {
         let local = Offline(server.id)
@@ -118,6 +127,7 @@ final class Store {
             conversations = cached.conversations
             people = cached.people
             you = cached.you
+            served = cached.served
             index = MessageIndex(Dictionary(cached.messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 }))
         }
     }
@@ -155,6 +165,7 @@ final class Store {
     func opened(_ conversationId: String) {
         onScreen.append(conversationId) // counted: a thread over its channel is the same one twice
         tellViewing()
+        Task { await loadReplies(conversationId) }
     }
     func closed(_ conversationId: String) {
         guard let i = onScreen.lastIndex(of: conversationId) else { return }
@@ -229,7 +240,8 @@ final class Store {
             if body == "signed-out" { phase = .signedOut; return }
             notify(title: title, body: body, conversationId: conversationId)
         case .response: break
-        case .synced: syncing = false
+        // What comes behind the snapshot is newer than it: it waits for the snapshot to be in place.
+        case .synced: await reloading?.value
         }
     }
 
@@ -252,12 +264,12 @@ final class Store {
     }
 
     private func takeSnapshot() async {
-        // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
-        syncing = true
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, phase != .signedOut else { return }
             settings = snap.settings
+            served = snap.served
+            agentAccess = snap.agentAccess
             agents = snap.agents
             conversations = snap.conversations
             approvals = snap.approvals
@@ -292,26 +304,26 @@ final class Store {
             cursors = bounds
             wholeHistory = complete
             index = MessageIndex(fresh)
-            pendingText = [:]
-            for (id, live) in lives { live.text = stored[id]?.text ?? live.text }
             people = snap.people
             former = snap.former
             you = snap.you
             needsName = snap.needsName
+            inboxReads.told()
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
-            asks = snap.asks
-            org = snap.org
+            replyBook.open(snap.replies, snap.atWork)
+            lives.removeAll()
+            replyNews += 1
             revision += 1
+            invitesRevision += 1
             loaded = true
             phase = .live
+            loadOpenReplies()
             try? offline.cache(snap)
             flushQueue()
             registerPush()
         } catch Link.Failure.signedOut {
-            syncing = false
             phase = .signedOut
         } catch {
-            syncing = false
             // A key taken off stays said: the snapshot can't come without one (only a hello clears it).
             if phase != .signedOut { phase = .offline }
         }
@@ -320,21 +332,28 @@ final class Store {
     private func apply(_ e: Event) {
         switch e {
         case .message(let m):
-            // Its text already has the words that came before it.
-            pendingText[m.id] = nil
             index.put(m)
-            lives[m.id]?.text = m.text
             bump()
-        case .delta(let id, let text):
-            // Before the snapshot's answer: already in it.
-            guard stored[id] != nil, !syncing else { return }
-            pendingText[id, default: ""] += text
-            flushText()
-        case .agent(let a): upsert(&agents, a)
-        case .conversation(let c): upsert(&conversations, c)
-        case .conversationRemoved(let id): conversations.removeAll { $0.id == id }
+            if replyBook.answered(m) {
+                // The message shows as its reply goes: waiting for the burst would leave neither for a moment.
+                revision += 1
+                repliesChanged(m.conversationId)
+                Task { await loadReplies(m.conversationId) }
+            }
+        case .agent(let a):
+            let before = agent(a.id)
+            upsert(&agents, a)
+            if let before, before.archived != a.archived { loadOpenReplies() }
+        case .conversation(let c):
+            let before = conversation(c.id)
+            upsert(&conversations, c)
+            // This comes with every message and every read: only a change in who answers is worth another read.
+            if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
+        case .conversationRemoved(let id):
+            conversations.removeAll { $0.id == id }
+            replyBook.forget(id)
+            repliesChanged(id)
         case .messagesRemoved(let ids):
-            for id in ids { pendingText[id] = nil }
             index.remove(ids)
             bump()
         case .approval(let a): upsert(&approvals, a)
@@ -351,12 +370,31 @@ final class Store {
         case .browser(let b): browsers[b.agentId] = b
         case .settings(let s): settings = s
         case .wiki: wikiRevision += 1
+        case .invites: invitesRevision += 1
         case .people(let list, let gone):
             people = list
+            peopleRevision += 1
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
-        case .inbox(let i): inbox = i
-        case .asks(let list): asks = list
+        case .inbox(let i?):
+            inboxReads.told()
+            inbox = i
+        case .inbox(nil): Task { await readInbox() }
+        case .ai: aiRevision += 1
+        case .agentReplies(let id, let list):
+            // A question asked, answered or closed says so only here: the server sends no inbox with it.
+            if replyBook.heard(id, list) { Task { await readInbox() } }
+            repliesChanged(id)
+        // Only the row that shows the words redraws.
+        case .agentDraft(let id, let replyId, let draft): if replyBook.wrote(id, replyId, draft) { showWords(id) }
+        case .agentAccess(let access):
+            agentAccess = access
+            replyBook.access.available = access.answers
+            replyNews += 1
+            loadOpenReplies()
+        case .agentsPaused(let paused):
+            replyBook.access.paused = paused
+            replyNews += 1
         case .other: break
         }
     }
@@ -376,6 +414,16 @@ final class Store {
     /// an admin, or anyone on an older server, where the one person is the owner.
     var isAdmin: Bool { you == nil || me?.isAdmin == true }
     var isOwner: Bool { you == nil || me?.role == "owner" }
+
+    /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
+    func serves(_ need: String...) -> Bool { served.all(need) }
+    /// May create agents and change them: the server says who, whatever their role.
+    var managesAgents: Bool { agentAccess.manage && serves("createAgent", "updateAgent") }
+    /// An AI service can write what a new agent does, from a few words.
+    var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
+    /// What may be done to this agent: its form, bringing it back, or nothing.
+    func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
+    func editsChannel(_ c: Conversation) -> Bool { c.edited(by: you, among: people) }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -397,33 +445,6 @@ final class Store {
     func agent(_ id: String?) -> Agent? { id.flatMap { id in agents.first { $0.id == id } } }
     func conversation(_ id: String) -> Conversation? { conversations.first { $0.id == id } }
     func messageById(_ id: String) -> Message? { messages[id] }
-
-    /// A message's text as it streams in: only the views that show it follow it.
-    func live(_ m: Message) -> LiveText {
-        if let l = lives[m.id] { return l }
-        let l = LiveText(stored[m.id]?.text ?? m.text)
-        lives[m.id] = l
-        return l
-    }
-
-    /// The words that arrived, onto their messages, about ten times a second.
-    private func flushText() {
-        guard !flushing else { return }
-        flushing = true
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 80_000_000)
-            guard let self else { return }
-            self.flushing = false
-            let pending = self.pendingText
-            self.pendingText = [:]
-            for (id, text) in pending {
-                guard var m = self.stored[id] else { continue }
-                m.text += text
-                self.index.put(m)
-                self.lives[id]?.text = m.text
-            }
-        }
-    }
 
     /// The lists, told that messages changed: at once when it's been a while, else once the burst settles.
     private func bump() {
@@ -485,34 +506,27 @@ final class Store {
     /// (an agent's go to its person, whoever covers for them, and the admins).
     var pendingApprovals: [Approval] { (inbox?.approvals ?? approvals).filter(\.isPending).sorted { $0.createdAt > $1.createdAt } }
 
-    /// Questions agents asked this person (or that wait for their yes to ask someone else).
+    /// Questions agents asked this person.
     var asked: [Question] { (inbox?.questions ?? []).filter { $0.state == "open" }.sorted { $0.createdAt > $1.createdAt } }
-
-    /// On an older server: replies waiting for an answer of mine (the agent asked something).
-    var questions: [Message] {
-        _ = revision
-        guard inbox == nil else { return [] }
-        return messages.values.filter { $0.run?.status == "waiting_input" }.sorted { $0.at > $1.at }
-    }
 
     /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { pendingApprovals.count + asked.count + questions.count + waitingDocuments.count }
+    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count }
 
-    var working: [Message] {
-        _ = revision
-        return index.working
+    /// Who is at work on what this person asked. Without the line, nobody knows.
+    var working: [AtWork] {
+        _ = replyNews
+        return phase == .live ? replyBook.working : []
     }
 
-    /// What the team finished lately, newest first.
-    func finished(limit: Int) -> [Message] {
-        _ = revision
-        return Array(messages.values.filter { $0.run?.status == "done" && !$0.text.isEmpty }.sorted { $0.at > $1.at }.prefix(limit))
+    /// The agents at work in a conversation, each one once.
+    func workingIn(_ conversationId: String) -> [String] {
+        working.reduce(into: []) { ids, w in if w.conversationId == conversationId, !ids.contains(w.agentId) { ids.append(w.agentId) } }
     }
 
     var upcomingRoutines: [Routine] { routines.filter { $0.enabled && $0.nextAt != nil }.sorted { ($0.nextAt ?? 0) < ($1.nextAt ?? 0) } }
 
-    func isWorking(_ agentId: String) -> Bool { _ = revision; return index.isWorking(agentId) }
+    func isWorking(_ agentId: String) -> Bool { working.contains { $0.agentId == agentId } }
 
     // MARK: actions
 
@@ -568,9 +582,87 @@ final class Store {
         }
     }
 
-    func stop(_ message: Message) async { await act("stopRun", ["messageId": .string(message.id)], failed: String(localized: "Não consegui parar.")) }
-    func retry(_ message: Message) async { await act("retryRun", ["messageId": .string(message.id)], failed: String(localized: "Não consegui tentar de novo.")) }
-    func continueRun(_ message: Message) async { await act("continueRun", ["messageId": .string(message.id)], failed: String(localized: "Não consegui continuar.")) }
+    /// Waiting or being written.
+    func goingReplies(_ conversationId: String, thread: String?) -> [AgentReply] {
+        _ = replyNews
+        return phase == .live ? replyBook.going(conversationId, thread: thread) : []
+    }
+
+    /// Ended without a whole answer, with another go.
+    func replyAttempts(_ conversationId: String, thread: String?) -> [AgentReply] {
+        _ = replyNews
+        guard phase == .live else { return [] }
+        return replyBook.attempts(conversationId, thread: thread) { agent($0)?.archived == true }
+            .filter { $0.attempt == .goOn ? serves("continueAgentReply") : serves("retryAgentReply") }
+    }
+
+    /// Ended badly, with nothing to try.
+    func replyOver(_ conversationId: String, thread: String?) -> AgentReply? {
+        _ = replyNews
+        return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
+    }
+
+    /// Another go at it would be refused: it was repeated already, here or on another device.
+    func attemptGone(_ reply: AgentReply) -> Bool {
+        _ = replyNews
+        return phase == .live && replyBook.gone(reply)
+    }
+
+    /// The words of a reply being written: only the views that show them follow them.
+    func live(_ reply: AgentReply) -> LiveText {
+        if let l = lives[reply.id] { return l.words }
+        let words = LiveText(replyBook.words(reply.conversationId, reply.id))
+        lives[reply.id] = (reply.conversationId, words)
+        return words
+    }
+
+    private func showWords(_ conversationId: String) {
+        for (id, l) in lives where l.conversationId == conversationId { l.words.text = replyBook.words(conversationId, id) }
+    }
+
+    private func repliesChanged(_ conversationId: String) {
+        showWords(conversationId)
+        replyNews += 1
+    }
+
+    private func loadReplies(_ conversationId: String) async {
+        guard phase == .live, replyBook.access.available, serves("agentReplies") else { return }
+        let since = replyBook.reading()
+        // Without it, the news of each reply still comes down the stream.
+        guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return }
+        replyBook.read(conversationId, since: since, list)
+        repliesChanged(conversationId)
+    }
+
+    private func loadOpenReplies() {
+        for id in Set(onScreen) { Task { await loadReplies(id) } }
+    }
+
+    /// The inbox again, when the server only says it changed.
+    private func readInbox() async {
+        guard phase == .live, inbox != nil, serves("inbox"), inboxReads.ask() else { return }
+        // Without an answer, what's here stays: the next news, or the next snapshot, brings it.
+        let read = try? await link.call("inbox", as: Inbox.self)
+        let (keep, again) = inboxReads.ended()
+        guard !stopped, phase == .live else { return }
+        if let read, keep { inbox = read }
+        if again { await readInbox() }
+    }
+
+    func stop(_ reply: AgentReply) async {
+        await act("cancelAgentReply", reply.named, failed: String(localized: "Não consegui parar."))
+        await loadReplies(reply.conversationId)
+    }
+
+    /// Another go at a reply, from the start (with a direction, if any) or from where it was cut. Throws what the server refused.
+    func attempt(_ reply: AgentReply, direction: String) async throws {
+        defer { Task { await loadReplies(reply.conversationId) } }
+        if reply.attempt == .goOn {
+            try await request("continueAgentReply", reply.named)
+        } else {
+            try await request("retryAgentReply", reply.again(direction))
+        }
+    }
 
     /// Throws the server's refusal (or no connection), for the sheet to show and keep what was typed.
     func decide(_ a: Approval, approve: Bool, reason: String? = nil, always: Bool = false) async throws {
@@ -594,7 +686,8 @@ final class Store {
 
     // people
     func answer(_ q: Question, _ text: String) async throws { try await request("answerQuestion", ["id": .string(q.id), "text": .string(text)]) }
-    func confirm(_ q: Question, _ ok: Bool) async throws { try await request("confirmQuestion", ["id": .string(q.id), "ok": .bool(ok)]) }
+    /// Closes the question without an answer: the agent isn't woken.
+    func dismiss(_ q: Question) async throws { try await request("cancelQuestion", q.dismissal) }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
     func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {
         try await request("answerDecision", ["messageId": .string(messageId), "index": .number(Double(index)), "answer": answer?.json ?? .null])
@@ -606,12 +699,6 @@ final class Store {
     func setMyName(_ name: String, about: String) async throws {
         try await request("setMyName", ["name": .string(name), "about": .string(about)])
         needsName = false
-    }
-    /// Someone answers and approves for me until then; nil ends it.
-    func delegate(to person: String?, until: Date?) async throws {
-        var p: [String: JSON] = ["to": person.map(JSON.string) ?? .null]
-        if let until { p["until"] = .number((until.timeIntervalSince1970 * 1000).rounded()) }
-        try await request("setDelegation", p)
     }
     /// Leaving this Tucano for good: access ends, and what was mine alone (DMs, memories, my routines) goes now.
     func leave() async throws { try await request("leave") }
@@ -674,14 +761,19 @@ final class Store {
 
     // MARK: what the "Tucano completo" did, now here: the same calls its page makes
 
-    /// A call whose refusal the form shows: it throws the server's own words.
+    /// A call whose refusal the form shows: it throws the server's own words. `late`: what to say when
+    /// the answer takes too long, for a call that may.
     @discardableResult
-    func request(_ method: String, _ params: [String: JSON] = [:]) async throws -> JSON? {
-        do { return try await link.call(method, params) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
+    func request(_ method: String, _ params: [String: JSON] = [:], late: String? = nil) async throws -> JSON? {
+        do { return try await link.call(method, params) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
     }
 
-    func request<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type) async throws -> T {
-        guard let json = try await request(method, params) else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
+    /// As the invites ask (InviteLine): a protocol takes no default.
+    @discardableResult
+    func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? { try await request(method, params, late: nil) }
+
+    func request<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type, late: String? = nil) async throws -> T {
+        guard let json = try await request(method, params, late: late) else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
         return try json.decode(T.self)
     }
 
@@ -700,54 +792,68 @@ final class Store {
     }
 
     // agents
-    /// An agent's whole record, as the server keeps it, with the person's changes on top.
-    func saveAgent(_ agent: [String: JSON], channels: [String]) async throws {
-        try await request("saveAgent", ["agent": .object(agent), "channelIds": .array(channels.map(JSON.string))])
+    /// Makes the agent and puts it in its channels: its id, or nil when this person doesn't see it.
+    /// Made, it stays, even when a channel doesn't take it.
+    func createAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String? {
+        let id = try await makeAgent(f, handleTyped: handleTyped)
+        let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if agent(id) == nil { await reload() }
+        guard agent(id) != nil else {
+            // The server would leave it out of the channels too, and say nothing.
+            problem = String(localized: "\(name) foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.")
+            return nil
+        }
+        var left: [String] = []
+        for c in f.channelChanges(id, since: AgentFields(), in: conversations) {
+            do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
+        }
+        if !left.isEmpty { problem = String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
+        return id
     }
-    /// Whom an agent answers to (nil: no one), keeping everything else of it and its channels.
-    func setBoss(_ agent: Agent, _ boss: String?) async throws {
-        var r = agent.raw
-        r["reportsTo"] = boss.map(JSON.string)
-        try await saveAgent(r, channels: conversations.filter { $0.isChannel && $0.members.contains(agent.id) }.map(\.id))
+    /// The agent with this name that a creation made though its answer never came.
+    func madeBefore(_ name: String) -> Agent? { lostCreation?.made(named: name, among: agents) }
+    /// Makes the agent; asked again after an answer that never came, goes on with the one it made.
+    private func makeAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String {
+        if let lost = lostCreation {
+            if madeBefore(f.name) == nil { await reload() }
+            if let made = madeBefore(f.name) {
+                var was = lost.asked
+                was.name = made.name; was.handle = handleTyped ? made.handle : f.handle
+                if let p = f.changes(made.id, since: was) { try await request("updateAgent", p) }
+                lostCreation = nil
+                return made.id
+            }
+        }
+        let before = Set(agents.map(\.id))
+        do {
+            return try await request("createAgent", f.creation(handleTyped: handleTyped), as: Agent.self).id
+        } catch let r as Refusal where r.offline {
+            lostCreation = LostCreation(asked: f, before: before)
+            throw r
+        }
     }
-    /// Whether an agent is the person's entry point, over the sectors, keeping everything else of it.
-    func setEntry(_ agent: Agent, _ on: Bool) async throws {
-        var r = agent.raw
-        r["entry"] = .bool(on)
-        try await saveAgent(r, channels: conversations.filter { $0.isChannel && $0.members.contains(agent.id) }.map(\.id))
+    /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves.
+    func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields) async throws {
+        if let p = now.changes(id, since: was) { try await request("updateAgent", p) }
+        for c in now.channelChanges(id, since: was, in: conversations) { try await setMembers(c.id, c.agentIds) }
     }
-    /// A sector's name and what it solves, kept on its head (empty: none), with everything else of it as it was.
-    func setSector(_ head: Agent, name: String, does: String) async throws {
-        var r = head.raw
-        r["sectorName"] = .string(name)
-        r["sectorDoes"] = .string(does)
-        try await saveAgent(r, channels: conversations.filter { $0.isChannel && $0.members.contains(head.id) }.map(\.id))
+    /// What an agent for this job would be told. Nothing is saved.
+    func draftAgent(_ job: String, ai: AiChoice?) async throws -> JobDraft {
+        var p: [String: JSON] = ["job": .string(job.trimmingCharacters(in: .whitespacesAndNewlines))]
+        if let ai { p["ai"] = ai.json }
+        return try await request("draftAgent", p, as: JobDraft.self, late: String(localized: "O rascunho está demorando demais. Tente de novo daqui a pouco."))
     }
-    /// The work handed down that is still out, between agents this person sees.
-    var openAsks: [Ask] { asks.filter { $0.isOpen && agent($0.from) != nil && agent($0.to) != nil } }
-    /// Where a piece of handed work was delivered, as a list names it: "#dados", or "DM".
-    func place(_ conversationId: String) -> String? {
-        guard let c = conversation(conversationId) else { return nil }
-        return c.isChannel ? "#\(c.name)" : String(localized: "DM")
+    /// What is connected here for an agent to answer through.
+    func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }
+    /// Opens where an agent is at work.
+    func openWork(_ w: AtWork) {
+        if let thread = w.threadId { open(conversation: w.conversationId, root: thread) } else { go(.chat(w.conversationId)) }
     }
-    /// Opens a request where it lives: its thread in a channel, or the direct conversation it is in.
-    func open(_ ref: AskRef) { open(conversation: ref.conversationId, root: ref.workThread) }
-    func open(_ ask: Ask) { open(conversation: ask.conversationId, root: ask.workThread) }
     private func open(conversation id: String, root: String) {
         guard let c = conversation(id) else { return }
         go(c.isChannel ? .thread(id, root) : .chat(id))
     }
     func archiveAgent(_ id: String, _ archived: Bool) async throws { try await request("archiveAgent", ["id": .string(id), "archived": .bool(archived)]) }
-    func createFromDraft(_ messageId: String) async throws -> String? {
-        guard case .object(let o)? = try await request("createFromDraft", ["messageId": .string(messageId)]) else { return nil }
-        return o["conversationId"]?.plain
-    }
-    func dismissDraft(_ messageId: String) async { await act("settleDraft", ["messageId": .string(messageId)], failed: String(localized: "Não consegui descartar.")) }
-    /// The Tuca's conversation: where agents get made by talking.
-    func tuca() async throws -> String? {
-        guard case .object(let o)? = try await request("ensureTuca") else { return nil }
-        return o["conversationId"]?.plain
-    }
 
     // channels
     func createChannel(_ name: String) async throws -> String? { try await request("createChannel", ["name": .string(name)])?.plain }
@@ -817,7 +923,7 @@ final class Store {
     }
 
     func registerPush(force: Bool = false) {
-        guard phase == .live, task != nil else { return }
+        guard phase == .live, task != nil, serves("setPush") else { return }
         let center = PushCenter.shared
         if force {
             registration.reset()
@@ -868,7 +974,7 @@ final class Store {
     }
 }
 
-/// One message's text while it streams in (Store.live): a row that shows it follows this, and
+/// One reply's words while it is written (Store.live): the row that shows them follows this, and
 /// nothing else redraws.
 @MainActor @Observable
 final class LiveText {
