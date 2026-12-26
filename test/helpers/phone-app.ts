@@ -53,9 +53,11 @@ export interface PhoneProposal {
 }
 
 export interface PhoneReply {
+  attempt: "continue" | "retry" | null;
   conversationId: string;
   id: string;
   proposal: PhoneProposal | null;
+  refusal: "access" | "routine" | "unknown" | null;
 }
 
 export interface PhoneMessage {
@@ -230,6 +232,8 @@ export interface PhoneStore {
   messages: ReadonlyMap<string, { conversationId: string; text: string }>;
   notice: string | null;
   offline: { pending: PhoneSend[] };
+  /** This conversation came on screen. */
+  opened: (conversationId: string) => void;
   paused: boolean;
   pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
@@ -238,6 +242,16 @@ export interface PhoneStore {
   putOffFirstSetup: () => Promise<void>;
   reload: () => Promise<void>;
   removeSkill: (skill: PhoneSkill) => Promise<boolean>;
+  /** What shows a button to try again or to go on. */
+  replyAttempts: (
+    conversationId: string,
+    thread: string | null
+  ) => PhoneReply[];
+  /** What ended badly, with nothing to try: only said. */
+  replyOver: (
+    conversationId: string,
+    thread: string | null
+  ) => PhoneReply | null;
   request: (
     method: string,
     params?: Record<string, unknown>

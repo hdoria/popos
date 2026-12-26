@@ -714,7 +714,10 @@ export class Store {
       case 'approval': this.approvals = upsert(this.approvals, e.approval, (x) => x.id); break
       case 'routine': this.routines = upsert(this.routines, e.routine, (x) => x.id); break
       case 'routineRemoved': this.routines = this.routines.filter((r) => r.id !== e.id); break
-      case 'routinesChanged': void this.readRoutines(); break
+      case 'routinesChanged':
+        void this.readRoutines()
+        this.loadOpenReplies() // a run can't be tried again once its routine is another one, and nothing else says so
+        break
       case 'memory': this.memories = upsert(this.memories, e.memory, (x) => x.id); break
       case 'memoryRemoved': this.memories = this.memories.filter((m) => m.id !== e.id); break
       case 'connector': this.connectors = upsert(this.connectors, e.connector, (x) => x.id); break

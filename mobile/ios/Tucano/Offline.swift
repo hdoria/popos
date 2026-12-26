@@ -121,20 +121,7 @@ final class Offline {
     }
     private func keep(_ you: String?, _ people: [Person], _ agents: [Agent], _ conversations: [Conversation], _ all: [Message], _ served: Served) throws {
         // Only the fields needed to read conversations. No credentials, settings or tool arguments.
-        let messages: [[String: Any]] = all.sorted { $0.at > $1.at }.prefix(300).map { message in
-            let author: [String: String]
-            switch message.author {
-            case .me: author = ["kind": "me"]
-            case .system: author = ["kind": "system"]
-            case .person(let id): author = ["kind": "person", "id": id]
-            case .agent(let id): author = ["kind": "agent", "id": id]
-            case .routine(let id): author = ["kind": "routine", "id": id]
-            }
-            return ["id": message.id, "at": message.at, "conversationId": message.conversationId,
-                    "text": message.text, "author": author, "threadId": message.threadId as Any,
-                    "failed": message.failed, "asked": message.asked,
-                    "deletedAt": (message.deleted ? message.at : nil) as Any] // when doesn't matter: that it was
-        }
+        let messages = all.sorted { $0.at > $1.at }.prefix(300).map(\.kept)
         var data: [String: Any] = [
             "messages": messages, "you": you as Any,
             "people": people.map { ["id": $0.id, "name": $0.name, "role": $0.role] },

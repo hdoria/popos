@@ -559,6 +559,8 @@ export class Message {
   readonly failed: boolean
   /** A question the agent asked, whose answer the inbox takes. */
   readonly asked: boolean
+  /** A routine's request whose run found nothing new and ended without a message. */
+  readonly noNews: boolean
 
   constructor(f: MessageInit) {
     this.id = f.id
@@ -572,6 +574,7 @@ export class Message {
     this.threadId = f.threadId ?? null
     this.failed = f.failed ?? false
     this.asked = f.asked ?? false
+    this.noNews = f.noNews ?? false
   }
 
   /** One taken back comes without words: every place that shows a message says so, in the app's language now. */
@@ -612,6 +615,7 @@ export class Message {
       threadId: c.str('threadId'),
       failed: c.bool('failed', false),
       asked: c.bool('asked', false),
+      noNews: c.bool('noNews', false),
     })
   }
 

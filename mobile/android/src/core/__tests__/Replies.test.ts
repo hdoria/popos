@@ -126,6 +126,28 @@ describe('RepliesTests', () => {
     expect(book(reply('r2', 'running', { picked: 'lead', reading: true }), reply('r1', 'refused')).over('c', null, none)?.id).toBe('r1')
   })
 
+  test('why the server cancelled one is said only when it gave a reason this app knows', () => {
+    expect(reply('r', 'refused', { reason: 'interrupted' }).refusal).toBe('routine')
+    expect(reply('r', 'refused', { reason: 'revoked' }).refusal).toBe('access')
+    for (const reason of ['something-new', 'timeout', '', null]) expect(reply('r', 'refused', { reason }).refusal).toBe('unknown')
+    // The server stopped halfway: no routine changed.
+    expect(reply('r', 'failed', { reason: 'interrupted' }).refusal).toBeNull()
+    expect(reply('r', 'cancelled').refusal).toBeNull()
+  })
+
+  test("another go that a change took away doesn't come back with a read from before it", () => {
+    const open = [reply('r2', 'failed', { reason: 'timeout' }), reply('r1', 'done', { truncated: true })]
+    const shut = [reply('r2', 'failed', { reason: 'timeout', attemptUnavailable: true }), reply('r1', 'done', { truncated: true, attemptUnavailable: true })]
+    const b = book(...open)
+    const before = b.reading()
+    const after = b.reading()
+    expect(b.read('c', after, shut)).toBe(true)
+    expect(b.attempts('c', null, none)).toEqual([])
+    expect(b.over('c', null, none)?.id).toBe('r2')
+    expect(b.read('c', before, open)).toBe(false)
+    expect(b.attempts('c', null, none)).toEqual([])
+  })
+
   test('one that failed and takes no other go is still said: access changed, or its agent was archived', () => {
     const late = { reason: 'timeout' }
     const shut = book(reply('r1', 'failed', { ...late, attemptUnavailable: true }))

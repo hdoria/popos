@@ -42,7 +42,7 @@ import { AgentInTest } from './AgentTest';
 import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
 import { ChatProposal } from './Proposals';
-import { GoingReplies, ReplyAttempts } from './Replies';
+import { GoingReplies, NoNews, ReplyAttempts } from './Replies';
 import { PausedOver } from './Paused';
 import { ArtifactStrip } from './Artifacts';
 import { SummarySheet } from './AgentPanels';
@@ -843,6 +843,7 @@ function Theirs({ message, text, grouped, tail, inThread, openThread }: RowProps
         </View>
       ) : null}
       {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
+      <NoNews message={message} />
       <ThreadChip message={message} inThread={inThread} openThread={openThread} />
     </View>
   );
