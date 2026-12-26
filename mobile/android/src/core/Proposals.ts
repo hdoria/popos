@@ -38,6 +38,8 @@ export interface ProposalCard {
   readonly long: boolean
   /** All its fields as one text: another one means that what was read is no longer what it would do. */
   readonly words: string
+  /** Its first field on one line, to tell it from another by ear. */
+  readonly brief: string
 }
 
 /** How much of a proposal is on screen: the lines each text is cut to, if any. A cut one is never approved. */
@@ -245,12 +247,17 @@ function shown(p: Proposed): { fields: CardField[]; notes: CardNote[] } {
   }
 }
 
+function briefly(first: CardField | undefined): string {
+  const signs = [...(first !== undefined && 'text' in first ? first.text.replace(/\s+/g, ' ').trim() : '')]
+  return signs.length > 80 ? signs.slice(0, 80).join('') + '…' : signs.join('')
+}
+
 /** All a card shows of what it would do. Null when this phone can't show all of it. */
 export function cardOf(p: ToolProposal): ProposalCard | null {
   if (p.what === null) return null
   const { fields, notes } = shown(p.what)
   const said = fields.map((f) => ('text' in f ? f.text : '')).join('\n')
-  return { tool: p.what.tool, fields, notes: p.waits ? notes : [], long: said.length > 280 || said.split('\n').length > 7, words: JSON.stringify(fields) }
+  return { tool: p.what.tool, fields, notes: p.waits ? notes : [], long: said.length > 280 || said.split('\n').length > 7, words: JSON.stringify(fields), brief: briefly(fields[0]) }
 }
 
 /** What a card may show and offer. `opened`: the words of the one this person opened whole, if any (ProposalCard.words). */

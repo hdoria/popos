@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Refusal, useStore, type Store } from '../app/Store';
 import {
@@ -7,6 +7,7 @@ import {
 } from '../core/Proposals';
 import type { RoutineTimes } from '../core/ProposalTimes';
 import type { AgentReply } from '../core/Replies';
+import { Standing } from '../core/Standing';
 import { AgentFace } from '../ui/Components';
 import { QuietButton, SoftButton } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
@@ -171,15 +172,18 @@ function asWritten(store: Store, p: ToolProposal): { shown: ToolProposal; texts:
 /**
  * All it would do, and the decision. A long one shows its beginning here and opens whole: only there can it be approved,
  * while it says what it said when it was opened. `wholeOf`: those words, in the sheet that shows them.
+ * `among`: what it is in a list with, so a tap meant for the one that was in its place decides nothing.
  * `staysToTell`: whether the card it was decided on stays to say how it ended.
  */
-export function Proposal({ reply, wholeOf = null, staysToTell, onDecided }: { reply: AgentReply; wholeOf?: string | null; staysToTell?: () => boolean; onDecided?: () => void }) {
+export function Proposal({ reply, wholeOf = null, among = '', staysToTell, onDecided }: { reply: AgentReply; wholeOf?: string | null; among?: string; staysToTell?: () => boolean; onDecided?: () => void }) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
   const [opened, setOpened] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  const standing = useRef(new Standing()).current;
+  standing.seen(among, performance.now());
   const p = reply.proposal;
   if (p === null) return null;
   const agent = store.agent(reply.agentId);
@@ -193,7 +197,11 @@ export function Proposal({ reply, wholeOf = null, staysToTell, onDecided }: { re
   if (opened !== null && opened !== card?.words) setOpened(null);
   const free = !store.isDeciding(reply);
 
+  // Which one a button is for, to who hears it.
+  const named = (title: string): string => (card === null ? title : `${title}. ${heading(card.tool, name)}: ${card.brief}`);
+
   const decide = (approve: boolean) => {
+    if (!standing.takes(performance.now())) return;
     setRefused(null);
     store.launch(async () => {
       try {
@@ -240,18 +248,18 @@ export function Proposal({ reply, wholeOf = null, staysToTell, onDecided }: { re
       {p.decidable && card !== null ? (
         <>
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            <SoftButton title={t('Recusar')} text={T.danger} style={{ flex: 1 }} enabled={free} onClick={() => decide(false)} />
+            <SoftButton title={t('Recusar')} label={named(t('Recusar'))} text={T.danger} style={{ flex: 1 }} enabled={free} onClick={() => decide(false)} />
             {sight.approve ? (
-              <SoftButton title={t('Aprovar')} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={() => decide(true)} />
+              <SoftButton title={t('Aprovar')} label={named(t('Aprovar'))} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={() => decide(true)} />
             ) : (
-              <SoftButton title={t('Ver e aprovar')} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={open} />
+              <SoftButton title={t('Ver e aprovar')} label={named(t('Ver e aprovar'))} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={open} />
             )}
           </View>
-          {editableTexts(p).length > 0 ? <QuietButton title={t('Editar o texto')} enabled={free} onClick={() => setEditing(true)} /> : null}
-          {texts !== null ? <QuietButton title={t('Desfazer minhas mudanças')} enabled={free} onClick={() => store.writeOver(p.id, null)} /> : null}
+          {editableTexts(p).length > 0 ? <QuietButton title={t('Editar o texto')} label={named(t('Editar o texto'))} enabled={free} onClick={() => setEditing(true)} /> : null}
+          {texts !== null ? <QuietButton title={t('Desfazer minhas mudanças')} label={named(t('Desfazer minhas mudanças'))} enabled={free} onClick={() => store.writeOver(p.id, null)} /> : null}
         </>
       ) : cut ? (
-        <QuietButton title={t('Ver tudo')} onClick={open} />
+        <QuietButton title={t('Ver tudo')} label={named(t('Ver tudo'))} onClick={open} />
       ) : null}
       {opened !== null && opened === card?.words ? (
         <Sheet onDismiss={() => setOpened(null)} cancel={t('Fechar')}>
@@ -290,6 +298,10 @@ function WordsEditor({ p, started, onDismiss }: { p: ToolProposal; started: OwnT
       return;
     }
     store.writeOver(p.id, Object.keys(own.texts).length === 0 ? null : own.texts);
+    close();
+  };
+  const close = () => {
+    store.typeOver(p.id, null);
     onDismiss();
   };
   return (
@@ -298,10 +310,6 @@ function WordsEditor({ p, started, onDismiss }: { p: ToolProposal; started: OwnT
         {p.tool === 'service_propose' ? (
           <Text style={[body(14), { color: T.text2, paddingHorizontal: 20 }]}>{t('Só os textos mudam, mas um endereço, uma data ou uma opção podem ser um deles. Confira para onde vai antes de aprovar.')}</Text>
         ) : null}
-    close();
-  };
-  const close = () => {
-    store.typeOver(p.id, null);
         {fields.map((f) => (
           <FormSection key={f.at} header={editLabel(f)} footer={wrong === f.at ? (f.kind === 'name' ? t('O nome do canal precisa de pelo menos uma letra de A a Z, ou um número.') : t('Este texto é obrigatório, ou passou do tamanho.')) : null}>
             <FormField

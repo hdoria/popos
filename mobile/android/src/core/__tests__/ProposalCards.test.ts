@@ -119,6 +119,14 @@ describe('what a proposal shows before it is decided', () => {
     expect(at('09:00')).not.toBe(at('10:00'))
   })
 
+  test('is named in short by its first field', () => {
+    expect(Object.keys(TOOLS).map((tool) => cardOf(proposal(tool))!.brief)).toEqual([
+      'launch', 'Call the printer', 'Morning news', 'Holidays', 'Holidays', 'plan.md', 'They prefer short answers', 'Mail',
+    ])
+    expect(cardOf(proposal('remember', { text: ' one\n\ttwo ' }))!.brief).toBe('one two')
+    expect(cardOf(proposal('remember', { text: '\u{1F600}'.repeat(81) }))!.brief).toBe('\u{1F600}'.repeat(80) + '…')
+  })
+
   test('one this phone cannot show whole is never approved', () => {
     expect(sightOf(proposal('remember', { alsoTells: 'everyone' }), null).approve).toBe(false)
   })
@@ -238,14 +246,6 @@ describe('changing the words before approving', () => {
     expect(reworded(service, { '/n': '3' })).toBeNull()
   })
 
-  test('words are tidied as the server keeps them, which refuses any other', () => {
-    const title = (text: string) => reworded(task, { title: text })?.texts.title
-    const notes = (text: string) => reworded(task, { notes: text })?.texts.notes
-    const to = (text: string) => reworded(service, { '/to': text })?.texts['/to']
-    expect(title('Pay\u202E now\u200B\u0007')).toBe('Pay now')
-    expect(title('x\u200D\u200D\u200Dy \u{1F468}\u200D\u{1F469} \u2764\uFE0F')).toBe('x\u200Dy \u{1F468}\u200D\u{1F469} \u2764\uFE0F')
-    expect(reworded(channel, { topic: 'All\u2060 of\u0000it\u2028now' })?.texts).toEqual({ topic: 'All of it now' })
-    expect(notes('a\u00AD\u0001b\r\n\uE000\n\uFFFC\nc')).toBe('a b\n\nc')
   test('a text the server took from the agent is not in the way of changing another', () => {
     const args = { body: 'Hi', separator: ' ', long: 'x'.repeat(8001) }
     const p = proposal('service_propose', { arguments: globalThis.JSON.stringify(args, null, 2), editable: { tool: 'service_propose', args: { arguments: args } } })
@@ -261,6 +261,14 @@ describe('changing the words before approving', () => {
     expect(editableTexts(proposal('create_task', { title: 'caf\u00E9', notes: undefined!, editable: { tool: 'create_task', args: { title: 'cafe\u0301' } } }))).toEqual([])
   })
 
+  test('words are tidied as the server keeps them, which refuses any other', () => {
+    const title = (text: string) => reworded(task, { title: text })?.texts.title
+    const notes = (text: string) => reworded(task, { notes: text })?.texts.notes
+    const to = (text: string) => reworded(service, { '/to': text })?.texts['/to']
+    expect(title('Pay\u202E now\u200B\u0007')).toBe('Pay now')
+    expect(title('x\u200D\u200D\u200Dy \u{1F468}\u200D\u{1F469} \u2764\uFE0F')).toBe('x\u200Dy \u{1F468}\u200D\u{1F469} \u2764\uFE0F')
+    expect(reworded(channel, { topic: 'All\u2060 of\u0000it\u2028now' })?.texts).toEqual({ topic: 'All of it now' })
+    expect(notes('a\u00AD\u0001b\r\n\uE000\n\uFFFC\nc')).toBe('a b\n\nc')
     expect(to('a\u202Eb\u0007\tc\u2028d ')).toBe('ab\tc\nd ')
     expect(wrongText(task, { title: '\u200B' })).toBe('title')
     expect(wrongText(task, { title: 'null' })).toBe('title')

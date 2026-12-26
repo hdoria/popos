@@ -204,7 +204,7 @@ struct TodayScreen: View {
         case .approval(let a): approvalCard(a)
         case .proposal(let r):
             shell {
-                ProposalView(reply: r)
+                ProposalView(reply: r, among: needs.map(\.id).joined(separator: ","))
                 softButton(String(localized: "Abrir a conversa")) { openConversation = r.conversationId }.padding(.top, 8)
             }
         }
@@ -487,6 +487,7 @@ enum QuickAnswers {
 struct InboxScreen: View {
     @Environment(Store.self) private var store
     @State private var answering: Question?
+    private var among: String { (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + store.pendingApprovals.map(\.id) + store.proposals().map(\.id)).joined(separator: ",") }
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
@@ -495,7 +496,7 @@ struct InboxScreen: View {
                 }
                 ForEach(store.waitingDocuments) { DocumentReview(item: $0).card() }
                 ForEach(store.pendingApprovals) { ApprovalCard(approval: $0) }
-                ForEach(store.proposals()) { ProposalView(reply: $0).card() }
+                ForEach(store.proposals()) { ProposalView(reply: $0, among: among).card() }
             }
             .padding(20)
             .animation(.spring(duration: 0.35), value: store.approvals)

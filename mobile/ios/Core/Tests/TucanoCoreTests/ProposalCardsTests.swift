@@ -148,6 +148,13 @@ struct ProposalSightTests {
         #expect(try at("09:00") != at("10:00"))
     }
 
+    @Test("is named in short by its first field")
+    func brief() throws {
+        #expect(try tools.map { try proposal($0.name).card?.brief } == ["launch", "Call the printer", "Morning news", "Holidays", "Holidays", "plan.md", "They prefer short answers", "Mail"])
+        #expect(try proposal("remember", #"{"text":" one\n\ttwo "}"#).card?.brief == "one two")
+        #expect(try proposal("remember", #"{"text":"\#(String(repeating: "\u{1F600}", count: 81))"}"#).card?.brief == String(repeating: "\u{1F600}", count: 80) + "…")
+    }
+
     @Test("one this phone cannot show whole is never approved")
     func unread() throws {
         #expect(try !proposal("remember", #"{"alsoTells":"everyone"}"#).sight(opened: nil).approve)
@@ -298,13 +305,6 @@ struct ProposalEditsTests {
         #expect(try mail().reworded(["/n": "3"]) == nil)
     }
 
-    @Test("words are tidied as the server keeps them, which refuses any other")
-    func tidied() throws {
-        func title(_ text: String) throws -> String? { try task().reworded(["title": text])?.texts["title"] }
-        func exactly(_ a: String?, _ b: String) -> Bool { a.map { Array($0.unicodeScalars) } == Array(b.unicodeScalars) }
-        #expect(exactly(try title("Pay\u{202E} now\u{200B}\u{7}"), "Pay now"))
-        #expect(exactly(try title("x\u{200D}\u{200D}\u{200D}y \u{1F468}\u{200D}\u{1F469} \u{2764}\u{FE0F}"), "x\u{200D}y \u{1F468}\u{200D}\u{1F469} \u{2764}\u{FE0F}"))
-        #expect(exactly(try channel().reworded(["topic": "All\u{2060} of\u{0}it\u{2028}now"])?.texts["topic"], "All of it now"))
     @Test("a text the server took from the agent is not in the way of changing another")
     func untouched() throws {
         let long = String(repeating: "x", count: 8001)
@@ -327,6 +327,13 @@ struct ProposalEditsTests {
         #expect(try cafe("caf\u{E9}", kept: "cafe\u{301}").editableTexts.isEmpty)
     }
 
+    @Test("words are tidied as the server keeps them, which refuses any other")
+    func tidied() throws {
+        func title(_ text: String) throws -> String? { try task().reworded(["title": text])?.texts["title"] }
+        func exactly(_ a: String?, _ b: String) -> Bool { a.map { Array($0.unicodeScalars) } == Array(b.unicodeScalars) }
+        #expect(exactly(try title("Pay\u{202E} now\u{200B}\u{7}"), "Pay now"))
+        #expect(exactly(try title("x\u{200D}\u{200D}\u{200D}y \u{1F468}\u{200D}\u{1F469} \u{2764}\u{FE0F}"), "x\u{200D}y \u{1F468}\u{200D}\u{1F469} \u{2764}\u{FE0F}"))
+        #expect(exactly(try channel().reworded(["topic": "All\u{2060} of\u{0}it\u{2028}now"])?.texts["topic"], "All of it now"))
         #expect(exactly(try task().reworded(["notes": "a\u{AD}\u{1}b\r\n\u{E000}\n\u{FFFC}\nc"])?.texts["notes"], "a b\n\nc"))
         #expect(exactly(try mail().reworded(["/to": "a\u{202E}b\u{7}\tc\u{2028}d "])?.texts["/to"], "ab\tc\nd "))
         #expect(try task().wrongText(["title": "\u{200B}"]) == "title")

@@ -509,7 +509,7 @@ function NeedsYou({
                 <DocumentReview document={n.d} big />
               ) : n.kind === 'proposal' ? (
                 <>
-                  <Proposal reply={n.r} />
+                  <Proposal reply={n.r} among={idsKey} />
                   <View style={{ paddingTop: 8 }}>
                     <SoftChoice title={t('Abrir a conversa')} onClick={() => openConversation(n.r.conversationId)} />
                   </View>
@@ -930,6 +930,7 @@ export function InboxScreen() {
   const nav = useNav()
   const T = useTheme()
   const [answering, setAnswering] = useState<Question | null>(null)
+  const among = [...store.asked, ...store.pendingApprovals, ...store.proposals(), ...store.waitingDocuments].map((x) => x.id).join()
   return (
     <Screen title={t('Precisa de você')} onBack={() => nav.back()}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, gap: 14 }}>
@@ -943,7 +944,7 @@ export function InboxScreen() {
         ))}
         {store.proposals().map((r) => (
           <View key={'m' + r.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
-            <Proposal reply={r} />
+            <Proposal reply={r} among={among} />
           </View>
         ))}
         {store.waitingDocuments.map((d) => (

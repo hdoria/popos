@@ -826,9 +826,11 @@ struct RoutinesScreen: View {
 struct ApprovalsScreen: View {
     @Environment(Store.self) private var store
     var body: some View {
+        let proposals = store.proposals() + store.endedProposals
+        let among = proposals.map(\.id).joined(separator: ",")
         List {
-            ForEach(store.proposals() + store.endedProposals) { r in
-                Section { ProposalView(reply: r).padding(.vertical, 6).listRowBackground(Theme.panel) }
+            ForEach(proposals) { r in
+                Section { ProposalView(reply: r, among: among).padding(.vertical, 6).listRowBackground(Theme.panel) }
             }
             ForEach(store.approvals.sorted { $0.createdAt > $1.createdAt }) { a in
                 HStack(spacing: 12) {

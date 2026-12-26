@@ -220,7 +220,7 @@ export function BigButton({
 }
 
 /** A second way out under the big one: no fill, quieter text. */
-export function QuietButton({ title, style, color, enabled = true, onClick, testID }: { title: string; style?: StyleProp<ViewStyle>; color?: Color; enabled?: boolean; onClick: () => void; testID?: string }) {
+export function QuietButton({ title, style, color, enabled = true, onClick, testID, label }: { title: string; style?: StyleProp<ViewStyle>; color?: Color; enabled?: boolean; onClick: () => void; testID?: string; label?: string }) {
   const T = useTheme();
   const c = color ?? T.text2;
   return (
@@ -230,6 +230,7 @@ export function QuietButton({ title, style, color, enabled = true, onClick, test
       dim={0.6}
       shrink={false}
       testID={testID}
+      label={label}
       outer={[{ alignSelf: 'stretch', minHeight: 48 }, style]}
       inner={{ justifyContent: 'center', alignItems: 'center' }}
     >
@@ -248,6 +249,7 @@ export function SoftButton({
   enabled = true,
   onClick,
   testID,
+  label,
 }: {
   title: string;
   style?: StyleProp<ViewStyle>;
@@ -257,6 +259,8 @@ export function SoftButton({
   enabled?: boolean;
   onClick: () => void;
   testID?: string;
+  /** What a screen reader says, when the title alone doesn't tell it from another. */
+  label?: string;
 }) {
   const T = useTheme();
   const tx = text ?? T.text;
@@ -265,6 +269,7 @@ export function SoftButton({
       enabled={enabled}
       onClick={onClick}
       testID={testID}
+      label={label}
       outer={[{ minHeight: 50, borderRadius: PILL, backgroundColor: color ?? T.chip }, style]}
       inner={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 18 }}
     >

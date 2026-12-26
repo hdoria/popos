@@ -399,12 +399,14 @@ export function ApprovalsScreen() {
   const nav = useNav();
   const T = useTheme();
   const all = [...store.approvals].sort((a, b) => b.createdAt - a.createdAt);
+  const proposals = [...store.proposals(), ...store.endedProposals()];
+  const among = proposals.map((r) => r.id).join();
   return (
     <Screen title={t('Aprovações')} onBack={() => nav.back()}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 14 }}>
-        {[...store.proposals(), ...store.endedProposals()].map((r) => (
+        {proposals.map((r) => (
           <View key={'m' + r.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
-            <Proposal reply={r} />
+            <Proposal reply={r} among={among} />
           </View>
         ))}
         {all.length > 0 ? (

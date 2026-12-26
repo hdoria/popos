@@ -25,6 +25,14 @@ public enum CardField: Hashable, Sendable {
     case when(RoutineTimes)
 }
 
+private extension CardField {
+    var brief: String {
+        guard case .text(_, let text) = self else { return "" }
+        let signs = text.oneLine.unicodeScalars
+        return signs.count > 80 ? String(signs.prefix(80)) + "…" : String(signs)
+    }
+}
+
 /// What this app says of it before it is decided.
 public enum CardNote: Sendable {
     case channelOnlyYou, taskByAgent, taskUnassigned, taskOnlyYou, routineHere, routineOnlyYou, pageRest, pageEveryone
@@ -38,6 +46,8 @@ public struct ProposalCard: Hashable, Sendable {
     public let long: Bool
     /// All its fields as one text, byte by byte: another one means that what was read is no longer what it would do.
     public let words: Data
+    /// Its first field on one line, to tell it from another by ear.
+    public let brief: String
 }
 
 /// How much of a proposal is on screen: the lines each text is cut to, if any. A cut one is never approved.
@@ -131,7 +141,7 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
     public var card: ProposalCard? {
         guard let (fields, notes) = what?.shown else { return nil }
         let said = fields.map { if case .text(_, let text) = $0 { text } else { "" } }.joined(separator: "\n")
-        return ProposalCard(fields: fields, notes: waits ? notes : [], long: said.utf16.count > 280 || said.utf8.count { $0 == 0x0A } > 6, words: Data(String(reflecting: fields).utf8))
+        return ProposalCard(fields: fields, notes: waits ? notes : [], long: said.utf16.count > 280 || said.utf8.count { $0 == 0x0A } > 6, words: Data(String(reflecting: fields).utf8), brief: fields.first?.brief ?? "")
     }
 
     /// What a card may show and offer. `opened`: the words of the one this person opened whole, if any (ProposalCard.words).

@@ -180,6 +180,8 @@ struct ProposalView: View {
     let reply: AgentReply
     /// The words this view shows whole, in the sheet that was opened to read them.
     var wholeOf: Data?
+    /// What it is in a list with, so a tap meant for the one that was in its place decides nothing.
+    var among = ""
     /// Whether the card it was decided on stays to say how it ended.
     var staysToTell: () -> Bool = { false }
     var onDecided: () -> Void = {}
@@ -187,6 +189,7 @@ struct ProposalView: View {
     @State private var opened: Opened?
     @State private var editing = false
     @State private var refused: String?
+    @State private var standing = Standing()
 
     var body: some View {
         if let p = reply.proposal {
@@ -211,9 +214,9 @@ struct ProposalView: View {
                 }
                 if let refused { Text(refused).font(.subheadline).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true) }
                 if p.decidable {
-                    actions(p, own?.texts ?? [:], approve: sight.approve) { opened = words.map(Opened.init) }.disabled(store.isDeciding(reply)).opacity(store.isDeciding(reply) ? 0.6 : 1)
+                    actions(p, shown, own?.texts ?? [:], approve: sight.approve) { opened = words.map(Opened.init) }.disabled(store.isDeciding(reply)).opacity(store.isDeciding(reply) ? 0.6 : 1)
                 } else if cut {
-                    Button("Ver tudo") { opened = words.map(Opened.init) }.buttonStyle(.quiet)
+                    Button("Ver tudo") { opened = words.map(Opened.init) }.buttonStyle(.quiet).accessibilityLabel(named(String(localized: "Ver tudo"), shown))
                 }
             }
             .sheet(item: $opened) { whole in
@@ -227,6 +230,7 @@ struct ProposalView: View {
             .sheet(isPresented: $editing) { WordsEditor(proposal: p, started: own?.texts ?? [:]) }
             // It says something else now: closed, to be opened and read again.
             .onChange(of: words) { opened = nil }
+            .onChange(of: among, initial: true) { standing.seen(among, at: ProcessInfo.processInfo.systemUptime) }
             .onChange(of: p.decidable) { _, can in if !can { editing = false } }
         }
     }
@@ -252,20 +256,29 @@ struct ProposalView: View {
         }
     }
 
-    @ViewBuilder private func actions(_ p: ToolProposal, _ texts: [String: String], approve: Bool, open: @escaping () -> Void) -> some View {
+    /// Which one a button is for, to who hears it.
+    private func named(_ title: String, _ p: ToolProposal) -> Text {
+        guard let what = p.what, let card = p.card else { return Text(verbatim: title) }
+        return Text(verbatim: "\(title). \(heading(what, name)): \(card.brief)")
+    }
+
+    private func say(_ words: String) { UIAccessibility.post(notification: .announcement, argument: words) }
+
+    @ViewBuilder private func actions(_ p: ToolProposal, _ shown: ToolProposal, _ texts: [String: String], approve: Bool, open: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
-            Button("Recusar") { decide(false, texts) }.buttonStyle(SoftButtonStyle(text: Theme.danger))
+            Button("Recusar") { decide(false, texts) }.accessibilityLabel(named(String(localized: "Recusar"), shown)).buttonStyle(SoftButtonStyle(text: Theme.danger))
             if approve {
-                Button("Aprovar") { decide(true, texts) }.buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
+                Button("Aprovar") { decide(true, texts) }.accessibilityLabel(named(String(localized: "Aprovar"), shown)).buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
             } else {
-                Button("Ver e aprovar", action: open).buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
+                Button("Ver e aprovar", action: open).accessibilityLabel(named(String(localized: "Ver e aprovar"), shown)).buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
             }
         }
-        if !p.editableTexts.isEmpty { Button("Editar o texto") { editing = true }.buttonStyle(.quiet) }
-        if !texts.isEmpty { Button("Desfazer minhas mudanças") { store.ownWords[p.id] = nil }.buttonStyle(.quiet) }
+        if !p.editableTexts.isEmpty { Button("Editar o texto") { editing = true }.accessibilityLabel(named(String(localized: "Editar o texto"), shown)).buttonStyle(.quiet) }
+        if !texts.isEmpty { Button("Desfazer minhas mudanças") { store.ownWords[p.id] = nil }.accessibilityLabel(named(String(localized: "Desfazer minhas mudanças"), shown)).buttonStyle(.quiet) }
     }
 
     private func decide(_ approve: Bool, _ texts: [String: String]) {
+        guard standing.takes(at: ProcessInfo.processInfo.systemUptime) else { return }
         refused = nil
         Task {
             do {
@@ -276,6 +289,7 @@ struct ProposalView: View {
                     return
                 }
                 if ending.well, approve { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                if staysToTell() || ending.well { say(ending.words) } // a problem is said by the bar that shows it
                 if !staysToTell() {
                     if ending.well { store.notice = ending.words } else { store.problem = ending.words }
                 }
@@ -297,6 +311,8 @@ private struct WordsEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var wrong: String?
 
+    private var typed: [String: String] { store.typedWords[proposal.id] ?? [:] }
+
     var body: some View {
         let fields = proposal.editableTexts
         NavigationStack {
@@ -311,8 +327,6 @@ private struct WordsEditor: View {
                             .autocorrectionDisabled(f.kind == .argument || f.kind == .name)
                     } header: { Text(verbatim: label(f)).textCase(nil) } footer: {
                         if wrong == f.at {
-    private var typed: [String: String] { store.typedWords[proposal.id] ?? [:] }
-
                             Text(f.kind == .name ? "O nome do canal precisa de pelo menos uma letra de A a Z, ou um número." : "Este texto é obrigatório, ou passou do tamanho.").foregroundStyle(Theme.danger)
                         }
                     }
@@ -347,6 +361,7 @@ private struct WordsEditor: View {
             return
         }
         store.ownWords[proposal.id] = own.texts.isEmpty ? nil : own.texts
+        store.typedWords[proposal.id] = nil
         dismiss()
     }
 }
@@ -361,7 +376,6 @@ struct ChatProposal: View {
     var body: some View {
         let waiting = store.proposals(conversationId, thread: thread).first
         if let reply = waiting ?? store.endedProposal(conversationId, thread: thread) {
-        store.typedWords[proposal.id] = nil
             let card = VStack(spacing: 0) {
                 ProposalView(reply: reply, staysToTell: { ended(reply.id) })
                 if waiting == nil { Button("Fechar") { store.closeProposal(reply.proposal?.id ?? "") }.buttonStyle(.quiet) }
