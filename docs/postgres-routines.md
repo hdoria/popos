@@ -46,7 +46,7 @@ A run offers nothing else: no proposal, question, file, [script](agent-computers
 A routine's card, and its page in the simple look (Leve), say what it can look up by itself. Opening one calls `routineSources({ id })`, in `src/core/postgres/routine-sources.ts`:
 
 - **Who gets an answer:** whoever sees the routine. Anyone else gets the same refusal as for a routine that doesn't exist.
-- **What it lists:** the kinds of source the next run on the clock would be offered, from the functions the run itself goes through. It never names a page, a folder, a document, a skill or a thread. A service isn't there when it has no tool that only reads, or when the [allowed destinations](postgres-destinations.md) leave it out: a run would get nothing from it.
+- **What it lists:** the kinds of source the next run on the clock would be offered, from the functions the run itself goes through. It never names a page, a folder, a document, a skill or a thread. A service isn't there when it waits for a new sign-in, when it has no tool that only reads, or when the [allowed destinations](postgres-destinations.md) leave it out: a run would get nothing from it.
 - **Names of services:** only for administrators and for the person the routine runs for, who already see them in the connectors and while an answer of theirs uses one. Anyone else in the channel reads that there is a connected service, and not how many.
 - **When it needs a review:** whoever saved it last can no longer run it. The page says so, and lists nothing.
 

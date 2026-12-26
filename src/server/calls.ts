@@ -7,6 +7,7 @@ import type { Duplex } from "node:stream";
 
 import type { Pool } from "pg";
 
+import type { Listening } from "../core/ai/call-time";
 import { AgentVoice } from "../core/postgres/agent-voice";
 import type { AiServices } from "../core/postgres/ai-services";
 import type { Caller } from "../core/postgres/call-store";
@@ -64,6 +65,8 @@ export function startCalls(
   o: {
     config: VoiceConfig;
     installation: { id: string; name: string };
+    // How long someone waits for an agent to speak, when not the usual.
+    listening?: Listening;
     // The models agents answer with.
     services: AiServices;
     // Whose key a request carries.
@@ -90,6 +93,7 @@ export function startCalls(
       : new AgentVoice(pool, pages.chat, pages.replies, {
           failed,
           installation: o.installation,
+          ...(o.listening === undefined ? {} : { listening: o.listening }),
           say: async (...said) => {
             await service.say(...said);
           },

@@ -8610,6 +8610,8 @@
   "ui.toolApprovals.runInService": "{service} içinde çalıştır",
   "ui.toolApprovals.serviceExactly": "Hizmete tam olarak bu, bir kez ve yalnızca sen onaylarsan gider.",
   "ui.toolApprovals.serviceAfterCode": "Bu istekten önce bu sohbette kod çalışmış ve burada gönderilen dosyalar okunmuş olabilir. Bir dosyada yazan şey isteği değiştirebilir, bu yüzden aşağıdaki ayrıntıları kontrol et.",
+  "ui.toolApprovals.serviceAfterReading": "Bu istekten önce bu sohbette bir ajan bir görsel, bir PDF veya bir web sayfası okumuş olabilir. Orada yazan şey isteği değiştirebilir, bu yüzden aşağıdaki ayrıntıları kontrol et.",
+  "ui.toolApprovals.serviceAfterBoth": "Bu istekten önce bu sohbette bir ajan kod çalıştırmış, dosya veya web sayfası okumuş olabilir. Orada yazan şey isteği değiştirebilir, bu yüzden aşağıdaki ayrıntıları kontrol et.",
   "ui.toolApprovals.serviceArguments": "Gönderilecekler",
   "ui.toolApprovals.serviceRunning": "Şu anda hizmette çalışıyor.",
   "ui.toolApprovals.serviceDone": "Hizmet onayladı.",

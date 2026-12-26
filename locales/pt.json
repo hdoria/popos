@@ -9653,6 +9653,8 @@
   "ui.toolApprovals.runInService": "Executar em {service}",
   "ui.toolApprovals.serviceExactly": "É exatamente isto que vai para o serviço, uma vez, e só se você aprovar.",
   "ui.toolApprovals.serviceAfterCode": "Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados abaixo.",
+  "ui.toolApprovals.serviceAfterReading": "Um agente pode ter lido uma imagem, um PDF ou uma página da web nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados abaixo.",
+  "ui.toolApprovals.serviceAfterBoth": "Um agente pode ter rodado código e lido arquivos ou páginas da web nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados abaixo.",
   "ui.toolApprovals.serviceArguments": "O que será enviado",
   "ui.toolApprovals.serviceRunning": "Executando no serviço agora.",
   "ui.toolApprovals.serviceDone": "O serviço confirmou.",

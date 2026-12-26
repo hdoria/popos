@@ -225,6 +225,10 @@ export interface ServiceAction {
   // The answer that asked for it ran code, or another of the conversation asked to.
   // Code may read the files sent, and what is in one shape the arguments.
   ranCode?: true;
+  // The answer that asked for it was sent a picture or a PDF, or another of the
+  // conversation was, or asked to open a web page. What is written there may
+  // shape the arguments just the same, with no code.
+  readOutside?: true;
 }
 
 const HIDDEN =

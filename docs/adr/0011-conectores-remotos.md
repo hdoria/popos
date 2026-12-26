@@ -99,7 +99,7 @@ A regra é **uma fonte por resposta**:
 - Quando o modelo pede várias consultas na mesma rodada, a primeira define a fonte. As que pedem outra não são feitas, e o modelo recebe o motivo.
 - Uma rodada que leva as notas pessoais ou o resumo da conversa não oferece `service_read`, e o servidor recusa se ela vier mesmo assim. Os dois saem do pedido assim que um serviço entra na resposta, o que acontece quando o modelo procura a ferramenta. Os caminhos das pastas em que [um documento pode entrar](../postgres-agents.md#a-document) não vão em nenhuma rodada de uma resposta que tem um serviço, e a resposta que os levou não lê nenhum. `service_tools` consulta só o banco: nada do que o modelo escreve ali vai ao serviço.
 - Criar canal e fazer perguntas também saem.
-- Um pedido de alteração pode vir depois de qualquer leitura, porque a pessoa lê os argumentos antes.
+- Um pedido de alteração pode vir depois de qualquer leitura, porque a pessoa lê os argumentos antes. O cartão avisa quando uma resposta da conversa pode ter lido uma imagem ou um PDF enviados com a mensagem, aberto uma página da web ou [rodado código](0016-computador-dos-agentes.md#numa-resposta): o que está escrito ali pode mudar o pedido. O aviso não impede nada, e vale para a conversa toda, porque o que foi lido também chega por um resumo ou por uma resposta no meio do caminho.
 
 Bloquear toda leitura depois da primeira seria mais seguro e tornaria o recurso quase inútil: procurar e depois abrir é o uso comum. Pedir aprovação para cada leitura faria a pessoa aprovar sem ler.
 
