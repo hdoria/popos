@@ -162,6 +162,8 @@ export function ranOf(v: unknown, output: number): Ran | undefined {
 export const lineOf = (v: unknown): string => `${JSON.stringify(v)}\n`;
 
 const NEWLINE = 10;
+// Most lines are shorter.
+const LINE_START = 1024;
 
 // Something to read, or its end.
 async function readable(stream: Readable): Promise<void> {
@@ -186,23 +188,32 @@ export async function firstLine(
   stream: Readable,
   most: number = BOX_LIMITS.line
 ): Promise<string> {
-  const parts: Buffer[] = [];
+  // One, and longer when it has to be: a part has a cost of its own, however
+  // short it is.
+  let held = Buffer.allocUnsafeSlow(Math.min(most, LINE_START));
   let size = 0;
   for (;;) {
     const chunk: unknown = stream.read();
     if (Buffer.isBuffer(chunk)) {
       const at = chunk.indexOf(NEWLINE);
       const part = at === -1 ? chunk : chunk.subarray(0, at);
-      size += part.length;
-      if (size > most) {
+      const needed = size + part.length;
+      if (needed > most) {
         throw new Error("The line is too long");
       }
-      parts.push(part);
+      if (needed > held.length) {
+        const longer = Buffer.allocUnsafeSlow(
+          Math.min(most, Math.max(needed, held.length * 2))
+        );
+        held.copy(longer, 0, 0, size);
+        held = longer;
+      }
+      size += part.copy(held, size);
       if (at !== -1) {
         if (at + 1 < chunk.length) {
           stream.unshift(chunk.subarray(at + 1));
         }
-        return Buffer.concat(parts).toString("utf-8");
+        return held.toString("utf-8", 0, size);
       }
     } else {
       // oxlint-disable-next-line no-await-in-loop -- one part after the other

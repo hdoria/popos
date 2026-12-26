@@ -1,8 +1,9 @@
 // The runner's rules that need no container: what a box takes as a request,
 // what its probe has to say, and what is kept of a command's output
 // (docs/adr/0016). test/runner-docker.test.ts tries the boxes themselves.
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
+import { setImmediate as tick } from "node:timers/promises";
 
 import { describe, expect, it } from "vitest";
 
@@ -17,6 +18,7 @@ import {
 } from "../src/runner/protocol.ts";
 import { placeUrl, refusedOf, verdictOf } from "../src/runner/wire.ts";
 import { CLOSED, mount } from "./helpers/fake-box";
+import { held } from "./helpers/held";
 
 const pieces = (...texts: string[]): Readable =>
   Readable.from(
@@ -186,6 +188,37 @@ describe("a box's answer", () => {
     await expect(firstLine(stream)).resolves.toBe('{"a":1}');
     await expect(buffer(stream)).resolves.toStrictEqual(Buffer.from("rest"));
   });
+
+  it("is read whole when it is long and comes in small pieces", async () => {
+    const long = "\u00E9".repeat(5000);
+    const bytes = Buffer.from(`${long}\nrest`);
+    const stream = Readable.from(
+      Array.from(bytes, (byte) => Buffer.from([byte])),
+      { objectMode: false }
+    );
+    await expect(firstLine(stream)).resolves.toBe(long);
+    await expect(buffer(stream)).resolves.toStrictEqual(Buffer.from("rest"));
+    await expect(firstLine(pieces("a", `${long}\n`))).resolves.toBe(`a${long}`);
+    await expect(firstLine(pieces("1234", "5\n"), 5)).resolves.toBe("12345");
+    await expect(firstLine(pieces("1234", "56\n"), 5)).rejects.toThrow("long");
+  });
+
+  it("takes as much to read, whatever the pieces of its line", async () => {
+    const stream = new PassThrough();
+    const before = held();
+    const line = firstLine(stream);
+    for (let at = 0; at < 100_000; at += 1) {
+      stream.write(Buffer.from([97]));
+      if (at % 100 === 0) {
+        // oxlint-disable-next-line no-await-in-loop -- for it to be read
+        await tick();
+      }
+    }
+    await tick();
+    expect(held() - before).toBeLessThan(1_000_000);
+    stream.write("\n");
+    await expect(line).resolves.toHaveLength(100_000);
+  }, 20_000);
 
   it("ends when its line is too long or never comes", async () => {
     await expect(firstLine(pieces("12345\n"), 4)).rejects.toThrow("too long");
