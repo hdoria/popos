@@ -96,7 +96,7 @@ describe(mayRead, () => {
     expect(mayRead([30, 30, 30], true, room)).toBeFalsy();
   });
 
-  it("counts a person for no more than their share, so one alone never keeps everyone's from being read", () => {
+  it("counts a person for no more than their share, so what one has over it does not keep everyone's from being read", () => {
     expect(mayRead([80], true, room)).toBeTruthy();
     expect(mayRead([90, 29], true, room)).toBeTruthy();
     // A share is 50: with 30 of someone else's, the limit is reached.

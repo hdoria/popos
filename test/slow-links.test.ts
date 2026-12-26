@@ -474,11 +474,12 @@ describe("a server with room for one reader's process only", () => {
     async () => {
       server({ room: alone });
       const one = told();
-      const both = await Promise.all([
-        documentReader(entry)("a-600", file),
-        linkReader(entry)(page({ log: one.log }), ANY_DESTINATION),
-      ]);
-      expect(both).toStrictEqual(["read a-600", OPENED]);
+      const reading = documentReader(entry)("a-600", file);
+      const link = linkReader(entry)(page({ log: one.log }), ANY_DESTINATION);
+      await expect(reading).resolves.toBe("read a-600");
+      // Its site is asked at once when it is let in: by now it would have been.
+      expect(one.steps()).toStrictEqual([]);
+      await expect(link).resolves.toStrictEqual(OPENED);
     },
     LONG
   );

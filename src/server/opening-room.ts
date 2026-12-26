@@ -83,10 +83,10 @@ export const OPENING_ROOM: Room = {
   // As long as a reading itself may take once it has started.
   readerWaitMs: 20_000,
   // One person's openings leave up to 79 MB: the last of them, 15 MB at most,
-  // starts under 64 MB (`mayOpen`). These 32 MB are less than the process that
-  // a reader alone does not have beside it (`downloadsAtOnce`, 40 to 74 MB), so
-  // the server and its readers take no more than they do under
-  // `readersBelowBytes`.
+  // starts under 64 MB (`mayOpen`). Worked out from what was measured, not
+  // measured itself: these 32 MB are less than the process that a reader alone
+  // does not have beside it (`downloadsAtOnce`, 40 to 74 MB), so the server and
+  // its readers take no more than they do under `readersBelowBytes`.
   readersAloneBelowBytes: 96 * MB,
   // After many openings the server keeps part of their memory for a while,
   // and a reader of a large file takes up to 320 MB beside it, measured. With
@@ -125,8 +125,9 @@ export const mayOpen = (
 
 // Whether a page or file may be read now. `unsentOf`: what each person has.
 // `alone`: whether its reader would have no other reader's process beside it.
-// A person counts for no more than their share, so the slow lines of one do not
-// keep everyone else's files from being read.
+// A person counts for no more than their share, so the openings one has on slow
+// lines do not keep everyone else's files from being read. The memory still
+// decides: from `readersAloneBelowBytes` on nobody's are, whoever holds it.
 export const mayRead = (
   unsentOf: Iterable<number>,
   alone: boolean,
