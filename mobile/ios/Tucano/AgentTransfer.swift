@@ -12,22 +12,6 @@ extension Store: TransferLine {
     var importsAgents: Bool { agentAccess.manage && serves("previewAgentFile", "importAgentFile") }
 }
 
-/// A file of agents on disk, only for the system to share it.
-enum ExportFile {
-    private static var folder: URL { URL.cachesDirectory.appending(path: "agent-export") }
-
-    /// None stays when sharing ends, after the person signs out, or for the next one.
-    static func erase() { try? FileManager.default.removeItem(at: folder) }
-
-    static func write(_ name: String, _ text: String) throws -> URL {
-        erase()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appending(path: name)
-        try Data(text.utf8).write(to: file, options: [.atomic, .completeFileProtection])
-        return file
-    }
-}
-
 extension View {
     /// Signed out, or no longer allowed, the sheet goes at once, with all it held.
     fileprivate func leaves(_ store: Store, allowed: Bool, _ close: @escaping () -> Void) -> some View {
@@ -172,7 +156,7 @@ struct AgentImport: View {
         .presentationDetents([.large])
         .fileImporter(isPresented: $picking, allowedContentTypes: [.json, .plainText, UTType(filenameExtension: "md") ?? .plainText]) { picked in
             switch picked {
-            case .success(let url): run { try await desk.pick(size: nil) { try read(url) } }
+            case .success(let url): run { try await desk.pick(size: nil) { try PickedFile.read(url) } }
             case .failure: error = words(FileProblem.unread)
             }
         }
@@ -226,7 +210,7 @@ struct AgentImport: View {
         Said(label: "Esforço de raciocínio", text: AgentEditor.effortName(a.effort))
         if !a.skills.isEmpty { Said(label: "Skills", text: a.skills.joined(separator: ", ")) }
         Labeled("Instruções") {
-            if oneLine(a.instructions).isEmpty { Text("Sem instruções.").foregroundStyle(Theme.text2) } else { Quoted(text: a.instructions, title: a.name) }
+            if a.instructions.unicodeScalars.allSatisfy(\.properties.isWhitespace) { Text("Sem instruções.").foregroundStyle(Theme.text2) } else { Quoted(text: a.instructions, title: a.name) }
         }
     }
 
@@ -265,15 +249,6 @@ struct AgentImport: View {
             if store.phase != .signedOut, store.agent(id) != nil { store.go(.agent(id)) }
         }
     }
-}
-
-/// The file picked, up to what a file of agents may take: a bigger one stops there.
-private func read(_ url: URL) throws -> Data {
-    let scoped = url.startAccessingSecurityScopedResource()
-    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    let file = try FileHandle(forReadingFrom: url)
-    defer { try? file.close() }
-    return try file.read(upToCount: AgentFileLimits.bytes + 1) ?? Data()
 }
 
 /// The app's word for what follows.

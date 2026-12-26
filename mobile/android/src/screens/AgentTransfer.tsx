@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { FlatList, Text, View } from 'react-native'
 import { File } from 'expo-file-system'
-import { writeExport } from '../app/ExportFile'
+import { shareExport } from '../app/ExportFile'
 import { Route } from '../app/Nav'
 import { Refusal, type Store, useStore } from '../app/Store'
 import { AGENT_FILE, type AgentFile, ExportDesk, type FileAgent, FileProblem, type FileSkill, ImportDesk, excerpt, oneLine, pieces } from '../core/AgentTransfer'
@@ -19,9 +19,6 @@ import { youPickDocument } from './YouForms'
 
 // Taking agents out in a file and bringing them in from one, as the page does it
 // (src/renderer/src/components/AgentTransfer.tsx). The rules are in core/AgentTransfer.ts. (AgentTransfer.swift)
-
-/** How long the file stays after the chooser gives control back: the app that took it may still be reading. */
-const GRACE = 60_000
 
 /** Signed out, or no longer allowed, the sheet goes at once, with all it held. Closed any other way, its desk closes too. */
 function useLeaving(allowed: boolean, desk: { close(): void }, onDismiss: () => void): boolean {
@@ -90,12 +87,7 @@ function Written({ store, file, back }: { store: Store; file: AgentFile; back: (
   const share = () => {
     void turns.run('share', async () => {
       try {
-        const out = writeExport(file.name, file.text)
-        try {
-          await shareFiles([out.file])
-        } finally {
-          setTimeout(() => out.erase(), GRACE)
-        }
+        await shareExport(file.name, file.text, (out) => shareFiles([out]))
       } catch {
         store.problem = t('Não consegui gerar o arquivo neste aparelho.')
       }

@@ -169,6 +169,37 @@ public struct Imported: Decodable, Equatable, Sendable {
     public let id, name: String
 }
 
+/// A file of agents on disk, only for the system to share it.
+public enum ExportFile {
+    public static var folder: URL { URL.cachesDirectory.appending(path: "agent-export") }
+
+    /// None stays when sharing ends, after the person signs out, for the next one, or for when the app opens again.
+    public static func erase(_ folder: URL = folder) { try? FileManager.default.removeItem(at: folder) }
+
+    public static func write(_ name: String, _ text: String, in folder: URL = folder) throws -> URL {
+        erase(folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: name)
+        #if os(iOS)
+        try Data(text.utf8).write(to: file, options: [.atomic, .completeFileProtection])
+        #else
+        try Data(text.utf8).write(to: file, options: .atomic) // a Mac, in the tests: it has no such protection
+        #endif
+        return file
+    }
+}
+
+/// The file picked, up to what a file of agents may take: a bigger one stops there.
+public enum PickedFile {
+    public static func read(_ url: URL) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        return try file.read(upToCount: AgentFileLimits.bytes + 1) ?? Data()
+    }
+}
+
 /// The phone's own no: too much text, or a file it couldn't read.
 public enum FileProblem: Error, Equatable { case long, unread }
 
@@ -300,16 +331,16 @@ public struct Excerpt: Equatable, Sendable {
     public let more: Bool
 }
 
+/// Both count as JavaScript does, in UTF-16: one letter can carry any number of accents.
 public func excerpt(_ text: String, lines: Int = 12, length: Int = 700) -> Excerpt {
-    var end = text.startIndex
-    var (line, count) = (1, 0)
-    while end < text.endIndex, count < length {
-        if text[end].isNewline {
-            if line == lines { break }
-            line += 1
+    var end = cut(text, text.startIndex, length)
+    var breaks = 0
+    for at in text.utf16[..<end].indices where text.utf16[at] == lineBreak {
+        breaks += 1
+        if breaks == lines {
+            end = at
+            break
         }
-        end = text.index(after: end)
-        count += 1
     }
     return Excerpt(text: String(text[..<end]), more: end < text.endIndex)
 }
@@ -317,15 +348,23 @@ public func excerpt(_ text: String, lines: Int = 12, length: Int = 700) -> Excer
 /// A text in parts a list can draw one at a time, cut at a line or a word where it can.
 public func pieces(_ text: String, size: Int = 2000) -> [String] {
     var parts: [String] = []
-    var rest = text[...]
-    while !rest.isEmpty {
-        var part = rest.prefix(size)
-        if part.endIndex < rest.endIndex, let cut = part.lastIndex(where: \.isWhitespace) {
-            let next = part.index(after: cut)
-            if part.distance(from: part.startIndex, to: next) > size / 2 { part = part[..<next] }
+    var from = text.startIndex
+    while from < text.endIndex {
+        var to = cut(text, from, size)
+        if to < text.endIndex, let space = text.utf16[from..<to].lastIndex(where: { $0 == lineBreak || $0 == 0x20 }) {
+            let next = text.utf16.index(after: space)
+            if text.utf16.distance(from: from, to: next) > size / 2 { to = next }
         }
-        parts.append(String(part))
-        rest = rest[part.endIndex...]
+        parts.append(String(text[from..<to]))
+        from = to
     }
     return parts
+}
+
+private let lineBreak: UTF16.CodeUnit = 0x0A
+
+/// So many UTF-16 units on, and not between the two halves of a character.
+private func cut(_ text: String, _ from: String.Index, _ length: Int) -> String.Index {
+    guard let at = text.utf16.index(from, offsetBy: length, limitedBy: text.endIndex) else { return text.endIndex }
+    return at.samePosition(in: text.unicodeScalars) ?? text.utf16.index(before: at)
 }

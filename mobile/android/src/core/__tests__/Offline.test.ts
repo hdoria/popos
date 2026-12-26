@@ -1,10 +1,15 @@
 import { beforeEach, expect, test, vi } from 'vitest'
-import { writeExport } from '../../app/ExportFile'
+import { shareExport, writeExport } from '../../app/ExportFile'
 import { Offline, eraseOffline } from '../../app/Offline'
+import { Servers } from '../../app/Servers'
 import { Snapshot } from '../Models'
 
 const disk = vi.hoisted(() => new Map<string, string>())
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { multiRemove: async () => {} } }))
+vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, multiRemove: async () => {} } }))
+vi.mock('expo-device', () => ({}))
+vi.mock('../../app/Help', () => ({ Help: {} }))
+vi.mock('../../app/Secrets', () => ({ Secrets: {} }))
+vi.mock('../../ui/L10n', () => ({ t: (text: string) => text }))
 vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
 vi.mock('expo-file-system', () => {
   class Directory {
@@ -59,6 +64,7 @@ vi.mock('expo-file-system', () => {
 })
 
 const media = { images: [], docs: [{ size: 3, mime: 'text/plain', name: 'nota.txt', data: 'YWJj', thumbnail: null }] }
+const exported = () => [...disk.keys()].filter((p) => p.startsWith('cache/'))
 beforeEach(() => disk.clear())
 
 test('restarting keeps a queued thread reply, but never automatically retries an interrupted request', () => {
@@ -140,17 +146,39 @@ test('what agents keep, and what they propose to keep, never goes to the disk', 
 })
 
 test('a file of agents stays only while it is shared: gone when that ends, at the next one, and signed out', () => {
-  const files = () => [...disk.keys()].filter((p) => p.startsWith('cache/'))
   const first = writeExport('agent-ana.json', 'um')
-  expect(files()).toEqual([expect.stringMatching(/^cache\/agent-export\/.+\/agent-ana\.json$/)])
+  expect(exported()).toEqual([expect.stringMatching(/^cache\/agent-export\/.+\/agent-ana\.json$/)])
   const second = writeExport('agents.json', 'dois')
-  expect(files()).toEqual([expect.stringMatching(/\/agents\.json$/)])
+  expect(exported()).toEqual([expect.stringMatching(/\/agents\.json$/)])
   // The first one's sharing ends late: it takes only its own.
   first.erase()
-  expect(files()).toHaveLength(1)
+  expect(exported()).toHaveLength(1)
   second.erase()
-  expect(files()).toEqual([])
+  expect(exported()).toEqual([])
   writeExport('agents.json', 'três')
   eraseOffline('server')
-  expect(files()).toEqual([])
+  expect(exported()).toEqual([])
+})
+
+test('a file of agents left by an app the system closed goes when it opens again', async () => {
+  writeExport('agents.json', 'senha')
+  disk.set('doc/other', 'stays')
+  await Servers.load()
+  expect([...disk.keys()]).toEqual(['doc/other'])
+})
+
+test('the app that took the file has a minute to read it, also when the sharing fails', async () => {
+  vi.useFakeTimers()
+  try {
+    for (const share of [async () => {}, async () => { throw new Error('no') }]) {
+      const shared = shareExport('agents.json', 'um', share).catch(() => {})
+      await shared
+      vi.advanceTimersByTime(59_000)
+      expect(exported()).toHaveLength(1)
+      vi.advanceTimersByTime(1_000)
+      expect(exported()).toEqual([])
+    }
+  } finally {
+    vi.useRealTimers()
+  }
 })

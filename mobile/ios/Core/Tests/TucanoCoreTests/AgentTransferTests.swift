@@ -159,6 +159,54 @@ struct AgentImportTests {
         try await sent
     }
 
+    @Test("an older preview that comes well after the newer one changes nothing") func olderSucceeds() async throws {
+        let server = TransferServer()
+        let desk = ImportDesk(server)
+        async let first: Void = desk.pick(size: nil, bytes("velho"))
+        _ = try await server.line.call(0)
+        async let second: Void = desk.pick(size: nil, bytes("novo"))
+        _ = try await server.line.call(1)
+        try await server.line.ok(0, preview("Velho"))
+        try await first
+        #expect(desk.preview == nil && desk.reading)
+        try await server.line.ok(1, preview("Novo"))
+        try await second
+        async let third: Void = desk.pick(size: nil, bytes("velho"))
+        _ = try await server.line.call(2)
+        async let last: Void = desk.pick(size: nil, bytes("novo"))
+        try await server.line.ok(3, preview("Novo"))
+        try await last
+        try await server.line.ok(2, preview("Velho"))
+        try await third
+        #expect(desk.preview?.agents[0].name == "Novo" && !desk.reading)
+        async let sent: Void = desk.confirm()
+        #expect(try await server.line.call(4).params == ["text": .string("novo")])
+        try await server.line.ok(4, #"{"agents":[],"skills":0}"#)
+        try await sent
+    }
+
+    @Test("nothing is imported while a preview is on its way, and no file is picked while an import is") func oneAtATime() async throws {
+        let (server, desk) = try await previewed()
+        async let again: Void = desk.recheck()
+        _ = try await server.line.call(1)
+        let early = Task { try await desk.confirm() }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(server.line.methods == ["previewAgentFile", "previewAgentFile"])
+        try await server.line.ok(1, preview("Faro"))
+        try await again
+        try await early.value
+        async let sent: Void = desk.confirm()
+        _ = try await server.line.call(2)
+        let other = Task { try await desk.pick(size: nil, bytes("outro")) }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(server.line.methods == ["previewAgentFile", "previewAgentFile", "importAgentFile"])
+        #expect(desk.sending && desk.preview?.agents[0].name == "Faro")
+        try await server.line.ok(2, #"{"agents":[{"id":"n1","name":"Faro"}],"skills":1}"#)
+        try await sent
+        try await other.value
+        #expect(desk.done?.map(\.id) == ["n1"])
+    }
+
     @Test("a file too big is not even read, nor one with too much text sent") func tooBig() async throws {
         let server = TransferServer()
         let desk = ImportDesk(server)
@@ -235,6 +283,23 @@ struct AgentImportTests {
         #expect(!desk.unsure && desk.done?.map(\.id) == ["n1"])
     }
 
+    @Test("only some of them in the team is not an import done") func some() async throws {
+        let server = TransferServer()
+        let desk = ImportDesk(server)
+        async let reading: Void = desk.pick(size: nil, bytes("dois"))
+        let row = { (name: String) in #"{"effort":"low","handle":"\#(name.lowercased())","instructions":"","look":{},"name":"\#(name)","role":"","skills":[]}"# }
+        try await server.line.ok(0, #"{"agents":[\#(row("Faro")),\#(row("Gil"))],"left":[],"skills":[]}"#)
+        try await reading
+        server.after = server.agents + [agent("n1", "Faro")]
+        async let sent: Void = desk.confirm()
+        try await server.line.fail(1, offline: true)
+        try await sent
+        #expect(desk.unsure && desk.done == nil)
+        server.agents.append(agent("n2", "Gil"))
+        desk.look()
+        #expect(desk.done?.map(\.id) == ["n1", "n2"])
+    }
+
     @Test("closed (signed out, or no longer allowed), nothing stays and nothing comes back") func closed() async throws {
         let (server, desk) = try await previewed()
         async let sent: Void = desk.confirm()
@@ -258,9 +323,43 @@ struct AgentFileTextTests {
     @Test("what is cut says there is more, and the whole comes in pieces") func cut() {
         #expect(excerpt("curto") == Excerpt(text: "curto", more: false))
         #expect(excerpt("1\n2\n3", lines: 2) == Excerpt(text: "1\n2", more: true))
-        #expect(excerpt("ab😀cd", lines: 9, length: 3) == Excerpt(text: "ab😀", more: true))
+        #expect(excerpt("ab😀cd", lines: 9, length: 3) == Excerpt(text: "ab", more: true))
         let text = String(repeating: "palavra ", count: 400) + "\n" + String(repeating: "😀", count: 1500) + "\nfim"
         let parts = pieces(text, size: 1000)
-        #expect(parts.joined() == text && parts.allSatisfy { $0.count <= 1000 } && pieces("").isEmpty)
+        #expect(parts.joined() == text && parts.allSatisfy { $0.utf16.count <= 1000 } && pieces("").isEmpty)
+    }
+
+    @Test("one letter with accents without end is cut like any long text") func accents() {
+        let text = "a" + String(repeating: "\u{301}", count: 900_000)
+        let start = excerpt(text)
+        #expect(start.more && start.text.utf16.count == 700)
+        let parts = pieces(text)
+        #expect(parts.allSatisfy { $0.utf16.count <= 2000 })
+        #expect(parts.reduce(0) { $0 + $1.utf16.count } == 900_001)
+    }
+}
+
+@Suite("The files of agents on this phone")
+struct AgentFilesOnDiskTests {
+    private func names(_ folder: URL) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] }
+
+    @Test("the next export takes out the one before, and erasing leaves nothing") func erased() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = try ExportFile.write("agent-ana.json", "um", in: folder)
+        #expect(names(folder) == ["agent-ana.json"] && (try? String(contentsOf: first, encoding: .utf8)) == "um")
+        _ = try ExportFile.write("agents.json", "dois", in: folder)
+        #expect(names(folder) == ["agents.json"])
+        ExportFile.erase(folder)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test("a file is read up to the limit and one byte, which says it is too big") func limit() throws {
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(count: AgentFileLimits.bytes + 500).write(to: file)
+        #expect(try PickedFile.read(file).count == AgentFileLimits.bytes + 1)
+        try Data("{}".utf8).write(to: file)
+        #expect(try PickedFile.read(file) == Data("{}".utf8))
     }
 }

@@ -162,6 +162,49 @@ describe('AgentImportTests', () => {
     expect(server.last.params).toEqual({ text: 'terceiro' })
   })
 
+  test('an older preview that comes well after the newer one changes nothing', async () => {
+    const server = new Server()
+    const desk = new ImportDesk(server)
+    const [older, newer] = ['velho', 'novo'].map((text) => () => desk.pick(source(text)))
+    const first = older()
+    await settled()
+    const second = newer()
+    await settled()
+    server.asked[0].ok(preview('Velho'))
+    await first
+    expect([desk.preview, desk.reading]).toEqual([null, true])
+    server.asked[1].ok(preview('Novo'))
+    await second
+    const third = older()
+    await settled()
+    const last = newer()
+    await settled()
+    server.asked[3].ok(preview('Novo'))
+    await last
+    server.asked[2].ok(preview('Velho'))
+    await third
+    expect([desk.preview?.agents[0].name, desk.reading]).toEqual(['Novo', false])
+    void desk.confirm()
+    expect(server.last).toMatchObject({ method: 'importAgentFile', params: { text: 'novo' } })
+  })
+
+  test('nothing is imported while a preview is on its way, and no file is picked while an import is', async () => {
+    const { server, desk } = await previewed()
+    const again = desk.recheck()
+    await settled()
+    await desk.confirm()
+    expect(server.methods).toEqual(['previewAgentFile', 'previewAgentFile'])
+    server.last.ok(preview('Faro'))
+    await again
+    const sent = desk.confirm()
+    await desk.pick(source('outro'))
+    expect(server.methods.slice(2)).toEqual(['importAgentFile'])
+    expect([desk.sending, desk.preview?.agents[0].name]).toEqual([true, 'Faro'])
+    server.last.ok({ agents: [{ id: 'n1', name: 'Faro' }], skills: 1 })
+    await sent
+    expect(desk.done).toEqual([{ id: 'n1', name: 'Faro' }])
+  })
+
   test('a file too big is not even read, nor one with too much text sent', async () => {
     const server = new Server()
     const desk = new ImportDesk(server)
@@ -237,6 +280,24 @@ describe('AgentImportTests', () => {
     server.agents = [...server.agents, agent('n1', 'Faro')]
     desk.look()
     expect([desk.unsure, desk.done]).toEqual([false, [{ id: 'n1', name: 'Faro' }]])
+  })
+
+  test('only some of them in the team is not an import done', async () => {
+    const server = new Server()
+    const desk = new ImportDesk(server)
+    const reading = desk.pick(source('dois'))
+    await settled()
+    const [faro, gil] = ['Faro', 'Gil'].map((name) => preview(name) as { agents: JSON[] })
+    server.last.ok({ ...faro, agents: [...faro.agents, ...gil.agents] })
+    await reading
+    server.after = [...server.agents, agent('n1', 'Faro')]
+    const sent = desk.confirm()
+    server.last.fail(no(true))
+    await sent
+    expect([desk.unsure, desk.done]).toEqual([true, null])
+    server.agents = [...server.agents, agent('n2', 'Gil')]
+    desk.look()
+    expect(desk.done?.map((a) => a.id)).toEqual(['n1', 'n2'])
   })
 
   test('closed (signed out, or no longer allowed), nothing stays and nothing comes back', async () => {
