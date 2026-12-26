@@ -75,6 +75,14 @@ describe('signing in to a subscription', () => {
     expect(desk.step).toEqual({ kind: 'refused', why: 'Resposta inesperada do servidor.' })
   })
 
+  test('leaving one whose start it cannot read still cancels it: the server takes no other meanwhile', async () => {
+    const { server, desk } = await started({ attempt: 't1', state: 'novo' })
+    expect(desk.step.kind).toBe('refused')
+    void desk.leave()
+    await settled()
+    expect(server.last('cancelAiAccount').params).toEqual({ id: 's1', attempt: 't1' })
+  })
+
   test('it follows the server from preparing to the page, and past a reading that fails', async () => {
     const { server, desk } = await started()
     await vi.advanceTimersByTimeAsync(1500)

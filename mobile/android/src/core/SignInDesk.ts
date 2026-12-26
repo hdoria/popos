@@ -87,7 +87,7 @@ export class SignInDesk {
           const id = str(at(made, 'id'))
           if (id === undefined) throw new DecodingError('no id')
           this.id = id
-          return decodeSignIn(at(made, 'signIn'))
+          return this.opened(at(made, 'signIn'))
         } catch (e) {
           if (!nameTaken(e) || i === names.length - 1 || !current()) throw e
         }
@@ -111,7 +111,13 @@ export class SignInDesk {
   }
 
   private startAgain(id: string): Promise<void> {
-    return this.start(id, async () => decodeSignIn((await this.line.request('signInAiAccount', { id })) ?? undefined))
+    return this.start(id, async () => this.opened((await this.line.request('signInAiAccount', { id })) ?? undefined))
+  }
+
+  /** The attempt is kept before the rest is read: one this app can't follow is still there to cancel. */
+  private opened(json: JSON | undefined): SignIn {
+    this.attempt = str(at(obj(json), 'attempt')) ?? this.attempt
+    return decodeSignIn(json)
   }
 
   private start(id: string | null, ask: (current: () => boolean) => Promise<SignIn>): Promise<void> {
@@ -129,7 +135,6 @@ export class SignInDesk {
       this.id = id
       try {
         const signIn = await ask(current)
-        this.attempt = signIn.attempt
         if (!current()) return
         this.take(signIn)
         void this.follow(run, signIn.attempt)

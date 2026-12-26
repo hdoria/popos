@@ -85,7 +85,7 @@ public final class SignInDesk {
                     let made = try await desk.line.request("connectAiAccount", ["provider": .string(provider.rawValue), "name": .string(name)])
                     guard let id = made?["id"]?.text else { throw CocoaError(.coderValueNotFound) }
                     desk.id = id
-                    return try SignIn(made?["signIn"])
+                    return try desk.opened(made?["signIn"])
                 } catch where nameTaken(error) && i < names.count - 1 && desk.run == run {}
             }
             throw CocoaError(.coderValueNotFound)
@@ -108,7 +108,13 @@ public final class SignInDesk {
     }
 
     private func startAgain(_ id: String) {
-        start(id) { desk, _ in try SignIn(try await desk.line.request("signInAiAccount", ["id": .string(id)])) }
+        start(id) { desk, _ in try desk.opened(try await desk.line.request("signInAiAccount", ["id": .string(id)])) }
+    }
+
+    /// The attempt is kept before the rest is read: one this app can't follow is still there to cancel.
+    private func opened(_ json: JSON?) throws -> SignIn {
+        attempt = json?["attempt"]?.text ?? attempt
+        return try SignIn(json)
     }
 
     private func start(_ id: String?, _ ask: @escaping @MainActor (SignInDesk, Int) async throws -> SignIn) {
@@ -125,7 +131,6 @@ public final class SignInDesk {
             self.id = id
             do {
                 let signIn = try await ask(self, run)
-                attempt = signIn.attempt
                 guard self.run == run else { return }
                 busy = false
                 take(signIn)

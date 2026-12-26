@@ -65,6 +65,16 @@ struct SignInDeskTests {
         return (server, desk)
     }
 
+    @Test("leaving one whose start it can't read still cancels it: the server takes no other meanwhile") func unreadable() async throws {
+        let (server, desk) = try await started(#"{"attempt":"t1","state":"novo"}"#)
+        if case .refused = desk.step {} else { Issue.record("it reads as \(desk.step)") }
+        let left = desk.leave()
+        try await until { server.count("cancelAiAccount") == 1 || server.asked.count > 1 }
+        #expect(server.last("cancelAiAccount") == ["id": .string("s1"), "attempt": .string("t1")])
+        server.close()
+        await left.value
+    }
+
     @Test("two taps make one account, under the name shown") func once() async throws {
         let server = Server()
         let desk = SignInDesk(server, every: .milliseconds(2))
