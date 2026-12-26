@@ -52,8 +52,7 @@ final class Store: PreferenceKeeper {
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
-                // The same book: a new one starts its clock over, and a read from before would pass for a later one.
-                replyBook.open(ReplyAccess(available: false, paused: false))
+                replyBook.left()
                 for shelf in shelves.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
@@ -644,23 +643,40 @@ final class Store: PreferenceKeeper {
 
     private func repliesChanged(_ conversationId: String) {
         showWords(conversationId)
+        tellCleared()
         replyNews += 1
     }
 
-    /// False when they couldn't be read.
+    /// Decisions whose answer was lost: how they ended, now that it is here.
+    private func tellCleared() {
+        let ended = replyBook.cleared()
+        guard !ended.isEmpty else { return }
+        for p in ended { ownWords[p.id] = nil }
+        var endings: [Ending] = []
+        for p in ended { let e = p.ending ?? .unseen; if !endings.contains(e) { endings.append(e) } }
+        let well = endings.filter(\.well).map(\.words).joined(separator: " ")
+        let badly = endings.filter { !$0.well }.map(\.words).joined(separator: " ")
+        if !well.isEmpty {
+            notice = well
+            UIAccessibility.post(notification: .announcement, argument: well) // a problem is said by the bar that shows it
+        }
+        if !badly.isEmpty { problem = badly }
+    }
+
+    /// With the AI service out too: what waits for this person can still be decided.
     @discardableResult
-    private func loadReplies(_ conversationId: String) async -> Bool {
-        guard phase == .live, replyBook.access.available, serves("agentReplies") else { return false }
+    private func loadReplies(_ conversationId: String) async -> Reading {
+        guard phase == .live, serves("agentReplies") else { return .failed }
         let since = replyBook.reading()
         // Without it, the news of each reply still comes down the stream.
-        guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return false }
-        replyBook.read(conversationId, since: since, list)
+        guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return .failed }
+        guard replyBook.read(conversationId, since: since, list) else { return .overtaken }
         repliesChanged(conversationId)
-        return true
+        return .taken
     }
 
     private func loadOpenReplies(_ others: [String] = []) {
-        for id in Set(onScreen + others) { Task { await loadReplies(id) } }
+        for id in Set(onScreen + others + replyBook.doubtful) { Task { await loadReplies(id) } }
     }
 
     /// The inbox again, when the server only says it changed.
@@ -742,26 +758,32 @@ final class Store: PreferenceKeeper {
 
     /// Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
     /// showed them. Returns the proposal as it ended, unconfirmed when the server took it, or may have, but this phone
-    /// couldn't read how it ended, or nil when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
+    /// couldn't read how it ended (it is told once it is read: tellCleared), or nil when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
     /// what the server refused.
     func decide(_ reply: AgentReply, approve: Bool, texts: [String: String] = [:]) async throws -> Decided? {
         guard let p = reply.proposal, let decision = p.decision(approve: approve, texts: texts) else { return nil }
         let visit = visit
         let ended = try await deciding.run(p.id) { () async throws -> Decided? in
+            let doubted = replyBook.trust(p.id)
             var refused: Error?
             do { try await request("decideApproval", decision) } catch { refused = error }
             guard visit == self.visit else { return nil }
             replyBook.decided(reply.conversationId, reply: refused == nil ? reply.id : nil)
             repliesChanged(reply.conversationId)
-            let read = await loadReplies(reply.conversationId)
+            let (known, now) = await readBack(accepted: refused == nil) { visit == self.visit ? await loadReplies(reply.conversationId) : .failed } now: {
+                replyBook.proposal(reply.conversationId, p.id)
+            }
             guard visit == self.visit else { return nil }
-            let now = replyBook.proposal(reply.conversationId, p.id)
-            // Its answer was lost, and it may have been decided: how it is now says so, when it could be read.
-            let lost = (refused as? Refusal)?.offline == true && (!read || now?.waits != true)
-            if let refused, !lost { throw refused }
-            let ended = now.flatMap { $0.waits ? nil : $0 }
-            if refused == nil || ended != nil { ownWords[p.id] = nil }
-            return ended.map(Decided.ended) ?? .unconfirmed
+            let lost = (refused as? Refusal)?.offline == true
+            // The answer to this one was lost, or to one before it: it may have been decided, and how it is now says so.
+            if let now, !now.waits, refused == nil || lost || doubted {
+                ownWords[p.id] = nil
+                return .ended(now)
+            }
+            if refused == nil || lost || doubted { replyBook.doubt(reply.conversationId, p.id) }
+            if let refused, !lost || (known && now?.waits == true) { throw refused }
+            if refused == nil { ownWords[p.id] = nil }
+            return .unconfirmed
         }
         return ended ?? nil
     }

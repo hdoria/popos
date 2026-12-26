@@ -130,6 +130,7 @@ public struct ReplyBook: Sendable {
     // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
     private var heardWords: [String: [String: String]] = [:]
     private var watched: Set<String> = [] // the proposals seen waiting, until their end was read
+    private var doubts: [String: String] = [:] // the decisions whose end this phone hasn't said: the proposal of each, and its conversation
     public init() {}
 
     /// A new snapshot: what was here is from before it.
@@ -142,6 +143,14 @@ public struct ReplyBook: Sendable {
         news = [:]
         clock += 1
         opened = clock
+    }
+
+    /// This phone was signed out: nothing of who left stays. The same book: a new one starts its clock over, and a read
+    /// from before would pass for a later one.
+    public mutating func left() {
+        open(ReplyAccess(available: false, paused: false))
+        watched = []
+        doubts = [:]
     }
 
     /// News of a conversation. False when all it says is what a reply went to read or wrote so far, as on the page (onlyStepsMoved).
@@ -208,6 +217,7 @@ public struct ReplyBook: Sendable {
         news[conversationId] = nil
         heardWords[conversationId] = nil
         atOpening.removeAll { $0.conversationId == conversationId }
+        doubts = doubts.filter { $0.value != conversationId }
     }
 
     /// Taken when a read goes out; `read` gives it back with the answer.
@@ -216,11 +226,13 @@ public struct ReplyBook: Sendable {
         return clock
     }
 
-    /// A read's answer, dropped when news of the conversation, or a later read's answer, came first.
-    public mutating func read(_ conversationId: String, since: Int, _ list: [AgentReply]) {
-        guard since >= max(opened, told[conversationId] ?? 0) else { return }
+    /// A read's answer, dropped (false) when news of the conversation, or a later read's answer, came first.
+    @discardableResult
+    public mutating func read(_ conversationId: String, since: Int, _ list: [AgentReply]) -> Bool {
+        guard since >= max(opened, told[conversationId] ?? 0) else { return false }
         told[conversationId] = since
         keep(conversationId, list)
+        return true
     }
 
     /// What can be stopped, the latest last. In a thread, only its own.
@@ -266,6 +278,22 @@ public struct ReplyBook: Sendable {
         clock += 1
         told[conversationId] = clock
         if let i = lists[conversationId]?.firstIndex(where: { $0.id == reply }) { lists[conversationId]?[i].proposal = nil }
+    }
+
+    /// A decision went up and how it ended couldn't be read: `cleared` says it once it is here.
+    public mutating func doubt(_ conversationId: String, _ proposalId: String) { doubts[proposalId] = conversationId }
+
+    /// Nobody has to be told how that one ended any more. False when it wasn't in doubt.
+    public mutating func trust(_ proposalId: String) -> Bool { doubts.removeValue(forKey: proposalId) != nil }
+
+    /// The conversations with a decision in doubt: no opening names one with nothing else waiting.
+    public var doubtful: [String] { Set(doubts.values).sorted() }
+
+    /// The ones in doubt whose end is here now, each told once.
+    public mutating func cleared() -> [ToolProposal] {
+        let ended = doubts.sorted { $0.key < $1.key }.compactMap { proposal($0.value, $0.key) }.filter { !$0.waits && $0.status != "running" }
+        for p in ended { doubts[p.id] = nil }
+        return ended
     }
 
     /// How a proposal is now, when it is here.

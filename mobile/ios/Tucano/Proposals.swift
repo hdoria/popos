@@ -67,7 +67,7 @@ private extension CardNote {
     }
 }
 
-private extension Ending {
+extension Ending {
     var words: String {
         switch self {
         case .channelDone: String(localized: "Canal criado.")
