@@ -101,7 +101,6 @@ const Asked = ({
     onSize?.();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the first two say what it shows is another
   }, [found, said, onSize]);
-  // A list from before says nothing of now once the server can't be asked.
   const shown =
     found === undefined ? (
       <p className="muted small">{L("ui.workspaceManager.loading")}</p>
@@ -110,9 +109,10 @@ const Asked = ({
     );
   return (
     <div className="rt-sources">
-      {/* It stays from the wait to the answer, so a screen reader says the answer too. A failure is said apart. */}
+      {/* It stays from the wait to the answer, so a screen reader says the answer too. A failure is said apart, and
+          empties it: a list from before says nothing of now once the server can't be asked. */}
       <div role="status">{!said && shown}</div>
-      {said && <Waiting answer={{ failed: said, onRetry: retry }} />}
+      {said && <Waiting answer={{ failed: true, onRetry: retry }} />}
     </div>
   );
 };
