@@ -721,11 +721,28 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   let beatsSince = 0
   const stale = () => client && Date.now() - heard > (loaded ? 60_000 : 300_000)
   setInterval(() => stale() && restart(), 10_000)
-  window.addEventListener('online', () => (reloader.nudge(), stale() && restart()))
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && (reloader.nudge(), stale() && restart()))
-  let earlyRetries = 0
+  window.addEventListener('online', () => (reloader.nudge(), retryNow(), stale() && restart()))
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && (reloader.nudge(), retryNow(), stale() && restart()))
+  // The line refused before its first word: by the server while its database is away, or by a proxy that may block
+  // /events for good even though the page loads. No port has been handed over yet, so only the line is asked for
+  // again, for as long as it takes, and never the page: a refusal that doesn't end would reload it in a loop.
+  // A little later each time (1 s, 2 s, 4 s… up to 30 s), at a random moment of the wait's second half, so the pages
+  // refused together don't all come back together. One try at a time: the one that waits is brought forward when the
+  // network comes back or the page is on screen again, and the waits start short again.
+  let refusals = 0
+  let waitingRetry = null
+  const retry = () => {
+    clearTimeout(waitingRetry)
+    waitingRetry = null
+    if (!access.gone && !restarting) connect()
+  }
+  const retryNow = () => {
+    refusals = 0
+    if (waitingRetry !== null) retry()
+  }
+  // One for the page, however many lines it asks for: its port is handed over once, at the first hello.
+  const ch = new MessageChannel()
   const connect = () => {
-    const ch = new MessageChannel()
     const es = new EventSource('./events')
     stream = es
     let opened = false
@@ -756,14 +773,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
         if (gone) es.close()
         else if (loaded) restart()
         else if (opened) startOver()
-        // A proxy can block /events permanently even when the page loads.
-        // Before hello no port has been handed over. Retry only the stream,
-        // at most three times, so a refusal cannot cause a page reload loop.
-        else if (earlyRetries < 3) {
-          setTimeout(() => {
-            if (stream === es && !access.gone && !restarting) connect()
-          }, 1000 * 2 ** earlyRetries++)
-        }
+        else waitingRetry = setTimeout(retry, (Math.min(1000 * 2 ** refusals++, 30000) * (1 + Math.random())) / 2)
       })
     }
     es.onmessage = (e) => {
