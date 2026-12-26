@@ -18,6 +18,7 @@ import type { ServerFace, ServerNote } from '../shared/servers'
 import { mediaGiven } from '../shared/server-media'
 import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
+import { cameraOff } from './camera-off'
 import { finishSignIn } from './finish-sign-in'
 import { askForCamera, giveMedia, Refusals } from './server-media'
 import { redeemCode, thisDevice } from './redeem'
@@ -533,8 +534,9 @@ export class Servers {
     if (saved === undefined || window === null || !this.seen(id)) {
       return false
     }
+    // The window closed with it on: only the person turns it on again.
     if (saved.camera === true) {
-      return true
+      return !this.refusals.holds(id)
     }
     // About this access: paired again meanwhile, the yes isn't the new one's. And one question at a time: a server
     // can change its own access, and would have another each time.
@@ -712,6 +714,15 @@ export class Servers {
 
   quit(): void {
     this.quitting = true
+  }
+
+  // The app's window closed: the calls go on, and no camera does. The pages are told, so that they show it off.
+  windowClosed(): void {
+    for (const id of this.views.keys()) {
+      this.refusals.hold(id)
+    }
+    this.tell('server:window-closed', null)
+    cameraOff()
   }
 
   // For the tray: each server, to show.

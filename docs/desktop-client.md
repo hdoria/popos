@@ -125,8 +125,13 @@ the server kept when the sign-in started. An app from before this link says that
   forgotten or paired again. A no isn't kept: the next time the person turns the camera on, the app asks again. Until
   they click or type in that page, it is refused without asking. Only one question is open at a time. A server that
   isn't on screen, or whose window is hidden, neither asks nor gets the camera, even one that already may. A camera
-  already on stays on. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
+  already on stays on, also with another server on screen or the window hidden. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
   reaches the page as one (`src/main/server-media.ts`). The page can't ask for the screen.
+- Closing the app's window during a call turns the camera off, and the voice goes on (`src/main/camera-off.ts`). The app
+  tells the pages, and half a second later ends the process in which Chromium has the camera, so it is off whatever a
+  page does, and any copy it kept ends. When the window opens again the camera is still off, and a page gets it only
+  after the person clicks or types there. Because that process may end while a page asks which cameras there are, the
+  app has Chromium keep no list of them.
 - The app draws a 40 px bar over a server's page, with the server's address and the way back. On a Mac, a page whose
   workspace menu is on screen (`server:own`) fills the window, and the window's buttons go in its header. A page that doesn't send `server:face` is from an older
   server, without a way to the connection page of its own, and keeps the bar. The address is
@@ -164,7 +169,7 @@ the server kept when the sign-in started. An app from before this link says that
 - `test/sign-in-return.test.ts` checks the link of a service's sign-in and what the app does with one.
 - `test/postgres-connector-desktop.test.ts` connects a service from the built app, through a browser no one is signed
   in on. It needs a screen, so CI skips it.
-- `test/server-media.test.ts` checks who gets the camera and when the app asks. `test/postgres-calls-desktop.test.ts` has
+- `test/server-media.test.ts` checks who gets the camera, when the app asks and when it turns it off. `test/postgres-calls-desktop.test.ts` has
   a call between the built app and a browser, over a real LiveKit, with Chromium's fake devices. It needs a screen, so CI
   skips it.
 - `test/desktop-client.e2e.mjs` drives the built app with Playwright against a stand-in server on `127.0.0.1`, in a

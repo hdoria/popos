@@ -614,6 +614,51 @@ describe("the screens of a call", () => {
     }
   });
 
+  it("turns the camera off with the app's window, before the call and in it, and says nothing went wrong", async () => {
+    const told = new Set<() => void>();
+    const closeWindow = async (): Promise<void> => {
+      await settle(() => {
+        for (const off of told) {
+          off();
+        }
+      });
+    };
+    Object.assign(window, {
+      tucanoDesktop: {
+        camera: true,
+        onWindowClosed: (off: () => void) => {
+          told.add(off);
+          return () => told.delete(off);
+        },
+      },
+    });
+    try {
+      await show(SALES);
+      await click("Meet");
+      await click("Turn the camera on");
+      expect(open).toBe(2);
+      await closeWindow();
+      expect(open).toBe(1);
+      expect(named("Turn the camera on")).toBeDefined();
+      await click("Turn the camera on");
+      await click("Start");
+      expect(media.at(-1)).toBe("camera on");
+      await closeWindow();
+      expect(media.at(-1)).toBe("camera off");
+      expect(named("Turn the camera on")).toBeDefined();
+      expect(kept.get("tucano.inCall")).toContain('"camera":false');
+      expect(words()).not.toContain("The camera didn't");
+      // Off already, it is left alone; and out of the call nothing listens.
+      const before = media.length;
+      await closeWindow();
+      expect(media).toHaveLength(before);
+      await click("Leave the call");
+      expect(told.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
   it("says that a page without HTTPS gets no microphone, whatever the browser says", async () => {
     Object.assign(window, { isSecureContext: false });
     refuses = "TypeError";

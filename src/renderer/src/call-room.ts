@@ -4,7 +4,7 @@
 // conversation hangs up nothing.
 import type { Call, EnteredCall } from "../../shared/calls";
 import type { CoreEvent } from "../../shared/rpc";
-import { readWants, troubleOf } from "./call-devices";
+import { onCameraOff, readWants, troubleOf } from "./call-devices";
 import type { DeviceKind, Trouble, Wants } from "./call-devices";
 import type { Media, MediaNews, Seat } from "./call-media";
 import { callIn, callNow, isIn, noCallIn, openedWithCalls } from "./calls";
@@ -49,6 +49,8 @@ export const toldOver = (): void => {
 };
 
 let media: Media | undefined;
+// Stops hearing that the app turned the camera off.
+let deaf: (() => void) | undefined;
 
 // For this tab alone, and only while it is in the call: opened again by a
 // reload, it comes back in.
@@ -76,6 +78,8 @@ function change(entry: string, news: Partial<Mine>): void {
 }
 
 function hangUp(): void {
+  deaf?.();
+  deaf = undefined;
   media?.leave();
   media = undefined;
   mine.set(undefined);
@@ -156,7 +160,18 @@ export async function turn(kind: DeviceKind, on: boolean): Promise<void> {
   }
 }
 
+// Even before it is on: coming into a call, it may be about to.
+function cameraIsOff(): void {
+  const now = mine.get();
+  if (now?.wants.camera === true) {
+    change(now.entry, { wants: { ...now.wants, camera: false } });
+    void turn("camera", false);
+  }
+}
+
 async function connect({ callId, entry, wants }: Mine): Promise<void> {
+  deaf?.();
+  deaf = onCameraOff(cameraIsOff);
   const here = (): boolean => mine.get()?.entry === entry;
   let opened: Media;
   try {

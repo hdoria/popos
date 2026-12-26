@@ -31,6 +31,7 @@ const contents = () => ({
   isDestroyed: () => false,
   loadURL: vi.fn<(url: string) => Promise<void>>().mockResolvedValue(),
   on: vi.fn<(event: string, listener: Listener) => void>(),
+  send: vi.fn<(channel: string, said: unknown) => void>(),
   setWindowOpenHandler: vi.fn<() => void>(),
 });
 
@@ -43,6 +44,7 @@ const fake = vi.hoisted(() => ({
   handlers: new Map<string, unknown>(),
   // What the person answers, and what the system does.
   says: 0,
+  switches: new Map<string, string>(),
   system: true,
   systemAnswering: Promise.resolve(),
   systemAsked: [] as string[],
@@ -66,6 +68,19 @@ vi.mock(import("electron"), () => {
   const sessions = new Map<string, unknown>();
   const electron: unknown = {
     BrowserWindow: vi.fn<() => void>(),
+    app: {
+      commandLine: {
+        appendSwitch: (name: string, value: string): void => {
+          fake.switches.set(name, value);
+        },
+        getSwitchValue: (name: string): string => fake.switches.get(name) ?? "",
+      },
+      getAppMetrics: () => [
+        { pid: 11, type: "Browser" },
+        { pid: 12, serviceName: "audio.mojom.AudioService" },
+        { pid: 13, serviceName: "video_capture.mojom.VideoCaptureService" },
+      ],
+    },
     WebContentsView: class {
       setBounds = vi.fn<() => void>();
       webContents = contents();
@@ -105,6 +120,7 @@ vi.mock(import("electron"), () => {
 });
 
 const { BrowserWindow } = await import("electron");
+const { keepNoCameraList } = await import("../src/main/camera-off");
 const { Servers } = await import("../src/main/servers");
 
 const ANA = "https://ana.example.com";
@@ -402,6 +418,60 @@ describe("the question about a server's camera", () => {
     // The screen comes without a type.
     await expect(ask("ana", [])).resolves.toBeFalsy();
     expect(fake.asked).toStrictEqual([]);
+  });
+});
+
+describe("the camera when the app's window closes", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("is off for every page, once each was told, and the sound goes on", () => {
+    const kill = vi.spyOn(process, "kill").mockReturnValue(true);
+    servers.windowClosed();
+    for (const id of ["ana", "bia"]) {
+      expect(pageOf(id)?.send).toHaveBeenCalledWith(
+        "server:window-closed",
+        null
+      );
+    }
+    expect(kill).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    expect(kill.mock.calls).toStrictEqual([[13, "SIGKILL"]]);
+  });
+
+  it("stays with a process that ended by itself meanwhile", () => {
+    vi.spyOn(process, "kill").mockImplementation(() => {
+      throw new Error("ESRCH");
+    });
+    servers.windowClosed();
+    expect(() => vi.advanceTimersByTime(500)).not.toThrow();
+  });
+
+  it("isn't on again in the new window before the person does something there", async () => {
+    vi.spyOn(process, "kill").mockReturnValue(true);
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    servers.windowClosed();
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    await expect(ask("ana", ["audio"])).resolves.toBeTruthy();
+    input("mouseMove");
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    input("mouseDown");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    // The yes from before still holds.
+    expect(fake.asked).toHaveLength(1);
+  });
+
+  it("is found again after: no list of cameras is kept, and what was off stays off", () => {
+    fake.switches.set("disable-features", "Another");
+    keepNoCameraList();
+    expect(fake.switches.get("disable-features")).toBe(
+      "Another,MediaDevicesSystemMonitorCaching"
+    );
   });
 });
 
