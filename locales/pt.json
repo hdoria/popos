@@ -3182,7 +3182,7 @@
   "main.connect.localKept": "Esta versão não roda agentes neste computador. Os dados do {product} que rodava aqui antes continuam na pasta dele, intactos.",
   "main.connect.wait": "Um momento…",
   "main.servers.allow": "Permitir",
-  "main.servers.cameraWhenAsked": "Quem estiver nas suas reuniões de lá vê você enquanto a câmera estiver ligada. Ela continua ligada quando você vai para outro servidor, até você desligar. A pergunta é feita uma vez para cada servidor.",
+  "main.servers.cameraWhenAsked": "Quem estiver nas suas reuniões de lá vê você enquanto a câmera estiver ligada. Ela continua ligada quando você vai para outro servidor, até você desligar ou fechar a janela do aplicativo. A pergunta é feita uma vez para cada servidor.",
   "main.servers.cancel": "Cancelar",
   "main.servers.connect": "Conectar",
   "main.servers.connectAgainWithTheServers": "Conecte de novo com o link do servidor.",

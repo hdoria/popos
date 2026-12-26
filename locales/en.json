@@ -3182,7 +3182,7 @@
   "main.connect.localKept": "This version runs no agents on this computer. The data of the {product} that ran here before stays in its folder, untouched.",
   "main.connect.wait": "One moment…",
   "main.servers.allow": "Allow",
-  "main.servers.cameraWhenAsked": "People in your calls there see you while your camera is on. It stays on when you go to another server, until you turn it off. This is asked once for each server.",
+  "main.servers.cameraWhenAsked": "People in your calls there see you while your camera is on. It stays on when you go to another server, until you turn it off or close the window of the app. This is asked once for each server.",
   "main.servers.cancel": "Cancel",
   "main.servers.connect": "Connect",
   "main.servers.connectAgainWithTheServers": "Connect again with the server's link.",
