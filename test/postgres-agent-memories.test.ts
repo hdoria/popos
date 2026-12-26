@@ -14,15 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Pool } from "pg";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { openAiService } from "../src/core/postgres/openai-responses";
@@ -41,6 +33,7 @@ import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
 import type { ActivityEntry, Agent, Person } from "../src/shared/types";
+import { phoneApp } from "./helpers/phone-app";
 import { openPage } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -81,33 +74,6 @@ interface Asked {
   instructions: string;
   tools?: { description: string; name: string }[];
 }
-
-// The Android app's core, by what is used of it here: its sources are checked with the app's own compiler options.
-interface PhoneLine {
-  call: (method: string, params?: object) => Promise<unknown>;
-  incoming: (hear: () => void) => () => void;
-}
-interface PhoneShelf {
-  failed: boolean;
-  list: { memories: { text: string }[] } | null;
-  load: () => Promise<void>;
-}
-interface PhoneCore {
-  Link: new (
-    origin: string,
-    token: string,
-    pin: null,
-    opening: undefined,
-    http: unknown
-  ) => PhoneLine;
-  MemoryShelf: new (
-    server: { request: PhoneLine["call"]; you: string },
-    agentId: string | null
-  ) => PhoneShelf;
-  fetchHttp: unknown;
-}
-const phoneCore = async (): Promise<PhoneCore> =>
-  await vi.importActual<PhoneCore>("../mobile/android/src/core/index");
 
 async function refusal(p: Promise<unknown>): Promise<string> {
   try {
@@ -469,7 +435,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const agent = await agentOf(boss);
       const dm = await page.call<string>("openDm", { agentId: agent.id });
       await s.teach(page, dm);
-      const { Link, MemoryShelf, fetchHttp } = await phoneCore();
+      const { Link, MemoryShelf, fetchHttp } = await phoneApp();
       const link = new Link(s.origin, member.id, null, undefined, fetchHttp);
       const hangUp = link.incoming(() => {});
       try {
