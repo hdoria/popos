@@ -43,6 +43,7 @@ import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
 import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
+import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
@@ -198,6 +199,7 @@ export class Store {
       this.s.artifacts = []
       this.s.revision++
       this.replyBook.open({ available: false, paused: false })
+      for (const shelf of this.shelves) shelf.forget()
       this.loaded = false
       this.index=new MessageIndex()
       this.drafts.clear()
@@ -599,6 +601,7 @@ export class Store {
       case 'conversationRemoved':
         this.conversations = this.conversations.filter((c) => c.id !== e.id)
         this.replyBook.forget(e.id)
+        if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(e.id)
         break
       case 'messagesRemoved':
         this.index.remove(e.ids)
@@ -915,6 +918,13 @@ export class Store {
     } finally {
       void this.loadReplies(reply.conversationId)
     }
+  }
+
+  private readonly shelves = new Set<MemoryShelf>()
+  /** A screen with agents' memories: what it read goes when this person may no longer read it. Returns how to end it. */
+  shows(shelf: MemoryShelf): () => void {
+    this.shelves.add(shelf)
+    return () => { this.shelves.delete(shelf) }
   }
 
   /** The memories agents propose to keep, waiting for this person: of a conversation, of a thread, or everywhere. */

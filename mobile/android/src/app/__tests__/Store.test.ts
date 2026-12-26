@@ -3,6 +3,7 @@ import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
+import { MemoryShelf } from '../../core/AgentMemories'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
@@ -487,5 +488,54 @@ describe('the invites', () => {
     expect([desk.unsure, asked('openInvites')]).toEqual([true, [{}]])
     const sent = { role: 'member', access: { mode: 'picked', sectors: [], agents: [], channels: [] } }
     expect(asked('invitePerson')).toEqual([sent, sent])
+  })
+})
+
+describe('the memories a screen shows', () => {
+  const memory = (id: string, conversationId: string): Json => ({ id, agentId: 'a', conversationId, text: `words of ${id}`, keptBy: 'me', keptAt: 1, canEdit: true })
+  const shown = (): string[] | undefined => shelf.list?.memories.map((m) => m.id)
+  let memories: Json[]
+  let shelf: MemoryShelf
+  let hide: () => void
+
+  beforeEach(async () => {
+    memories = [memory('m1', 'c'), memory('m2', 'closed')]
+    server.methods = [...server.methods!, 'agentMemories']
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === 'agentMemories' ? { memories, more: false } : answer
+    }
+    await store.reload()
+    shelf = new MemoryShelf(store)
+    hide = store.shows(shelf)
+    await shelf.load()
+    shelf.editing = shelf.list!.memories[1]!
+    server.calls = []
+  })
+
+  test('go when this phone is signed out, and what was being changed closes', async () => {
+    expect(shown()).toEqual(['m1', 'm2'])
+    await line.hear({ kind: 'notify', body: 'signed-out' })
+    expect(store.phase).toBe('signedOut')
+    expect([shelf.list, shelf.editing]).toEqual([null, null])
+    expect(asked('agentMemories')).toEqual([])
+  })
+
+  test('of a conversation this person was taken out of go with it, and are read again', async () => {
+    memories = [memory('m1', 'c'), memory('m3', 'c')]
+    const told = news({ type: 'conversation_removed', id: 'closed' })
+    expect([shown(), shelf.editing]).toEqual([['m1'], null])
+    await told
+    await settled()
+    expect(asked('agentMemories')).toEqual([{ agentId: null }])
+    expect(shown()).toEqual(['m1', 'm3'])
+  })
+
+  test('are left alone once their screen is gone', async () => {
+    hide()
+    await news({ type: 'conversation_removed', id: 'closed' })
+    await settled()
+    expect(asked('agentMemories')).toEqual([])
   })
 })

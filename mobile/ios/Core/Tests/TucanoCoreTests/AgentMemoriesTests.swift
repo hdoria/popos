@@ -36,8 +36,8 @@ private final class FakeServer: MemoryServer {
 @MainActor
 @Suite("What agents keep of the conversations")
 struct AgentMemoriesTests {
-    private func memory(_ id: String, _ more: String = #""used":true,"canEdit":true"#) -> String {
-        #"{"id":"\#(id)","agentId":"a","conversationId":"c","text":"words of \#(id)","keptBy":"ana","keptAt":1,\#(more)}"#
+    private func memory(_ id: String, _ more: String = #""used":true,"canEdit":true"#, in conversation: String = "c") -> String {
+        #"{"id":"\#(id)","agentId":"a","conversationId":"\#(conversation)","text":"words of \#(id)","keptBy":"ana","keptAt":1,\#(more)}"#
     }
     private func list(_ memories: String...) -> String { #"{"memories":[\#(memories.joined(separator: ","))],"more":false}"# }
     private func ids(_ shelf: MemoryShelf) -> [String]? { shelf.list?.memories.map(\.id) }
@@ -182,6 +182,48 @@ struct AgentMemoriesTests {
         #expect(ids(shelf) == ["m1"])
         #expect(try !one(shelf, "m1").canEdit)
         #expect(!shelf.busy("m1"))
+    }
+
+    @Test("signed out, nothing read stays, and what was on its way brings nothing back")
+    func forgetting() async throws {
+        let (server, shelf) = try await shelf(memory("m1"), memory("m2"))
+        let (m1, m2) = (try one(shelf, "m1"), try one(shelf, "m2"))
+        shelf.editing = m1
+        let removing = Task { try await shelf.remove(m2) }
+        await server.sent(1)
+        let reading = Task { await shelf.load() }
+        await server.sent(2)
+        shelf.forget()
+        #expect(shelf.list == nil)
+        #expect(shelf.editing == nil)
+        try await server.answer(2, list(memory("m1"), memory("m2")))
+        try await server.answer(1)
+        await reading.value
+        _ = try await removing.value
+        #expect(shelf.list == nil)
+        #expect(!shelf.failed)
+        #expect(server.calls.count == 3)
+    }
+
+    @Test("out of a conversation, its memories go at once, with the one being changed, and the rest is read again")
+    func leavingAConversation() async throws {
+        let (server, shelf) = try await shelf(memory("m1", in: "closed"), memory("m2"))
+        shelf.editing = try one(shelf, "m1")
+        shelf.removing = try one(shelf, "m2")
+        let before = Task { await shelf.load() }
+        await server.sent(1)
+        let leaving = Task { await shelf.left("closed") }
+        for _ in 0..<1000 where ids(shelf) != ["m2"] { await Task.yield() }
+        #expect(ids(shelf) == ["m2"])
+        #expect(shelf.editing == nil)
+        #expect(shelf.removing?.id == "m2")
+        try await server.answer(1, list(memory("m1", in: "closed"), memory("m2")))
+        await server.sent(2)
+        #expect(ids(shelf) == ["m2"])
+        try await server.answer(2, list(memory("m2"), memory("m3")))
+        await before.value
+        await leaving.value
+        #expect(ids(shelf) == ["m2", "m3"])
     }
 
     @Test("two quick taps ask once, and one that fails lets go only of its own")

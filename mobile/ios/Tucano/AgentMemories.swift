@@ -7,12 +7,10 @@ import UIKit
 
 extension Store: MemoryServer {}
 
-/// What a screen with agents' memories holds: the memories, the one being edited and the one asked about before it goes.
+/// What a screen with agents' memories holds.
 @MainActor @Observable
 final class MemoryDesk {
     var shelf: MemoryShelf?
-    var editing: AgentMemory?
-    var removing: AgentMemory?
 }
 
 extension View {
@@ -21,7 +19,7 @@ extension View {
 }
 
 private struct MemoryDeskModifier: ViewModifier {
-    @Bindable var desk: MemoryDesk
+    let desk: MemoryDesk
     let agentId: String?
     @Environment(Store.self) private var store
 
@@ -30,12 +28,12 @@ private struct MemoryDeskModifier: ViewModifier {
         content
             .task(id: live) {
                 guard live else { return }
-                let shelf = desk.shelf ?? MemoryShelf(store, agentId: agentId)
+                let shelf = desk.shelf ?? store.memoryShelf(agentId: agentId)
                 desk.shelf = shelf
                 await shelf.load()
             }
-            .sheet(item: $desk.editing) { m in if let shelf = desk.shelf { AgentMemoryEditor(memory: m, shelf: shelf) } }
-            .confirmationDialog("Apagar esta memória?", isPresented: Binding(get: { desk.removing != nil }, set: { if !$0 { desk.removing = nil } }), titleVisibility: .visible, presenting: desk.removing) { m in
+            .sheet(item: Binding(get: { desk.shelf?.editing }, set: { desk.shelf?.editing = $0 })) { m in if let shelf = desk.shelf { AgentMemoryEditor(memory: m, shelf: shelf) } }
+            .confirmationDialog("Apagar esta memória?", isPresented: Binding(get: { desk.shelf?.removing != nil }, set: { if !$0 { desk.shelf?.removing = nil } }), titleVisibility: .visible, presenting: desk.shelf?.removing) { m in
                 Button("Apagar de vez", role: .destructive) { Task { await remove(m) } }
             } message: { _ in Text("Não dá pra desfazer.") }
     }
@@ -109,8 +107,8 @@ struct AgentMemoryRows: View {
             }
             if m.canEdit {
                 HStack(spacing: 8) {
-                    Button("Editar") { desk.editing = m }
-                    Button("Apagar", role: .destructive) { desk.removing = m }
+                    Button("Editar") { desk.shelf?.editing = m }
+                    Button("Apagar", role: .destructive) { desk.shelf?.removing = m }
                 }
                 .buttonStyle(.bordered).controlSize(.small)
                 .disabled(desk.shelf?.busy(m.id) == true)

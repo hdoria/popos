@@ -47,6 +47,7 @@ final class Store {
                 openDrafts.removeAll()
                 index = MessageIndex()
                 replyBook = ReplyBook()
+                for shelf in shelves.allObjects { shelf.forget() }
                 lives.removeAll()
                 replyNews += 1
                 conversations = []
@@ -81,6 +82,7 @@ final class Store {
     @ObservationIgnored private var replyBook = ReplyBook()
     private var replyNews = 0 // goes up with every change to the replies but their words
     private let deciding = Turns() // proposals with a decision on its way
+    @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxReads = Reread()
     var inbox: Inbox? // nil: an older server
@@ -353,6 +355,7 @@ final class Store {
             conversations.removeAll { $0.id == id }
             replyBook.forget(id)
             repliesChanged(id)
+            if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
         case .messagesRemoved(let ids):
             index.remove(ids)
             bump()
@@ -668,6 +671,13 @@ final class Store {
     func proposedMemories(_ conversationId: String? = nil, thread: String? = nil) -> [AgentReply] {
         _ = replyNews
         return phase == .live ? replyBook.proposed(conversationId, thread: thread) : []
+    }
+
+    /// The memories a screen shows, of every agent or of one: what it read goes when this person may no longer read it.
+    func memoryShelf(agentId: String?) -> MemoryShelf {
+        let shelf = MemoryShelf(self, agentId: agentId)
+        shelves.add(shelf)
+        return shelf
     }
 
     func isDeciding(_ reply: AgentReply) -> Bool { deciding.has(reply.proposal?.id ?? "") }
