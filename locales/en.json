@@ -3692,6 +3692,7 @@
   "shared.questions.whatComesNext": "What comes next?",
   "shared.quotaWindow.inMMin": "in {hasH, select, true {{h} h } other {}}{m} min",
   "shared.quotaWindow.now": "now",
+  "shared.routineNews.lostSource": "The routine “{name}” can no longer look up everything it used to. Open it to see what it looks up now. I say this only once: its next runs go on without that, and may end with “{noNewsPhrase}”",
   "shared.routineNews.nothingNew": "Nothing new.",
   "shared.rpcShapes.fileTooBigUpToMaxwikifile": "File too big (up to {maxWikiFile} MB).",
   "shared.rpcShapes.invalidRequestField": "Invalid request ({field}).",

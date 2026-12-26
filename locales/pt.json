@@ -3692,6 +3692,7 @@
   "shared.questions.whatComesNext": "Por onde eu sigo?",
   "shared.quotaWindow.inMMin": "em {hasH, select, true {{h} h } other {}}{m} min",
   "shared.quotaWindow.now": "agora",
+  "shared.routineNews.lostSource": "A rotina “{name}” não consegue mais consultar tudo o que consultava. Abra a rotina para ver o que ela consulta agora. Só aviso uma vez: as próximas execuções seguem sem isso e podem terminar em “{noNewsPhrase}”",
   "shared.routineNews.nothingNew": "Sem novidade.",
   "shared.rpcShapes.fileTooBigUpToMaxwikifile": "Arquivo grande demais (até {maxWikiFile} MB).",
   "shared.rpcShapes.invalidRequestField": "Pedido inválido ({field}).",

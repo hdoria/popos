@@ -175,6 +175,7 @@ import type { Missed } from './routine-quiet'
 import { outOfReach } from './routine-reach'
 import { BY_ROUTINE } from './routine-runs'
 import { endQuietly } from './routine-silence'
+import { keepUsed, tellLost } from './routine-used-sources'
 import { heldAfter, insertProposal, offeredTools, proposalOutcomes, proposalsOn, stillOffered } from './tool-approvals'
 import { Refusal } from './refusal'
 import type { Hit } from '../exa-search'
@@ -1691,6 +1692,18 @@ export class AgentReplies implements ChatAgents {
     } finally {
       state.computer?.close()
     }
+    if (row.by_routine && this.chat && !this.stopped) {
+      await this.tellLost(this.chat, row)
+    }
+  }
+
+  // Whoever saved the routine hears once that its runs can't look up something they used to.
+  private async tellLost(chat: PostgresChat, row: ReplyRow): Promise<void> {
+    try {
+      await tellLost(this.pool, chat, row)
+    } catch {
+      // The run ended all the same. What wasn't told stays for the next one.
+    }
   }
 
   private async rounds(row: ReplyRow, call: AbortController, state: Reading): Promise<void> {
@@ -1978,8 +1991,12 @@ export class AgentReplies implements ChatAgents {
     const attachments = carries.file ? [carries.file] : state?.computer?.attached ?? []
     const told = { ...carries, named: carries.named ?? state?.named, words: [text, carries.inFile, ...attachments.map((file) => file.name), ...wordsOf(question), ...cardWords(proposal)].join('\n') }
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
+    let routine: string | undefined
     const ended = async (c: PoolClient, answerId: string | null): Promise<void> => {
       await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5, truncated = $6 WHERE id = $1', [row.id, status, reason ?? null, answerId, now, !!carries.truncated])
+      if (routine !== undefined && status === 'done') {
+        await keepUsed(c, routine, carries)
+      }
     }
     const gate: AgentGate = {
       allowed: async (c) => {
@@ -1987,6 +2004,7 @@ export class AgentReplies implements ChatAgents {
         const a = open?.status === 'running' ? await stillRead(c, row, state) : undefined
         if (!a) return false
         if (a.routine) {
+          routine = a.routine.id
           const watched = a.routine.scope === 'channel'
             ? (await c.query<{ person_id: string }>('SELECT person_id FROM routine_watchers WHERE routine_id = $1', [a.routine.id])).rows.map(w => w.person_id)
             : [a.routine.owner]
