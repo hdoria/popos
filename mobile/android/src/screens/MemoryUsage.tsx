@@ -19,27 +19,28 @@ import { useNav } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { UsageReport, type Memory } from '../core/Models';
 import { AgentFace } from '../ui/Components';
-import { card, Icon, Icons, SoftButton, type IconName } from '../ui/Design';
+import { card, Icon, Icons, type IconName } from '../ui/Design';
 import { L10n, t, tp } from '../ui/L10n';
 import { Confirm, Empty, Screen } from '../ui/Scaffolds';
 import { body, display, Theme, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
-import { Models } from './AgentEditor';
+import { modelName } from '../core/AiOptions';
+import aiCatalog from '../generated/ai-catalog.json';
+import { AgentMemories, useMemoryShelf } from './AgentMemories';
 import { usageTokens } from './Team';
-import { FormColumn, FormError, FormField, FormPicker, FormSection, FormSheet, rememberHaptics } from './TeamKit';
+import { FormColumn, FormError, FormField, FormSection, FormSheet, Refreshable, rememberHaptics } from './TeamKit';
 
-/** What the team remembers: what waits for a yes, what's in use (edit, "still valid", forget), and adding one. (MemoryScreen) */
+/** What the team remembers: your own (edit, "still valid", forget, add one) and what the agents keep. (MemoryScreen) */
 export function MemoryScreen() {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
-  const haptics = rememberHaptics();
+  const shelf = useMemoryShelf();
   const [editing, setEditing] = useState<Memory | null>(null);
   const [adding, setAdding] = useState(false);
   const [purging, setPurging] = useState<Memory | null>(null); // "Apagar de vez", asked first: it can't be undone
 
   const newest = (a: Memory, b: Memory) => b.createdAt - a.createdAt;
-  const pending = store.serves('decideMemory') ? store.memories.filter((m) => m.state === 'pending').sort(newest) : [];
   const active = store.memories.filter((m) => m.state === 'active').sort(newest);
   const forgotten = store.memories.filter((m) => m.state === 'forgotten').sort(newest);
 
@@ -64,39 +65,9 @@ export function MemoryScreen() {
           </Pressable>
         }
       >
-        <View style={{ flex: 1 }}>
+        <Refreshable onRefresh={() => shelf.load()}>
           <FormColumn>
-            <Text style={[body(14),{color:T.text2}]}>{t('Use a memória pessoal para preferências como “responda em português”. Escolha um agente para instruções do trabalho dele. Guarde referências do time na wiki.')}</Text>
-            {pending.length > 0 ? (
-              <FormSection header={t('Querem guardar')}>
-                {pending.map((m) => (
-                  <View key={m.id} style={{ paddingVertical: 10, gap: 10 }}>
-                    <MemoryLine store={store} m={m} />
-                    {mayChange(m) ? (
-                      <View style={{ flexDirection: 'row', gap: 10 }}>
-                        <SoftButton
-                          title={t('Não guardar')}
-                          style={{ flex: 1 }}
-                          onClick={() => {
-                            store.launch(() => store.perform('decideMemory', { id: m.id, accept: false }, t('Não consegui recusar.')));
-                          }}
-                        />
-                        <SoftButton
-                          title={t('Guardar')}
-                          style={{ flex: 1 }}
-                          color={T.action}
-                          text="#ffffff"
-                          onClick={() => {
-                            haptics.success();
-                            store.launch(() => store.perform('decideMemory', { id: m.id, accept: true }, t('Não consegui guardar.')));
-                          }}
-                        />
-                      </View>
-                    ) : null}
-                  </View>
-                ))}
-              </FormSection>
-            ) : null}
+            <Text style={[body(14),{color:T.text2}]}>{t('Use a memória pessoal para preferências como “responda em português”. Guarde referências do time na wiki.')}</Text>
             {active.length > 0 ? (
               <FormSection header={t('Em uso')}>
                 {active.map((m) => {
@@ -120,7 +91,7 @@ export function MemoryScreen() {
                 })}
               </FormSection>
             ) : null}
-            {active.length === 0 && pending.length === 0 ? (
+            {active.length === 0 ? (
               <Empty title={t('Nada guardado ainda')} icon={Icons.Psychology} detail={t('O que o time aprende sobre você e o trabalho aparece aqui.')} style={{ paddingTop: 40 + 32 }} />
             ) : null}
             {forgotten.length > 0 ? (
@@ -134,8 +105,9 @@ export function MemoryScreen() {
                 ))}
               </FormSection>
             ) : null}
+            <AgentMemories shelf={shelf} named />
           </FormColumn>
-        </View>
+        </Refreshable>
       </Screen>
       {editing != null ? <MemoryEditor memory={editing} onDismiss={() => setEditing(null)} /> : null}
       {adding ? <MemoryEditor memory={null} onDismiss={() => setAdding(false)} /> : null}
@@ -252,12 +224,11 @@ function MemoryLine({ store, m }: { store: Store; m: Memory }) {
   );
 }
 
-/** A memory, written by hand: about you (the whole team knows) or for one agent only. (MemoryEditor) */
+/** A memory about you, written by hand. (MemoryEditor) */
 export function MemoryEditor({ memory, onDismiss }: { memory: Memory | null; onDismiss: () => void }) {
   const store = useStore();
   const haptics = rememberHaptics();
   const [text, setText] = useState(memory?.text ?? '');
-  const [scope, setScope] = useState('me');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -268,7 +239,7 @@ export function MemoryEditor({ memory, onDismiss }: { memory: Memory | null; onD
     store.launch(async () => {
       try {
         if (memory != null) await store.request('editMemory', { id: memory.id, text });
-        else await store.request('addMemory', { scope, text });
+        else await store.request('addMemory', { scope: 'me', text });
         haptics.success();
         setBusy(false);
         onDismiss();
@@ -280,10 +251,6 @@ export function MemoryEditor({ memory, onDismiss }: { memory: Memory | null; onD
     });
   };
 
-  const options: [string, string][] = [
-    ['me', store.isShared ? t('Sobre você') : t('O time todo (sobre você)')],
-    ...(store.isAdmin ? store.team.map((a): [string, string] => [a.id, a.name]) : []),
-  ];
   return (
     <FormSheet
       onDismiss={onDismiss}
@@ -298,11 +265,6 @@ export function MemoryEditor({ memory, onDismiss }: { memory: Memory | null; onD
         <FormSection>
           <FormField value={text} onValueChange={setText} placeholder={t('Ex.: Prefiro respostas curtas, em português.')} singleLine={false} minLines={3} maxLines={8} />
         </FormSection>
-        {memory == null ? (
-          <FormSection>
-            <FormPicker title={t('Pra quem')} selected={scope} options={options} onSelect={setScope} />
-          </FormSection>
-        ) : null}
         {error != null ? <FormError text={error} /> : null}
       </FormColumn>
     </FormSheet>
@@ -408,7 +370,7 @@ export function UsageScreen() {
             <Text style={[body(17, 'semibold'), { color: T.text }]}>{t('Por modelo')}</Text>
             {r.models.map((m, k) => (
               <View key={`${k}:${m.model}`} style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Text style={[body(15), { color: T.text, flex: 1 }]}>{Models.label(m.model)}</Text>
+                <Text style={[body(15), { color: T.text, flex: 1 }]}>{m.model.length === 0 ? t('padrão') : modelName(aiCatalog, m.model)}</Text>
                 <Text style={[body(12), { color: T.text2 }]}>{usageTokens(m.tokens)}</Text>
               </View>
             ))}

@@ -21,22 +21,50 @@ export function useReadAgain<Found>(
   found: Found | undefined;
   // What a change made here answered: newer than a read still on its way.
   keep: (now: Found) => void;
+  // Called as a read made apart begins, gives its number and what keeps its
+  // answer: over what began before it, and never over a read that began after it.
+  reading: () => { keepRead: (now: Found) => void; nth: number };
   retry: () => void;
+  // The number of the read in `found`: a greater one began later.
+  shown: number;
 } {
   const [found, setFound] = useState<Found>();
+  const [shown, setShown] = useState(0);
   const [lost, setLost] = useState(NOTHING_LOST);
   const [tries, setTries] = useState(0);
   const stop = useRef<() => void>(undefined);
-  const keep = (now: Found): void => {
-    stop.current?.();
-    setFound(now);
-    setLost(NOTHING_LOST);
+  // Reads are numbered as they begin: the last one of all, the last one made
+  // here, and the one shown.
+  const reads = useRef({ last: 0, own: 0, shown: 0 });
+  const reading = (): { keepRead: (now: Found) => void; nth: number } => {
+    reads.current.last += 1;
+    const nth = reads.current.last;
+    const keepRead = (now: Found): void => {
+      if (nth < reads.current.shown) {
+        return;
+      }
+      reads.current.shown = nth;
+      setFound(now);
+      setShown(nth);
+      // One made here that began later still comes, or says that it was lost.
+      if (nth > reads.current.own) {
+        stop.current?.();
+        setLost(NOTHING_LOST);
+      }
+    };
+    return { keepRead, nth };
   };
   useEffect(() => {
     stop.current = readAgain(
-      read,
+      async () => {
+        reads.current.last += 1;
+        reads.current.own = reads.current.last;
+        return await read();
+      },
       (now) => {
+        reads.current.shown = reads.current.own;
         setFound(now);
+        setShown(reads.current.own);
         setLost(NOTHING_LOST);
       },
       (again, before) => {
@@ -54,9 +82,13 @@ export function useReadAgain<Found>(
   return {
     ...lost,
     found,
-    keep,
+    keep: (now) => {
+      reading().keepRead(now);
+    },
+    reading,
     retry: () => {
       setTries((n) => n + 1);
     },
+    shown,
   };
 }

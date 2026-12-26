@@ -10794,17 +10794,14 @@
     "typescript/no-non-null-assertion": {
       "count": 7
     },
-    "typescript/parameter-properties": {
-      "count": 1
-    },
     "typescript/promise-function-async": {
-      "count": 7
+      "count": 6
     },
     "typescript/return-await": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 9
+      "count": 8
     },
     "unicorn/no-array-sort": {
       "count": 1
@@ -14816,7 +14813,7 @@
       "count": 1
     },
     "curly": {
-      "count": 46
+      "count": 45
     },
     "no-await-in-loop": {
       "count": 1
@@ -15893,7 +15890,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 14
+      "count": 13
     },
     "typescript/no-meaningless-void-operator": {
       "count": 4
@@ -15902,7 +15899,7 @@
       "count": 1
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 2
+      "count": 1
     },
     "typescript/parameter-properties": {
       "count": 1
@@ -20537,7 +20534,7 @@
       "count": 31
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 3
+      "count": 2
     },
     "react/no-unescaped-entities": {
       "count": 2
@@ -27534,9 +27531,6 @@
     },
     "no-plusplus": {
       "count": 2
-    },
-    "no-use-before-define": {
-      "count": 3
     },
     "promise/avoid-new": {
       "count": 1

@@ -9,6 +9,19 @@ private extension Store {
     func name(of reply: AgentReply) -> String { agent(reply.agentId)?.name ?? String(localized: "O agente") }
 }
 
+/// The words so far: only this redraws as they arrive.
+private struct ReplyWords: View {
+    let live: LiveText
+
+    var body: some View {
+        if live.text.contains(where: { !$0.isWhitespace }) {
+            MarkdownView(text: live.text, size: 16).foregroundStyle(Theme.text)
+                .padding(.horizontal, 16).padding(.vertical, 13)
+                .background(Theme.panel, in: Bubble(mine: false))
+        }
+    }
+}
+
 /// What is waiting or being written, each with its Stop.
 struct GoingReplies: View {
     let conversationId: String
@@ -27,10 +40,14 @@ struct GoingReplies: View {
                         Text(text(reply)).font(.system(size: 15)).foregroundStyle(Theme.text2)
                     }
                     .frame(minHeight: 32)
+                    // In a channel, an answer that goes to a thread is read there.
+                    if !inChannel || reply.threadId == nil { ReplyWords(live: store.live(reply)) }
                     HStack(spacing: 8) {
-                        ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply) }
-                            .accessibilityLabel(reply.choosing ? String(localized: "Parar a escolha de quem responde") : String(localized: "Parar a resposta de \(store.name(of: reply))"))
-                            .disabled(stopping.contains(reply.id))
+                        if store.serves("cancelAgentReply") {
+                            ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply) }
+                                .accessibilityLabel(reply.choosing ? String(localized: "Parar a escolha de quem responde") : String(localized: "Parar a resposta de \(store.name(of: reply))"))
+                                .disabled(stopping.contains(reply.id))
+                        }
                         if inChannel, let root = reply.threadId {
                             ReplyPill(title: "Abrir a thread", icon: "bubble.left.and.bubble.right", fill: Theme.accentSoft, text: Theme.actionText) { store.go(.thread(conversationId, root)) }
                         }
@@ -67,14 +84,17 @@ struct ReplyAttempts: View {
     @State private var trying: AgentReply?
 
     var body: some View {
-        let ended = store.replyAttempts(conversationId, thread: thread) + [store.refusedReply(conversationId, thread: thread)].compactMap { $0 }
+        let over = store.replyOver(conversationId, thread: thread)
+        let ended = store.replyAttempts(conversationId, thread: thread) + [over].compactMap { $0 }
         VStack(spacing: 8) {
             ForEach(ended.filter { !away.contains($0.id) }) { reply in
                 HStack(spacing: 8) {
-                    Text(text(reply)).font(.system(size: 14)).foregroundStyle(Theme.text2).frame(maxWidth: .infinity, alignment: .leading)
-                    if reply.attempt == .goOn {
+                    Text(text(reply, over: reply.id == over?.id)).font(.system(size: 14)).foregroundStyle(Theme.text2).frame(maxWidth: .infinity, alignment: .leading)
+                    if reply.id == over?.id {
+                        EmptyView()
+                    } else if reply.attempt == .goOn {
                         ReplyPill(title: "Continuar", icon: "play.fill", fill: Theme.accentSoft, text: Theme.actionText) { trying = reply }
-                    } else if reply.attempt == .retry {
+                    } else {
                         ReplyPill(title: "Tentar de novo", icon: "arrow.clockwise", fill: Theme.accentSoft, text: Theme.actionText) { trying = reply }
                     }
                     Button { away.insert(reply.id) } label: {
@@ -90,10 +110,12 @@ struct ReplyAttempts: View {
         .sheet(item: $trying) { AttemptSheet(reply: $0) }
     }
 
-    private func text(_ reply: AgentReply) -> String {
+    private func text(_ reply: AgentReply, over: Bool) -> String {
         if reply.status == "refused" { return String(localized: "A resposta de \(store.name(of: reply)) foi cancelada porque o acesso ou as informações consultadas mudaram.") }
         if reply.attempt == .goOn { return String(localized: "A resposta de \(store.name(of: reply)) ficou incompleta.") }
         if reply.status == "cancelled" { return reply.choosing ? String(localized: "Você interrompeu a escolha de quem responde.") : String(localized: "Você interrompeu a resposta de \(store.name(of: reply)).") }
+        if reply.choosing && reply.lasting { return String(localized: "\(String(localized: "A IA que escolhe quem responde")) não conseguiu responder.") }
+        if reply.choosing && over { return String(localized: "Não deu para escolher quem responde. Marque um agente com @.") }
         return reply.choosing ? String(localized: "Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.") : String(localized: "\(store.name(of: reply)) não conseguiu responder.")
     }
 }

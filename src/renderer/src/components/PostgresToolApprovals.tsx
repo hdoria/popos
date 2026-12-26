@@ -136,6 +136,14 @@ function ProposedRoutine({ agent, proposal }: { agent?: string; proposal: Extrac
   )
 }
 
+// What was read before a service's call that may have shaped it, in one sentence, whatever it was.
+function cameBefore({ ranCode, readOutside }: { ranCode?: true; readOutside?: true }): string | undefined {
+  if (ranCode) {
+    return readOutside ? 'ui.toolApprovals.serviceAfterBoth' : 'ui.toolApprovals.serviceAfterCode'
+  }
+  return readOutside && 'ui.toolApprovals.serviceAfterReading'
+}
+
 // What it would do. A service's call shows whole, exactly as it goes: the person approves these words and no others.
 function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalView }): ReactNode {
   if (proposal.tool === 'create_task') {
@@ -164,13 +172,14 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
     return <ProposedDocument proposal={proposal} />
   }
   if (proposal.tool === 'service_propose') {
+    const before = cameBefore(proposal)
     return (
       <>
         <h3 className="approval__title" tabIndex={-1}>
           {L('ui.toolApprovals.runInService', { service: proposal.service })}
         </h3>
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.serviceExactly')}</p>}
-        {proposal.status === 'pending' && proposal.ranCode === true && <p className="approval__why">{L('ui.toolApprovals.serviceAfterCode')}</p>}
+        {proposal.status === 'pending' && before !== undefined && <p className="approval__why">{L(before)}</p>}
         <div className="approval__call">
           <code>{proposal.call}</code>
           <pre className="approval__sent" role="region" aria-label={L('ui.toolApprovals.serviceArguments')}>{proposal.arguments}</pre>

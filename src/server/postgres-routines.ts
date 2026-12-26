@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
 import { Refusal } from '../core/postgres/refusal'
+import { routineSources } from '../core/postgres/routine-sources'
 import { PostgresRoutines } from '../core/postgres/routines'
 import { AgentRefusal } from '../shared/agents'
 import type { Params } from '../shared/rpc'
@@ -7,7 +8,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
 
 type Pages = Pick<PostgresChatPages, 'tell'> & { chat: Pick<PostgresChatPages['chat'], 'runRoutine'> }
-type Method = 'listRoutines' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine'
+type Method = 'listRoutines' | 'routineSources' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine'
 
 function checked<M extends Method>(method: M, params: unknown): Params<M> {
   const wrong = paramsError(method, params) ?? limitError(method, params)
@@ -17,13 +18,17 @@ function checked<M extends Method>(method: M, params: unknown): Params<M> {
 
 // Invalidate after commit. A change of destination can affect two different
 // sets of readers. No ids, prompts or subscriber lists go in the event.
-export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'>, pool: Pool): PostgresRoutines {
-  const store = new PostgresRoutines(pool)
+// `replies`: whose calls to the provider a save drops. Left out where no agent answers.
+export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'> & { replies?: Pick<PostgresChatPages['replies'], 'archived'> }, pool: Pool): PostgresRoutines {
+  const store = new PostgresRoutines(pool, (ended) => {
+    pages.replies?.archived(ended)
+  })
   const changed = (personId?: string): void => pages.tell({ type: 'routines_changed' }, personId)
   pages.register('listRoutines', async ({ person, params }) => {
     checked('listRoutines', params)
     return store.list(person.id)
   })
+  pages.register('routineSources', async ({ person, params }) => await routineSources(pool, person.id, checked('routineSources', params).id))
   pages.register('saveRoutine', async ({ person, params, now }) => {
     const saved = await store.save(person.id, checked('saveRoutine', params).routine, now)
     changed(saved.scope === 'channel' ? undefined : person.id)

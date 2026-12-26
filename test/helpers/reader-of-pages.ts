@@ -30,7 +30,7 @@ const addressIn = (request: unknown): string =>
     : "";
 
 void readOne(
-  async (request) =>
+  async (request, turn) =>
     await extractPublicPage(
       addressIn(request),
       async (address) =>
@@ -38,6 +38,7 @@ void readOne(
           new Response(site(address), {
             headers: { "content-type": "text/html" },
           })
-        )
+        ),
+      turn
     )
 );

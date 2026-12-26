@@ -33,6 +33,13 @@ describe('a guarded fetch', () => {
         res.write('x')
         return // No final chunk. The reader must stop as soon as it knows.
       }
+      if (req.url === '/bytes') {
+        for (const sign of '0123456789'.repeat(1000)) {
+          res.write(sign)
+        }
+        res.end()
+        return
+      }
       if (req.url === '/to-metadata') return void res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' }).end()
       if (req.url === '/to-private-name') return void res.writeHead(301, { location: 'http://intranet.test/' }).end()
       if (req.url === '/to-ok') return void res.writeHead(302, { location: '/ok' }).end()
@@ -49,6 +56,18 @@ describe('a guarded fetch', () => {
   const asPublic = (ip: string): boolean => ip !== '127.0.0.1' && blockedAddress(ip)
   const names: Record<string, string> = { 'site.test': '127.0.0.1', 'intranet.test': '10.0.0.5' }
   const resolve = async (host: string): Promise<{ address: string; family: number }[]> => [{ address: names[host] ?? host, family: names[host]?.includes(':') ? 6 : 4 }]
+
+  it('keeps a page that comes a byte at a time in few pieces, and whole', async () => {
+    const read = safeFetch({ resolve, blocked: asPublic })
+    const answer = await read(`http://site.test:${port}/bytes`)
+    const pieces: Uint8Array[] = []
+    for await (const piece of answer.body ?? []) {
+      pieces.push(piece)
+    }
+    expect(Buffer.concat(pieces).toString()).toBe('0123456789'.repeat(1000))
+    // Ten thousand came: nine times 1,024, and fewer than that after them.
+    expect(pieces.length).toBeLessThan(1100)
+  })
 
   it.each(['large-header', 'large-stream'])('closes an oversized response without waiting for its end (%s)', async path => {
     const read = safeFetch({ resolve, blocked: asPublic })

@@ -120,3 +120,16 @@ test('an agent deleted for good stays so offline, not just archived', () => {
     ['away', true, false],
   ])
 })
+
+test('what agents keep, and what they propose to keep, never goes to the disk', () => {
+  const box = new Offline('one')
+  box.cache(
+    Snapshot.decode({
+      memories: [{ id: 'm', text: 'memory-secret', scope: 'person:p' }],
+      messages: [{ id: 'a', text: 'hi', at: 1, conversationId: 'c', author: { kind: 'agent', id: 'x' }, proposal: { tool: 'remember', text: 'memory-secret' } }],
+      agentMemories: [{ id: 'k', text: 'memory-secret' }],
+    }),
+  )
+  expect(box.recent()?.messages).toHaveLength(1)
+  expect([...disk.values()].join('')).not.toContain('memory-secret')
+})

@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Route } from '../app/Nav';
-import { Refusal, useStore, type Store } from '../app/Store';
+import { Refusal, useLive, useStore, type Store } from '../app/Store';
 import type { AgentReply } from '../core/Replies';
 import { AgentFace } from '../ui/Components';
 import { Field, Icon, Icons, PillButton, WorkingDots } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
 import { body, useTheme } from '../ui/Theme';
+import { TalkText } from './TalkText';
 
 // The replies this person asked for (Replies.swift): what is being written, with Stop, at the end of
 // the messages; what failed, was stopped or was cut short, with another go, over the field. Which of
@@ -27,11 +28,21 @@ function goingText(store: Store, reply: AgentReply): string {
   return t('%@ está trabalhando…', nameOf(store, reply));
 }
 
-function endedText(store: Store, reply: AgentReply): string {
+function endedText(store: Store, reply: AgentReply, over: boolean): string {
   if (reply.status === 'refused') return t('A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram.', nameOf(store, reply));
   if (reply.attempt === 'continue') return t('A resposta de %@ ficou incompleta.', nameOf(store, reply));
   if (reply.status === 'cancelled') return reply.choosing ? t('Você interrompeu a escolha de quem responde.') : t('Você interrompeu a resposta de %@.', nameOf(store, reply));
+  if (reply.choosing && reply.lasting) return t('%@ não conseguiu responder.', t('A IA que escolhe quem responde'));
+  if (reply.choosing && over) return t('Não deu para escolher quem responde. Marque um agente com @.');
   return reply.choosing ? t('Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.') : t('%@ não conseguiu responder.', nameOf(store, reply));
+}
+
+/** The words so far: only this redraws as they arrive. */
+function Words({ reply }: { reply: AgentReply }) {
+  const store = useStore();
+  const T = useTheme();
+  const text = useLive(store.live(reply));
+  return text.trim().length > 0 ? <TalkText text={text} size={16} boxes={T.panel} /> : null;
 }
 
 /** What is waiting or being written, each with its Stop. */
@@ -57,8 +68,12 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
             <WorkingDots />
             <Text style={[body(15), { color: T.text2, flexShrink: 1 }]}>{goingText(store, reply)}</Text>
           </View>
+          {/* In a channel, an answer that goes to a thread is read there. */}
+          {inChannel && threadId != null ? null : <Words reply={reply} />}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <PillButton title={t('Parar')} label={reply.choosing ? t('Parar a escolha de quem responde') : t('Parar a resposta de %@', nameOf(store, reply))} icon={Icons.Stop} fill={T.chip} text={T.text} enabled={!stopping.has(reply.id)} onClick={() => stop(reply)} />
+            {store.serves('cancelAgentReply') ? (
+              <PillButton title={t('Parar')} label={reply.choosing ? t('Parar a escolha de quem responde') : t('Parar a resposta de %@', nameOf(store, reply))} icon={Icons.Stop} fill={T.chip} text={T.text} enabled={!stopping.has(reply.id)} onClick={() => stop(reply)} />
+            ) : null}
             {inChannel && threadId != null ? (
               <PillButton title={t('Abrir a thread')} icon={Icons.Forum} fill={T.accentSoft} text={T.actionText} onClick={() => store.go(Route.Thread(conversationId, threadId))} />
             ) : null}
@@ -75,14 +90,14 @@ export function ReplyAttempts({ conversationId, threadRootId }: { conversationId
   const T = useTheme();
   const [away, setAway] = useState<ReadonlySet<string>>(new Set());
   const [trying, setTrying] = useState<AgentReply | null>(null);
-  const refused = store.refusedReply(conversationId, threadRootId);
-  const ended = [...store.replyAttempts(conversationId, threadRootId), ...(refused != null ? [refused] : [])].filter((r) => !away.has(r.id));
+  const over = store.replyOver(conversationId, threadRootId);
+  const ended = [...store.replyAttempts(conversationId, threadRootId), ...(over != null ? [over] : [])].filter((r) => !away.has(r.id));
   return (
     <>
       {ended.map((reply) => (
         <View key={reply.id} style={{ marginHorizontal: 12, marginBottom: 8, paddingLeft: 14, paddingVertical: 6, backgroundColor: T.panel, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text style={[body(14), { color: T.text2, flex: 1 }]}>{endedText(store, reply)}</Text>
-          {reply.attempt != null ? (
+          <Text style={[body(14), { color: T.text2, flex: 1 }]}>{endedText(store, reply, reply === over)}</Text>
+          {reply !== over ? (
             <PillButton
               title={reply.attempt === 'continue' ? t('Continuar') : t('Tentar de novo')}
               icon={reply.attempt === 'continue' ? Icons.PlayArrow : Icons.Refresh}

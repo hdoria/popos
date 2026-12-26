@@ -1,16 +1,22 @@
 // Calls on this server, when it has somewhere for their media to go
 // (docs/postgres-calls.md): the rules, the door and the voice service, together.
+// And what the service asks of this server, when agents have a voice in them
+// (docs/adr/0019-voz-dos-agentes.md).
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 
 import type { Pool } from "pg";
 
+import type { Listening } from "../core/ai/call-time";
+import { AgentVoice } from "../core/postgres/agent-voice";
+import type { AiServices } from "../core/postgres/ai-services";
 import type { Caller } from "../core/postgres/call-store";
 import type { PostgresCalls } from "../core/postgres/calls";
 import { asksWhy, CallDoor } from "./call-door";
 import { MediaError } from "./media-error";
 import { serveCalls } from "./postgres-calls";
 import type { PostgresChatPages } from "./postgres-chat";
+import type { VoiceBridge } from "./voice-bridge";
 import type { VoiceConfig } from "./voice-config";
 import { VoiceService } from "./voice-service";
 
@@ -20,6 +26,8 @@ const REPEAT_MS = 60_000;
 export interface Calls {
   // Answers a page's question about a connection that didn't open, if it is one.
   answer: (req: IncomingMessage, res: ServerResponse) => boolean;
+  // What the voice service asks this server. Unset: agents have no voice here.
+  bridge?: VoiceBridge;
   stop: () => Promise<void>;
   upgrade: (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
 }
@@ -56,26 +64,58 @@ export function startCalls(
   pool: Pool,
   o: {
     config: VoiceConfig;
-    installationId: string;
+    installation: { id: string; name: string };
+    // How long someone waits for an agent to speak, when not the usual.
+    listening?: Listening;
+    // The models agents answer with.
+    services: AiServices;
     // Whose key a request carries.
     who: (req: IncomingMessage) => Promise<Caller | undefined>;
   }
 ): Calls {
   const failed = reporter();
+  const service = new VoiceService(o.config, o.installation.id);
+  const token = o.config.bridge;
   const door: CallDoor = new CallDoor(
-    new VoiceService(o.config, o.installationId),
+    service,
     o.config.livekit,
     {
       admit: async (who, at) => await calls.admit(who, at),
       failed,
       mayEnter: async (who, at) => await calls.mayEnter(who, at),
       who: o.who,
-    }
+    },
+    token !== undefined
   );
-  const calls: PostgresCalls = serveCalls(pages, pool, door, { failed });
+  const voice =
+    token === undefined
+      ? undefined
+      : new AgentVoice(pool, pages.chat, pages.replies, {
+          failed,
+          installation: o.installation,
+          ...(o.listening === undefined ? {} : { listening: o.listening }),
+          say: async (...said) => {
+            await service.say(...said);
+          },
+          services: o.services,
+        });
+  const calls: PostgresCalls = serveCalls(pages, pool, door, {
+    ended: (callId) => {
+      voice?.ended(callId);
+    },
+    failed,
+  });
+  if (voice !== undefined) {
+    pages.onReplies((conversationId) => {
+      void voice.changed(conversationId);
+    });
+  }
   // Not waited for: a voice service that is down must not hold up the chat.
   void calls.start();
   return {
+    ...(voice === undefined || token === undefined
+      ? {}
+      : { bridge: { token, voice } }),
     answer: (req, res) => {
       const mine = asksWhy(req);
       if (mine) {

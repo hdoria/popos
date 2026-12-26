@@ -133,12 +133,29 @@ describe('a proposal over the field on PostgreSQL', () => {
     expect(serviceCard()?.textContent).toContain('create_issue')
     expect(serviceCard()?.textContent).toContain('Tracker')
     expect(serviceCard()?.querySelectorAll('button')).toHaveLength(2)
-    const afterCode = L('ui.toolApprovals.serviceAfterCode')
-    expect(serviceCard()?.textContent).not.toContain(afterCode)
+    // What came before it that may have shaped it, in one sentence, whatever it was.
+    const said = (): (string | null)[] => [...(serviceCard()?.querySelectorAll('.approval__why') ?? [])].map((p) => p.textContent)
+    const exactly = L('ui.toolApprovals.serviceExactly')
+    expect(said()).toStrictEqual([exactly])
+    const warnings = [
+      [{ ranCode: true }, L('ui.toolApprovals.serviceAfterCode')],
+      [{ readOutside: true }, L('ui.toolApprovals.serviceAfterReading')],
+      [{ ranCode: true, readOutside: true }, L('ui.toolApprovals.serviceAfterBoth')]
+    ] as const
+    for (const [before, words] of warnings) {
+      act(() => {
+        agentNews({ conversationId: 'dm', replies: [reply({ ...call, ...before })], type: 'agent_replies' })
+      })
+      expect(said()).toStrictEqual([exactly, words])
+    }
+    // Decided, it no longer asks to check anything.
     act(() => {
-      agentNews({ conversationId: 'dm', replies: [reply({ ...call, ranCode: true })], type: 'agent_replies' })
+      agentNews({ conversationId: 'dm', replies: [reply({ ...call, ranCode: true, readOutside: true, state: 'approved', status: 'done' })], type: 'agent_replies' })
     })
-    expect(serviceCard()?.textContent).toContain(afterCode)
+    expect(said()).toStrictEqual([])
+    act(() => {
+      agentNews({ conversationId: 'dm', replies: [reply(call)], type: 'agent_replies' })
+    })
     // Read out by a screen reader only if it was there, empty, before the words came.
     const region = serviceCard()?.querySelector('[role="status"]')
     expect(region?.textContent).toBe('')
