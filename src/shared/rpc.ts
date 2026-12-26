@@ -180,7 +180,9 @@ export interface Api {
   // saves nothing, and bringing it: every agent in test, with no access.
   exportAgents: (p: { agentIds: string[] }) => Promise<AgentFileExport>
   previewAgentFile: (p: { text: string }) => Promise<AgentFilePreview>
-  importAgentFile: (p: { text: string }) => Promise<AgentFileImport>
+  // clientId: the page's own id for this import, as in sendMessage. Asked again with the same id and the same text, it
+  // answers with what the first one made and makes nothing (src/core/postgres/made-once.ts).
+  importAgentFile: (p: { text: string; clientId?: string }) => Promise<AgentFileImport>
   updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   // PostgreSQL: stop every agent at once, or let them work again.

@@ -1533,6 +1533,7 @@
   "core.postgresMadeFiles.sheet": "Planilha 1",
   "core.postgresChannels.youCantCreateChannels": "Você não pode criar canais. Fale com quem administra a instalação.",
   "core.postgresChannels.youCantSendMessages": "Você não pode enviar mensagens. Fale com quem administra a instalação.",
+  "core.madeOnce.conflict": "Este identificador já foi usado para outra coisa. Comece de novo.",
   "core.postgresChat.sendConflict": "Outra mensagem já usa este identificador. Envie o rascunho como uma nova mensagem.",
   "core.agentDrafts.failed": "Não consegui escrever o rascunho. Tente de novo ou comece em branco.",
   "core.agentDrafts.short": "Conte um pouco mais sobre o que o agente vai fazer.",

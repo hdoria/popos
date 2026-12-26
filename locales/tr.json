@@ -684,6 +684,7 @@
   "core.policyPeople.thatMemoryNoLongerExists": "Bu anı artık yok.",
   "core.policyPeople.thatQuestionIsntForYou": "Bu soru sana değil.",
   "core.policyPeople.tucanoOwnersAccessDoesnt": "{product} sahibinin erişimi değişmez.",
+  "core.madeOnce.conflict": "Bu kimlik başka bir şey için kullanılmış. Baştan başlayın.",
   "core.postgresMadeFiles.ready": "Dosya ektedir.",
   "core.postgresMadeFiles.asWord": "Word belgesi olarak hazırlandı: burada oluşturulan PDF'lerde bu metindeki bazı harfler ya da işaretler yer alamıyor.",
   "core.postgresMadeFiles.cut": "Dosyada yalnızca baş kısmı var: içerik bir dosyaya sığandan fazlaydı.",

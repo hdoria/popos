@@ -50,6 +50,7 @@ import type { PostgresWebSearch } from '../core/postgres/web-search'
 import type { ReadPage } from '../core/postgres/web-use'
 import { firstSetup } from '../core/postgres/first-setup'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
+import { pruneMade } from '../core/postgres/made-once'
 import { pruneReceipts } from '../core/postgres/message-store'
 import { readProfiles, type Opening } from '../core/postgres/opening'
 import type { Stopped } from '../core/postgres/person-suspension'
@@ -434,6 +435,7 @@ export class PostgresChatPages {
   private async forgetOldSends(): Promise<void> {
     try {
       await pruneReceipts(this.pool, Date.now())
+      await pruneMade(this.pool, Date.now())
     } catch (error) {
       this.log('receipt-expiry', error)
     }
