@@ -94,6 +94,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
                 />
               ) : null}
               <Link title={t('Mudanças na wiki')} icon={Icons.Inbox} detail="" onClick={() => nav.open(Route.WikiChanges)} />
+              {store.managesComputers ? <Link title={t('Computador dos agentes')} icon={Icons.DesktopWindows} detail="" onClick={() => nav.open(Route.Computers)} /> : null}
               <Link title={t('Uso')} icon={Icons.BarChart} detail="" onClick={() => nav.open(Route.Usage)} />
               {store.serves('updateSettings') ? <Link title={t('Configurações')} icon={Icons.Settings} detail="" onClick={() => nav.open(Route.Settings)} /> : null}
               {advancedSections(store).any ? <Link title={t('Contas e integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}

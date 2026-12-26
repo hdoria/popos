@@ -440,3 +440,91 @@ describe('the invites', () => {
     expect(asked('invitePerson')).toEqual([sent, sent])
   })
 })
+
+describe("the agents' computers", () => {
+  const view = (...agents: string[]): Json => ({ agents, reaches: true, runners: [{ connected: true, id: 'r', name: 'Main', ready: 1, refused: 0, silent: 0 }], server: 'http://localhost' })
+  const is = (now: string): Promise<void> => {
+    role = now
+    return news({ type: 'people', people: [{ id: 'me', name: 'Me', role }], former: [] })
+  }
+  let role: string
+  let said: () => Json
+  let change: () => Json
+
+  beforeEach(async () => {
+    server.methods = ['agentComputers', 'agentsWithComputer', 'setComputerAccess']
+    role = 'admin'
+    said = () => view('a')
+    change = () => null
+    const before = line.call
+    line.call = (method, params) => {
+      const answer = before(method, params) as Record<string, Json> | null
+      if (method === 'snapshot') return { ...answer, people: [{ id: 'me', name: 'Me', role }] }
+      if (method === 'agentComputers') return said()
+      if (method === 'agentsWithComputer') return ['a']
+      if (method === 'setComputerAccess') return change()
+      return answer
+    }
+    await store.reload()
+    await store.computers.read()
+  })
+
+  test('are read again when the server only says that they changed, and after each snapshot', async () => {
+    expect([store.managesComputers, store.computers.allows('a')]).toEqual([true, true])
+    said = () => view()
+    await news({ type: 'agent_computers' })
+    await settled()
+    expect(store.computers.allows('a')).toBe(false)
+    const before = asked('agentComputers').length
+    await store.reload()
+    await settled()
+    expect(asked('agentComputers')).toHaveLength(before + 1)
+  })
+
+  test('a change says the agent and what, both ways, and a refusal goes to the banner', async () => {
+    expect(await store.allowComputer('a', false)).toBe(true)
+    expect(await store.allowComputer('a', true)).toBe(true)
+    expect(asked('setComputerAccess')).toEqual([{ agentId: 'a', allowed: false }, { agentId: 'a', allowed: true }])
+    change = () => { throw new Refused('No.') }
+    expect(await store.allowComputer('a', false)).toBe(false)
+    expect(store.problem).toBe('Não consegui mudar o acesso. No.')
+    expect(store.computers.allows('a')).toBe(true)
+  })
+
+  test('whoever is no longer an administrator sees no more than the agents they may have use one', async () => {
+    await is('member')
+    expect([store.managesComputers, store.computers.view]).toEqual([false, null])
+    await settled()
+    expect(store.computers.standing(store.agent('a')!)).toBe('ready')
+    expect(asked('agentsWithComputer')).toEqual([{}])
+    expect(await store.allowComputer('a', false)).toBe(false)
+    expect(asked('setComputerAccess')).toEqual([])
+  })
+
+  test('pausing the agents is asked about again', async () => {
+    const before = asked('agentComputers').length
+    await news({ type: 'agents_paused', paused: true })
+    await settled()
+    expect(asked('agentComputers')).toHaveLength(before + 1)
+  })
+
+  test('signing out leaves nothing, and a refusal that comes later is told to no one', async () => {
+    let refuse = (_: Error): void => {}
+    change = () => new Promise((_, fail) => { refuse = fail }) as unknown as Json
+    const going = store.allowComputer('a', false)
+    await settled()
+    store.phase = 'signedOut'
+    expect([store.computers.view, store.computers.holds('a')]).toEqual([null, false])
+    refuse(new Refused('No.') as unknown as Error)
+    expect(await going).toBe(false)
+    expect(store.problem).toBeNull()
+  })
+
+  test('a server without them offers nothing and is not asked', async () => {
+    server.methods = []
+    await store.reload()
+    server.calls = []
+    await store.computers.read()
+    expect([store.managesComputers, store.computers.view, asked('agentComputers')]).toEqual([false, null, []])
+  })
+})

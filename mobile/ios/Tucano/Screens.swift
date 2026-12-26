@@ -414,7 +414,7 @@ struct UsageBar: View {
 }
 
 /// One agent: who it is and what it's doing, a conversation a tap away; what it did this month, what
-/// it may use, what it does on its own; its computer and browser.
+/// it may use, what it does on its own.
 struct AgentScreen: View {
     let agentId: String
     @Environment(Store.self) private var store
@@ -449,15 +449,6 @@ struct AgentScreen: View {
                         month(a)
                         tools(a)
                         routines(a)
-                        let computer = a.computer && store.serves("computerAction")
-                        let browser = store.browsers[a.id] != nil && store.serves("browserAction", "browserInput")
-                        if computer || browser {
-                            VStack(alignment: .leading, spacing: 10) {
-                                GroupLabel(text: String(localized: "Computador e navegador"))
-                                if computer { ComputerCard(agent: a) }
-                                if browser { BrowserCard(agent: a) }
-                            }
-                        }
                         details(a)
                     }
                     .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 28)
@@ -465,6 +456,8 @@ struct AgentScreen: View {
             }
             .background(Theme.bg)
             .navigationBarTitleDisplayMode(.inline)
+            // Archived or brought back, who may use a computer is another list.
+            .task(id: a.archived) { await store.computers.read() }
             .toolbar {
                 if let change = store.offers(a) {
                     ToolbarItem(placement: .primaryAction) {
@@ -595,7 +588,7 @@ struct AgentScreen: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Pode usar: the web, its computer and browser, the connectors it was given and how.
+    /// Pode usar: the web, the computer, the connectors it was given and how.
     private func tools(_ a: Agent) -> some View {
         let web = a.raw["web"].map { $0 != .bool(false) } ?? true
         let grants: [(Connector, String)] = {
@@ -607,19 +600,19 @@ struct AgentScreen: View {
             .sorted { $0.0.name.localizedCompare($1.0.name) == .orderedAscending }
         }()
         let teal = Theme.agentText("teal"), tealSoft = Theme.agentSoft("teal")
+        let computer = store.computers.standing(a)
         return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Pode usar"))
             VStack(spacing: 0) {
                 if web { tool("globe", teal, tealSoft, String(localized: "Web"), String(localized: "Liberado"), teal) }
-                if a.browser { tool("safari", teal, tealSoft, String(localized: "Navegador próprio"), String(localized: "Liberado"), teal) }
-                if a.computer {
-                    tool("desktopcomputer", teal, tealSoft, String(localized: "Computador"), a.computerKind == "mac" ? String(localized: "Este computador") : String(localized: "Linux isolado"), teal)
+                if let computer {
+                    tool("desktopcomputer", teal, tealSoft, String(localized: "Computador"), computer.word, computer == .ready ? teal : Theme.warn)
                 }
                 ForEach(grants, id: \.0.id) { c, level in
                     let writes = level == "read_write"
                     tool(Self.icon(c.name), Theme.actionText, Theme.accentSoft, c.name, writes ? String(localized: "Lê e escreve") : String(localized: "Só lê"), writes ? Theme.actionText : teal)
                 }
-                if !web && !a.browser && !a.computer && grants.isEmpty {
+                if !web && computer == nil && grants.isEmpty {
                     Text("Só conversa: não usa ferramentas.").font(.system(size: 15)).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                 }
@@ -634,7 +627,7 @@ struct AgentScreen: View {
             IconTile(systemImage: icon, tint: tint, fill: fill, size: 32)
             Text(name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
             Spacer(minLength: 8)
-            Text(access).font(.system(size: 14, weight: .semibold)).foregroundStyle(accessColor).lineLimit(1)
+            Text(access).font(.system(size: 14, weight: .semibold)).foregroundStyle(accessColor).multilineTextAlignment(.trailing)
         }
         .frame(minHeight: 54)
         .accessibilityElement(children: .combine)
@@ -802,7 +795,7 @@ enum Route: Hashable {
     case wikiHistory(String)
     case connector(String)
     case skill(String)
-    case routines, memory, approvals, connectors, wikiChanges, skills, settings, inbox, usage, wikiReview, wikiSources, wikiSchema, advanced, people
+    case routines, memory, approvals, connectors, wikiChanges, skills, settings, inbox, usage, wikiReview, wikiSources, wikiSchema, advanced, people, computers
 
     /// A conversation or a thread: their own bottom (the composer), no tab bar.
     var isConversation: Bool {

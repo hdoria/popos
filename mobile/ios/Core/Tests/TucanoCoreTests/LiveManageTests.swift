@@ -13,7 +13,7 @@ struct LiveManageTests {
         var events = await link.incoming().makeAsyncIterator()
         guard case .hello = await events.next() else { Issue.record("no hello"); return }
         let snap = try await link.call("snapshot", as: Snapshot.self)
-        print("skills: \(snap.skills.count), isolated computers: \(snap.isolatedComputers), settings fields: \(snap.settings.raw.count)")
+        print("skills: \(snap.skills.count), settings fields: \(snap.settings.raw.count)")
         #expect(!snap.agents.first!.raw.isEmpty)
 
         // the wiki's pending changes, read only

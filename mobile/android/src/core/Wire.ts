@@ -7,8 +7,6 @@ import {
   Approval as ApprovalModel,
   Artifact as ArtifactModel,
   at,
-  BrowserView,
-  ComputerInfo,
   Connector as ConnectorModel,
   Conversation as ConversationModel,
   DecodingError,
@@ -148,8 +146,8 @@ export type Event =
   /** The library changed. It says no more: each person reads their own again (`listSkills`). */
   | { readonly kind: 'skillsChanged' }
   | { readonly kind: 'artifact'; readonly artifact: ArtifactModel }
-  | { readonly kind: 'computer'; readonly computer: ComputerInfo }
-  | { readonly kind: 'browser'; readonly view: BrowserView }
+  /** A computer came, went or changed, or which agents may use one. It says no more: whoever shows them reads them again. */
+  | { readonly kind: 'agentComputers' }
   | { readonly kind: 'settings'; readonly settings: SettingsModel }
   | { readonly kind: 'wiki' }
   /** Someone joined, left or changed their name. */
@@ -236,14 +234,7 @@ export const Event = {
         const artifact = field('artifact', ArtifactModel)
         return artifact === null ? null : { kind: 'artifact', artifact }
       }
-      case 'computer': {
-        const computer = field('computer', ComputerInfo)
-        return computer === null ? null : { kind: 'computer', computer }
-      }
-      case 'browser': {
-        const view = field('view', BrowserView)
-        return view === null ? null : { kind: 'browser', view }
-      }
+      case 'agent_computers': return { kind: 'agentComputers' }
       case 'settings': {
         const settings = field('settings', SettingsModel)
         return settings === null ? null : { kind: 'settings', settings }
