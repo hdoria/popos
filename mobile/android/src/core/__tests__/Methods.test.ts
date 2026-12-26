@@ -49,6 +49,10 @@ const PASSED_ON: Record<string, string[]> = {
 
 /** Only a server on PostgreSQL answers these, and no `serves` names them: why a Tucano without a list is never asked. */
 const REACHED: Record<string, string[]> = {
+  'in the AI accounts, which open with aiSettings, or with myAiAccounts to who once connected one': [
+    'aiAccountSignIn', 'cancelAiAccount', 'checkAiProvider', 'connectAiAccount', 'connectAiProvider', 'finishAiAccount', 'removeAiAccount',
+    'removeAiProvider', 'renameAiAccount', 'setAiAccountAudience', 'setAiDefault', 'signInAiAccount',
+  ],
   'in the memories of an agent, which open with agentMemories': ['editAgentMemory', 'removeAgentMemory'],
   'in the first setup and the arrival, which the server itself opens': ['endArrival', 'putOffFirstSetup'],
   'read with no button, and nothing is said when it is refused': ['listSkills', 'myAccess'],
