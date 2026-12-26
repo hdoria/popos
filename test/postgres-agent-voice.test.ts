@@ -452,6 +452,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(written()).resolves.toStrictEqual([]);
     });
 
+    it("shows the agent what they said without their name before it", async () => {
+      const { rows } = await sql.query<{ name: string }>(
+        "SELECT name FROM people WHERE id = $1",
+        [owner.id]
+      );
+      const name = rows[0]?.name ?? "";
+      const call = await start();
+      const answer = await ask("/reply", {
+        agentId: agent.id,
+        callId: call.id,
+        maxTokens: 120,
+        messages: [
+          {
+            content: `${name}: Oi\n${name}: Escreve "${name}: oi"`,
+            role: "user",
+          },
+          { content: `${name}: disse oi.`, role: "assistant" },
+          { content: `${name}: Certo`, role: "user" },
+        ],
+        system: "You are Clara, in a call.",
+      });
+      await answer.text();
+      expect(name).not.toBe("");
+      expect(asked[0]?.input.map(({ text }) => text)).toStrictEqual([
+        `Oi\nEscreve "${name}: oi"`,
+        `${name}: disse oi.`,
+        "Certo",
+      ]);
+    });
+
     it("stops an answer once another is asked for, and once the call is over", async () => {
       const call = await start();
       const over: string[] = [];

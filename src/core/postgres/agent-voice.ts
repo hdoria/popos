@@ -42,6 +42,8 @@ const LONGEST = 4000;
 // How long after a call its last words may still come, however long its room
 // takes to close.
 const LAST_WORDS_MS = 60_000;
+// How many of the last calls to end are known to have ended.
+const ENDED_KEPT = 1000;
 // An announcement that the person cut short is known by its first words. With
 // fewer, it may as well be something else the agent said.
 const KNOWN_BY = 3;
@@ -126,6 +128,21 @@ const sameWords = (text: string): string =>
     .replaceAll(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .toLowerCase();
+
+// The service puts the speaker's name before each line, as in a call of many.
+// With one person there, the agent only copies it, and says it out loud.
+const unnamed = (turn: ReplyTurn, name: string): ReplyTurn =>
+  turn.role === "user"
+    ? {
+        ...turn,
+        text: turn.text
+          .split("\n")
+          .map((line) =>
+            line.startsWith(`${name}: `) ? line.slice(name.length + 2) : line
+          )
+          .join("\n"),
+      }
+    : turn;
 
 // Who is in this call with whom, while both may be. `closing`: also in the
 // moment after it ended, for the last words said in it.
@@ -297,7 +314,7 @@ export class AgentVoice {
         service,
         {
           asker: person.name,
-          input,
+          input: input.map((turn) => unnamed(turn, person.name)),
           instructions,
           maxOutputTokens,
           still: still(this.pool, async (c) => {
@@ -418,10 +435,18 @@ export class AgentVoice {
   // is tried, it ended the first time.
   ended(callId: string): void {
     this.answering.get(callId)?.abort();
-    if (this.endedAt.has(callId)) {
+    const first = this.endedAt.get(callId);
+    // One whose room is still being closed goes back to the end, where it is
+    // kept, and the oldest are forgotten.
+    this.endedAt.delete(callId);
+    this.endedAt.set(callId, first ?? Date.now());
+    if (this.endedAt.size > ENDED_KEPT) {
+      const [oldest] = this.endedAt.keys();
+      this.endedAt.delete(oldest ?? "");
+    }
+    if (first !== undefined) {
       return;
     }
-    this.endedAt.set(callId, Date.now());
     setTimeout(() => {
       this.told.delete(callId);
     }, LAST_WORDS_MS).unref();
