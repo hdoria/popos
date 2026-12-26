@@ -6337,6 +6337,24 @@ table.csv th {
 .routine-when__pick {
   width: 150px;
 }
+/* On a phone each way to repeat is as tall as a finger needs, and they go two by two before they'd be wider than the form. */
+@media (max-width: 760px) {
+  .routine-when .segmented button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 560px) {
+  .routine-when .segmented {
+    display: grid;
+    grid-template-columns: auto auto;
+    width: 100%;
+  }
+  .routine-when .segmented button {
+    padding: 4px;
+    text-align: center;
+    white-space: normal;
+  }
+}
 .routine-when__sum {
   margin: 0;
   padding-top: 10px;
