@@ -32,6 +32,8 @@ import { noAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Snapshot } from "../src/shared/rpc";
 import type { Agent, Person, PersonAccess } from "../src/shared/types";
+import { phoneApp } from "./helpers/phone-app";
+import type { PhoneAgentFields } from "./helpers/phone-app";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -212,7 +214,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await pages.start();
       http = createServer((req, res) => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
-        const who = PEOPLE.get(String(req.headers["x-person"]));
+        // The server's sign-in, in short: whom the header names, or a phone's cookie.
+        const who = PEOPLE.get(
+          String(
+            req.headers["x-person"] ??
+              req.headers.cookie?.replace(/^tucano=/u, "")
+          )
+        );
         if (who === undefined || !pages.handles(url.pathname)) {
           res.writeHead(401).end();
           return;
@@ -504,6 +512,107 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await returns(waiting);
       await holdRole(keeper.id, true);
     });
+
+    it("is made, changed and released from a phone, by whoever may", async () => {
+      const app = await phoneApp();
+      const hangUps: (() => void)[] = [];
+      const phoneOf = (who: Person) => {
+        const link = new app.Link(base, who.id, null, undefined, app.fetchHttp);
+        hangUps.push(link.incoming(() => {}));
+        const releases = new app.AgentReleases(
+          {
+            request: async (method, params) => await link.call(method, params),
+          },
+          () => {}
+        );
+        const create = async (
+          chosen: Partial<PhoneAgentFields>
+        ): Promise<string> => {
+          serial += 1;
+          const fields = {
+            ...app.firstAsked,
+            instructions: "Ajude a equipe.",
+            name: `Phone ${serial}`,
+            ...chosen,
+          };
+          const made = await link.call(
+            "createAgent",
+            app.creation(fields, false)
+          );
+          return app.Agent.decode(made).id;
+        };
+        return { create, link, releases };
+      };
+      const boss = await pageOf(owner);
+      const seen = async (id: string): Promise<Agent | undefined> => {
+        const { agents } = await boss.call<Snapshot>("snapshot");
+        return agents.find((a) => a.id === id);
+      };
+      try {
+        const phone = phoneOf(keeper);
+        const other = phoneOf(member);
+        // As the form opens: in test, and without the wiki.
+        const id = await phone.create({});
+        await expect(seen(id)).resolves.toMatchObject({
+          testing: true,
+          wiki: "none",
+        });
+        const reader = await seen(
+          await phone.create({ testing: false, wiki: "read" })
+        );
+        expect(reader?.wiki).toBe("read");
+        expect(reader?.testing).toBeUndefined();
+
+        // Another field leaves the wiki as it is, and the wiki goes alone.
+        const edit = async (
+          of: string,
+          change: (was: PhoneAgentFields) => PhoneAgentFields
+        ): Promise<void> => {
+          const was = app.agentFields(app.Agent.decode(await seen(of)), []);
+          const params = app.changes(of, was, change(was));
+          await phone.link.call("updateAgent", params ?? {});
+        };
+        const readerId = reader?.id ?? "";
+        await edit(readerId, (was) => ({ ...was, role: "Leitura" }));
+        await expect(seen(readerId)).resolves.toMatchObject({
+          role: "Leitura",
+          wiki: "read",
+        });
+        await edit(readerId, (was) => app.withWiki(was, was, false));
+        await expect(seen(readerId)).resolves.toMatchObject({
+          role: "Leitura",
+          wiki: "none",
+        });
+        await edit(id, (was) => app.withWiki(was, was, true));
+        await expect(seen(id)).resolves.toMatchObject({
+          testing: true,
+          wiki: "read",
+        });
+
+        // Whoever doesn't manage agents is refused all of it, with the reason.
+        const refused = L("server.postgresAgents.notAllowed");
+        await expect(refusal(other.create({}))).resolves.toBe(refused);
+        await expect(
+          refusal(other.link.call("updateAgent", { id, wiki: "none" }))
+        ).resolves.toBe(refused);
+        await expect(refusal(other.releases.release(id))).resolves.toBe(
+          refused
+        );
+        await expect(seen(id)).resolves.toMatchObject({
+          testing: true,
+          wiki: "read",
+        });
+
+        await expect(phone.releases.release(id)).resolves.toBeTruthy();
+        const released = await seen(id);
+        expect(released?.testing).toBeUndefined();
+        expect(released?.wiki).toBe("read");
+      } finally {
+        for (const hangUp of hangUps) {
+          hangUp();
+        }
+      }
+    }, 90_000);
 
     it("is taken from the selection of whoever does not manage agents, and nothing else is", async () => {
       const boss = await pageOf(owner);
