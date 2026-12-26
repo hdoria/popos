@@ -123,13 +123,18 @@ O endereço do serviço (`api.exa.ai`) entra nos [destinos permitidos](../postgr
 
 ### O que fica à mostra
 
-Embaixo da resposta vai **o texto de cada busca, como saiu**, posto pelo servidor, mesmo quando a resposta falha. Ele é escrito na transação que confere a permissão e entrega o pedido: se não dá para escrever, a busca não sai. Quando não há mensagem, o registro fica só com a resposta no banco (`agent_replies.web_searches`): se a pessoa a parou, ou se ela terminou recusada por algo que mudou depois que a busca saiu, como a pesquisa desligada, o agente arquivado ou o acesso que a pessoa perdeu. Só um servidor que cai no instante entre a entrega e o fim da transação deixa uma busca sem registro. As páginas lidas entram nas páginas consultadas.
+Embaixo da resposta vai **o texto de cada busca, como saiu**, posto pelo servidor, mesmo quando a resposta falha. Ele é escrito na transação que confere a permissão e entrega o pedido: se não dá para escrever, a busca não sai. Quando não há mensagem, o registro fica com a resposta no banco (`agent_replies.web_searches`). Se quem pediu a parou, o texto aparece só para essa pessoa, na linha que diz que ela interrompeu, até a pessoa fechar a linha, tentar de novo ou mandar outra mensagem (com os agentes em pausa, o aviso da pausa ocupa o lugar dela): a busca já tinha saído, e quem para costuma ser quem se arrependeu. Se a resposta terminou recusada por algo que mudou depois que a busca saiu, como a pesquisa desligada, o agente arquivado ou o acesso que a pessoa perdeu, ele fica só no banco: quem pediu pode já não ter direito a nada dali. Só um servidor que cai no instante entre a entrega e o fim da transação deixa uma busca sem registro. As páginas lidas entram nas páginas consultadas.
 
 Mudar ou apagar uma mensagem que o agente leu impede a busca, até com a conexão já aberta. Mudar depois que ela saiu não apaga o registro, porque numa busca não há como saber o que ainda está no texto. Apagar a mensagem que pediu apaga o registro aqui, não no serviço. Apagar outra não apaga, como não apaga a resposta que a repete.
 
 O histórico da equipe guarda quem pediu, o agente e o serviço (`web.search`), sem o texto. Pôr, trocar, conferir e tirar a chave também ficam lá.
 
-A página ainda não mostra o texto nem oferece a busca: quem fala com o servidor recebe em `Message.webSearches`. As telas vêm na mudança seguinte.
+### Na página
+
+- **A chave** fica junto das conexões, só para o dono e quem administra. Ela entra num campo de senha, que se esvazia ao salvar e nunca volta preenchido. Antes de salvar, a página diz o que vai para o serviço e que ele pode guardar. Chave recusada, sem crédito, no limite e serviço fora do ar têm cada um a sua frase, e nenhuma delas salva a chave.
+- **O interruptor do agente** fica embaixo do de ler páginas. Sem uma chave que funcione, ou com a leitura desligada, ele não liga, e diz por quê. Já ligado, dá para desligar.
+- **A escolha na mensagem** aparece só quando ela chama um agente que pesquisa. Vale para um envio, e não volta sozinha: nem na mensagem seguinte, nem quando muda quem a mensagem chama, nem depois que um arquivo ao agente a tirou. Com arquivo ao agente ela fica desligada, com o motivo escrito. Ela avisa que naquela resposta o agente fica sem as anotações.
+- **Se a chave deixou de funcionar** depois que o interruptor foi ligado, a escolha continua na mensagem, porque a página de quem conversa não sabe da chave. O agente recebe o motivo e conta a quem pediu.
 
 ### O que sobra
 

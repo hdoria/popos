@@ -26,6 +26,8 @@ import { YouTubePreviewCard } from './VideoPreview'
 import { remarkLocalPaths } from '../../../shared/path-text'
 import { remarkMentions, splitMentions } from '../../../shared/mention-text'
 import { agentsMentioned, mentionedHandles } from '../../../shared/agents'
+import { WEB_LIMITS } from '../../../shared/agent-web-tools'
+import { SEARCH_SERVICE } from '../../../shared/web-search'
 import { asSaid, saidAt, type Run, type SkillChange } from '../../../shared/types'
 import { CUT, isWorkless, canContinue } from '../../../shared/run-progress'
 import { countedOutput, doingNow, failedRows, lastSaid, recentRows, stepsSummary, stepViews, type StepRowView } from '../../../shared/step-view'
@@ -154,7 +156,8 @@ import { onComposerImages } from '../composer-attach'
 import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
-import { idsOf, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
+import { useKeptLines } from '../routine-lines'
+import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
 import { TypingLine } from './TypingLine'
@@ -183,10 +186,11 @@ import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
 import { ReplyRows } from './ReplyRows'
-import { WebPages } from './WebPages'
+import { WebPages, WebSearches } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
 import { filesWords, stands, useFilesChoice } from '../files-choice'
+import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
@@ -605,7 +609,10 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
   // A routine's message rides on its reply, and its runs with nothing new fold into one line (routine-runs.ts).
   const routines = useStore((s) => s.routines)
-  const whole = useMemo(() => shownMessages(messages, routines, replies ? (mid) => !!replies.get(mid)?.length : undefined), [messages, routines, replies])
+  const readingKey = rootId ? 'thread/' + rootId : 'chat/' + conversationId
+  const [saved] = useState(() => !focus && (!lead || rootId) ? readingPosition(readingKey) : undefined)
+  const joined = useMemo(() => shownMessages(messages, routines, replies ? (mid) => !!replies.get(mid)?.length : undefined), [messages, routines, replies])
+  const whole = useKeptLines(joined, saved?.id)
   // In a thread, what the agents asked of each other and did about it is one line (backstage.ts).
   const leveRows = useStore(isLeve) // Leve draws its own replies: nothing folds there
   const delegations = useStore((s) => (rootId && !leveRows ? s.delegations : NO_DELEGATIONS))
@@ -646,8 +653,6 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   })
   const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
-  const readingKey = rootId ? 'thread/' + rootId : 'chat/' + conversationId
-  const [saved] = useState(() => !focus && (!lead || rootId) ? readingPosition(readingKey) : undefined)
   const stick = useRef(!saved)
   const restored = useRef(false)
   useLayoutEffect(() => {
@@ -661,7 +666,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     }
   }, [readingKey, !!messages.length])
   useEffect(() => {
-    if (saved && !rootId && older && !restored.current) void loadOlder(conversationId, saved.id)
+    if (saved && !rootId && older && !restored.current) void loadOlder(conversationId, lineRun(saved.id))
   }, [saved, rootId, conversationId, older])
   const [farFromBottom, setFarFromBottom] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -675,7 +680,8 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const received = useArrivalHere(conversationId) && lead === undefined
 
   // Opened on a message (a routine's run, say): scroll to it and flash it once. It may come a moment
-  // later, from further back. Folded into a routine's line, the line opens on it and is what flashes.
+  // later, from further back. Folded into a routine's line, the line opens on it and is what flashes; it can be
+  // taller than the screen, so it brings the run into view by itself (NoNewsLine).
   const holder = focus ? shown.find((x) => idsOf(x).includes(focus)) : undefined
   const focusAt = holder && rowKey(holder)
   // Anchor by id, not distance from the end: arrivals must never push a row being read off the list.
@@ -697,7 +703,10 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
     stick.current = false
-    el.scrollIntoView({ block: 'center' })
+    // Of a line of runs, the one someone came for: a line with a day of them can be taller than the screen.
+    const run = el.querySelector('.no-news__run.is-open')
+    const seen = run ?? el
+    seen.scrollIntoView({ block: 'center' })
     el.classList.add('is-flash')
     const t = setTimeout(() => el.classList.remove('is-flash'), 1800)
     return () => clearTimeout(t)
@@ -746,7 +755,9 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     return () => watch.disconnect()
   }, [shown, windowed.from, windowed.to, lead, replies, loading])
 
-  // Older messages came in above: what was on screen stays where it was (unless the browser kept it already).
+  // Older messages came in above, or into the line that was first: what was on screen stays where it was (unless
+  // the browser kept it already).
+  const oldest = messages[0]?.id
   useLayoutEffect(() => {
     const el = ref.current
     const was = before.current
@@ -758,11 +769,22 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     }
     const grown = el.scrollHeight - was.height
     if (grown > 0 && Math.abs(el.scrollTop - was.top) < 2) el.scrollTop = was.top + grown
-  }, [first])
+  }, [first, oldest])
 
   const more = (el: HTMLDivElement): void => {
+    // Still on the way: where someone goes on scrolling to meanwhile is the place to keep.
+    const was = before.current
+    if (was) {
+      was.height = el.scrollHeight
+      was.top = el.scrollTop
+      if (was.y !== undefined && was.row?.isConnected === true) {
+        was.y = was.row.getBoundingClientRect().top
+      }
+    }
     if (loading || windowed.top || el.scrollTop > 800 || (!start && !older)) return
-    const row = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
+    const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
+    // An open line grows from inside, above its first run.
+    const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
     before.current = { height: el.scrollHeight, top: el.scrollTop, row, y: row?.offsetHeight ? row.getBoundingClientRect().top : undefined }
     if (start > 0) {
       setAnchor(rowKey(shown[Math.max(0, start - MESSAGE_BATCH)]!))
@@ -776,7 +798,6 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const tried = useRef<{ first?: string; oldest?: string } | null>(null)
   useEffect(() => {
     const el = ref.current
-    const oldest = messages[0]?.id
     if (!el || loading || (tried.current?.first === first && tried.current?.oldest === oldest)) return
     tried.current = { first, oldest }
     more(el)
@@ -1338,6 +1359,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             </ReadingText>
           ) : null}
         </MessageWords>
+        {message.webSearches !== undefined && <WebSearches searches={message.webSearches} />}
         {message.webPages !== undefined && <WebPages pages={message.webPages} />}
         {message.run?.reach && <ReachNote message={message} />}
         {!resending && <Edited message={message} />}
@@ -1892,18 +1914,22 @@ const hm = (at: number): string => new Date(at).toLocaleTimeString(locale(), { h
 
 // Runs in a row of one routine that found nothing new, as one line: how many, from when to when, a dot
 // per run (a red square for one that failed and was got past). It opens to a row per run, and each
-// row to that run's whole reply.
+// row to that run's whole reply, or to what the routine asked when there is none.
 const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Extract<Shown, { kind: 'no-news' }>; focus?: string; replies?: Map<string, Message[]> }): ReactNode {
   // Opened on one of its runs (from the Rotinas page, say): the line opens on it.
-  const target = focus ? line.runs.find((p) => p.reply.id === focus || p.ask.id === focus)?.reply.id : undefined
+  const aimed = focus ? line.runs.find((p) => p.reply?.id === focus || p.ask.id === focus) : undefined
+  const target = aimed && runId(aimed)
   const [open, setOpen] = useState(!!target)
   const [shownRun, setShownRun] = useState<string | undefined>(target)
-  useEffect(() => {
-    if (!target) return
-    setOpen(true)
-    setShownRun(target)
-  }, [target])
-  const quiet = line.runs.filter((p) => p.reply.run?.noNews).length
+  const [cameFor, setCameFor] = useState(target)
+  if (target !== cameFor) {
+    setCameFor(target)
+    if (target !== undefined) {
+      setOpen(true)
+      setShownRun(target)
+    }
+  }
+  const quiet = line.runs.filter(foundNothing).length
   const failed = line.runs.length - quiet
   const what = L('ui.conversation.quietRunsWithNothingNew', { quiet }) + (failed ? L('ui.conversation.failedFailed', { failed }) : '')
   const dots = line.runs.slice(-MAX_DOTS)
@@ -1920,7 +1946,7 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
           <span className="no-news__dots" aria-hidden>
             {line.runs.length > MAX_DOTS && <span className="no-news__more">+{line.runs.length - MAX_DOTS}</span>}
             {dots.map((p) => (
-              <span key={p.reply.id} className={`no-news__dot ${p.reply.run?.noNews ? '' : 'is-failed'}`} />
+              <span key={runId(p)} className={`no-news__dot ${foundNothing(p) ? '' : 'is-failed'}`} />
             ))}
           </span>
           <span className="no-news__chev">
@@ -1930,7 +1956,7 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
         {open && (
           <div className="no-news__runs">
             {line.runs.map((p) => (
-              <NoNewsRun key={p.reply.id} pair={p} open={shownRun === p.reply.id} onToggle={() => setShownRun(shownRun === p.reply.id ? undefined : p.reply.id)} replies={replies} />
+              <NoNewsRun key={runId(p)} pair={p} open={shownRun === runId(p)} onToggle={() => setShownRun(shownRun === runId(p) ? undefined : runId(p))} replies={replies} />
             ))}
           </div>
         )}
@@ -1940,16 +1966,18 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
 })
 
 // One run in a routine's line: when, what it said (or why it failed), how many steps; its whole reply on a click.
+// One that ended without a reply opens to the routine's message.
 function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; open: boolean; onToggle: () => void; replies?: Map<string, Message[]> }): ReactNode {
   const { reply, ask } = pair
-  const ok = !!reply.run?.noNews
-  const steps = reply.run?.steps.length ?? 0
+  const ok = foundNothing(pair)
+  const steps = reply?.run?.steps.length ?? 0
+  const nothing = reply ? reply.text.trim().replace(/\*\*/g, '') : noNewsPhrase()
   return (
     <>
       <button className={`no-news__run ${open ? 'is-open' : ''}`} aria-expanded={open} onClick={onToggle}>
         <span className={`no-news__dot ${ok ? '' : 'is-failed'}`} />
         <span className="no-news__at">{hm(ask.at)}</span>
-        <span className="no-news__said">{ok ? reply.text.trim().replace(/\*\*/g, '') : (reply.run?.error ?? L('ui.conversation.failed'))}</span>
+        <span className="no-news__said">{ok ? nothing : (reply?.run?.error ?? L('ui.conversation.failed'))}</span>
         {steps > 0 && <span className="no-news__steps">{L('ui.conversation.stepsSteps', { steps })}</span>}
         <span className="no-news__chev">
           <Icon name="chevron" size={12} />
@@ -1957,7 +1985,11 @@ function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; op
       </button>
       {open && (
         <div className="no-news__reply">
-          <MessageRow message={reply} grouped={false} replies={replies && (replies.get(reply.id) ?? NO_REPLIES)} ask={ask} askReplies={replies?.get(ask.id)} />
+          {reply ? (
+            <MessageRow message={reply} grouped={false} replies={replies && (replies.get(reply.id) ?? NO_REPLIES)} ask={ask} askReplies={replies?.get(ask.id)} />
+          ) : (
+            <MessageRow message={ask} grouped={false} replies={replies && (replies.get(ask.id) ?? NO_REPLIES)} />
+          )}
         </div>
       )}
     </>
@@ -4629,6 +4661,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const offered = { any: onComputers, items: images, to: calleeIds }
   const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared } = useFilesChoice({ draft, text }, shareable, offered)
   const words = filesWords(onComputers, callees.length)
+  // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
+  const searchers = callees.filter(searchesWeb)
+  const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
   // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
@@ -4687,7 +4722,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const agreed = shareFiles && stands(offered, { any: allOn(computingNow()), items: now.items, to: callsWith(now.text).map((a) => a.id).join(' ') })
     const share = agreed && offered.any ? 'any' : agreed
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
-    void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs), share, docs)
+    // Agreed for who gets it now, and never beside files.
+    const searchWeb = searches && share === false && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
+    void searchSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs, searchWeb), share, docs, searchWeb))
     setMention(null)
   }
 
@@ -4843,6 +4880,17 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           {onPostgres() && images.length > 0 && <span className="sr-only" role="status">{filesCleared && L('ui.postgresAgents.shareFilesCleared')}</span>}
           {docsOffered && (
             <ComposerConsent checked={sharePersonalDocs} hint={L('ui.agentKnowledge.personalHint')} label={L('ui.agentKnowledge.sharePersonal')} name="sharePersonalDocs" onChange={chooseDocs} what="personal-docs" />
+          )}
+          {agentsOff === undefined && searchers.length > 0 && (
+            <ComposerConsent
+              blocked={shareFiles ? L('ui.postgresAgents.searchWebFiles') : undefined}
+              checked={searches}
+              hint={L('ui.postgresAgents.searchWebHint', { count: searchers.length, max: WEB_LIMITS.searches, names: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(searchers.map((a) => a.name)), service: SEARCH_SERVICE })}
+              label={L('ui.postgresAgents.searchWeb')}
+              name="searchWeb"
+              onChange={chooseSearch}
+              what="web-search"
+            />
           )}
           {tools}
           <span className={`composer__hint ${note ? 'composer__hint--warn' : ''}`}>

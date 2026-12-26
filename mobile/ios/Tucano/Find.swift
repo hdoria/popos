@@ -14,7 +14,7 @@ struct FindResults: View {
         let files = store.artifacts.filter { (($0.title ?? "") + " " + $0.name).localizedCaseInsensitiveContains(query) }
         let documents = store.waitingDocuments.filter { ($0.doc.name + " " + ($0.doc.summary ?? "")).localizedCaseInsensitiveContains(query) }
         let agents = store.team.filter { ($0.name + " " + $0.role + " " + $0.handle).localizedCaseInsensitiveContains(query) }
-        let routines = store.routines.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        let routines = !store.has(.routines) ? [] : store.routines.filter { $0.name.localizedCaseInsensitiveContains(query) }
         LazyVStack(alignment: .leading, spacing: 14) {
             if looking { ProgressView().frame(maxWidth: .infinity) }
             if missing {
@@ -38,7 +38,7 @@ struct FindResults: View {
             looking = true
             hits = []; wiki = []; missing = false
             do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
-            let found = try? await store.request("searchMessages", ["q": .string(query)], as: [MessageHit].self)
+            let found = try? await store.request(.searchMessages(query), as: [MessageHit].self)
             guard !Task.isCancelled else { return }
             hits = found ?? []
             let pages = try? await store.wikiSearch(query)

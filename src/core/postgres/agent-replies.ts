@@ -389,6 +389,7 @@ interface ReplyRow {
   shares_personal_docs: boolean
   // The person let it search the web for this answer.
   searches_web: boolean
+  web_searches: string[] | null
   picked: Picked | null
   picked_why: string | null
   finished_at: string | null
@@ -397,7 +398,7 @@ interface ReplyRow {
   by_routine: boolean
 }
 
-const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_personal_docs, searches_web, picked, picked_why, finished_at, created_at, ${BY_ROUTINE} AS by_routine`
+const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_personal_docs, searches_web, web_searches, picked, picked_why, finished_at, created_at, ${BY_ROUTINE} AS by_routine`
 
 // Whether the pictures and PDFs of its message went to the model with the reply `r`: sent along with any other file, only
 // within AGENT_FILES (filesOf).
@@ -451,6 +452,7 @@ const toView = (r: ReplyRow): AgentReplyView => ({
   ...(r.finished_at ? { finishedAt: Number(r.finished_at) } : {}),
   ...(r.answer_id ? { answerId: r.answer_id } : {}),
   ...(r.truncated ? { truncated: true } : {}),
+  ...(r.status === 'cancelled' && r.web_searches ? { webSearches: r.web_searches } : {}),
   createdAt: Number(r.created_at)
 })
 
@@ -1464,10 +1466,13 @@ export class AgentReplies implements ChatAgents {
   }
 
   // Why an answer has no search, whatever it looked up. None to give: the agent searches nothing here, whoever asks.
-  // Undefined: it may.
+  // That there is no key that works is only for an answer somebody asked to search for. Undefined: it may.
   private async noSearch(c: PoolClient, row: ReplyRow, a: Asked): Promise<NoSearch | 'none' | undefined> {
-    if (!maySearch(a) || await this.options.search?.ready(c) !== true) {
+    if (!maySearch(a)) {
       return 'none'
+    }
+    if (await this.options.search?.ready(c) !== true) {
+      return row.searches_web ? 'unready' : 'none'
     }
     if (!row.searches_web) {
       return 'unasked'

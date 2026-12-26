@@ -37,8 +37,8 @@ export type SignInStep =
   | { readonly kind: 'failed'; readonly reason: SignInFailure; readonly said: string | null }
   | { readonly kind: 'connected'; readonly plan: string | null }
 
-/** Which refusal it was, when the Store says (`code`). */
-const nameTaken = (e: unknown): boolean => refused(e) && e instanceof Error && 'code' in e && e.code === 'name-taken'
+/** The refusal of a name in use, by the server's code: its words change with the language. */
+export const nameTaken = (e: unknown): boolean => refused(e) && e instanceof Error && 'code' in e && e.code === 'name-taken'
 /** Only what the Store throws has words for the person. */
 const wordsOf = (e: unknown): string => (e instanceof Error && 'offline' in e ? e.message : L.t('Resposta inesperada do servidor.'))
 

@@ -1,5 +1,6 @@
 import { type AiChoice, decodeChoice, sameChoice } from './AiOptions'
 import { type Agent, type Conversation, type JSON, type Person, arr, at, bool, deepEqual, obj, str } from './Models'
+import { asServerKeeps } from './Names'
 
 // Making an agent and changing one, as the server takes it (`createAgent`, `updateAgent`,
 // `setChannelMembers`, `draftAgent`): what each call carries, and nothing the server has no field for.
@@ -71,12 +72,20 @@ export function agentFields(a: Agent, conversations: readonly Conversation[]): A
 export const inTest = (a: Agent): boolean => at(a.raw, 'testing') === true
 /** Said to be in test: one in the archive is only archived. */
 export const shownInTest = (a: Agent): boolean => inTest(a) && !a.archived
+/** On the team, for everyone: who a channel takes. */
+export const isReleased = (a: Agent): boolean => a.isTeam && !inTest(a)
 
 export const readsWiki = (f: AgentFields): boolean => f.wiki === 'read'
 /** This app can say what the agent reads of the wiki. */
 export const wikiKnown = (f: AgentFields): boolean => readsWiki(f) || f.wiki === newAgent.wiki
-/** Reading the wiki, or not. Not reading it again leaves one this app doesn't know as it was. */
-export const withWiki = (f: AgentFields, was: AgentFields, on: boolean): AgentFields => ({ ...f, wiki: on ? 'read' : readsWiki(was) ? newAgent.wiki : was.wiki })
+export const withWiki = (f: AgentFields, on: boolean): AgentFields => ({ ...f, wiki: on ? 'read' : newAgent.wiki })
+/** What to choose from when the agent opened with a wiki choice this app doesn't know: that one, not reading, reading. None when it is on or off. */
+export const wikiChoices = (was: AgentFields): string[] => (wikiKnown(was) ? [] : [was.wiki, newAgent.wiki, 'read'])
+/** What its page tells of the wiki. Null: it reads none of it. */
+export function wikiReading(a: Agent): 'read' | 'unknown' | null {
+  const wiki = str(at(a.raw, 'wiki')) ?? newAgent.wiki
+  return wiki === newAgent.wiki ? null : wiki === 'read' ? wiki : 'unknown'
+}
 
 /** The look in another of the team's colors, or in the agent's own (`#rrggbb`), kept over the one of the team's it had. */
 export function withColor(look: AgentLook, color: string): AgentLook {
@@ -140,13 +149,32 @@ export function channelChanges(agentId: string, was: AgentFields, now: AgentFiel
   })
 }
 
+const spaced = (text: string): string => text.replace(/\s+/g, ' ').trim()
+/** Every field `changes` sends, in the order the form shows them, and when two of them are the same to the server: it keeps a role as a name, once made one line. */
+const sameField = {
+  name: (a: AgentFields, b: AgentFields) => asServerKeeps(a.name) === asServerKeeps(b.name),
+  handle: (a: AgentFields, b: AgentFields) => a.handle === b.handle,
+  role: (a: AgentFields, b: AgentFields) => asServerKeeps(spaced(a.role)) === asServerKeeps(spaced(b.role)),
+  instructions: (a: AgentFields, b: AgentFields) => a.instructions.trim() === b.instructions.trim(),
+  look: (a: AgentFields, b: AgentFields) => deepEqual(a.look, b.look),
+  effort: (a: AgentFields, b: AgentFields) => a.effort === b.effort,
+  web: (a: AgentFields, b: AgentFields) => a.web === b.web,
+  wiki: (a: AgentFields, b: AgentFields) => a.wiki === b.wiki,
+  ai: (a: AgentFields, b: AgentFields) => sameChoice(a.ai, b.ai),
+} as const
+export type SentField = keyof typeof sameField
+
+/** What the person chose to replace: of the other person's agent, only the fields the question named. */
+export const agreed = (theirs: AgentFields, named: readonly SentField[]): Partial<AgentFields> => Object.fromEntries(named.map((field) => [field, theirs[field]]))
+
 /**
- * Saving would replace instructions that someone else changed since the form opened. Only those are
- * long enough to lose work in; the server keeps the last text it gets, trimmed.
+ * What saving would replace that someone else changed since the form opened. `known`: what the person already chose to
+ * replace, and what this form saved itself. The server keeps the last it gets.
  */
-export function overwrites(was: AgentFields, now: AgentFields, current: Agent): boolean {
-  const theirs = (str(at(current.raw, 'instructions')) ?? '').trim()
-  return now.instructions !== was.instructions && theirs !== was.instructions.trim() && theirs !== now.instructions.trim()
+export function overwritten(was: AgentFields, now: AgentFields, current: Agent, ...known: readonly Partial<AgentFields>[]): SentField[] {
+  const sent = changes(current.id, was, now) ?? {}
+  const theirs = agentFields(current, [])
+  return (Object.keys(sameField) as SentField[]).filter((field) => field in sent && ![was, now, ...known].some((mine) => sameField[field]({ ...was, ...mine }, theirs)))
 }
 
 /** Whether this person may change who is in a channel: its maker, and an administrator when it is open to everyone. */
@@ -188,8 +216,8 @@ export function handleProblem(handle: string, id: string | null, agents: readonl
   return agents.some((a) => a.id !== id && a.handle.toLowerCase() === handle) ? 'taken' : null
 }
 
-/** A name without what the server doesn't tell apart: capitals, accents, spaces. */
-const nameKey = (name: string): string => name.normalize('NFKC').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
+/** A name without what the server doesn't tell apart: capitals, accents, spaces, what can't be seen. */
+const nameKey = (name: string): string => spaced(asServerKeeps(name).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase())
 
 export type FormProblem = 'name-taken' | 'handle-invalid' | 'handle-taken'
 
@@ -210,6 +238,17 @@ export function madeAfterAll(lost: LostCreation | null, name: string, agents: re
   if (lost === null || nameKey(name) !== nameKey(lost.asked.name)) return null
   return agents.find((a) => !lost.before.has(a.id) && nameKey(a.name) === nameKey(name) && str(at(a.raw, 'instructions')) === lost.asked.instructions.trim()) ?? null
 }
+
+/**
+ * A name in use may be of the agent that creation made: this person sees only some of the agents, or they couldn't be
+ * read again (`read`). Whoever sees them all, and just read them, would see it.
+ */
+export const mayBeMade = (lost: LostCreation | null, name: string, me: Person | null, read: boolean): boolean =>
+  lost !== null && nameKey(name) === nameKey(lost.asked.name) && (!read || me === null || me.limited)
+
+/** Why an agent just made isn't shown: this person has no access to it, or the agents couldn't be read after it (`read`). */
+export const unseen = (f: AgentFields, read: boolean): 'no-access' | 'not-read' | 'not-read-nor-placed' =>
+  read ? 'no-access' : f.testing || f.channels.size === 0 ? 'not-read' : 'not-read-nor-placed'
 
 /** What an AI service made of a job described in the person's words (`draftAgent`). It saves nothing. */
 export class JobDraft {
@@ -239,22 +278,22 @@ export class JobDraft {
 /** The form while it is open: what is typed, and the draft asked for from it. */
 export type FormState = {
   readonly fields: AgentFields
-  /** As they were when the draft now being written was asked for; null when none is. */
-  readonly asked: AgentFields | null
+  /** The draft now being written: which one, and the fields as they were when it was asked for. Null when none is. */
+  readonly asked: { readonly turn: number; readonly fields: AgentFields } | null
   readonly draft: JobDraft | null
   /** The last draft left alone something typed while it was being written. */
   readonly kept: boolean
 }
 
 export const openForm = (fields: AgentFields): FormState => ({ fields, asked: null, draft: null, kept: false })
-export const askDraft = (s: FormState): FormState => ({ ...s, asked: s.fields })
-/** It isn't waited for any more: it failed, or the form closed. */
-export const dropDraft = (s: FormState): FormState => ({ ...s, asked: null })
+export const askDraft = (s: FormState, turn: number): FormState => ({ ...s, asked: { turn, fields: s.fields } })
+/** It isn't waited for any more: that one failed, or the person gave up on whichever was being written. */
+export const dropDraft = (s: FormState, turn?: number): FormState => (turn === undefined || s.asked?.turn === turn ? { ...s, asked: null } : s)
 
-/** The draft arrived: it fills what is as it was when asked for. What was typed since stays. */
-export function takeDraft(s: FormState, draft: JobDraft): FormState {
-  if (s.asked === null) return s
-  const [role, instructions] = [s.fields.role === s.asked.role, s.fields.instructions === s.asked.instructions]
+/** The draft arrived: it fills what is as it was when asked for. What was typed since stays, and one no longer waited for changes nothing. */
+export function takeDraft(s: FormState, turn: number, draft: JobDraft): FormState {
+  if (s.asked?.turn !== turn) return s
+  const [role, instructions] = [s.fields.role === s.asked.fields.role, s.fields.instructions === s.asked.fields.instructions]
   return {
     fields: { ...s.fields, ...(role && { role: draft.role }), ...(instructions && { instructions: draft.instructions }) },
     asked: null,

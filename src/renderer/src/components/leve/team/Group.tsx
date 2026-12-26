@@ -5,6 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../../../../shared/lang'
 import { onPostgres, serves } from '../../../served'
+import { useAgentChoice } from '../../../channel-agents'
 import { isTeam, type Agent, type Conversation } from '../../../../../shared/types'
 import {
   canEditChannel,
@@ -471,7 +472,7 @@ function GroupPeople({ conv, onClose }: { conv: Conversation; onClose: () => voi
   const team = state.agents.filter((a) => isTeam(a) && !a.archived)
   const [everyone, setEveryone] = useState(!conv.people)
   const [people, setPeople] = useState<string[]>(conv.people ? conv.people.map((p) => p.id).filter((p) => p !== state.you) : [])
-  const [agents, setAgents] = useState<string[]>(conv.members)
+  const { change, has, turn } = useAgentChoice(conv.members)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // What was said to its people stays theirs: a closed group that had someone else doesn't open again.
@@ -485,7 +486,7 @@ function GroupPeople({ conv, onClose }: { conv: Conversation; onClose: () => voi
     const next = everyone ? null : people
     // Whoever saves it stays in it: closing someone else's open group doesn't shut them out of it.
     if (JSON.stringify(was ? [...was].sort() : null) !== JSON.stringify(next ? [...next].sort() : null)) jobs.push(setChannelPeople(conv.id, next && [state.you, ...next]))
-    if (JSON.stringify([...conv.members].sort()) !== JSON.stringify([...agents].sort())) jobs.push(setChannelMembers(conv.id, agents))
+    if (change) jobs.push(setChannelMembers(conv.id, change))
     Promise.all(jobs)
       .then(onClose)
       .catch((e: unknown) => {
@@ -513,7 +514,7 @@ function GroupPeople({ conv, onClose }: { conv: Conversation; onClose: () => voi
         <span className="lvt-group__label">{L('ui.leve.team.group.colleagues')}</span>
         <div className="lvt-picks">
           {team.map((a) => (
-            <Pick key={a.id} on={agents.includes(a.id)} onChange={(on) => setAgents(flip(agents, a.id, on))}>
+            <Pick key={a.id} on={has(a.id)} onChange={(on) => turn(a.id, on)}>
               <AgentAvatar agent={a} size={22} still /> {a.name}
             </Pick>
           ))}

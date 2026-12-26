@@ -24,6 +24,7 @@ import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import { PostgresWebSearch } from "../src/core/postgres/web-search";
 import type { PostgresMethod } from "../src/server/postgres-chat";
 import { serveWebSearch } from "../src/server/postgres-web-search";
+import { L } from "../src/shared/lang";
 import { fakeSearch, searches } from "./helpers/fake-search-service";
 import type { FakeSearch } from "./helpers/fake-search-service";
 import {
@@ -184,10 +185,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("is kept only once the service takes it, and one there stays when another is refused", async () => {
       await web.connect(owner, KEY);
-      for (const status of [401, 429, 500]) {
+      for (const [status, why] of [
+        [401, "refused"],
+        [402, "credit"],
+        [429, "limit"],
+        [500, "unavailable"],
+      ] as const) {
         service.status = status;
+        const said = L(`core.webSearch.${why}`, { service: "Exa" });
         // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other, with an answer each
-        await expect(web.connect(owner, OTHER)).rejects.toThrow(/\S/u);
+        await expect(web.connect(owner, OTHER)).rejects.toThrow(said);
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other, with an answer each
+        await expect(web.check(owner)).rejects.toThrow(said);
       }
       for (const odd of ["", "a b", "x".repeat(5000), 4, null]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other, as a page would

@@ -41,6 +41,7 @@ import { suspend, SuspendedCard, suspends } from './Suspension'
 import { ExitButton, TeamHistory } from './TeamHistory'
 import { TeamsCard } from './Teams'
 import { TeamWhatsApp } from './WhatsApp'
+import { WebSearchCard } from './WebSearchKey'
 import { Icon } from './ui'
 import '../people-roles.css'
 
@@ -130,6 +131,7 @@ export function PeopleRolesPage(): ReactNode {
         {connects && !down && onPostgres() && serves('aiSettings') && <AiProvidersCard key={`ai-${me?.id}`} />}
         {me?.role === 'member' && !down && onPostgres() && serves('myAiAccounts') && <MyAiAccountsCard key={`my-ai-${me.id}`} />}
         {connects && !down && onPostgres() && serves('connections') && <ConnectionsCard key={`connections-${me?.id}`} />}
+        {connects && !down && onPostgres() && serves('webSearch') && <WebSearchCard key={`web-search-${me?.id}`} />}
         {connects && !down && onPostgres() && serves('agentComputers') && <AgentComputersCard key={`computers-${me?.id}`} />}
         {connects && me?.role === 'owner' && !down && onPostgres() && serves('companySignIn') && <CompanySignInCard key={`company-${me.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}

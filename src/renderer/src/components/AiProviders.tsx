@@ -31,15 +31,17 @@ import { message } from "./Invite";
 import { Card } from "./Pages";
 import { Icon } from "./ui";
 
-const STATE: Record<AiConnectionState, { label: () => string; tone: string }> =
-  {
-    ready: { label: () => L("ui.aiProviders.ready"), tone: "tag tag--ok" },
-    review: { label: () => L("ui.aiProviders.review"), tone: "tag tag--warn" },
-    unreadable: {
-      label: () => L("ui.aiProviders.unreadable"),
-      tone: "tag tag--danger",
-    },
-  };
+export const STATE: Record<
+  AiConnectionState,
+  { label: () => string; tone: string }
+> = {
+  ready: { label: () => L("ui.aiProviders.ready"), tone: "tag tag--ok" },
+  review: { label: () => L("ui.aiProviders.review"), tone: "tag tag--warn" },
+  unreadable: {
+    label: () => L("ui.aiProviders.unreadable"),
+    tone: "tag tag--danger",
+  },
+};
 
 const failed = (e: unknown): void => {
   toast(message(e));

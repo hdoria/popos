@@ -215,15 +215,21 @@ struct Home: View {
     }
 
     /// Back from a service's sign-in in the browser: the Tucano it was started on opens and finishes it with its own key.
+    /// Any page can send one, so nothing else changes the one that is open.
     private func finish(_ back: SignInReturn?) {
-        guard let back, let on = servers.list.first(where: { back.isOf($0.origin) && servers.token(for: $0) != nil }) else {
-            problem = Problem(title: String(localized: "Não deu pra terminar a entrada"), text: String(localized: "Este celular não está conectado ao servidor dessa entrada. Termine no app ou no navegador em que você começou, ou comece de novo por lá."))
-            return
+        let here = servers.list.map { SignInReturn.Candidate(id: $0.id.uuidString, origin: $0.origin, key: servers.token(for: $0) != nil) }
+        let underWay = SignInsUnderWay.here, now = Date()
+        switch back?.place(among: here, open: picking ? nil : active?.id.uuidString, underWay: { underWay.has($0, now: now) }) ?? .notHere {
+        case .server(let id):
+            current = id
+            picking = false
+            returned = back
+        case .notStarted: unfinished(String(localized: "Não há uma entrada em andamento neste celular para esse servidor, ou o prazo dela passou. Comece de novo pelos conectores."))
+        case .notHere: unfinished(String(localized: "Este celular não está conectado ao servidor dessa entrada. Termine no app ou no navegador em que você começou, ou comece de novo por lá."))
         }
-        current = on.id.uuidString
-        picking = false
-        returned = back
     }
+
+    private func unfinished(_ why: String) { problem = Problem(title: String(localized: "Não deu pra terminar a entrada"), text: why) }
 
     private func openArrived() {
         guard let url = arrived else { return }

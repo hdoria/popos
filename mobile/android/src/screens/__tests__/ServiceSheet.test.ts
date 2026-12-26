@@ -4,10 +4,11 @@ import type { ConnectOutcome } from '../../core/Connections'
 import { ServiceSheet } from '../Connectors'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, opened: [] as string[] }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, opened: [] as string[], begun: [] as string[] }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => named('ScrollView', 'Text', 'View'))
+vi.mock('../../app/Links', () => ({ Links: { signInBegun: (server: string) => phone.begun.push(server) } }))
 vi.mock('../../app/Nav', () => ({}))
 vi.mock('../../app/Store', () => ({ useStore: () => phone.store }))
 vi.mock('../../ui/Design', () => ({ ...named('Icon', 'Pill'), Icons: {} }))
@@ -51,9 +52,11 @@ beforeEach(() => {
   sent = []
   closed = 0
   phone.opened = []
+  phone.begun = []
   phone.store = {
+    server: { id: 'ana' },
     changingConnection: () => false,
-    connections: { callback: '', signedIn: [] },
+    connections: { callback: '', signedIn: [], refused: [] },
     refusedSignIn: null,
     launch: (work: () => Promise<unknown>) => void work(),
     connect: async (_: unknown, typed: unknown) => { sent.push(typed); return out },
@@ -100,11 +103,35 @@ describe('connecting a service', () => {
     expect(closed).toBe(0)
   })
 
+  test('ends as soon as the server says it was refused, and starts again', async () => {
+    const REFUSED = 'A entrada foi recusada. Nada foi conectado.'
+    await ask()
+    phone.store.connections = { callback: '', signedIn: [], refused: ['i2'] }
+    expect(texts()).not.toContain(REFUSED)
+    phone.store.connections = { callback: '', signedIn: [], refused: ['i1'] }
+    expect(texts()).toContain(REFUSED)
+    expect(shown().some(({ props }) => props.title === 'Abrir a página de entrada')).toBe(false)
+    expect(closed).toBe(0)
+    tap('Começar de novo')
+    expect(texts()).not.toContain(REFUSED)
+    expect(fields().map((f) => f.value)).toEqual(['', ''])
+  })
+
+  test('has its way back expected on that server once there is a page to sign in at', async () => {
+    out = { kind: 'needsApp' }
+    await ask()
+    expect(phone.begun).toEqual([])
+    out = { kind: 'page', page: PAGE, signIn: 'i1' }
+    shown().find((p) => p.type === 'Sheet')!.props.onConfirm!()
+    await settled()
+    expect(phone.begun).toEqual(['ana'])
+  })
+
   test('closes once the server says that it is connected', async () => {
     await ask()
     shown()
     expect(closed).toBe(0)
-    phone.store.connections = { callback: '', signedIn: ['i1'] }
+    phone.store.connections = { callback: '', signedIn: ['i1'], refused: [] }
     shown()
     expect(closed).toBe(1)
   })

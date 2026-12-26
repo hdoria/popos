@@ -4,8 +4,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { Client } from "pg";
-import type { Pool } from "pg";
+import { Client, Pool } from "pg";
 import {
   afterAll,
   afterEach,
@@ -42,6 +41,7 @@ import { fakeSearch, result, searches } from "./helpers/fake-search-service";
 import type { FakeSearch } from "./helpers/fake-search-service";
 import {
   cleanProof,
+  connection,
   defaultRevocations,
   discardRevocations,
   FIXTURE,
@@ -524,14 +524,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(off.webSearch).toBeUndefined();
       await expect(
         d.agents.update(owner, d.agent.id, { webSearch: true })
-      ).rejects.toMatchObject({ code: "invalid" });
+      ).rejects.toMatchObject({ code: "no-search" });
       const again = await d.agents.update(owner, d.agent.id, { web: true });
       expect(again.webSearch).toBeUndefined();
       // Nor without a key.
       await web.remove(owner);
       await expect(
         d.agents.update(owner, d.agent.id, { webSearch: true })
-      ).rejects.toMatchObject({ code: "invalid" });
+      ).rejects.toMatchObject({ code: "no-search" });
     }, 60_000);
 
     it("stops when searching is turned off, before it goes and before the answer", async () => {
@@ -615,6 +615,41 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(tools(d.sent[0])).not.toContain("web_search");
       expect(said?.searches).toBeNull();
       expect(service.asked).toStrictEqual([]);
+      // The agent can say why to whoever asked, and only then.
+      const why = "this installation has no search key that works";
+      expect(d.sent[0]?.instructions).toContain(why);
+      d.next([says("Hello."), says("I can't.")]);
+      await d.ask("Hello", { searchWeb: false });
+      expect(d.sent.at(-1)?.instructions).not.toContain(why);
+      await web.remove(owner);
+      await d.ask("What do team plans cost?");
+      expect(d.sent.at(-1)?.instructions).toContain(why);
+    }, 60_000);
+
+    it("fails the answer when it can't write down what goes out, and doesn't blame the service", async () => {
+      const d = await setup([
+        search("team plans"),
+        says("The search is down."),
+      ]);
+      const admin = new Pool(connection(alpha, "admin"));
+      try {
+        await admin.query(`
+          CREATE FUNCTION fail_writing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'disk full'; END $$;
+          CREATE TRIGGER fail_writing BEFORE UPDATE OF web_searches ON agent_replies FOR EACH ROW
+            WHEN (NEW.web_searches IS NOT NULL) EXECUTE FUNCTION fail_writing()`);
+        const { reply, said } = await d.ask("What do team plans cost?");
+        expect(searches(service)).toStrictEqual([]);
+        expect(reply).toMatchObject({
+          reason: "interrupted",
+          status: "failed",
+        });
+        expect(said?.searches ?? null).toBeNull();
+        // The model isn't told that the service failed.
+        expect(d.sent).toHaveLength(1);
+      } finally {
+        await admin.query("DROP FUNCTION IF EXISTS fail_writing() CASCADE");
+        await admin.end();
+      }
     }, 60_000);
 
     it("says why a search failed, without the service's words, and shows what went out", async () => {
@@ -703,6 +738,35 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(searches(service)).toStrictEqual([]);
     }, 60_000);
 
+    it("says so when a routine asked for a search it never got, even with nothing new", async () => {
+      const d = await setup([says("Nothing new.")]);
+      const routine = await new PostgresRoutines(pool).save(d.actor, {
+        agentId: d.agent.id,
+        conversationId: d.dm.id,
+        enabled: true,
+        name: "Prices",
+        prompt: "Search for what team plans cost",
+        schedule: { days: [1], time: "09:00" },
+        scope: "me",
+      });
+      const run = async () => {
+        await d.chat.runRoutine({ id: d.actor }, routine.id);
+        await d.replies.idle();
+        await d.chat.idle();
+        return await d.last();
+      };
+      // Without asking for one, it ends in silence.
+      const silent = await run();
+      expect(silent.reply?.status).toBe("done");
+      expect(silent.said).toBeUndefined();
+      d.next([search("team plans"), says("Nothing new.")]);
+      const { reply, said } = await run();
+      expect(came(d.sent.at(-1))).toContain("not_available");
+      expect(reply?.status).toBe("done");
+      expect(said).toMatchObject({ searches: null, text: "Nothing new." });
+      expect(searches(service)).toStrictEqual([]);
+    }, 60_000);
+
     it("doesn't search for a message changed or deleted after the agent read it, and keeps what went before a failure", async () => {
       const d = await setup([]);
       const edits = new PostgresMessageEdits(pool, d.chat, vi.fn<() => void>());
@@ -775,7 +839,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         text: "Ten a month.",
       });
 
-      // Stopped once it went: no message to show it, and it isn't lost.
+      // Stopped once it went: no message to show it, so the stopped reply does, to whoever asked.
       service.before = async () => {
         const { id } = await now();
         await d.replies.cancel(d.actor, id);
@@ -788,6 +852,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [reply?.id]
       );
       expect(rows[0]?.web_searches).toStrictEqual(["team plans"]);
+      const listed = await d.replies.replies(d.actor, d.dm.id);
+      expect(listed.filter((r) => r.webSearches !== undefined)).toStrictEqual([
+        expect.objectContaining({
+          id: reply?.id,
+          status: "cancelled",
+          webSearches: ["team plans"],
+        }),
+      ]);
     }, 60_000);
 
     it.each<{

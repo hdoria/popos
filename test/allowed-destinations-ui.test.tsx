@@ -90,7 +90,13 @@ const show = async (
   destinations: DestinationRules,
   connections: ConnectionsView["connections"] = []
 ): Promise<void> => {
-  view = { callback: "", connections, destinations, signedIn: [] };
+  view = {
+    callback: "",
+    connections,
+    destinations,
+    refused: [],
+    signedIn: [],
+  };
   await act(async () => {
     root.render(<ConnectionsCard />);
     await Promise.resolve();

@@ -199,6 +199,48 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     events.cancel()
   })
 
+  test("what the server's last state doesn't list is refused here, without asking", async () => {
+    const s = await server()
+    let state = '{"postgres":{"methods":["wiki","snapshot"]}}'
+    s.answer = (method) => `"result":${method === 'snapshot' ? state : 'true'}`
+    const l = link(s.origin, s.token)
+    const events = l.incoming()
+    await next(events)
+    const asked = () => s.calls.map(([, request]) => plain(obj(request)!.method))
+    // Nothing is known before the first state: the server itself says.
+    expect(await l.call('saveSkill')).toBe(true)
+    await l.call('snapshot')
+    expect(await l.call('wiki')).toBe(true)
+    L.translate = (text) => `<${text}>`
+    expect(await failure(l.call('saveSkill'))).toEqual(new Link.Failure.Refused('<Isso ainda não está disponível neste servidor.>'))
+    expect(asked()).toEqual(['saveSkill', 'snapshot', 'wiki'])
+
+    // The list changed, and so does what goes. The state itself is always asked for.
+    state = '{"postgres":{"methods":["saveSkill"]}}'
+    await l.call('snapshot')
+    expect(await l.call('saveSkill')).toBe(true)
+    expect(await failure(l.call('wiki'))).toBeInstanceOf(Link.Failure.Refused)
+    state = '{}'
+    await l.call('snapshot')
+    expect(await l.call('wiki')).toBe(true)
+    expect(await failure(l.call('agentMemories'))).toBeInstanceOf(Link.Failure.Refused)
+    expect(asked()).toEqual(['saveSkill', 'snapshot', 'wiki', 'snapshot', 'saveSkill', 'snapshot', 'wiki'])
+    events.cancel()
+  })
+
+  test('a new line may lead to another version: what the last one listed is not held against it', async () => {
+    const s = await server()
+    s.answer = (method) => `"result":${method === 'snapshot' ? '{"postgres":{"methods":["wiki"]}}' : 'true'}`
+    const l = link(s.origin, s.token)
+    const events = l.incoming()
+    await next(events)
+    await l.call('snapshot')
+    expect(await failure(l.call('saveSkill'))).toBeInstanceOf(Link.Failure.Refused)
+    l.reconnect()
+    expect(await l.call('saveSkill')).toBe(true)
+    events.cancel()
+  })
+
   test("the core's no is refused with its words, and an empty answer as a type is refused", async () => {
     const s = await server()
     const l = link(s.origin, s.token)

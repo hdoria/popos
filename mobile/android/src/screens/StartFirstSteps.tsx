@@ -305,7 +305,7 @@ function subtitle(s: FirstStep): string {
     case 'ai':
       return t('Claude, ChatGPT, Grok ou uma chave de API: é por ela que os agentes respondem');
     case 'agent':
-      return t('Você escolhe o que ele faz, a Tuca monta');
+      return t('Você diz o que ele faz e como trabalha');
     case 'task':
       return t('Peça algo a um agente, ele começa na hora');
     case 'invite':

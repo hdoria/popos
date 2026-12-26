@@ -12,7 +12,7 @@ public enum AgentFileLimits {
 /// Who asks the server, and the team as this person sees it (the Store).
 @MainActor public protocol TransferLine: InviteLine {
     var agents: [Agent] { get }
-    func reload() async
+    @discardableResult func reload() async -> Bool
 }
 
 /// Holds words of a file: they come in no log and no dump.

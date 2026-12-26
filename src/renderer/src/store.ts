@@ -2212,7 +2212,9 @@ export const deleteAgent = (id: string): Promise<void> => call('deleteAgent', { 
 export const setTopic = (id: string, topic: string): Promise<void> => call('setTopic', { id, topic })
 // Where a conversation's answers go: each in the thread of what it answers, or in the conversation.
 export const setThreads = (conversationId: string, on: boolean): Promise<void> => call('setThreads', { conversationId, on })
-export const setChannelMembers = (id: string, agentIds: string[]): Promise<void> => call('setChannelMembers', { id, agentIds })
+// Only who comes in and who goes out: the server applies it to whoever is there by then, so what someone else changed
+// meanwhile stays.
+export const setChannelMembers = (id: string, change: { add?: string[]; remove?: string[] }): Promise<void> => call('setChannelMembers', { id, ...change })
 export const deleteConversation = (id: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheConversation'), 'deleteConversation', { id })
 // A conversation just left (or set aside) may still be on screen for a moment: nothing to mark then.
 export const markRead = (id: string): void => { void call('markRead', { conversationId: id }).catch(() => undefined) }
@@ -2226,8 +2228,9 @@ let openNext: { conversationId: string; until: number } | null = null
 // each call is a new send with an id of its own. Nothing here asks again by itself. `shareFiles`: on PostgreSQL, the
 // person chose to send this message's pictures and PDFs to the agents it calls (src/shared/agent-files.ts), or 'any'
 // file, when all of them have a computer. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
-// request alone; apart from `shareFiles`, and left out when not given.
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles: boolean | 'any' = false, sharePersonalDocs = false): Promise<boolean> => {
+// request alone; apart from `shareFiles`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
+// calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md).
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles: boolean | 'any' = false, sharePersonalDocs = false, searchWeb = false): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const conv = state.conversations.find((c) => c.id === conversationId)
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
@@ -2237,7 +2240,7 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(shareFiles === false ? {} : { shareFiles: true }), ...(shareFiles === 'any' ? { shareAnyFile: true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}) })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(shareFiles === false ? {} : { shareFiles: true }), ...(shareFiles === 'any' ? { shareAnyFile: true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
     sentTyped(conversationId, threadId)
     return true
   } catch (e) {

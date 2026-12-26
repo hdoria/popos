@@ -29,6 +29,7 @@ export interface AgentFields {
   name: string;
   role: string;
   web: boolean;
+  webSearch: boolean;
   wiki: "none" | "read";
 }
 // With the channels and skills it gets or loses, one key each (agent-picks.ts).
@@ -46,6 +47,7 @@ export const fieldsOf = (agent: Agent): AgentFields => ({
   name: agent.name,
   role: agent.role,
   web: agent.web === true,
+  webSearch: agent.webSearch === true,
   wiki: agent.wiki === "read" ? "read" : "none",
 });
 
@@ -101,6 +103,7 @@ function readEdits(v: unknown): AgentEdits {
     ...(ai === undefined ? {} : { ai }),
     ...(isLook(v.look) ? { look: lookOf(v.look) } : {}),
     ...(typeof v.web === "boolean" ? { web: v.web } : {}),
+    ...(typeof v.webSearch === "boolean" ? { webSearch: v.webSearch } : {}),
     ...(v.wiki === "read" || v.wiki === "none" ? { wiki: v.wiki } : {}),
     ...Object.fromEntries(picksOf(v)),
   };

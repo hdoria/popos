@@ -45,6 +45,7 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
 
   let owner: PhoneLink;
   let member: PhoneLink;
+  let admin: PhoneLink;
 
   const phone = (key: string): PhoneLink => {
     const link = new app.Link(server.url, key, null, undefined, app.fetchHttp);
@@ -59,9 +60,9 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
   const listed = async (link: PhoneLink): Promise<PhoneConnections> =>
     await link.call("connections", app.Connections);
 
-  /** Asks for a sign-in, and gives where the service would send the browser back. */
-  const begin = async (): Promise<URL> => {
-    const out = await owner.call(
+  /** Asks for a sign-in, and gives what the form waits for and where the service would send the browser back. */
+  const ask = async (by: PhoneLink) => {
+    const out = await by.call(
       "connectService",
       app.connectParams(
         { kind: "address" },
@@ -73,7 +74,12 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
       throw new Error("No page to sign in at");
     }
     const there = await fetch(out.page, { redirect: "manual" });
-    return new URL(there.headers.get("location") ?? "");
+    const waited = { page: out.page, signIn: out.signIn, since: Date.now() };
+    return { at: new URL(there.headers.get("location") ?? ""), waited };
+  };
+  const begin = async (): Promise<URL> => {
+    const { at } = await ask(owner);
+    return at;
   };
 
   beforeAll(async () => {
@@ -100,6 +106,10 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
     const invite = await people.createInvite(ana, { role: "member" });
     member = phone(
       await app.Pairing.join(server.url, invite.code, "Bruno Ficticio")
+    );
+    const second = await people.createInvite(ana, { role: "admin" });
+    admin = phone(
+      await app.Pairing.join(server.url, second.code, "Caio Ficticio")
     );
   }, 300_000);
 
@@ -279,5 +289,49 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
     await no(other.searchParams.get("state") ?? "", { code: "c" });
     await expect(finish(other)).resolves.toMatchObject({ kind: "connected" });
     expect(server.log()).not.toContain(state);
+  }, 60_000);
+
+  it("are said to be refused to the phone that waits for them, and to no other sign-in or person", async () => {
+    const mine = await ask(owner);
+    const another = await ask(owner);
+    const theirs = await ask(admin);
+    const wait = async (by: PhoneLink, { waited }: typeof mine) => {
+      const { refused, signedIn } = await listed(by);
+      const is = { refused: null, signedIn, turnedDown: refused };
+      return app.signInWait(waited, { ...is, now: Date.now() }).kind;
+    };
+    const waits = async () => [
+      await wait(owner, mine),
+      await wait(owner, another),
+      await wait(admin, theirs),
+    ];
+    await expect(waits()).resolves.toStrictEqual([
+      "waiting",
+      "waiting",
+      "waiting",
+    ]);
+
+    news.length = 0;
+    const words = "made-up-words-of-the-service";
+    const query = new URLSearchParams({
+      error: "access_denied",
+      error_description: words,
+      state: mine.at.searchParams.get("state") ?? "",
+    });
+    await fetch(`${server.url}/connectors/callback?${query}`, {
+      headers: { accept: "text/html" },
+    });
+    await waitFor("the news of it", () => news.includes("connections"));
+    await expect(waits()).resolves.toStrictEqual([
+      "refused",
+      "waiting",
+      "waiting",
+    ]);
+    // Someone else who manages the services learns nothing of it, and the service's words go nowhere.
+    const [said, others] = [await listed(owner), await listed(admin)];
+    expect(said.refused).toContain(mine.waited.signIn);
+    expect(others.refused).toStrictEqual([]);
+    expect(JSON.stringify(said)).not.toContain(words);
+    expect(server.log()).not.toContain(words);
   }, 60_000);
 });

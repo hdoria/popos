@@ -20,6 +20,7 @@ import { FeedbackDialog } from './Feedback'
 import { STORE } from '../../../shared/store'
 import { useDesktopLayout } from './DesktopBar'
 import { onPostgres, serves } from '../served'
+import { useAgentChoice } from '../channel-agents'
 import { call } from '../rpc'
 import type { MessageHit, Person } from '../../../shared/types'
 
@@ -416,20 +417,18 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
 
 function MembersDialog({ id, name, members, onClose }: { id: string; name: string; members: string[]; onClose: () => void }): ReactNode {
   const agents = useStore((s) => s.agents.filter(isReleased))
-  const [picked, setPicked] = useState<string[]>(members)
+  const { change, has, turn } = useAgentChoice(members)
   const [error, setError] = useState<string | null>(null)
-  const toggle = (a: string): void => setPicked(picked.includes(a) ? picked.filter((x) => x !== a) : [...picked, a])
-  const changed = picked.length !== members.length || picked.some((a) => !members.includes(a))
-  // Archived agents can't be shown, so they don't show up in the count either (they stay picked: saving keeps them in the channel).
-  const inRoom = picked.filter((a) => agents.some((x) => x.id === a))
+  // Archived agents can't be shown, so they don't show up in the count either (they stay in the channel).
+  const inRoom = agents.filter((a) => has(a.id))
   return (
     <Modal usage="channel_agents" title={L('ui.dialogs.agentsInName', { name })} onClose={onClose}>
       <p className="muted small modal__lead">{L('ui.dialogs.whoeverIsInTheChannelReads')}</p>
       <div className="member-list">
         {agents.map((a) => {
-          const on = picked.includes(a.id)
+          const on = has(a.id)
           return (
-            <button key={a.id} className={`member ${on ? 'is-on' : ''}`} onClick={() => toggle(a.id)}>
+            <button key={a.id} className={`member ${on ? 'is-on' : ''}`} onClick={() => turn(a.id, !on)}>
               <AgentAvatar agent={a} size={28} />
               <span className="member__text grow">
                 <strong>{a.name}</strong>
@@ -451,7 +450,7 @@ function MembersDialog({ id, name, members, onClose }: { id: string; name: strin
         <button className="btn btn--ghost btn--sm" onClick={onClose}>
           {L('ui.dialogs.cancel')}
         </button>
-        <button className="btn btn--primary btn--sm" disabled={!changed} onClick={() => setChannelMembers(id, picked).then(onClose, (e: unknown) => setError(message(e)))}>
+        <button className="btn btn--primary btn--sm" disabled={!change} onClick={() => change && setChannelMembers(id, change).then(onClose, (e: unknown) => setError(message(e)))}>
           {L('ui.dialogs.save')}
         </button>
       </footer>

@@ -29,6 +29,7 @@ export interface Hit {
 // unavailable: anything else, whatever it says.
 export type SearchProblem = "credit" | "limit" | "refused" | "unavailable";
 export type Found = { hits: Hit[] } | { problem: SearchProblem };
+export type KeyCheck = "ok" | SearchProblem;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -101,6 +102,26 @@ export async function searchExa(
     signal: AbortSignal;
   }
 ): Promise<Found> {
+  // What went wrong here, before anything was asked of the service: it would pass for the service's.
+  const failed: unknown[] = [];
+  const leave: Leave = async (go) => {
+    let lost = false;
+    try {
+      await o.leave(() => {
+        try {
+          go();
+        } catch (error) {
+          lost = true;
+          throw error;
+        }
+      });
+    } catch (error) {
+      if (!lost) {
+        failed.push(error);
+      }
+      throw error;
+    }
+  };
   try {
     const res = await fetch(SEARCH_AT, {
       body: JSON.stringify({
@@ -114,7 +135,7 @@ export async function searchExa(
         "content-type": "application/json",
         "x-api-key": o.key,
       },
-      leave: o.leave,
+      leave,
       method: "POST",
       signal: within(o.signal),
     });
@@ -128,6 +149,9 @@ export async function searchExa(
       ? { problem: "unavailable" }
       : { hits: hits.slice(0, o.results) };
   } catch {
+    if (failed.length > 0) {
+      throw failed[0];
+    }
     // What went wrong may repeat what was sent, so it stays here.
     return { problem: "unavailable" };
   }
@@ -138,18 +162,18 @@ export async function searchExa(
 export async function checkExa(
   fetch: RemoteFetch,
   key: string
-): Promise<"ok" | "refused" | "unreachable"> {
+): Promise<KeyCheck> {
   try {
     const res = await fetch(TEAM_AT, {
       headers: { accept: "application/json", "x-api-key": key },
       signal: within(),
     });
     await drop(res);
-    if (res.status === 401) {
-      return "refused";
+    if (res.status >= 500) {
+      return "unavailable";
     }
-    return res.status === 429 || res.status >= 500 ? "unreachable" : "ok";
+    return res.status === 403 ? "ok" : (PROBLEMS[res.status] ?? "ok");
   } catch {
-    return "unreachable";
+    return "unavailable";
   }
 }
