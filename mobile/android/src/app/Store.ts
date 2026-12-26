@@ -232,6 +232,7 @@ export class Store {
       this.s.needsName = false
       this.s.former = []
       this.inboxBook.left()
+      this.dismissing = new Map()
       this.s.inbox = null
       this.timeInbox()
       this.s.agentAccess = new AgentAccess()
@@ -1420,18 +1421,30 @@ export class Store {
 
   // people
   async answer(q: Question, text: string): Promise<void> { await this.request('answerQuestion', { id: q.id, text }) }
-  /** Closes the question without an answer: the agent isn't woken. */
-  dismissQuestion(q: Question): Promise<void> {
-    const dismissing = this.dismissing.get(q.id) ?? this.closeQuestion(q.id).finally(() => this.dismissing.delete(q.id))
-    this.dismissing.set(q.id, dismissing)
-    return dismissing
+  /**
+   * Closes the question without an answer: the agent isn't woken. False when this phone was signed out meanwhile: there
+   * is nothing to say, not even what the server refused.
+   */
+  dismissQuestion(q: Question): Promise<boolean> {
+    const { dismissing } = this // of this session: the end of one from before takes nothing out of the next one's
+    const closing = dismissing.get(q.id) ?? this.closeQuestion(q.id).finally(() => dismissing.delete(q.id))
+    dismissing.set(q.id, closing)
+    return closing
   }
   /** On their way: a second tap waits for the first, and hears how it ended. */
-  private readonly dismissing = new Map<string, Promise<void>>()
-  private async closeQuestion(id: string): Promise<void> {
-    await this.request('cancelQuestion', { messageId: id })
+  private dismissing = new Map<string, Promise<boolean>>()
+  private async closeQuestion(id: string): Promise<boolean> {
+    const { visit } = this
+    try {
+      await this.request('cancelQuestion', { messageId: id })
+    } catch (e) {
+      if (visit !== this.visit) return false
+      throw e
+    }
+    if (visit !== this.visit) return false
     this.inboxBook.dismissed(id)
     this.showInbox()
+    return true
   }
   // A question with decisions (ask_user's options), answered on its card: each answer is kept on
   // the asking message as it's given (null clears it), and sending turns them into my message.

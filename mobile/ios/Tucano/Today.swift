@@ -53,6 +53,8 @@ struct TodayScreen: View {
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
         .stands($standing, among: among)
+        // This screen outlives the session: a question on its way when it ended holds no button of the next one.
+        .onChange(of: store.phase) { if $1 == .signedOut { busy = nil } }
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.bg)
         .toolbar(.hidden, for: .navigationBar)
@@ -332,7 +334,7 @@ struct TodayScreen: View {
         guard standing.takes else { return }
         busy = q.id
         Task {
-            do { try await store.dismiss(q) } catch { store.problem = error.localizedDescription }
+            do { guard try await store.dismiss(q) else { return } } catch { store.problem = error.localizedDescription }
             busy = nil
         }
     }

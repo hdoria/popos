@@ -159,7 +159,7 @@ struct AnswerSheet: View {
     private func dismissQuestion() {
         busy = true
         Task {
-            do { try await store.dismiss(question); dismiss() } catch { problem = error.localizedDescription }
+            do { if try await store.dismiss(question) { dismiss() } } catch { problem = error.localizedDescription }
             busy = false
         }
     }

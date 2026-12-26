@@ -1078,11 +1078,18 @@ final class Store: PreferenceKeeper {
 
     // people
     func answer(_ q: Question, _ text: String) async throws { try await request(.answerQuestion(q, text)) }
-    /// Closes the question without an answer: the agent isn't woken.
-    func dismiss(_ q: Question) async throws {
-        try await request(.cancelQuestion(q))
+    /// Closes the question without an answer: the agent isn't woken. False when this phone was signed out meanwhile: there
+    /// is nothing to say, not even what the server refused.
+    func dismiss(_ q: Question) async throws -> Bool {
+        let visit = visit
+        do { try await request(.cancelQuestion(q)) } catch {
+            guard visit == self.visit else { return false }
+            throw error
+        }
+        guard visit == self.visit else { return false }
         inboxBook.dismissed(q.id)
         showInbox()
+        return true
     }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
     func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {

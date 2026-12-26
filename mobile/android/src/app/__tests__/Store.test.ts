@@ -897,6 +897,49 @@ describe('the inbox, when a read fails or a time is over', () => {
     expect(waiting()).toEqual([])
   })
 
+  const signOut = (): unknown => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+  const signIn = async (): Promise<void> => {
+    await line.hear({ kind: 'hello', client: 'y' })
+    await after(0)
+    expect([store.phase, waiting()]).toEqual(['live', ['q1']])
+  }
+
+  test.each([
+    ['taken', null],
+    ['refused', new Refused('late')],
+    ['without an answer', new Timeout()],
+  ])('one dismissed before signing out, then %s, changes nothing in the next session', async (_how, failure) => {
+    const answers = held('cancelQuestion')
+    const dismissing = store.dismissQuestion(store.asked[0]!)
+    await signOut()
+    await signIn()
+    answers[0]!((failure === null ? null : Promise.reject(failure)) as Json)
+    const ended = await dismissing // not refused: there is no one to tell
+    expect([waiting(), store.problem, store.notice]).toEqual([['q1'], null, null])
+    expect(ended).toBe(false)
+    // Nor later: a read of this session still brings it.
+    await news({ type: 'inbox', inbox: inbox('q1', 'q2') })
+    expect(waiting().sort()).toEqual(['q1', 'q2'])
+  })
+
+  test('the next session dismisses the same question by itself, and its second tap waits for its own first', async () => {
+    const answers = held('cancelQuestion')
+    const old = store.dismissQuestion(store.asked[0]!)
+    await signOut()
+    await signIn()
+    const q1 = store.asked[0]!
+    const taps = [store.dismissQuestion(q1)]
+    expect(asked('cancelQuestion')).toHaveLength(2)
+    answers[0]!(null)
+    await old
+    expect(waiting()).toEqual(['q1'])
+    taps.push(store.dismissQuestion(q1))
+    expect(asked('cancelQuestion')).toHaveLength(2)
+    answers[1]!(null)
+    expect(await Promise.all(taps)).toEqual([true, true])
+    expect(waiting()).toEqual([])
+  })
+
   test('nothing is tried while the line is out, and the next one brings the whole state', async () => {
     refusing('inbox')
     await news({ type: 'inbox' })
