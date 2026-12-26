@@ -425,6 +425,18 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await door.keyboard.press("Enter");
       await door.locator("#code").waitFor();
       await expect(door.getByRole("alert").count()).resolves.toBe(0);
+      // Nor when it is read again once its own message was refused, which waits
+      // for less than one on its way does.
+      await waitFor("the door's message refused", async () => {
+        const { rowCount } = await server.admin.query(
+          "SELECT 1 FROM email_outbox WHERE email = $1 AND attempts > 0 AND next_at < created_at + 30000",
+          [ANA_NEW]
+        );
+        return rowCount === 1;
+      });
+      await door.reload();
+      await door.locator("#code").waitFor();
+      await expect(door.getByRole("alert").count()).resolves.toBe(0);
       await expect(door.locator("body").textContent()).resolves.not.toContain(
         UNCONFIRMED
       );
@@ -467,7 +479,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       const alert = row.getByRole("alert");
       await alert.getByText(UNCONFIRMED).waitFor();
       await expect(alert.textContent()).resolves.toContain(
-        "Se ele chegar, pode usar."
+        "Se ele chegar em até 10 minutos, pode usar."
       );
       await expect(row.textContent()).resolves.not.toContain("que enviamos");
       await shoot(desk, "settings-not-confirmed");
