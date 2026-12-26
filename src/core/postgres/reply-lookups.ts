@@ -10,8 +10,8 @@ import type {
   ServiceCall,
   ServiceTool,
 } from "../../shared/agent-service-tools";
-import { WEB_TOOL, webCall } from "../../shared/agent-web-tools";
-import type { WebCall } from "../../shared/agent-web-tools";
+import { isWebTool, webCall } from "../../shared/agent-web-tools";
+import type { WebCall, WebTool } from "../../shared/agent-web-tools";
 import type { ProposalRefusal } from "../../shared/proposal-refusals";
 import { unreadAlone } from "../../shared/proposal-refusals";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
@@ -91,10 +91,10 @@ export const asksService = (ask: Ask | undefined): ask is ServiceCall =>
 export const asksRun = (ask: Ask | undefined): ask is RunCall =>
   ask?.name === RUN_TOOL;
 export const asksWeb = (ask: Ask | undefined): ask is WebCall =>
-  ask?.name === WEB_TOOL;
+  ask !== undefined && isWebTool(ask.name);
 const looksUp = (name: string): boolean =>
   name === RUN_TOOL ||
-  name === WEB_TOOL ||
+  isWebTool(name) ||
   Object.hasOwn(READ_TOOLS, name) ||
   (Object.hasOwn(SERVICE_TOOLS, name) && name !== "service_propose");
 const toolOf = ({ name }: ToolCall): Pick<Lookup, "tool"> =>
@@ -135,8 +135,8 @@ export function roundOf(
     services: readonly ServiceTool[];
     // All it was offered, by name.
     tools: readonly FunctionTool[];
-    // Whether it may open a web page.
-    web: boolean;
+    // What it may do with the web.
+    web: readonly WebTool[];
   }
 ): Round | undefined {
   const asks = calls.map(
@@ -144,7 +144,7 @@ export function roundOf(
       readCall([call], offered.reads) ??
       serviceCall([call], offered.services) ??
       (offered.runs ? runCall([call]) : undefined) ??
-      (offered.web ? webCall([call]) : undefined)
+      webCall([call], offered.web)
   );
   if (calls.length === 1) {
     const [ask] = asks;

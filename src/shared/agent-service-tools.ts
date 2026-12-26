@@ -8,7 +8,7 @@ import { RUN_SPEC, RUN_TOOL } from "./agent-computer-tools";
 // leaves a request for whoever asked (src/shared/tool-approvals.ts).
 import { READ_TOOLS } from "./agent-knowledge-tools";
 import { FILE_SPEC, FILE_TOOL } from "./agent-made-files";
-import { WEB_SPEC, WEB_TOOL } from "./agent-web-tools";
+import { WEB_TOOLS } from "./agent-web-tools";
 import type { FunctionTool, ToolCall } from "./tool-approvals";
 
 export const SERVICE_LIMITS = {
@@ -92,7 +92,7 @@ export const LOOKUP_TOOLS: Readonly<Record<string, FunctionTool>> = {
   ...SERVICE_TOOLS,
   [FILE_TOOL]: FILE_SPEC,
   [RUN_TOOL]: RUN_SPEC,
-  [WEB_TOOL]: WEB_SPEC,
+  ...WEB_TOOLS,
 };
 
 export type ServiceArguments = Record<string, unknown>;
@@ -226,8 +226,8 @@ export interface ServiceAction {
   // Code may read the files sent, and what is in one shape the arguments.
   ranCode?: true;
   // The answer that asked for it was sent a picture or a PDF, or another of the
-  // conversation was, or asked to open a web page. What is written there may
-  // shape the arguments just the same, with no code.
+  // conversation was, or asked to open a web page or searched the web. What is
+  // written there may shape the arguments just the same, with no code.
   readOutside?: true;
 }
 

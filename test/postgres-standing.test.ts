@@ -149,11 +149,11 @@ describe('what a restore takes away', () => {
     const listed = ['people', 'person_roles', 'roles', 'member_permissions', 'document_folders', 'document_folder_access', 'agents', 'teams', 'team_people', 'team_agents', 'team_channels']
     // An address people sign in with may have been replaced since: everyone confirms theirs again. So may the company's provider.
     // What a device is told of while the app is closed goes with its key.
-    // A subscription waits for a new sign-in: the old one is in no copy. An AI provider's key waits for a check, so the default model it answers for waits too. So does a connector, and its tools with it. A runner's key may have been taken away since: it is connected again.
+    // A subscription waits for a new sign-in: the old one is in no copy. An AI provider's key waits for a check, so the default model it answers for waits too. So do the key agents search the web with, whose switches are off, and a connector, with its tools. A runner's key may have been taken away since: it is connected again.
     // A browser an agent uses stays, with nobody to use it.
     const cleared = [
       'browser_sessions', 'browser_session_people', 'browser_session_teams',
-      'call_people', 'connectors', 'connector_tools', 'connector_access', 'runners', 'computer_access', 'ai_accounts', 'ai_connections', 'ai_default', 'person_keys', 'push_devices', 'person_emails', 'company_sign_in', 'company_accounts', 'email_codes', 'email_limits', 'known_browsers', 'email_outbox', 'invites', 'invite_teams', 'document_folder_agent_access', 'skills', 'routines', 'agent_replies', 'call_asks', 'agent_questions', 'tool_approvals',
+      'call_people', 'connectors', 'connector_tools', 'connector_access', 'runners', 'computer_access', 'ai_accounts', 'ai_connections', 'ai_default', 'person_keys', 'push_devices', 'person_emails', 'company_sign_in', 'company_accounts', 'email_codes', 'email_limits', 'known_browsers', 'email_outbox', 'invites', 'invite_teams', 'document_folder_agent_access', 'skills', 'routines', 'agent_replies', 'call_asks', 'agent_questions', 'tool_approvals', 'web_search',
       'whatsapp_numbers', 'whatsapp_access', 'whatsapp_chats', 'whatsapp_events', 'whatsapp_messages'
     ]
     const registry = ['conversations', 'conversation_people', 'channel_revocations', 'agent_revocations']

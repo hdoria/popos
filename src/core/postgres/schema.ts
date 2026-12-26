@@ -270,13 +270,16 @@ export const messages = pgTable(
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why'),
     // 0096: the web pages an agent read for its answer.
-    webPages: text('web_pages').array()
+    webPages: text('web_pages').array(),
+    // 0100: what it searched the web for, as it went out.
+    webSearches: text('web_searches').array()
   },
   (t) => [
     check('messages_deleted', sql.raw(`((deleted_at IS NULL) OR ((text = ''::text) AND (edited_at IS NULL)))`)),
     check('messages_picked_check', sql.raw(`((picked IS NULL) OR ((author_kind = 'agent'::text) AND (picked = ANY (ARRAY['lead'::text, 'auto'::text]))))`)),
     check('messages_picked_why_check', PICKED_WHY_CHECK),
     check('messages_web_pages_check', sql.raw(`((web_pages IS NULL) OR ((author_kind = 'agent'::text) AND (cardinality(web_pages) >= 1) AND (cardinality(web_pages) <= 12)))`)),
+    check('messages_web_searches_check', sql.raw(`((web_searches IS NULL) OR ((author_kind = 'agent'::text) AND (cardinality(web_searches) >= 1) AND (cardinality(web_searches) <= 12)))`)),
     check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
@@ -452,7 +455,9 @@ export const agents = pgTable(
     // 0075: made and not released to the team yet; only whoever manages agents sees it.
     testing: boolean('testing').notNull().default(false),
     // 0096: whether it opens web pages; not unless the owner or an administrator turns it on.
-    web: boolean('web').notNull().default(false)
+    web: boolean('web').notNull().default(false),
+    // 0100: whether it also searches the web, with the installation's key.
+    webSearch: boolean('web_search').notNull().default(false)
   },
   (t) => [
     check('agents_ai_provider_check', oneOfProviders('ai_provider')),
@@ -466,6 +471,7 @@ export const agents = pgTable(
     check('agents_look_check', sql.raw(`((jsonb_typeof(look) = 'object'::text) AND (length((look)::text) <= 8000))`)),
     check('agents_effort_check', sql.raw(`(effort = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text]))`)),
     check('agents_wiki_check', sql.raw(`(wiki = ANY (ARRAY['none'::text, 'read'::text]))`)),
+    check('agents_web_search_check', sql.raw('(web OR (NOT web_search))')),
     check('agents_deletion_check', sql.raw(`(((deleted_at IS NULL) AND (handle IS NOT NULL)) OR ((deleted_at IS NOT NULL) AND (archived_at IS NOT NULL) AND (handle IS NULL) AND (instructions = ''::text) AND (wiki = 'none'::text)))`)),
     uniqueIndex('agents_by_handle').on(t.handle),
     index('agents_in_test').on(t.id).where(sql.raw('testing'))
@@ -493,6 +499,9 @@ export const agentReplies = pgTable(
     // 0094: whether every file of it does, to the agent's computer (docs/agent-computers.md).
     sharesAnyFile: boolean('shares_any_file').notNull().default(false),
     sharesPersonalDocs: boolean('shares_personal_docs').notNull().default(false),
+    // 0100: whether the person asked for a search with it, and what went out (src/core/postgres/web-search.ts).
+    searchesWeb: boolean('searches_web').notNull().default(false),
+    webSearches: text('web_searches').array(),
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
     retryNote: text('retry_note'),
@@ -518,6 +527,8 @@ export const agentReplies = pgTable(
     check('agent_replies_retry_note_check', sql.raw('((retry_note IS NULL) OR ((parent_reply_id IS NOT NULL) AND ((length(retry_note) >= 1) AND (length(retry_note) <= 1000))))')),
     check('agent_replies_sharing_check', sql.raw('((parent_reply_id IS NULL) OR ((NOT shares_files) AND (NOT shares_personal_docs)))')),
     check('agent_replies_any_file_check', sql.raw('(shares_files OR (NOT shares_any_file))')),
+    check('agent_replies_searches_web_check', sql.raw('((parent_reply_id IS NULL) OR (NOT searches_web))')),
+    check('agent_replies_web_searches_check', sql.raw('((web_searches IS NULL) OR (searches_web AND (cardinality(web_searches) >= 1) AND (cardinality(web_searches) <= 12)))')),
     check('agent_replies_status_check', sql.raw(`(status = ANY (${textArray(REPLY_STATUSES)}))`)),
     check('agent_replies_reason_check', sql.raw(`(reason = ANY (${textArray(REPLY_REASONS)}))`)),
     check('agent_replies_check', sql.raw(`((status = ANY (ARRAY['failed'::text, 'refused'::text])) = (reason IS NOT NULL))`)),
@@ -527,7 +538,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read'] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open'] as const
 // One tool a round asked for, by its name alone, and whether its arguments made sense.
 export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]
@@ -778,6 +789,7 @@ export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 export { aiAccounts, aiConnections, aiDefault, aiLimit, aiMonths, aiUsage } from './ai-schema'
 export { connectors, connectorTools } from './connectors-schema'
 export { runners } from './computers-schema'
+export { webSearch } from './web-search-schema'
 // 0091: the agents that may run code on a computer. No row: it may not.
 export const computerAccess = pgTable('computer_access', {
   agentId: text('agent_id')

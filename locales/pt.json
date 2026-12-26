@@ -8883,6 +8883,8 @@
   "ui.teamHistory.destinations": "{mode, select, listed {deixou os agentes chegarem só aos destinos permitidos} other {deixou os agentes chegarem a qualquer endereço}}{hasAdded, select, true {. Incluiu: {added}} other {}}{hasRemoved, select, true {. Tirou: {removed}} other {}}",
   "ui.teamHistory.destinationRefused": "{by, select, agent {pediu a {agent}, e o servidor impediu a saída para {destination}} routine {teve uma rotina rodando em seu nome: o servidor impediu a saída de {agent} para {destination}} other {tentou chegar a {destination}, e o servidor impediu}}{hasService, select, true { (serviço: {service})} other {}}",
   "ui.teamHistory.webRead": "pediu a {agent}, que foi ler uma página de {destination}",
+  "ui.teamHistory.webSearch": "pediu a {agent}, que pesquisou na web com {service}",
+  "ui.teamHistory.webSearchKey": "{change, select, connected {conectou {service} para os agentes pesquisarem na web} replaced {trocou a chave de {service}} checked {conferiu a chave de {service}} other {removeu a chave de {service}}}",
   "ui.teamHistory.connectedComputer": "conectou o computador {name}",
   "ui.teamHistory.removedComputer": "removeu o computador {name}",
   "ui.teamHistory.computerAccess": "{level, select, on {deixou {agent} usar o computador} other {tirou de {agent} o uso do computador}}",

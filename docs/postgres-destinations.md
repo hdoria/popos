@@ -27,8 +27,9 @@ Two people who change the list at the same time don't undo each other: the secon
 | A connector's sign-in: finding it, trading the code, renewing it | Every request. It is often at another domain, which has to be in the list too |
 | A page imported into the [wiki](postgres-wiki-sources.md) | The address asked for and every redirect |
 | A page an [agent opens](postgres-agents.md#reading-a-web-page) for an answer | The address the person wrote and every redirect |
+| A [web search](postgres-agents.md#searching-the-web) of an agent, and its key when it is put or checked | `api.exa.ai`, before the connection and as the search is handed over. A result at a place left out never reaches the agent, though nobody visits it |
 
-Agents on this server have no other way out: none searches the web or opens a page nobody pointed to, and none sends an email or a message to an outside service on its own. There is no list of recipients because nothing here would use it. A new way out has to ask `blockedPlace` first, and has its line in this table.
+Agents on this server have no other way out: none opens a page nobody pointed to, and none sends an email or a message to an outside service on its own. There is no list of recipients because nothing here would use it. A new way out has to ask `blockedPlace` first, and has its line in this table.
 
 These are the installation's own, set by whoever runs it, and the list doesn't change them: the AI provider and its program, the company's sign-in, the email of invites and codes, the notices to people's own phones and computers, and WhatsApp, which only brings messages in. The page where a person signs in to a service opens in their own browser.
 

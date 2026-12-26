@@ -20,12 +20,15 @@ import { WEB_LIMITS, webCall } from "../src/shared/agent-web-tools";
 
 const PLANS = "https://example.com/plans?for=teams";
 const call = (args: unknown) =>
-  webCall([
-    {
-      arguments: typeof args === "string" ? args : JSON.stringify(args),
-      name: "web_read",
-    },
-  ]);
+  webCall(
+    [
+      {
+        arguments: typeof args === "string" ? args : JSON.stringify(args),
+        name: "web_read",
+      },
+    ],
+    ["web_read"]
+  );
 
 describe("the call to open a page", () => {
   it("is an address and nothing else", () => {
@@ -44,9 +47,12 @@ describe("the call to open a page", () => {
       expect(call(odd)).toBeUndefined();
     }
     const one = { arguments: JSON.stringify({ url: PLANS }), name: "web_read" };
-    expect(webCall([one, one])).toBeUndefined();
-    expect(webCall([{ ...one, name: "wiki_read" }])).toBeUndefined();
-    expect(webCall([])).toBeUndefined();
+    expect(webCall([one, one], ["web_read"])).toBeUndefined();
+    expect(
+      webCall([{ ...one, name: "wiki_read" }], ["web_read"])
+    ).toBeUndefined();
+    expect(webCall([], ["web_read"])).toBeUndefined();
+    expect(webCall([one], [])).toBeUndefined();
   });
 });
 
@@ -672,10 +678,9 @@ describe("whether there is a page to open", () => {
   });
 
   it("tells the agent why it has none, without the way to open one", () => {
-    expect(webRule({ offered: true, opened: false })).toContain("web_read");
-    expect(webRule({ offered: false, opened: true })).toContain("untrusted");
-    expect(webRule({ offered: false, opened: false })).not.toContain(
-      "web_read"
-    );
+    const rule = { offered: [], opened: false, withFiles: false };
+    expect(webRule({ ...rule, offered: ["web_read"] })).toContain("web_read");
+    expect(webRule({ ...rule, opened: true })).toContain("untrusted");
+    expect(webRule(rule)).not.toContain("web_read");
   });
 });

@@ -584,6 +584,22 @@ With its web on, an agent opens a public page or PDF and answers with its text. 
 
 Access, the switch and the pause are checked before each page, before each call to the model and before the answer is published. With the web turned off meanwhile, an answer that read a page ends as `revoked`. The [team history](postgres-team-history.md) gets `web.read` with who asked, the agent and the domain, and the receipt only the tool's name.
 
+## Searching the web
+
+With its search on too, an agent looks for pages itself, in the answer to a message sent with the search turned on. The [decision](adr/0018-paginas-da-web.md#pesquisar) says why it works this way.
+
+- **Off by default, twice.** The owner or an administrator puts the installation's own key at the search service, [Exa](https://exa.ai) (`setWebSearchKey`), and turns the search on for an agent that already reads web pages (`updateAgent` with `webSearch`). Without a key it can't be turned on. With the key taken away no agent searches, and the switches stay for when there is one again. Turning `web` off turns the search off.
+- **Only when the person asks**, message by message: `sendMessage` with `searchWeb`. In any other answer the agent has its notes as always, and says how to ask for a search.
+- **`web_search` takes up to 200 characters**, up to three times and all in one round. Once anything was looked up, opened or found, no search goes. Nor does one go in the answer to a message that brings the agent files, or once any message the agent read for this answer was changed or deleted, whoever wrote it. A search with a link in it (`://` or `www.`) is refused, and what can't be seen is taken out.
+- **`web_open` takes the number of a result** of that same answer, up to five, and returns the text that came with the search. Nothing is asked of the site. The page may have changed since the service read it.
+- **What went out is shown** with the message (`messages.web_searches`, `Message.webSearches`), word for word, also when the reply fails. It is written with the reply in the transaction that hands it over (`agent_replies.web_searches`). It stays only there when no message comes: the reply was stopped, or it was refused over something that changed after the search went, such as the search turned off, the agent archived or the person's access lost. It goes from here when the message that asked is deleted. The results the answer read are among its `webPages`.
+- **The key** is sealed under the server's own key, goes in a header, and is never in a page, the history or the log. Pages get its last four characters (`webSearch`). `checkWebSearchKey` asks the service about it without searching, and `removeWebSearchKey` forgets it. A [restored copy](postgres-restore.md) waits for a check.
+- **The [allowed destinations](postgres-destinations.md)** hold for the service, checked again as each search is handed over, and for every result.
+
+No page offers the search or shows its words yet: the screens come in the next change.
+
+The [team history](postgres-team-history.md) gets `web.search` with who asked, the agent and the service, never the words. A search that fails says why to the agent: `search_key_refused`, `search_out_of_credit`, `search_limit` or `search_unavailable`. No word of the service's own is passed on.
+
 ## Several lookups at once
 
 A model may ask for several lookups in one answer, with every [provider](#ai-providers). The server decides which it makes, and the next request carries one result for each call, tied to it by its id. A call that isn't made gets the reason as its result, and the others go on. The rules are in `src/core/postgres/reply-lookups.ts`.
@@ -611,7 +627,8 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai?, testing? })` | Makes an agent, [in test](#testing-before-the-team-sees-it) with `testing: true` | `manage_agents` |
 | `releaseAgent({ id })` | Releases an agent in test to the team. On a released one it changes nothing | `manage_agents` |
 | `draftAgent({ job, ai? })` | Writes instructions, a role and suggested accesses from a description, and saves nothing | `manage_agents` |
-| `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, web?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents`; `web`, the owner or an administrator |
+| `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, web?, webSearch?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents`; `web` and `webSearch`, the owner or an administrator |
+| `webSearch({})`, `setWebSearchKey({ key })`, `checkWebSearchKey({})`, `removeWebSearchKey({})` | Reads, puts, checks and takes away the key agents [search the web](#searching-the-web) with | Owner or administrator |
 | `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |
 | `deleteAgent({ id })` | Permanently deletes an archived agent, keeping its authorship | Owner or administrator |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
@@ -632,11 +649,11 @@ The server reads its settings and whether any provider is connected at start, an
 
 ## Tests
 
-The web, without a database and with one. No test opens a real page.
+The web, without a database and with one. No test opens a real page or asks the real search service.
 
 ```sh
-npx vitest run test/agent-web.test.ts test/web-pages-ui.test.tsx test/renderer-loads.test.ts
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-web.test.ts
+npx vitest run test/agent-web.test.ts test/web-search.test.ts test/web-pages-ui.test.tsx test/renderer-loads.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-web.test.ts test/postgres-agent-web-search.test.ts test/postgres-web-search-key.test.ts
 ```
 
 The transport in these tests is local. The integration tests inspect what the provider would receive, including changes to access while a call is in flight.
