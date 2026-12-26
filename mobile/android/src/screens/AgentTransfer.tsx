@@ -172,7 +172,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
       run(desk.pick(pickedSource(picked)))
     })
   }
-  const { preview, reading, sending, unsure } = desk
+  const { preview, reading, repeats, sending, unsure } = desk
   return (
     <FormSheet onDismiss={onDismiss} title={t('Importar agentes')} dirty={false} busy={sending}>
       <FormColumn>
@@ -201,9 +201,17 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
             {unsure && !sending ? (
               <View style={{ paddingHorizontal: 16 }}>
                 <View accessibilityLiveRegion="polite" style={[card(T), { gap: 10 }]}>
-                  <Text style={[body(15, 'semibold'), { color: T.text }]}>{t('A resposta não chegou, e os agentes podem ter entrado.')}</Text>
-                  <Text style={[body(13), { color: T.text2 }]}>{t('Confira a prévia de novo antes de importar: se eles já entraram, os nomes aparecem como já em uso aqui.')}</Text>
-                  <SoftButton title={t('Conferir de novo')} enabled={!reading} onClick={() => run(desk.recheck())} />
+                  <Text style={[body(15, 'semibold'), { color: T.text }]}>{t('Não deu para confirmar a importação, e os agentes podem ter entrado.')}</Text>
+                  <Text style={[body(13), { color: T.text2 }]}>
+                    {repeats
+                      ? t('Tente de novo: se eles já entraram, nada entra duas vezes.')
+                      : t('Confira a prévia de novo antes de importar: se eles já entraram, os nomes aparecem como já em uso aqui.')}
+                  </Text>
+                  {repeats ? (
+                    <SoftButton title={t('Tentar de novo')} enabled={!reading} onClick={() => run(desk.confirm())} />
+                  ) : (
+                    <SoftButton title={t('Conferir de novo')} enabled={!reading} onClick={() => run(desk.recheck())} />
+                  )}
                 </View>
               </View>
             ) : (

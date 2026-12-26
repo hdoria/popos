@@ -186,9 +186,13 @@ struct AgentImport: View {
             }
             if desk.unsure && !desk.sending {
                 Section {
-                    Text("A resposta não chegou, e os agentes podem ter entrado.").font(.system(size: 15, weight: .semibold))
-                    Text("Confira a prévia de novo antes de importar: se eles já entraram, os nomes aparecem como já em uso aqui.").font(.footnote).foregroundStyle(Theme.text2)
-                    Button("Conferir de novo") { run { try await desk.recheck() } }.disabled(desk.reading)
+                    Text("Não deu para confirmar a importação, e os agentes podem ter entrado.").font(.system(size: 15, weight: .semibold))
+                    Text(desk.repeats ? "Tente de novo: se eles já entraram, nada entra duas vezes." : "Confira a prévia de novo antes de importar: se eles já entraram, os nomes aparecem como já em uso aqui.").font(.footnote).foregroundStyle(Theme.text2)
+                    if desk.repeats {
+                        Button("Tentar de novo") { run { try await desk.confirm() } }.disabled(desk.reading)
+                    } else {
+                        Button("Conferir de novo") { run { try await desk.recheck() } }.disabled(desk.reading)
+                    }
                 }
             } else {
                 Section {

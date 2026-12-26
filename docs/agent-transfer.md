@@ -35,13 +35,14 @@ In the phone apps, the share button on the agent's page does the same: the app s
 
 In **New agent**, choose **Import from a file**. The page shows every agent and skill with its whole text, the names they will have here, and what in the file stays out. Nothing is saved until the person confirms.
 
-In the phone apps, it is in the **+** of the team. If the answer to an import gets lost, the app says that the agents may have come in, and shows a new preview before it lets anyone import again.
+In the phone apps, it is in the **+** of the team. If the answer to an import gets lost, or the server fails at it, the app says that the agents may have come in, and **Try again** asks for the same import. With a server from before that, the app shows a new preview before it lets anyone import again.
 
 - Every agent comes in [in test](postgres-agents.md#testing-before-the-team-sees-it): only people who manage agents see it until its release. It has no wiki, folder, connection, channel or routine, and answers through the installation's default AI. A folder or a skill open to every agent here stays closed to it until the release too, because nobody here wrote what it is told.
 - Someone who sees only some agents gets the ones they import added to [their selection](postgres-member-access.md), as with a channel they create. They can talk to them, edit them and release them right away. Nobody else's selection changes. If they stop managing agents, the ones still in test disappear for them, and come back with the permission or at the release. An administrator sees every agent, but may have a selection from before, which applies again if they become a member. What they import is added to it too.
 - A skill comes in for the imported agents alone, never for every agent. Only the owner and administrators [add skills](postgres-skills.md). For anyone else who manages agents, the skills stay out and the page says so.
 - A name that an agent, a person or a skill already has here gets a number: "Faro 2", `@faro-2`. Nothing here is replaced.
 - An import is one transaction. If any part fails, nothing comes in. The server reads and checks the file again, whatever the preview said.
+- An import asked for twice comes in once. The page and the apps name each import with an id of their own, and send the same one when they ask again. The second request waits for the first, answers with the agents that one brought, and tells nobody again. The id belongs to the person who used it, and is refused with another file. The server keeps it for 7 days, with the ids of what came in and a digest of the file, and never the file. Choosing the file again on the page, or opening the import again, starts another import.
 
 The file is text from anywhere, and nothing in it is trusted:
 

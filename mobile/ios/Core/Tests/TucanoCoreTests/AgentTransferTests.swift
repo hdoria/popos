@@ -20,9 +20,9 @@ private func agent(_ id: String, _ name: String, archived: Bool = false) -> Agen
 private func bytes(_ text: String) -> @Sendable () async throws -> Data { { Data(text.utf8) } }
 
 private let written = #"{"agents":["Ana"],"findings":[{"kind":"secret","text":"senha: ••••","where":"Ana"}],"more":true,"skills":["contas"],"text":"{\"segredo\":1}"}"#
-private func preview(_ name: String, was: String? = nil) -> String {
+private func preview(_ name: String, was: String? = nil, once: Bool = false) -> String {
     let taken = was.map { #","was":"\#($0)""# } ?? ""
-    return #"{"agents":[{"effort":"low","handle":"\#(name.lowercased())","instructions":"Responda.","look":{"color":"teal"},"name":"\#(name)","role":"Suporte","skills":["contas"]\#(taken)}],"left":["models","skills"],"skills":[{"body":"1. Some.","description":"Quando pedirem.","name":"contas"}]}"#
+    return #"{\#(once ? #""once":true,"# : "")"agents":[{"effort":"low","handle":"\#(name.lowercased())","instructions":"Responda.","look":{"color":"teal"},"name":"\#(name)","role":"Suporte","skills":["contas"]\#(taken)}],"left":["models","skills"],"skills":[{"body":"1. Some.","description":"Quando pedirem.","name":"contas"}]}"#
 }
 
 @MainActor @Suite("Agents taken out in a file")
@@ -109,10 +109,10 @@ struct AgentExportTests {
 
 @MainActor @Suite("Agents brought in from a file")
 struct AgentImportTests {
-    private func previewed(_ server: TransferServer = TransferServer()) async throws -> (TransferServer, ImportDesk) {
+    private func previewed(_ server: TransferServer = TransferServer(), once: Bool = false) async throws -> (TransferServer, ImportDesk) {
         let desk = ImportDesk(server)
         async let reading: Void = desk.pick(size: 7, bytes(#"{"a":1}"#))
-        try await server.line.ok(0, preview("Faro", was: "Fado"))
+        try await server.line.ok(0, preview("Faro", was: "Fado", once: once))
         try await reading
         return (server, desk)
     }
@@ -132,7 +132,9 @@ struct AgentImportTests {
     @Test("two taps import the same text once, and it says who came") func once() async throws {
         let (server, desk) = try await previewed()
         async let first: Void = desk.confirm()
-        #expect(try await server.line.call(1).params == ["text": .string(#"{"a":1}"#)])
+        let params = try await server.line.call(1).params
+        #expect(params["text"] == .string(#"{"a":1}"#) && Set(params.keys) == ["clientId", "text"])
+        #expect(params["clientId"]?.text?.wholeMatch(of: /[\x21-\x7e]{1,100}/) != nil)
         try await desk.confirm()
         try await server.line.ok(1, #"{"agents":[{"id":"n1","name":"Faro"}],"skills":1}"#)
         try await first
@@ -154,7 +156,7 @@ struct AgentImportTests {
         try await second
         #expect(desk.preview?.agents[0].name == "Terceiro" && !desk.reading)
         async let sent: Void = desk.confirm()
-        #expect(try await server.line.call(3).params == ["text": .string("terceiro")])
+        #expect(try await server.line.call(3).params["text"] == .string("terceiro"))
         try await server.line.ok(3, #"{"agents":[],"skills":0}"#)
         try await sent
     }
@@ -180,7 +182,7 @@ struct AgentImportTests {
         try await third
         #expect(desk.preview?.agents[0].name == "Novo" && !desk.reading)
         async let sent: Void = desk.confirm()
-        #expect(try await server.line.call(4).params == ["text": .string("novo")])
+        #expect(try await server.line.call(4).params["text"] == .string("novo"))
         try await server.line.ok(4, #"{"agents":[],"skills":0}"#)
         try await sent
     }
@@ -267,6 +269,96 @@ struct AgentImportTests {
         try await server.line.ok(3, preview("Faro 2", was: "Faro"))
         try await again
         #expect(!desk.unsure && desk.preview?.agents[0].was == "Faro")
+    }
+
+    @Test("an import asked again carries the same id, until it is answered") func again() async throws {
+        let (server, desk) = try await previewed(once: true)
+        let id = try await lost(server, desk, 1)
+        #expect(desk.unsure && desk.repeats && desk.done == nil)
+        async let second: Void = desk.confirm()
+        #expect(try await server.line.call(2).params == ["clientId": id, "text": .string(#"{"a":1}"#)])
+        try await desk.confirm()
+        #expect(server.line.asked.count == 3 && desk.sending)
+        try await server.line.ok(2, #"{"agents":[{"id":"n1","name":"Faro"}],"skills":1}"#)
+        try await second
+        #expect(!desk.unsure && desk.done?.map(\.id) == ["n1"])
+    }
+
+    @Test("asked again and refused, it still may have come in the first time") func againRefused() async throws {
+        let (server, desk) = try await previewed(once: true)
+        _ = try await lost(server, desk, 1)
+        let second = Task { try await desk.confirm() }
+        try await server.line.fail(2, offline: false)
+        await #expect(throws: No.self) { try await second.value }
+        #expect(desk.unsure && !desk.sending && desk.done == nil)
+        // What the team shows settles it, and who was there before the first try still does not.
+        server.agents.append(agent("n1", "Faro"))
+        desk.look()
+        #expect(desk.done?.map(\.id) == ["n1"])
+    }
+
+    @Test("the team that came between two tries settles it too") func between() async throws {
+        let (server, desk) = try await previewed(once: true)
+        _ = try await lost(server, desk, 1)
+        server.agents.append(agent("n1", "Faro"))
+        _ = try await lost(server, desk, 2)
+        #expect(desk.done?.map(\.id) == ["n1"])
+    }
+
+    @Test("a server that fails leaves it in doubt, and one that explains is a no") func failed() async throws {
+        let (server, desk) = try await previewed(once: true)
+        async let sent: Void = desk.confirm()
+        try await server.line.fail(1, offline: false, code: "failed")
+        try await sent
+        #expect(desk.unsure && !desk.sending && server.reloads == 1)
+        let (other, refusing) = try await previewed()
+        let explained = Task { try await refusing.confirm() }
+        try await other.line.fail(1, offline: false, code: "limit")
+        await #expect(throws: No.self) { try await explained.value }
+        #expect(!refusing.unsure)
+    }
+
+    @Test("the same file picked again in the doubt is the same import, unless its names are taken by now",
+          arguments: [(#"{"a":1}"#, "Faro", true), (#"{"a":1}"#, "Faro 2", false), (#"{"b":1}"#, "Faro", false)])
+    func pickedAgain(_ text: String, _ name: String, _ same: Bool) async throws {
+        let (server, desk) = try await previewed(once: true)
+        let id = try await lost(server, desk, 1)
+        async let picking: Void = desk.pick(size: nil, bytes(text))
+        try await server.line.ok(2, preview(name, once: true))
+        try await picking
+        #expect(!desk.unsure)
+        let next = try await lost(server, desk, 3)
+        #expect((next == id) == same)
+    }
+
+    @Test("a no after the same file was picked again does not let it in twice") func pickedAndRefused() async throws {
+        let (server, desk) = try await previewed(once: true)
+        let id = try await lost(server, desk, 1)
+        async let picking: Void = desk.pick(size: nil, bytes(#"{"a":1}"#))
+        try await server.line.ok(2, preview("Faro", once: true))
+        try await picking
+        // The server was too busy to even look at it.
+        let second = Task { try await desk.confirm() }
+        try await server.line.fail(3, offline: false)
+        await #expect(throws: No.self) { try await second.value }
+        let next = try await lost(server, desk, 4)
+        #expect(next == id)
+    }
+
+    @Test("two imports have two ids") func twoIds() async throws {
+        let (one, first) = try await previewed()
+        let (two, second) = try await previewed()
+        let (a, b) = (try await lost(one, first, 1), try await lost(two, second, 1))
+        #expect(a != nil && a != b)
+    }
+
+    /// Asks for the import, the nth call, and loses its answer. The id it went with.
+    private func lost(_ server: TransferServer, _ desk: ImportDesk, _ n: Int) async throws -> JSON? {
+        async let sent: Void = desk.confirm()
+        let id = try await server.line.call(n).params["clientId"]
+        try await server.line.fail(n, offline: true)
+        try await sent
+        return id
     }
 
     @Test("the team arrives later and settles the doubt; one who was there before does not") func later() async throws {

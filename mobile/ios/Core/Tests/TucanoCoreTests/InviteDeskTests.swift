@@ -3,7 +3,7 @@ import Testing
 @testable import TucanoCore
 
 /// What the Store throws (Refusal): the server's no, or no answer at all.
-struct No: InviteFailure { let offline: Bool }
+struct No: CodedFailure { let offline: Bool; var code: String? = nil }
 
 /// A server whose answers wait until the test gives them.
 @MainActor final class InviteServer: InviteLine {
@@ -38,9 +38,9 @@ struct No: InviteFailure { let offline: Bool }
         answer(n, .success(try JSONDecoder().decode(JSON.self, from: Data(json.utf8))))
     }
 
-    func fail(_ n: Int, offline: Bool) async throws {
+    func fail(_ n: Int, offline: Bool, code: String? = nil) async throws {
         _ = try await call(n)
-        answer(n, .failure(No(offline: offline)))
+        answer(n, .failure(No(offline: offline, code: code)))
     }
 }
 

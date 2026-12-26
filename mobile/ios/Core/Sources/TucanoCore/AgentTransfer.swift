@@ -163,6 +163,8 @@ public struct FilePreview: Decodable, Sendable, FileWords {
     public let skills: [FileSkill]
     /// What is in the file and stays out.
     public let left: [String]
+    /// The server knows an import asked again, and makes nothing twice. One from before that doesn't say so.
+    public let once: Bool?
 }
 
 public struct Imported: Decodable, Equatable, Sendable {
@@ -203,6 +205,10 @@ public enum PickedFile {
 /// The phone's own no: too much text, or a file it couldn't read.
 public enum FileProblem: Error, Equatable { case long, unread }
 
+/// The server's no, explained: nothing was saved. One that failed (FAILED in src/shared/rpc.ts) answers too, and
+/// doesn't know how far it went: that is a doubt, as when no answer comes.
+private func explained(_ e: any Error) -> Bool { refused(e) && (e as? any CodedFailure)?.code != "failed" }
+
 /// Reading a file, showing what it brings and, only when the person says so, saving exactly that.
 @MainActor @Observable
 public final class ImportDesk {
@@ -210,13 +216,16 @@ public final class ImportDesk {
     /// A file, or its preview, is on its way.
     public private(set) var reading = false
     public private(set) var sending = false
-    /// The answer to the import never came: it may be done. Nothing is sent until a new preview (`recheck`), or until the team shows them (`look`).
+    /// No one knows if the import was done. The same one can be asked again (`confirm`) where the server makes nothing
+    /// twice (`repeats`). On any other, nothing is sent until a new preview (`recheck`). The team may show them first (`look`).
     public private(set) var unsure = false
     /// Who came in. The first one is the page to open.
     public private(set) var done: [Imported]?
 
     /// The text of `preview`: what goes up is what was seen.
     @ObservationIgnored private var text: String?
+    /// The last import sent.
+    @ObservationIgnored private var sent: Sent?
     /// The team before the import.
     @ObservationIgnored private var before: Set<String> = []
     /// Goes up at each file: only the last one picked counts.
@@ -226,7 +235,16 @@ public final class ImportDesk {
 
     private struct Answer: Decodable { let agents: [Imported] }
 
+    /// The same file, asked again with the same `clientId`, comes in once. `names`: who the preview brought.
+    private struct Sent {
+        let clientId, text: String
+        let names: [[String]]
+    }
+
     public init(_ line: any TransferLine) { self.line = line }
+
+    /// Whether asking for the import again is safe.
+    public var repeats: Bool { preview?.once == true }
 
     /// Reads this file and asks for its preview. `size` in bytes, when the phone says it.
     /// Throws a FileProblem, the server's reason, or that there was no answer.
@@ -244,19 +262,25 @@ public final class ImportDesk {
         try await read { text }
     }
 
-    /// Saves what the preview shows. Throws the server's no: nothing was saved.
+    /// Saves what the preview shows, or asks again for the import in doubt. Throws the server's no: this time it saved nothing.
     public func confirm() async throws {
-        guard preview != nil, let text, !reading, !sending, !unsure, done == nil else { return }
+        guard let preview, let text, !reading, !sending, done == nil, !unsure || repeats else { return }
         let asked = turn
         sending = true
-        before = Set(line.agents.map(\.id))
+        if !unsure { before = Set(line.agents.map(\.id)) }
+        let names = preview.agents.map { [$0.handle, $0.name] }
+        // The same file with the same names is the import in doubt. Were they here by now, the names would be others.
+        let known = sent.flatMap { $0.text == text && $0.names == names ? $0.clientId : nil }
+        let clientId = known ?? UUID().uuidString
+        sent = Sent(clientId: clientId, text: text, names: names)
         do {
-            let answer = try await line.request("importAgentFile", ["text": .string(text)])
+            let answer = try await line.request("importAgentFile", ["clientId": .string(clientId), "text": .string(text)])
             guard asked == turn else { return }
             finish(try (answer ?? .null).decode(Answer.self).agents)
         } catch {
             guard asked == turn else { return }
-            if refused(error) {
+            if explained(error) {
+                // Said of this try alone: in doubt over one before it, the doubt stays, and so does the id.
                 sending = false
                 throw error
             }
@@ -281,6 +305,7 @@ public final class ImportDesk {
         turn += 1
         preview = nil
         text = nil
+        sent = nil
         reading = false
         sending = false
         unsure = false
@@ -307,6 +332,7 @@ public final class ImportDesk {
     private func finish(_ agents: [Imported]) {
         sending = false
         unsure = false
+        sent = nil
         done = agents
     }
 

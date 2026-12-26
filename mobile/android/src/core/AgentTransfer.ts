@@ -1,5 +1,5 @@
 import { type InviteLine, refused } from './InviteDesk'
-import { Agent, DecodingError, type JSON, obj, str, utf8Decode } from './Models'
+import { Agent, DecodingError, type JSON, obj, randomUUID, str, utf8Decode } from './Models'
 
 /**
  * What a file of agents may hold (the server's AGENT_FILE): agents, and text as JavaScript counts
@@ -192,6 +192,8 @@ export class FilePreview {
     readonly skills: readonly FileSkill[],
     /** What is in the file and stays out. */
     readonly left: readonly string[],
+    /** The server knows an import asked again, and makes nothing twice. One from before that doesn't say so. */
+    readonly once: boolean,
   ) {}
 
   static decode(json: JSON | null): FilePreview {
@@ -203,6 +205,7 @@ export class FilePreview {
       ),
       rows(o.skills).map((s) => new FileSkill(word(s.name), str(s.was) ?? null, word(s.description), word(s.body))),
       words(o.left),
+      o.once === true,
     )
   }
 }
@@ -241,19 +244,40 @@ async function textOf(source: FileSource): Promise<string> {
   return text
 }
 
+/**
+ * The server's no, explained: nothing was saved. One that failed (FAILED in src/shared/rpc.ts) answers too, and
+ * doesn't know how far it went: that is a doubt, as when no answer comes.
+ */
+const explained = (e: unknown): boolean => refused(e) && !(e instanceof Error && 'code' in e && e.code === 'failed')
+
+/** An import sent: the same file, asked again with the same `clientId`, comes in once. */
+interface Sent {
+  readonly clientId: string
+  readonly text: string
+  readonly names: string
+}
+
+/** Who a preview brings, to tell it from another of the same file. */
+const namesIn = (p: FilePreview): string => JSON.stringify(p.agents.map((a) => [a.handle, a.name]))
+
 /** Reading a file, showing what it brings and, only when the person says so, saving exactly that. */
 export class ImportDesk {
   preview: FilePreview | null = null
   /** A file, or its preview, is on its way. */
   reading = false
   sending = false
-  /** The answer to the import never came: it may be done. Nothing is sent until a new preview (`recheck`), or until the team shows them (`look`). */
+  /**
+   * No one knows if the import was done. The same one can be asked again (`confirm`) where the server makes nothing
+   * twice (`repeats`). On any other, nothing is sent until a new preview (`recheck`). The team may show them first (`look`).
+   */
   unsure = false
   /** Who came in. The first one is the page to open. */
   done: readonly Imported[] | null = null
 
   /** The text of `preview`: what goes up is what was seen. */
   private readonly text!: string | null
+  /** The last import sent. */
+  private readonly sent!: Sent | null
   /** The team before the import. */
   private before: ReadonlySet<string> = new Set()
   /** Goes up at each file: only the last one picked counts. */
@@ -262,6 +286,12 @@ export class ImportDesk {
 
   constructor(private readonly line: TransferLine, private readonly changed: () => void = () => {}) {
     this.keep(null)
+    this.asked(null)
+  }
+
+  /** Whether asking for the import again is safe. */
+  get repeats(): boolean {
+    return this.preview?.once === true
   }
 
   /** Reads this file and asks for its preview. Throws a FileProblem, the server's reason, or that there was no answer. */
@@ -280,20 +310,25 @@ export class ImportDesk {
     await this.read(async () => text)
   }
 
-  /** Saves what the preview shows. Throws the server's no: nothing was saved. */
+  /** Saves what the preview shows, or asks again for the import in doubt. Throws the server's no: this time it saved nothing. */
   async confirm(): Promise<void> {
-    const { text, turn } = this
-    if (this.preview === null || text === null || this.reading || this.sending || this.unsure || this.done !== null) return
+    const { preview, text, turn, unsure } = this
+    if (preview === null || text === null || this.reading || this.sending || this.done !== null || (unsure && !this.repeats)) return
     this.sending = true
-    this.before = new Set(this.line.agents.map((a) => a.id))
+    if (!unsure) this.before = new Set(this.line.agents.map((a) => a.id))
+    const names = namesIn(preview)
+    // The same file with the same names is the import in doubt. Were they here by now, the names would be others.
+    const clientId = this.sent !== null && this.sent.text === text && this.sent.names === names ? this.sent.clientId : randomUUID()
+    this.asked({ clientId, text, names })
     this.changed()
     try {
-      const answer = await this.line.request('importAgentFile', { text })
+      const answer = await this.line.request('importAgentFile', { clientId, text })
       if (turn !== this.turn) return
       this.finish(rows(obj(answer)?.agents).map((a) => ({ id: word(a.id), name: word(a.name) })))
     } catch (e) {
       if (turn !== this.turn) return
-      if (refused(e)) {
+      if (explained(e)) {
+        // Said of this try alone: in doubt over one before it, the doubt stays, and so does the id.
         this.sending = false
         this.changed()
         throw e
@@ -320,6 +355,7 @@ export class ImportDesk {
     this.turn += 1
     this.preview = null
     this.keep(null)
+    this.asked(null)
     this.reading = this.sending = this.unsure = false
     this.changed()
   }
@@ -348,12 +384,17 @@ export class ImportDesk {
 
   private finish(agents: readonly Imported[]): void {
     this.sending = this.unsure = false
+    this.asked(null)
     this.done = agents
     this.changed()
   }
 
   private keep(text: string | null): void {
     Object.defineProperty(this, 'text', { value: text, enumerable: false, configurable: true })
+  }
+
+  private asked(sent: Sent | null): void {
+    Object.defineProperty(this, 'sent', { value: sent, enumerable: false, configurable: true })
   }
 }
 

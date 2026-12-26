@@ -1178,6 +1178,60 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await pruneMade(pool, at + RECEIPT_RETENTION_MS + 1);
         await expect(count()).resolves.toBe(0);
       });
+
+      it("brings them in once when the answer never reaches the phone, through the app's own line", async () => {
+        const boss = await pageOf(owner);
+        const { ImportDesk, Link, fetchHttp } = await phoneApp();
+        const link = new Link(base, owner.id, null, undefined, fetchHttp);
+        const sent: unknown[] = [];
+        let lost = 2;
+        const team: PhoneTeam = {
+          agents: [],
+          // The team stays as it was: only the server can say that they came in.
+          reload: async () => {
+            await Promise.resolve();
+          },
+          request: new Proxy(link.call, {
+            apply: async (call, _team, args: unknown[]): Promise<unknown> => {
+              const answer: unknown = await Reflect.apply(call, link, args);
+              if (args[0] === "importAgentFile") {
+                sent.push(args[1]);
+                lost -= 1;
+                if (lost >= 0) {
+                  throw new Error("the answer was lost");
+                }
+              }
+              return answer;
+            },
+          }),
+        };
+        const hangUp = link.incoming(() => {});
+        try {
+          const desk = new ImportDesk(team);
+          const bytes = new TextEncoder().encode(file(["Faro", "Lia"]));
+          await desk.pick(picked(bytes));
+          await desk.confirm();
+          expect([desk.unsure, desk.repeats, desk.done]).toStrictEqual([
+            true,
+            true,
+            null,
+          ]);
+          await desk.confirm();
+          expect(desk.unsure).toBeTruthy();
+          await desk.confirm();
+          expect(desk.done?.map(({ name }) => name)).toStrictEqual([
+            "Faro",
+            "Lia",
+          ]);
+          expect(sent).toHaveLength(3);
+          expect(new Set(sent.map((p) => JSON.stringify(p))).size).toBe(1);
+          await expect(listed(boss)).resolves.toStrictEqual(
+            desk.done?.map(({ id }) => id).toSorted()
+          );
+        } finally {
+          hangUp();
+        }
+      }, 90_000);
     });
 
     it("takes back what it gave, as long as a file may be", async () => {
