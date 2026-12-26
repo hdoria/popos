@@ -97,6 +97,7 @@ const answers: Answers = {
   connectMyAccount: async () => ({}),
   linkApps: async () => [],
   myDevices: () => [PHONE],
+  saveVaultLogin: () => LOGIN,
   vaultLogins: () => [LOGIN],
 };
 async function fakeCall<M extends Method>(
@@ -168,16 +169,33 @@ const submit = async (): Promise<void> => {
 };
 const key = async (
   name: string,
-  held: { repeat?: boolean; shiftKey?: boolean } = {}
+  held: { repeat?: boolean; shiftKey?: boolean } = {},
+  type = "keydown"
 ): Promise<Event> => {
-  const event = Object.assign(
-    new window.Event("keydown", { cancelable: true }),
-    { key: name, ...held }
-  );
+  const event = Object.assign(new window.Event(type, { cancelable: true }), {
+    key: name,
+    ...held,
+  });
   await doing(() => {
     window.dispatchEvent(event);
   });
   return event;
+};
+// Enter, and what a browser does with it when the page doesn't refuse it: each
+// one, those of a key held down too, presses the button that has the focus.
+const enter = async (repeat = false): Promise<void> => {
+  const event = await key("Enter", { repeat });
+  const here = active();
+  if (event.defaultPrevented || !here.matches("button")) {
+    return;
+  }
+  await press(here);
+  if (here.getAttribute("type") === "submit") {
+    await submit();
+  }
+};
+const letGoOfEnter = async (): Promise<void> => {
+  await key("Enter", {}, "keyup");
 };
 const isStop = (el: Element): boolean =>
   el.matches(TAKES) &&
@@ -204,9 +222,11 @@ beforeEach(() => {
   root = createRoot(document.querySelector("#root")!);
 });
 afterEach(async () => {
+  await letGoOfEnter();
   await doing(() => {
     root.unmount();
   });
+  openDialog(null);
 });
 
 interface Opens {
@@ -307,6 +327,18 @@ describe.each(SHEETS)("$sheet", ({ by, first, leaves, mine, page }) => {
     await press(button(L(leaves), dialog()));
     expect(dialogs()).toHaveLength(0);
     expect(active()).toBe(opener);
+  });
+
+  it("stays closed while the Enter that closed it is held down", async () => {
+    focusOn(button(L(leaves), dialog()));
+    await enter();
+    await enter(true);
+    await enter(true);
+    expect(dialogs()).toHaveLength(0);
+    expect(active()).toBe(opener);
+    await letGoOfEnter();
+    await enter();
+    expect(dialogs()).toHaveLength(1);
   });
 
   it("gives the focus back once a click beside it closes it", async () => {
@@ -414,6 +446,23 @@ function Stacked({ once = false }: { once?: boolean }): ReactNode {
         </Sheet>
       )}
     </>
+  );
+}
+
+// A sheet that its button closes for good.
+function Closing(): ReactNode {
+  const [on, setOn] = useState(true);
+  const close = (): void => {
+    setOn(false);
+  };
+  return (
+    on && (
+      <Sheet title="Pasta" onClose={close}>
+        <button type="button" onClick={close}>
+          fechar
+        </button>
+      </Sheet>
+    )
   );
 }
 
@@ -577,6 +626,26 @@ describe("the focus in a sheet", () => {
     expect(active()).toBe(title());
   });
 
+  it("isn't taken by the sheet as such a window opens over it", async () => {
+    await show(<Asking answered folder="Pasta" />);
+    focused = undefined;
+    openDialog({ id: "g1", kind: "oauth", url: "https://login.example" });
+    await show(<Asking answered folder="Pasta" />);
+    expect(active()).toBe(document.body);
+  });
+
+  it("goes into the sheet on top once such a window goes", async () => {
+    await show(<Stacked />);
+    await press(button("nova"));
+    openDialog({ id: "g1", kind: "oauth", url: "https://login.example" });
+    await show(<Stacked />);
+    focused = undefined;
+    openDialog(null);
+    await show(<Stacked />);
+    expect(dialogs()).toHaveLength(2);
+    expect(active()).toBe(title());
+  });
+
   it("doesn't press a button with an Enter still held down", async () => {
     await show(
       <Sheet title="Pasta" onClose={stay}>
@@ -594,24 +663,115 @@ describe("the focus in a sheet", () => {
     ).toStrictEqual([false, true, false]);
   });
 
-  it("reaches whoever is calling, who is over the sheet", async () => {
-    await show(
-      <>
-        <div className="call-rings">
-          <button type="button">atender</button>
-          <button type="button">recusar</button>
-        </div>
-        <button type="button">atrás</button>
-        <Sheet title="Pasta" onClose={stay}>
-          <button type="button">um</button>
-        </Sheet>
-      </>
+  it("doesn't open the sheet again with the Enter that saved it", async () => {
+    await show(<LeveLogins />);
+    const opener = line("conta.example");
+    await press(opener);
+    focusOn(button(L("ui.leve.logins.save")));
+    await enter();
+    expect(dialogs()).toHaveLength(0);
+    await enter(true);
+    expect(dialogs()).toHaveLength(0);
+    expect(active()).toBe(opener);
+  });
+
+  it("keeps a held Enter from the page the sheet closed into", async () => {
+    await show(<Closing />);
+    focusOn(button("fechar"));
+    await enter();
+    const stopped = vi.spyOn(window.Event.prototype, "stopPropagation");
+    await key("Enter", { repeat: true });
+    expect(stopped).toHaveBeenCalledOnce();
+    stopped.mockRestore();
+  });
+
+  it("leaves nothing listening once a sheet closed and Enter is let go", async () => {
+    // Compared as a browser does: a listener goes only from the phase it is in.
+    const addEventListener = window.addEventListener.bind(window);
+    const removeEventListener = window.removeEventListener.bind(window);
+    const added = vi.fn<typeof addEventListener>(addEventListener);
+    const removed = vi.fn<typeof removeEventListener>(removeEventListener);
+    Object.assign(window, {
+      addEventListener: added,
+      removeEventListener: removed,
+    });
+    await show(<Closing />);
+    focusOn(button("fechar"));
+    await enter();
+    await letGoOfEnter();
+    const gone = removed.mock.calls;
+    const left = added.mock.calls.filter(
+      ([type, listener, how]) =>
+        !gone.some(
+          (call) => call[0] === type && call[1] === listener && call[2] === how
+        )
     );
-    await expect(tab()).resolves.toBe(button("um"));
-    await expect(tab()).resolves.toBe(button("atender"));
-    await expect(tab()).resolves.toBe(button("recusar"));
-    await expect(tab()).resolves.toBe(button("um"));
-    await expect(tab(true)).resolves.toBe(button("recusar"));
+    expect(added.mock.calls.map(([type]) => type)).toContain("keyup");
+    expect(left).toStrictEqual([]);
+    Object.assign(window, { addEventListener, removeEventListener });
+  });
+
+  it.each([
+    {
+      how: "nothing held it down as the sheet closed",
+      leave: async () => {
+        await press(button("fechar"));
+      },
+    },
+    {
+      how: "it was let go before the sheet closed",
+      leave: async () => {
+        await key("Enter");
+        await letGoOfEnter();
+        await press(button("fechar"));
+      },
+    },
+    {
+      how: "it was let go after the sheet closed",
+      leave: async () => {
+        focusOn(button("fechar"));
+        await enter();
+        await letGoOfEnter();
+      },
+    },
+    {
+      how: "it was let go in another program, and pressed again here",
+      leave: async () => {
+        focusOn(button("fechar"));
+        await enter();
+        await key("Enter");
+      },
+    },
+  ])("has a held Enter to itself again when $how", async ({ leave }) => {
+    await show(<Closing />);
+    await leave();
+    expect(dialogs()).toHaveLength(0);
+    const held = await key("Enter", { repeat: true });
+    expect(held.defaultPrevented).toBeFalsy();
+  });
+
+  it.each([
+    { kind: "a link", stop: <a href="#pasta">pasta</a> },
+    { kind: "a field", stop: <input readOnly /> },
+    { kind: "a choice", stop: <select aria-label="pasta" /> },
+    { kind: "a longer text", stop: <textarea /> },
+    {
+      kind: "a slider",
+      stop: (
+        <div aria-label="volume" aria-valuenow={1} role="slider" tabIndex={0} />
+      ),
+    },
+  ])("goes round to $kind", async ({ stop }) => {
+    await show(
+      <Sheet title="Pasta" onClose={stay}>
+        <div id="first">{stop}</div>
+        <button type="button">um</button>
+      </Sheet>
+    );
+    focusOn(button("um"));
+    await expect(tab()).resolves.toBe(
+      document.querySelector("#first")!.firstElementChild
+    );
   });
 
   it("stays where the page sent it as the sheet closed", async () => {

@@ -25,23 +25,54 @@ const isLost = (): boolean => document.activeElement === document.body;
 const keepTab = (box: HTMLElement, event: KeyboardEvent): void => {
   const here = document.activeElement;
   // In the order of the page, with where the focus is even when Tab wouldn't
-  // stop there. Someone calling is over the sheet, and is answered from it.
-  const around = [
-    ...[...box.querySelectorAll<HTMLElement>("*")].filter(
-      (el) => el === here || el.matches(STOP)
-    ),
-    ...document.querySelectorAll<HTMLElement>(
-      ".call-rings button:not(:disabled)"
-    ),
-  ];
+  // stop there.
+  const around = [...box.querySelectorAll<HTMLElement>("*")].filter(
+    (el) => el === here || el.matches(STOP)
+  );
   const at = around.findIndex((el) => el.isSameNode(here));
-  const near = around[at + (event.shiftKey ? -1 : 1)];
-  if (box.contains(here) && near && box.contains(near)) {
+  if (at !== -1 && around[at + (event.shiftKey ? -1 : 1)]) {
     // From one to the next inside the sheet, the browser goes by itself.
     return;
   }
   event.preventDefault();
-  (near ?? around.at(event.shiftKey ? -1 : 0))?.focus();
+  around.at(event.shiftKey ? -1 : 0)?.focus();
+};
+
+// Follows Enter from when a sheet opens, and returns what to call as it closes.
+// An Enter still held down then would press what has the focus by now, as a rule
+// what opened the sheet, and open it again: until it is let go, it does nothing.
+// Space needs none of this: it presses a button only as it is let go.
+const followEnter = (): (() => void) => {
+  let isDown = false;
+  let isClosed = false;
+  const stop = (): void => {
+    window.removeEventListener("keydown", onEnter, true);
+    window.removeEventListener("keyup", onEnter, true);
+  };
+  const onEnter = (event: KeyboardEvent): void => {
+    if (event.key !== "Enter") {
+      return;
+    }
+    if (isClosed && event.repeat) {
+      event.preventDefault();
+      // Nor does it get to the page: a message field sends its draft with Enter.
+      event.stopPropagation();
+      return;
+    }
+    isDown = event.type === "keydown";
+    if (isClosed) {
+      // Let go, or pressed again after it was let go in another program.
+      stop();
+    }
+  };
+  window.addEventListener("keydown", onEnter, true);
+  window.addEventListener("keyup", onEnter, true);
+  return () => {
+    isClosed = true;
+    if (!isDown) {
+      stop();
+    }
+  };
 };
 
 // What opened the sheet may have gone with the one that turned into it: then it
@@ -99,6 +130,7 @@ export function useSheetFocus(): RefCallback<HTMLElement> {
           event.preventDefault();
         }
       };
+      const letEnterGo = followEnter();
       shown.current = box;
       openSheets.push(sheet);
       window.addEventListener("keydown", onKey);
@@ -108,6 +140,7 @@ export function useSheetFocus(): RefCallback<HTMLElement> {
       }
       return () => {
         window.removeEventListener("keydown", onKey);
+        letEnterGo();
         shown.current = null;
         openSheets.splice(openSheets.indexOf(sheet), 1);
         // Once the page is drawn without it, and with what comes in its place.
