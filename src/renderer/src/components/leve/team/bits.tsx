@@ -6,6 +6,7 @@ import type { ReactNode, RefObject } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { Person } from '../../../../../shared/types'
 import { initials, personName, useStore, type State } from '../../../store'
+import { useSheetFocus } from '../use-sheet-focus'
 
 // The warm, pale colours people wear, by who they are: the same person, the same colour, everywhere.
 const FACES = ['#dcd4c7', '#e3ddf5', '#d6e4f2', '#e6dfd2', '#f3dcd6', '#d9ead6', '#f1e3c4', '#d6e9ec', '#ecd9ec', '#dfe3d0', '#e8dccc', '#d8dff0']
@@ -46,6 +47,7 @@ export const othersOf = (s: Pick<State, 'people' | 'you'>): Person[] => s.people
 // A sheet over the page: the page stays behind a veil, Esc or a click outside closes it. `titleRef`: for the sheet to
 // send the focus to its title.
 export function Sheet({ title, titleRef, lead, onClose, children, wide, id = 'lvt-sheet-title', form }: { title: string; titleRef?: RefObject<HTMLHeadingElement | null>; lead?: string; onClose: () => void; children: ReactNode; wide?: boolean; id?: string; form?: () => void }): ReactNode {
+  const box = useSheetFocus()
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' && !e.defaultPrevented) onClose()
@@ -56,7 +58,7 @@ export function Sheet({ title, titleRef, lead, onClose, children, wide, id = 'lv
   const inner = (
     <>
       <div className="lvt-sheet__head">
-        <h2 id={id} ref={titleRef} className="lvt-sheet__title" tabIndex={titleRef && -1}>
+        <h2 id={id} ref={titleRef} className="lvt-sheet__title" tabIndex={-1}>
           {title}
         </h2>
         {lead && <p className="lvt-sheet__lead">{lead}</p>}
@@ -68,6 +70,7 @@ export function Sheet({ title, titleRef, lead, onClose, children, wide, id = 'lv
     <div className="lv-sheet" role="presentation" onClick={onClose}>
       {form ? (
         <form
+          ref={box}
           className={`lv-sheet__box lvt-sheet ${wide ? 'lvt-sheet--wide' : ''}`}
           role="dialog"
           aria-modal="true"
@@ -81,7 +84,7 @@ export function Sheet({ title, titleRef, lead, onClose, children, wide, id = 'lv
           {inner}
         </form>
       ) : (
-        <div className={`lv-sheet__box lvt-sheet ${wide ? 'lvt-sheet--wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={id} onClick={(e) => e.stopPropagation()}>
+        <div ref={box} className={`lv-sheet__box lvt-sheet ${wide ? 'lvt-sheet--wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={id} onClick={(e) => e.stopPropagation()}>
           {inner}
         </div>
       )}

@@ -9,6 +9,9 @@ export interface ReplyAccess {
 
 export type Attempt = 'retry' | 'continue'
 
+/** Why the server cancelled a reply: the routine it ran for changed, someone's access did, or a reason this app doesn't know. */
+export type Refusal = 'routine' | 'access' | 'unknown'
+
 /** The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES). */
 const LASTING = new Set([
   'not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit',
@@ -105,6 +108,13 @@ export class AgentReply {
     if (this.status === 'done') return this.truncated ? 'continue' : null
     if (this.status === 'cancelled' || (this.status === 'failed' && this.reason !== 'revoked')) return 'retry'
     return null
+  }
+
+  /** Null: the server didn't cancel it. By the page's rule (PostgresAgents.tsx said), but for a reason it doesn't know. */
+  get refusal(): Refusal | null {
+    if (this.status !== 'refused') return null
+    if (this.reason === 'interrupted') return 'routine'
+    return this.reason === 'revoked' ? 'access' : 'unknown'
   }
 
   static decode(json: JSON): AgentReply {

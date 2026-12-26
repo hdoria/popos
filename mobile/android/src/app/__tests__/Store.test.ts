@@ -188,6 +188,106 @@ describe('the replies', () => {
   })
 })
 
+describe('another go at a run, when its routine is changed, turned off or deleted', () => {
+  const ended = (more: Record<string, Json> = {}): Json => [
+    reply('r2', 'failed', { reason: 'timeout', ...more }), reply('r1', 'done', { truncated: true, agentId: 'b', ...more }),
+  ]
+  const offered = (): string[] => store.replyAttempts('c', null).map((r) => r.id)
+
+  test('goes at once from the conversation on screen, with nobody asking for it', async () => {
+    server.replies = ended()
+    store.opened('c')
+    await settled()
+    expect(offered()).toEqual(['r2', 'r1'])
+    const open = store.replyAttempts('c', null)[0]!
+
+    server.replies = ended({ attemptUnavailable: true })
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(offered()).toEqual([])
+    expect(store.replyOver('c', null)?.id).toBe('r2')
+    // The sheet that was already open says so too.
+    expect(store.attemptGone(open)).toBe(true)
+    expect(asked('retryAgentReply')).toEqual([])
+    expect(asked('continueAgentReply')).toEqual([])
+  })
+
+  test('stays when the change was to another routine, and nothing is read for a conversation that is not on screen', async () => {
+    server.replies = ended()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(asked('agentReplies')).toEqual([])
+    store.opened('c')
+    await settled()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(asked('agentReplies')).toHaveLength(2)
+    expect(offered()).toEqual(['r2', 'r1'])
+  })
+
+  test('goes also when the news comes while the replies are being read, in whatever order the answers come', async () => {
+    const answers = held('agentReplies')
+    store.opened('c')
+    await settled()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(answers).toHaveLength(2)
+    answers[1]!(ended({ attemptUnavailable: true }))
+    await settled()
+    answers[0]!(ended())
+    await settled()
+    expect(offered()).toEqual([])
+    expect(store.replyOver('c', null)?.id).toBe('r2')
+  })
+
+  test('goes also when the news comes while the whole state is on its way', async () => {
+    server.replies = ended()
+    store.opened('c')
+    await settled()
+    const answers = held('snapshot')
+    void store.reload()
+    await settled()
+    server.replies = ended({ attemptUnavailable: true })
+    await news({ type: 'routines_changed' })
+    await settled()
+    answers[0]!({ you: 'me', postgres: { methods: server.methods!, agents: { service: 'available' } }, conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }] })
+    await settled()
+    expect(offered()).toEqual([])
+  })
+})
+
+describe("a routine's run that found nothing new", () => {
+  const request = (more: Record<string, Json> = {}): Json => ({ id: 'm1', conversationId: 'c', author: { kind: 'routine', id: 'daily' }, text: 'Any news?', at: 1, ...more })
+
+  test('marks its request as soon as the server says so, and no other', async () => {
+    const before = store.revision
+    await news({ type: 'message', message: request() })
+    await news({ type: 'message', message: request({ id: 'm2', at: 2 }) })
+    expect(store.messageById('m1')?.noNews).toBe(false)
+    await vi.waitFor(() => expect(store.revision).toBeGreaterThan(before))
+    const seen = store.revision
+    await news({ type: 'message_changed', message: request({ noNews: true }) })
+    // The screen redraws with it, as with any change to a message.
+    await vi.waitFor(() => expect(store.revision).toBeGreaterThan(seen))
+    expect(store.timeline('c').map((m) => [m.id, m.noNews, m.text])).toEqual([['m1', true, 'Any news?'], ['m2', false, 'Any news?']])
+  })
+
+  test('comes marked with the whole state, also one from before the run ended', async () => {
+    server.snapshot = { messages: [request({ noNews: true })] }
+    await store.reload()
+    expect(store.messageById('m1')?.noNews).toBe(true)
+
+    server.snapshot = {}
+    const answers = held('snapshot')
+    void store.reload()
+    await settled()
+    await news({ type: 'message_changed', message: request({ noNews: true }) })
+    answers[0]!({ you: 'me', conversations: [{ id: 'c', kind: 'channel', name: 'team' }], messages: [request()] })
+    await settled()
+    expect(store.messageById('m1')?.noNews).toBe(true)
+  })
+})
+
 test('what was asked for before signing out does not reach the next session', async () => {
   const late: Record<string, (body: Json) => void> = {}
   const others = line.call

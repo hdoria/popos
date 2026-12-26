@@ -39,6 +39,8 @@ func atWorkAtOpening(_ postgres: JSON?, _ conversations: [Conversation]) -> [AtW
 /// again goes by its id, not the message's.
 public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public enum Attempt: Sendable { case retry, goOn }
+    /// Why the server cancelled it: the routine it ran for changed, someone's access did, or a reason this app doesn't know.
+    public enum Refusal: Sendable { case routine, access, unknown }
 
     public let id: String
     public var agentId: String
@@ -98,6 +100,16 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         if status == "done" { return truncated ? .goOn : nil }
         if status == "cancelled" || (status == "failed" && reason != "revoked") { return .retry }
         return nil
+    }
+
+    /// Nil: the server didn't cancel it. By the page's rule (PostgresAgents.tsx said), but for a reason it doesn't know.
+    public var refusal: Refusal? {
+        guard status == "refused" else { return nil }
+        return switch reason {
+        case "interrupted": .routine
+        case "revoked": .access
+        default: .unknown
+        }
     }
 
     /// What stopping or continuing it sends up.

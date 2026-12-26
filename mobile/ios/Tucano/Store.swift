@@ -437,7 +437,9 @@ final class Store: PreferenceKeeper {
         case .approval(let a): upsert(&approvals, a)
         case .routine(let r): upsert(&routines, r)
         case .routineRemoved(let id): routines.removeAll { $0.id == id }
-        case .routinesChanged: readRoutinesAgain()
+        case .routinesChanged:
+            readRoutinesAgain()
+            loadOpenReplies() // a run can't be tried again once its routine is another one, and nothing else says so
         case .memory(let m): upsert(&memories, m)
         case .memoryRemoved(let id): memories.removeAll { $0.id == id }
         case .connector(let c): upsert(&connectors, c)
