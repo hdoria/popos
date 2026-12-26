@@ -39,13 +39,19 @@ Object.assign(globalThis, {
 Object.assign(document, { oninput: null });
 const ROW = 40;
 const cameToView: Element[] = [];
+// The rows of the conversation, in order, in a test where they take up room.
+const rows: string[] = [];
 Object.assign(window.HTMLElement.prototype, {
   clientHeight: 600,
   // A run is a row under the ones before it, on a list scrolled this far. Everything else is at its top.
   getBoundingClientRect(this: HTMLElement) {
-    const at = [...document.querySelectorAll(".no-news__run")].indexOf(this);
+    const run = [...document.querySelectorAll(".no-news__run")].indexOf(this);
+    const at = run === -1 ? rows.indexOf(this.dataset.id ?? "") : run;
+    if (at === -1) {
+      return { bottom: 0, top: 0 };
+    }
     const { scrollTop } = document.querySelector(".messages") ?? this;
-    return { bottom: 0, top: at === -1 ? 0 : at * ROW - scrollTop };
+    return { bottom: (at + 1) * ROW - scrollTop, top: at * ROW - scrollTop };
   },
   offsetHeight: ROW,
   scrollHeight: 2000,
@@ -80,6 +86,7 @@ const store = await vi.importActual<typeof import("../src/renderer/src/store")>(
 );
 const { MessageList } =
   await import("../src/renderer/src/components/Conversation");
+const { lineKey } = await import("../src/renderer/src/routine-runs");
 const { scopeSession, writeSession } =
   await import("../src/renderer/src/session");
 
@@ -149,6 +156,18 @@ const click = async (element: Element | null | undefined): Promise<void> => {
     await Promise.resolve();
   });
 };
+const scroll = async (top: number): Promise<HTMLElement> => {
+  const list = document.querySelector<HTMLElement>(".messages");
+  if (!list) {
+    throw new Error("The conversation has no list");
+  }
+  await act(async () => {
+    list.scrollTop = top;
+    list.dispatchEvent(new window.Event("scroll"));
+    await Promise.resolve();
+  });
+  return list;
+};
 const head = (): Element | null => document.querySelector(".no-news__head");
 const expanded = (element: Element | null | undefined): string | null =>
   element?.getAttribute("aria-expanded") ?? null;
@@ -162,6 +181,7 @@ describe("the line of a routine's runs with nothing new, on the screen", () => {
     vi.setSystemTime(new Date(DAY + 15 * HOUR));
     kept.clear();
     cameToView.length = 0;
+    rows.length = 0;
     loadOlder.mockClear();
     state = {
       ...store.getState(),
@@ -268,19 +288,50 @@ describe("the line of a routine's runs with nothing new, on the screen", () => {
 
   it("keeps the run being read where it is when the page before puts others above it", async () => {
     await render([c, d], { focus: "c", older: true });
-    const list = document.querySelector<HTMLElement>(".messages");
-    if (!list) {
-      throw new Error("The conversation has no list");
-    }
     // Close enough to the start for the page before to be asked for.
-    list.scrollTop = 200;
-    await act(async () => {
-      list.dispatchEvent(new window.Event("scroll"));
-      await Promise.resolve();
-    });
+    const list = await scroll(200);
     expect(loadOlder).toHaveBeenCalledWith(garden.id);
     await render([a, b, c, d], { focus: "c", older: true });
     expect(list.scrollTop).toBe(200 + 2 * ROW);
+  });
+
+  it("keeps the place someone went on scrolling to while the page before was coming", async () => {
+    let arrived: (() => void) | undefined;
+    loadOlder.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        arrived = resolve;
+      });
+    });
+    await render([c, d], { focus: "c", older: true });
+    await scroll(200);
+    const list = await scroll(50);
+    await render([a, b, c, d], { focus: "c", older: true });
+    expect(list.scrollTop).toBe(50 + 2 * ROW);
+    expect(loadOlder).toHaveBeenCalledOnce();
+    await act(async () => {
+      arrived?.();
+      await Promise.resolve();
+    });
+  });
+
+  it("does not bring the run back into view when its line is drawn again after scrolling away", async () => {
+    const said = Array.from({ length: 90 }, (_, i): Message => ({
+      at: d.at + i,
+      author: { kind: "system" },
+      conversationId: garden.id,
+      id: `said-${i}`,
+      text: `row ${i}`,
+    }));
+    await render([a, b, c, ...said], { focus: "b" });
+    expect(cameToView).toStrictEqual([runs().at(1)]);
+    rows.push(lineKey(a.id), ...said.map((m) => m.id));
+    const list = await scroll(0);
+    Object.assign(list, { scrollHeight: rows.length * ROW });
+    await scroll(1600);
+    expect(head()).toBeNull();
+    await scroll(800);
+    expect(expanded(head())).toBe("true");
+    expect(cameToView).toHaveLength(1);
   });
 
   it("stays open, under the same button and with the right count, as runs come and go", async () => {

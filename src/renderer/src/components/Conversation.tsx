@@ -700,9 +700,10 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
     stick.current = false
-    if (holder?.kind !== 'no-news') {
-      el.scrollIntoView({ block: 'center' })
-    }
+    // Of a line of runs, the one someone came for: a line with a day of them can be taller than the screen.
+    const run = el.querySelector('.no-news__run.is-open')
+    const seen = run ?? el
+    seen.scrollIntoView({ block: 'center' })
     el.classList.add('is-flash')
     const t = setTimeout(() => el.classList.remove('is-flash'), 1800)
     return () => clearTimeout(t)
@@ -768,6 +769,14 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   }, [first, oldest])
 
   const more = (el: HTMLDivElement): void => {
+    // Still on the way: where someone goes on scrolling to meanwhile is the place to keep.
+    const was = before.current
+    if (was) {
+      was.top = el.scrollTop
+      if (was.y !== undefined && was.row?.isConnected === true) {
+        was.y = was.row.getBoundingClientRect().top
+      }
+    }
     if (loading || windowed.top || el.scrollTop > 800 || (!start && !older)) return
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
@@ -1915,19 +1924,13 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
       setShownRun(target)
     }
   }
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (target !== undefined) {
-      box.current?.querySelector('.no-news__run.is-open')?.scrollIntoView({ block: 'center' })
-    }
-  }, [target])
   const quiet = line.runs.filter(foundNothing).length
   const failed = line.runs.length - quiet
   const what = L('ui.conversation.quietRunsWithNothingNew', { quiet }) + (failed ? L('ui.conversation.failedFailed', { failed }) : '')
   const dots = line.runs.slice(-MAX_DOTS)
   return (
     <div className={`no-news ${open ? 'is-open' : ''}`} data-id={line.key}>
-      <div className="no-news__box" ref={box}>
+      <div className="no-news__box">
         <button className="no-news__head" aria-expanded={open} onClick={() => setOpen(!open)}>
           <Icon name="clock" size={14} />
           <span className="no-news__name">{line.name}</span>
