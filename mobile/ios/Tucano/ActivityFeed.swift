@@ -22,13 +22,14 @@ private enum WorkState: String, Identifiable, CaseIterable {
         case .failed: Theme.danger
         }
     }
-    static func of(_ m: Message) -> Self {
-        guard let r = m.run else { return .all }
-        if r.isWorking { return .active }
-        if r.status == "done" { return .done }
-        if r.wasCut { return .failed }
-        return .blocked
-    }
+}
+
+/// Work under way, which has no message yet, or what an agent wrote.
+private enum Entry: Identifiable {
+    case work(AtWork, Int), message(Message)
+    var id: String { switch self { case .work(_, let i): "work|\(i)"; case .message(let m): m.id } }
+    /// When it was written; what is under way is now.
+    var at: Double { switch self { case .work: .infinity; case .message(let m): m.at } }
 }
 
 struct WorkSummary: View {
@@ -36,7 +37,7 @@ struct WorkSummary: View {
     @State private var filter: WorkState?
     var body: some View {
         let start = Calendar.current.startOfDay(for: .now).timeIntervalSince1970 * 1000
-        let delivered = store.messages.values.filter { $0.at >= start && $0.run?.status == "done" }.count
+        let delivered = store.recentWork.filter { $0.at >= start && store.state(of: $0) == .done }.count
         HStack(spacing: 0) {
             metric(store.waitingCount, "Pendências", "tray.fill", Theme.actionText) { store.go(.inbox) }
             Divider().frame(height: 34)
@@ -73,9 +74,9 @@ struct ActivityFeed: View {
                     Button("Ver tudo") { showing = true }.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.actionText)
                 }
                 VStack(spacing: 0) {
-                    ForEach(latest.prefix(3)) { m in
-                        if m.id != latest.first?.id { Divider() }
-                        ActivityRow(message: m)
+                    ForEach(latest.prefix(3)) { e in
+                        if e.id != latest.first?.id { Divider() }
+                        ActivityRow(entry: e)
                     }
                 }.padding(.horizontal, 15).background(Theme.panel, in: RoundedRectangle(cornerRadius: 22))
             }
@@ -95,8 +96,16 @@ struct ActivityFeed: View {
 }
 
 private extension Store {
-    var recentWork: [Message] {
-        messages.values.filter { $0.run != nil && $0.author.agentId != nil }.sorted { $0.at > $1.at }
+    /// What is under way first, then what was written, the newest first.
+    var recentWork: [Entry] {
+        working.enumerated().map { Entry.work($1, $0) }
+            + messages.values.filter { $0.author.agentId != nil && ($0.failed || $0.asked || $0.isAnswer) }.sorted { $0.at > $1.at }.map(Entry.message)
+    }
+
+    func state(of e: Entry) -> WorkState {
+        guard case .message(let m) = e else { return .active }
+        if m.failed { return .failed }
+        return m.asked && asked(by: m.id) != nil ? .blocked : .done
     }
 }
 
@@ -107,9 +116,9 @@ private struct ActivityList: View {
     let today: Bool
     init(initial: WorkState) { _selected = State(initialValue: initial); today = initial == .done }
     var body: some View {
+        let start = Calendar.current.startOfDay(for: .now).timeIntervalSince1970 * 1000
         let rows = store.recentWork.filter {
-            (selected == .all || WorkState.of($0) == selected) &&
-            (!today || Calendar.current.isDateInToday(Date(timeIntervalSince1970: $0.at / 1000)))
+            (selected == .all || store.state(of: $0) == selected) && (!today || $0.at >= start)
         }
         NavigationStack {
             ScrollView {
@@ -121,8 +130,8 @@ private struct ActivityList: View {
                     }.padding(.horizontal,20)
                 }
                 LazyVStack(spacing: 0) {
-                    ForEach(rows) { m in
-                        ActivityRow(message: m) { dismiss() }
+                    ForEach(rows) { e in
+                        ActivityRow(entry: e) { dismiss() }
                         Divider()
                     }
                     if rows.isEmpty { Text("Nenhuma atividade nesse filtro.").foregroundStyle(Theme.text2).padding(.top,40) }
@@ -136,30 +145,47 @@ private struct ActivityList: View {
 
 private struct ActivityRow: View {
     @Environment(Store.self) private var store
-    let message: Message
+    let entry: Entry
     var close: (() -> Void)? = nil
     var body: some View {
-        let m = message, state = WorkState.of(m)
-        let agent = store.agent(m.author.agentId)
-        let step = m.run?.steps.last?.label
+        let state = store.state(of: entry)
+        let agent = store.agent(agentId)
         Button {
             close?()
-            store.openResult(m)
+            switch entry {
+            case .work(let w, _): store.openWork(w)
+            case .message(let m): store.openResult(m)
+            }
         } label: {
             HStack(spacing: 11) {
-                AgentFace(agent: agent, size: 36)
+                AgentFace(agent: agent, size: 36, working: state == .active)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 5) {
                         Text(agent?.name ?? "Tucano").font(.subheadline.weight(.bold))
                         Circle().fill(state.tint).frame(width: 6,height: 6)
                         Text(state.label).font(.caption.weight(.medium)).foregroundStyle(Theme.text2)
                         Spacer()
-                        Text(Date(timeIntervalSince1970: m.at / 1000), style: .relative).font(.caption2).foregroundStyle(Theme.text3)
+                        if case .message(let m) = entry {
+                            Text(Date(timeIntervalSince1970: m.at / 1000), style: .relative).font(.caption2).foregroundStyle(Theme.text3)
+                        }
                     }.lineLimit(1)
-                    Text((state == .active ? step : nil) ?? (m.text.isEmpty ? step ?? state.label : m.text))
-                        .font(.subheadline).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(line(state)).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)
                 }
             }.padding(.vertical,14).contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+
+    private var agentId: String? {
+        switch entry {
+        case .work(let w, _): w.agentId
+        case .message(let m): m.author.agentId
+        }
+    }
+
+    private func line(_ state: WorkState) -> String {
+        switch entry {
+        case .work(let w, _): Activity.word(w)
+        case .message(let m): m.text.isEmpty ? state.label : m.text
+        }
     }
 }

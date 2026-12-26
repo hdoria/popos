@@ -1,14 +1,8 @@
 {
-  "%@ pergunta a %@": "%@ asks %@",
-  "%@ pergunta a você": "%@ asks you",
-  "%@ perguntou a %@": "%@ asked %@",
-  "%@ perguntou a você": "%@ asked you",
   "(pulou)": "(skipped)",
   "Anterior": "Previous",
-  "Com uma resposta escrita, logo abaixo.": "With a written answer, just below.",
   "Confira antes de enviar": "Check before sending",
   "Escreva sua resposta…": "Write your answer…",
-  "Esperando %@": "Waiting for %@",
   "Marque quantas quiser": "Tick as many as you like",
   "Mudar esta resposta": "Change this answer",
   "Não consegui enviar as respostas.": "I couldn't send the answers.",
@@ -17,11 +11,6 @@
   "Pergunta": "Question",
   "Próxima": "Next",
   "Respondendo no lugar de %@": "Answering for %@",
-  "Responder no lugar de %@": "Answer for %@",
-  "Respondida": "Answered",
-  "Respondida por %@": "Answered by %@",
   "Toque numa opção": "Tap an option",
-  "Toque numa resposta pra mudar": "Tap an answer to change it",
-  "respondida em texto": "answered in text",
-  "respondida na mensagem abaixo": "answered in the message below"
+  "Toque numa resposta pra mudar": "Tap an answer to change it"
 }

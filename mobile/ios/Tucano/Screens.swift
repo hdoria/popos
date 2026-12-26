@@ -141,15 +141,15 @@ struct ChatsScreen: View {
 
     private func writer(_ c: Conversation) -> String? {
         if !c.isChannel { return store.agent(c.name)?.name }
-        let busy = c.members.filter(store.isWorking).compactMap { store.agent($0)?.name }
+        let busy = store.workingIn(c.id).compactMap { store.agent($0)?.name }
         return busy.count > 1 ? String(localized: "\(busy[0]) e mais \(busy.count - 1)") : busy.first
     }
 
     private func row(_ c: Conversation) -> some View {
         let last = store.last(in: c.id)
         let author = last.flatMap { store.agent($0.author.agentId) }
-        let busy = c.isChannel ? c.members.contains(where: store.isWorking) : store.isWorking(c.name)
-        let run = store.working.first { $0.conversationId == c.id }?.run
+        let work = store.working.first { $0.conversationId == c.id }
+        let busy = work != nil
         return HStack(spacing: 14) {
             face(c, busy)
             VStack(alignment: .leading, spacing: 2) {
@@ -163,8 +163,8 @@ struct ChatsScreen: View {
                     if let last { Text(When.ago(last.at)).font(.system(size: 13)).foregroundStyle(c.unread > 0 ? Theme.actionText : Theme.text3) }
                 }
                 HStack(spacing: 8) {
-                    if busy {
-                        let word = Activity.word(run)
+                    if let work {
+                        let word = Activity.word(work)
                         Text(c.isChannel ? writer(c).map { "\($0) · \(word)" } ?? word : word)
                             .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.actionText).lineLimit(1)
                             .contentTransition(.opacity)
@@ -210,7 +210,7 @@ struct ChatsScreen: View {
         let inChannel = store.conversation(m.conversationId)?.isChannel == true
         let who = store.isMine(m.author) ? String(localized: "Você") : m.author.personId.map { store.name(ofPerson: $0) } ?? (inChannel ? author?.name : nil)
         let text = m.text.replacingOccurrences(of: #"[*_`#>]"#, with: "", options: .regularExpression).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        let shown = text.isEmpty ? (m.run?.isWorking == true ? String(localized: "trabalhando…") : "…") : text
+        let shown = text.isEmpty ? "…" : text
         guard let who else { return Text(verbatim: shown) }
         return Text(verbatim: "\(who): ").fontWeight(.semibold).foregroundStyle(Theme.text) + Text(verbatim: shown)
     }
@@ -314,7 +314,7 @@ struct TeamScreen: View {
     @ViewBuilder private var action: some View {
         switch part {
         case 1:
-            if store.isAdmin {
+            if store.startsInvites {
                 Button { inviting = true } label: { round("person.badge.plus") }.accessibilityLabel("Convidar")
             }
         case 2:
@@ -430,7 +430,7 @@ struct AgentScreen: View {
                 VStack(spacing: 0) {
                     hero(a)
                     VStack(alignment: .leading, spacing: 22) {
-                        if let last = store.messages.values.filter({ $0.author.agentId == a.id && $0.run?.status == "done" && !$0.text.isEmpty }).max(by: { $0.at < $1.at }) {
+                        if let last = store.messages.values.filter({ $0.author.agentId == a.id && $0.isAnswer }).max(by: { $0.at < $1.at }) {
                             Button { store.openResult(last) } label: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack {
@@ -449,6 +449,7 @@ struct AgentScreen: View {
                         month(a)
                         tools(a)
                         routines(a)
+                        AgentMemoriesOf(agent: a).id(a.id)
                         let computer = a.computer && store.serves("computerAction")
                         let browser = store.browsers[a.id] != nil && store.serves("browserAction", "browserInput")
                         if computer || browser {
@@ -552,7 +553,7 @@ struct AgentScreen: View {
     /// Este mês: the requests it took, and how much of its limit it used.
     private func month(_ a: Agent) -> some View {
         let start = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .distantPast
-        let replies = store.messages.values.filter { $0.author.agentId == a.id && $0.run != nil && $0.date >= start }.count
+        let replies = store.messages.values.filter { $0.author.agentId == a.id && $0.isAnswer && $0.date >= start }.count
         let share = a.limit > 0 ? min(a.used / a.limit, 1) : 0
         return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Este mês"))
@@ -767,11 +768,14 @@ struct RoutinesScreen: View {
     }
 }
 
-/// Every approval, decided or not.
+/// The memories waiting for a yes, then every approval, decided or not.
 struct ApprovalsScreen: View {
     @Environment(Store.self) private var store
     var body: some View {
         List {
+            ForEach(store.proposedMemories()) { r in
+                Section { MemoryProposal(reply: r).padding(.vertical, 6).listRowBackground(Theme.panel) }
+            }
             ForEach(store.approvals.sorted { $0.createdAt > $1.createdAt }) { a in
                 HStack(spacing: 12) {
                     AgentFace(agent: store.agent(a.agentId), size: 30)

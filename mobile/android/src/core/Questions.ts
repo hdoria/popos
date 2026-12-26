@@ -1,5 +1,5 @@
 import { L } from './L'
-import { type Decodable, type Init, type JSON, DecodingError, Decodable as D, deepEqual, keyed, listOf, type Run } from './Models'
+import { type Decodable, type Init, type JSON, DecodingError, Decodable as D, deepEqual, keyed, listOf } from './Models'
 
 // What an agent asks with ask_user (src/shared/questions.ts): one to four decisions, each a single
 // choice, a multiple choice or a free text. The answers are kept on the asking message, one per
@@ -178,14 +178,6 @@ const isEmpty = (s: string | null | undefined) => s === null || s === undefined 
 
 export const Decisions = {
   MAX_QUESTION_LENGTH: 200,
-
-  /** Messages saved before decisions existed have a question string: it reads as one text decision. */
-  of(run: Run | null | undefined): Decision[] {
-    if (run === null || run === undefined) return []
-    if (run.questions.length > 0) return run.questions
-    const q = run.question
-    return q !== null && q.length > 0 ? [new Decision({ question: q, kind: Decision.TEXT })] : []
-  },
 
   isAnswered(answer: Answer | null | undefined): boolean {
     return (

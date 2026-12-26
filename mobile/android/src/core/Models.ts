@@ -1,7 +1,8 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
 import { AgentAccess } from './AgentAccess'
-import type { ReplyAccess } from './Replies'
+import { proposedAtOpening } from './Proposals'
+import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
 import { Served } from './Served'
 
 // What the server's core sends, as its own page reads it (src/shared/types.ts). Read leniently:
@@ -546,313 +547,7 @@ export const Author = {
   },
 }
 
-export type StepInit = Init<Step>
-
-export class Step {
-  readonly id: string
-  readonly label: string
-  readonly detail: string | null
-  readonly note: string | null
-  /** running | done | error */
-  readonly status: string
-  readonly ms: number | null
-
-  constructor(f: StepInit = {}) {
-    this.id = f.id ?? randomUUID()
-    this.label = f.label ?? ''
-    this.detail = f.detail ?? null
-    this.note = f.note ?? null
-    this.status = f.status ?? 'done'
-    this.ms = f.ms ?? null
-  }
-
-  copy(p: Partial<StepInit> = {}): Step {
-    return new Step({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): Step {
-    const c = keyed(json)
-    return new Step({
-      id: c.str('id') ?? randomUUID(),
-      label: c.str('label', ''),
-      detail: c.str('detail'),
-      note: c.str('note'),
-      status: c.str('status', 'done'),
-      ms: c.dbl('ms'),
-    })
-  }
-
-  static list: Decodable<Step[]> = (json) => listOf(Step)(json)
-}
-
-export type ReceiptInit = Init<Receipt>
-
-export class Receipt {
-  readonly model: string
-  readonly inputTokens: number
-  readonly outputTokens: number
-  readonly ms: number
-  readonly apiCostUsd: number | null
-
-  constructor(f: ReceiptInit = {}) {
-    this.model = f.model ?? ''
-    this.inputTokens = f.inputTokens ?? 0
-    this.outputTokens = f.outputTokens ?? 0
-    this.ms = f.ms ?? 0
-    this.apiCostUsd = f.apiCostUsd ?? null
-  }
-
-  copy(p: Partial<ReceiptInit> = {}): Receipt {
-    return new Receipt({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): Receipt {
-    const c = keyed(json)
-    return new Receipt({
-      model: c.str('model', ''),
-      inputTokens: c.dbl('inputTokens', 0),
-      outputTokens: c.dbl('outputTokens', 0),
-      ms: c.dbl('ms', 0),
-      apiCostUsd: c.dbl('apiCostUsd'),
-    })
-  }
-
-  static list: Decodable<Receipt[]> = (json) => listOf(Receipt)(json)
-}
-
-export type AskRefInit = Init<AskRef, never, 'workThread'>
-
-/** Where a piece of handed work lives (a thread, opened by `rootId`), on the messages around it. */
-export class AskRef {
-  readonly id: string
-  /** The agent doing it. */
-  readonly to: string
-  readonly conversationId: string
-  readonly rootId: string
-  /** The thread it's worked in, when asked inside another's (rootId is then the asking message). */
-  readonly threadId: string | null
-  /** "result": the message that brought the answer back to where it was asked. */
-  readonly back: string | null
-
-  constructor(f: AskRefInit = {}) {
-    this.id = f.id ?? ''
-    this.to = f.to ?? ''
-    this.conversationId = f.conversationId ?? ''
-    this.rootId = f.rootId ?? ''
-    this.threadId = f.threadId ?? null
-    this.back = f.back ?? null
-  }
-
-  /** The thread the work happens in: its own, or the one it was asked inside. */
-  get workThread(): string {
-    return this.threadId ?? this.rootId
-  }
-
-  copy(p: Partial<AskRefInit> = {}): AskRef {
-    return new AskRef({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): AskRef {
-    const c = keyed(json)
-    return new AskRef({
-      id: c.str('id', ''),
-      to: c.str('to', ''),
-      conversationId: c.str('conversationId', ''),
-      rootId: c.str('rootId', ''),
-      threadId: c.str('threadId'),
-      back: c.str('back'),
-    })
-  }
-
-  static list: Decodable<AskRef[]> = (json) => listOf(AskRef)(json)
-}
-
-export type AskInit = Init<Ask, 'id', 'isOpen' | 'workThread'>
-
-/**
- * Work an agent handed to one below it: a thread in that one's channel (or DM), which goes back to
- * where it was asked from when it ends.
- */
-export class Ask {
-  readonly id: string
-  readonly from: string
-  readonly to: string
-  readonly conversationId: string
-  readonly rootId: string
-  readonly text: string
-  /** open | done | failed | cancelled */
-  readonly state: string
-  /** The message with a question that waits on whoever asked. */
-  readonly asking: string | null
-  /** The approval its work last stopped on (Tucano 0.2.34): shown, and approved, where it was asked. */
-  readonly approval: string | null
-  /** The thread it's worked in, when asked inside another's. */
-  readonly threadId: string | null
-  readonly createdAt: number
-  readonly dueAt: number | null
-
-  constructor(f: AskInit) {
-    this.id = f.id
-    this.from = f.from ?? ''
-    this.to = f.to ?? ''
-    this.conversationId = f.conversationId ?? ''
-    this.rootId = f.rootId ?? ''
-    this.text = f.text ?? ''
-    this.state = f.state ?? 'open'
-    this.asking = f.asking ?? null
-    this.approval = f.approval ?? null
-    this.threadId = f.threadId ?? null
-    this.createdAt = f.createdAt ?? 0
-    this.dueAt = f.dueAt ?? null
-  }
-
-  get isOpen(): boolean {
-    return this.state === 'open'
-  }
-
-  /** The thread the work happens in: its own, or the one it was asked inside. */
-  get workThread(): string {
-    return this.threadId ?? this.rootId
-  }
-
-  copy(p: Partial<AskInit> = {}): Ask {
-    return new Ask({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): Ask {
-    const c = keyed(json)
-    return new Ask({
-      id: c.need('id', Decodable.string),
-      from: c.str('from', ''),
-      to: c.str('to', ''),
-      conversationId: c.str('conversationId', ''),
-      rootId: c.str('rootId', ''),
-      text: c.str('text', ''),
-      state: c.str('state', 'open'),
-      asking: c.str('asking'),
-      approval: c.str('approval'),
-      threadId: c.str('threadId'),
-      createdAt: c.dbl('createdAt', 0),
-      dueAt: c.dbl('dueAt'),
-    })
-  }
-
-  static list: Decodable<Ask[]> = (json) => listOf(Ask)(json)
-}
-
-export type RunInit = Init<Run, never, 'isWorking' | 'needsMe' | 'wasCut'>
-
-export class Run {
-  readonly status: string
-  readonly steps: Step[]
-  readonly receipt: Receipt | null
-  readonly approvalId: string | null
-  readonly error: string | null
-  /** Asked with ask_user, as plain text (every decision, numbered): read the decisions with Decisions.of. */
-  readonly question: string | null
-  /** The same decisions, structured (one to four, with options). */
-  readonly questions: Decision[]
-  /** What was answered on the card so far, by decision, before sending. */
-  readonly answers: (Answer | null)[] | null
-  /** The reply had text of its own, beyond the decisions answered on the card. */
-  readonly answeredInText: boolean
-  /** The message that sent the decisions answered on the card. */
-  readonly answerMessage: string | null
-  /** What that message had beyond them, written in the message box. */
-  readonly answerTyped: string | null
-  /** The person the question is for (unset: whoever asked the agent). */
-  readonly askedTo: string | null
-  /** The person's message it answers. */
-  readonly replyTo: string | null
-  /** Who answered its question. */
-  readonly answeredBy: string | null
-  /** Handed work this message belongs to (the request itself, or what came back from it). */
-  readonly ask: AskRef | null
-  /** What this reply handed to the agents below. */
-  readonly asks: AskRef[]
-
-  constructor(f: RunInit = {}) {
-    this.status = f.status ?? 'done'
-    this.steps = f.steps ?? []
-    this.receipt = f.receipt ?? null
-    this.approvalId = f.approvalId ?? null
-    this.error = f.error ?? null
-    this.question = f.question ?? null
-    this.questions = f.questions ?? []
-    this.answers = f.answers ?? null
-    this.answeredInText = f.answeredInText ?? false
-    this.answerMessage = f.answerMessage ?? null
-    this.answerTyped = f.answerTyped ?? null
-    this.askedTo = f.askedTo ?? null
-    this.replyTo = f.replyTo ?? null
-    this.answeredBy = f.answeredBy ?? null
-    this.ask = f.ask ?? null
-    this.asks = f.asks ?? []
-  }
-
-  get isWorking(): boolean {
-    return this.status === 'working'
-  }
-
-  get needsMe(): boolean {
-    return this.status === 'waiting_input' || this.status === 'waiting_approval'
-  }
-
-  /** A reply the app cut, rather than one that ran to its own end. */
-  get wasCut(): boolean {
-    return ['stopped', 'interrupted', 'failed'].includes(this.status)
-  }
-
-  copy(p: Partial<RunInit> = {}): Run {
-    return new Run({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): Run {
-    const c = keyed(json)
-    return new Run({
-      status: c.str('status', 'done'),
-      steps: c.value('steps', [], Step.list),
-      receipt: c.maybe('receipt', Receipt),
-      approvalId: c.str('approvalId'),
-      error: c.str('error'),
-      question: c.str('question'),
-      questions: c.value('questions', [], Decision.list),
-      answers: c.maybe('answers', Answer.slots),
-      answeredInText: c.bool('answeredInText', false),
-      answerMessage: c.str('answerMessage'),
-      answerTyped: c.str('answerTyped'),
-      askedTo: c.str('askedTo'),
-      replyTo: c.str('replyTo'),
-      answeredBy: c.str('answeredBy'),
-      ask: c.maybe('delegation', AskRef),
-      asks: c.value('delegations', [], AskRef.list),
-    })
-  }
-
-  static list: Decodable<Run[]> = (json) => listOf(Run)(json)
-}
-
-export type MessageInit = Init<Message, 'id', 'date'>
+export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer'>
 
 export class Message {
   readonly id: string
@@ -866,8 +561,11 @@ export class Message {
   readonly author: Author
   readonly text: string
   readonly at: number
-  readonly run: Run | null
   readonly threadId: string | null
+  /** A note left in place of an answer: the reply failed. */
+  readonly failed: boolean
+  /** A question the agent asked, whose answer the inbox takes. */
+  readonly asked: boolean
 
   constructor(f: MessageInit) {
     this.id = f.id
@@ -878,12 +576,18 @@ export class Message {
     this.author = f.author ?? Author.System
     this.text = f.text ?? ''
     this.at = f.at ?? 0
-    this.run = f.run ?? null
     this.threadId = f.threadId ?? null
+    this.failed = f.failed ?? false
+    this.asked = f.asked ?? false
   }
 
   get date(): Date {
     return new Date(Math.trunc(this.at))
+  }
+
+  /** What an agent wrote in answer: not a note that it failed, nor a question of its own. */
+  get isAnswer(): boolean {
+    return this.author.kind === 'agent' && !this.failed && !this.asked && this.text.length > 0
   }
 
   copy(p: Partial<MessageInit> = {}): Message {
@@ -908,8 +612,9 @@ export class Message {
       // It comes without words: every place that shows a message says so.
       text: deleted ? L.t('Mensagem apagada') : c.str('text', ''),
       at: c.dbl('at', 0),
-      run: c.maybe('run', Run),
       threadId: c.str('threadId'),
+      failed: c.bool('failed', false),
+      asked: c.bool('asked', false),
     })
   }
 
@@ -1278,19 +983,15 @@ export class ConnectorTool {
 
 export type SkillInit = Init<Skill, 'id'>
 
-/** A recipe agents follow for a kind of task. One an agent proposes waits for the person. */
+/** A recipe agents follow for a kind of task. */
 export class Skill {
   readonly id: string
   readonly name: string
   readonly description: string
   readonly body: string
   readonly agents: string[]
-  /** active, pending, archived */
+  /** active, archived */
   readonly state: string
-  readonly replaces: string | null
-  readonly proposedBy: string | null
-  readonly reason: string | null
-  readonly source: string | null
   readonly updatedAt: number
 
   constructor(f: SkillInit) {
@@ -1300,10 +1001,6 @@ export class Skill {
     this.body = f.body ?? ''
     this.agents = f.agents ?? []
     this.state = f.state ?? 'active'
-    this.replaces = f.replaces ?? null
-    this.proposedBy = f.proposedBy ?? null
-    this.reason = f.reason ?? null
-    this.source = f.source ?? null
     this.updatedAt = f.updatedAt ?? 0
   }
 
@@ -1324,10 +1021,6 @@ export class Skill {
       body: c.str('body', ''),
       agents: c.strs('agents'),
       state: c.str('state', 'active'),
-      replaces: c.str('replaces'),
-      proposedBy: c.str('proposedBy'),
-      reason: c.str('reason'),
-      source: c.str('source'),
       updatedAt: c.dbl('updatedAt', 0),
     })
   }
@@ -1546,12 +1239,14 @@ export class Snapshot {
   readonly needsName: boolean
   readonly inbox: Inbox | null
   /** Work handed down the tree, open or just ended; none from an older server. */
-  readonly asks: Ask[]
   readonly replies: ReplyAccess
+  readonly atWork: AtWork[]
   /** The methods it answers: an older server sends no list at all. */
   readonly served: Served
   /** What this person may do with agents. */
   readonly agentAccess: AgentAccess
+  /** The conversations with a proposal waiting for this person. */
+  readonly proposedIn: string[]
 
   constructor(f: SnapshotInit = {}) {
     this.since = f.since ?? null
@@ -1573,10 +1268,11 @@ export class Snapshot {
     this.you = f.you ?? null
     this.needsName = f.needsName ?? false
     this.inbox = f.inbox ?? null
-    this.asks = f.asks ?? []
     this.replies = f.replies ?? { available: false, paused: false }
+    this.atWork = f.atWork ?? []
     this.served = f.served ?? new Served()
     this.agentAccess = f.agentAccess ?? new AgentAccess()
+    this.proposedIn = f.proposedIn ?? []
   }
 
   copy(p: Partial<SnapshotInit> = {}): Snapshot {
@@ -1591,12 +1287,14 @@ export class Snapshot {
     const c = keyed(json)
     const bounds = obj(c.maybe('since', Decodable.json))
     const settings = c.value('settings', new Settings(), Settings)
-    const agentAccess = AgentAccess.decode(at(obj(at(c.o, 'postgres')), 'agents') ?? null)
+    const conversations = c.value('conversations', [], Conversation.list)
+    const postgres = at(c.o, 'postgres')
+    const agentAccess = AgentAccess.decode(at(obj(postgres), 'agents') ?? null)
     return new Snapshot({
       since: bounds ? Object.fromEntries(Object.entries(bounds).filter((pair): pair is [string, number] => typeof pair[1] === 'number')) : null,
       settings,
       agents: c.value('agents', [], Agent.list),
-      conversations: c.value('conversations', [], Conversation.list),
+      conversations,
       messages: c.value('messages', [], Message.list),
       approvals: c.value('approvals', [], Approval.list),
       routines: c.value('routines', [], Routine.list),
@@ -1612,10 +1310,11 @@ export class Snapshot {
       you: c.str('you'),
       needsName: c.bool('needsName', false),
       inbox: c.maybe('inbox', Inbox),
-      asks: c.value('delegations', [], Ask.list),
       replies: { available: agentAccess.answers, paused: at(settings.raw, 'paused') === true },
+      atWork: atWorkAtOpening(postgres, conversations),
       served: c.maybe('postgres', Served) ?? new Served(),
       agentAccess,
+      proposedIn: proposedAtOpening(at(c.o, 'postgres')),
     })
   }
 
@@ -1641,6 +1340,8 @@ export class Person {
   readonly devices: number | null
   /** A data URL. */
   readonly picture: string | null
+  /** A member who sees only what was picked for them (src/shared/access.ts restricted). */
+  readonly limited: boolean
 
   constructor(f: PersonInit) {
     this.id = f.id
@@ -1652,6 +1353,7 @@ export class Person {
     this.seenAt = f.seenAt ?? null
     this.devices = f.devices ?? null
     this.picture = f.picture ?? null
+    this.limited = f.limited ?? false
   }
 
   get isAdmin(): boolean {
@@ -1706,6 +1408,7 @@ export class Person {
       seenAt: c.dbl('seenAt'),
       devices: c.int('devices'),
       picture: c.str('picture'),
+      limited: c.str('role') === 'member' && at(obj(at(c.o, 'access')) ?? {}, 'mode') === 'picked',
     })
   }
 
@@ -2561,41 +2264,6 @@ export class WikiReview {
 }
 
 // from the server's own Claude Code and Codex
-
-export type LocalSkillInit = Init<LocalSkill, 'source' | 'name', 'id'>
-
-export class LocalSkill {
-  readonly source: string
-  readonly name: string
-  readonly description: string | null
-  readonly origin: string | null
-
-  constructor(f: LocalSkillInit) {
-    this.source = f.source
-    this.name = f.name
-    this.description = f.description ?? null
-    this.origin = f.origin ?? null
-  }
-
-  get id(): string {
-    return this.source
-  }
-
-  copy(p: Partial<LocalSkillInit> = {}): LocalSkill {
-    return new LocalSkill({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): LocalSkill {
-    const c = keyed(json, true)
-    return new LocalSkill({ source: c.need('source', Decodable.string), name: c.need('name', Decodable.string), description: c.str('description'), origin: c.str('origin') })
-  }
-
-  static list: Decodable<LocalSkill[]> = (json) => listOf(LocalSkill)(json)
-}
 
 export type HarnessMcpInit = Init<HarnessMcp, 'key' | 'name', 'id'>
 

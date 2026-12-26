@@ -12,6 +12,7 @@ import { t } from '../ui/L10n';
 import { Screen, Sheet } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
+import { MemoryProposal } from './Proposals';
 
 // An agent's request to act: the card that shows it (Components.swift's ApprovalCard), the sheet that
 // decides it (ApprovalSheet.swift), and the list of all of them (Screens.swift's ApprovalsScreen).
@@ -392,7 +393,7 @@ function ArgsCard({ all, expanded, toggle, style }: { all: Arg[]; expanded: bool
   );
 }
 
-/** Every approval this Tucano has seen, newest first, and how each ended. */
+/** The memories waiting for a yes, then every approval this Tucano has seen, newest first, and how each ended. */
 export function ApprovalsScreen() {
   const store = useStore();
   const nav = useNav();
@@ -400,7 +401,12 @@ export function ApprovalsScreen() {
   const all = [...store.approvals].sort((a, b) => b.createdAt - a.createdAt);
   return (
     <Screen title={t('Aprovações')} onBack={() => nav.back()}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12 }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 14 }}>
+        {store.proposedMemories().map((r) => (
+          <View key={'m' + r.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
+            <MemoryProposal reply={r} />
+          </View>
+        ))}
         {all.length > 0 ? (
           <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 22 }}>
             {all.map((a, i) => (

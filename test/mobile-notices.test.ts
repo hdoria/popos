@@ -20,9 +20,6 @@ const EXCEPTIONS: Record<string, string[]> = {
     "connections",
   ],
   "#493: the agents' computers aren't on the phone yet": ["agent_computers"],
-  "#501 hears it: who was invited": ["invites"],
-  "#508 hears it: a reply while it is written": ["agent_draft"],
-  "#512 hears it: the skills": ["skills_changed"],
   "the apps draw no reactions": ["message_reactions"],
   "the apps have no calls": ["call", "call_ended"],
   "the apps have no list of tasks": ["tasks", "team_board"],
@@ -62,6 +59,8 @@ interface App {
   apply: { end: RegExp; start: string };
   /** What a notice becomes where it is read. */
   becomes: RegExp;
+  /** The skills, which the store hands every notice to. */
+  skills: { file: string; start: string; taken: RegExp };
   /** A case where the notice is read, by its name on the wire. */
   notice: RegExp;
   store: string;
@@ -75,6 +74,11 @@ const APPS: Record<string, App> = {
     apply: { end: /^ {2}\}/mu, start: "apply(e: Event): void" },
     becomes: /\bkind: '(?<name>\w+)'/u,
     notice: /^ {6}case '(?<name>[a-z_]+)':/gmu,
+    skills: {
+      file: "mobile/android/src/core/Skills.ts",
+      start: "heard(e: Event",
+      taken: /\bif \(e\.kind === '(?<name>\w+)'\)/gu,
+    },
     store: "mobile/android/src/app/Store.ts",
     taken: /^ {6}case '(?<name>\w+)':/gmu,
     wire: "mobile/android/src/core/Wire.ts",
@@ -83,6 +87,11 @@ const APPS: Record<string, App> = {
     apply: { end: /^ {4}\}/mu, start: "func apply(_ e: Event)" },
     becomes: /(?:\bEvent|return |\{ )\.(?<name>\w+)/u,
     notice: /^ {8}case "(?<name>[a-z_]+)":/gmu,
+    skills: {
+      file: "mobile/ios/Core/Sources/TucanoCore/Skills.swift",
+      start: "func heard(_ e: Event",
+      taken: /^ {8}case \.(?<name>\w+)[^:\n]*:/gmu,
+    },
     store: "mobile/ios/Tucano/Store.swift",
     taken: /^ {8}case \.(?<name>\w+)[^:\n]*:/gmu,
     wire: "mobile/ios/Core/Sources/TucanoCore/Wire.swift",
@@ -106,10 +115,14 @@ const cases = (
   }));
 };
 
-/** The notices an app reads off the wire and its store does something with. */
+/** The notices an app reads off the wire and its store, or its skills, does something with. */
 const heard = (app: App): string[] => {
+  const { file, start, taken } = app.skills;
   const takes = new Set(
-    cases(read(app.store), app.apply, app.taken)
+    [
+      ...cases(read(app.store), app.apply, app.taken),
+      ...cases(read(file), { end: app.apply.end, start }, taken),
+    ]
       .filter(({ code }) => !/^break\b/u.test(code))
       .map(({ name }) => name)
   );

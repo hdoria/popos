@@ -27,7 +27,9 @@ import { Confirm, Empty, Screen, TopBar } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AgentEditor } from './AgentEditor';
+import { AgentMemoriesOf } from './AgentMemories';
 import { BrowserCard, ComputerCard } from './AgentPanels';
+import { startsInvites } from './Invites';
 import { PeopleContent } from './People';
 import { RoutineEditor } from './RoutineEditor';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
@@ -61,7 +63,7 @@ export function TeamScreen() {
           <Text accessibilityRole="header" style={[display(34, 'black'), { color: T.text, flex: 1 }]}>{t('Time')}</Text>
           {/* The round button by the title: what to add in the part you're in. */}
           {part === 1 ? (
-            store.isAdmin ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
+            startsInvites(store) ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
           ) : part === 2 ? (
             <TeamWikiAdd />
           ) : makesAgents ? (
@@ -239,7 +241,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
       </Screen>
     );
   }
-  const latest = Array.from(store.messages.values()).filter(m => Author.agentId(m.author) === a.id && m.run?.status === 'done' && m.text.length)
+  const latest = Array.from(store.messages.values()).filter(m => Author.agentId(m.author) === a.id && m.isAnswer)
     .sort((u,v) => v.at - u.at)[0];
   const computer = a.computer && store.serves('computerAction');
   const browser = store.browsers[a.id] != null && store.serves('browserAction', 'browserInput');
@@ -258,6 +260,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           <AgentMonth store={store} a={a} />
           <AgentTools store={store} a={a} />
           <AgentRoutines store={store} a={a} edit={(r) => { if (store.canEdit(r)) setRoutine(r); }} />
+          <AgentMemoriesOf key={a.id} agent={a} />
           {computer || browser ? (
             <View style={{ gap: 10 }}>
               <GroupLabel text={t('Computador e navegador')} />
@@ -388,7 +391,7 @@ function AgentMonth({ store, a }: { store: Store; a: Agent }) {
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   let replies = 0;
-  for (const m of store.messages.values()) if (Author.agentId(m.author) === a.id && m.run != null && m.at >= start) replies++;
+  for (const m of store.messages.values()) if (Author.agentId(m.author) === a.id && m.isAnswer && m.at >= start) replies++;
   const share = a.limit > 0 ? Math.min(a.used / a.limit, 1.0) : 0.0;
   const panel: ViewStyle = { flex: 1, backgroundColor: T.panel, borderRadius: 20, padding: 14 };
   return (

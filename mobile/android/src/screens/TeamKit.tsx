@@ -208,6 +208,7 @@ export function FormField({
   singleLine = true,
   minLines = 1,
   maxLines,
+  maxLength,
   capitalization = 'sentences',
   autoCorrect = true,
   keyboardType = 'text',
@@ -229,6 +230,7 @@ export function FormField({
   singleLine?: boolean;
   minLines?: number;
   maxLines?: number;
+  maxLength?: number;
   capitalization?: Capitalization;
   autoCorrect?: boolean;
   keyboardType?: KeyboardType;
@@ -254,6 +256,7 @@ export function FormField({
       singleLine={singleLine}
       minLines={singleLine ? undefined : minLines}
       maxLines={singleLine ? undefined : lines}
+      maxLength={maxLength}
       capitalization={capitalization}
       autoCorrect={autoCorrect}
       keyboardType={keyboardOf(keyboardType)}

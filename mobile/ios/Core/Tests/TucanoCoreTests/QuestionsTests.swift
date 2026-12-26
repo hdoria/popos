@@ -11,41 +11,6 @@ struct QuestionsTests {
     private let several = Decision(question: "Onde publicar?", kind: .multiple, options: [DecisionOption(label: "Blog"), DecisionOption(label: "LinkedIn"), DecisionOption(label: "X")])
     private let free = Decision(question: "Algum recado?", kind: .text)
 
-    @Test("a waiting reply reads its decisions and what was answered so far")
-    func decodes() throws {
-        let m = try decode(#"""
-        {"id":"m","conversationId":"c","author":{"kind":"agent","id":"a"},"text":"Dividi assim.","at":1,
-         "run":{"status":"waiting_input","steps":[],"question":"1. Aprova publicar a divisão? (Aprovar divisão | Revisar divisão)\n2. Algum recado?",
-                "questions":[{"question":"Aprova publicar a divisão?","kind":"single","options":[{"label":"Aprovar divisão","description":"Publica hoje"},{"label":"Revisar divisão"}]},
-                             {"question":"Algum recado?","kind":"text"}],
-                "answers":[{"chosen":[0]},null],"askedTo":"p2"}}
-        """#, as: Message.self)
-        let run = try #require(m.run)
-        #expect(run.decisions.count == 2)
-        #expect(run.decisions[0].kind == .single && run.decisions[0].options?.map(\.label) == ["Aprovar divisão", "Revisar divisão"])
-        #expect(run.decisions[0].options?[0].description == "Publica hoje" && run.decisions[0].options?[1].description == nil)
-        #expect(run.decisions[1].kind == .text && run.decisions[1].options == nil)
-        #expect(run.answers.count == 2 && run.answers[0]?.chosen == [0] && run.answers[1] == nil)
-        #expect(!run.answeredInText && run.askedTo == "p2")
-        #expect(Decisions.firstUnanswered(run.decisions, run.answers) == 1)
-    }
-
-    @Test("a reply from before decisions reads its question as one text decision; one that asked nothing, none")
-    func fallback() throws {
-        let old = try decode(#"{"status":"waiting_input","steps":[],"question":"Pra quando?"}"#, as: Run.self)
-        #expect(old.questions.isEmpty && old.answers.isEmpty)
-        #expect(old.decisions == [Decision(question: "Pra quando?", kind: .text)])
-        let none = try decode(#"{"status":"done","steps":[]}"#, as: Run.self)
-        #expect(none.decisions.isEmpty)
-    }
-
-    @Test("an answered card keeps what was sent and which message sent it")
-    func answered() throws {
-        let run = try decode(#"{"status":"done","steps":[],"questions":[{"question":"?","kind":"text"}],"answers":[{"text":"amanhã"}],"answeredInText":true,"answerMessage":"m2","answerTyped":"e mais isso","answeredBy":"p1"}"#, as: Run.self)
-        #expect(run.answeredInText && run.answerMessage == "m2" && run.answerTyped == "e mais isso" && run.answeredBy == "p1")
-        #expect(run.answers.first??.text == "amanhã")
-    }
-
     @Test("a kind this app doesn't know reads as a choice with options, a text without")
     func unknownKind() throws {
         let d = try decode(#"{"question":"?","kind":"ranking","options":[{"label":"A"}]}"#, as: Decision.self)

@@ -248,6 +248,7 @@ export function SoftButton({
   enabled = true,
   onClick,
   testID,
+  label,
 }: {
   title: string;
   style?: StyleProp<ViewStyle>;
@@ -257,6 +258,8 @@ export function SoftButton({
   enabled?: boolean;
   onClick: () => void;
   testID?: string;
+  /** What a screen reader says, when the title alone doesn't tell it from another. */
+  label?: string;
 }) {
   const T = useTheme();
   const tx = text ?? T.text;
@@ -265,6 +268,7 @@ export function SoftButton({
       enabled={enabled}
       onClick={onClick}
       testID={testID}
+      label={label}
       outer={[{ minHeight: 50, borderRadius: PILL, backgroundColor: color ?? T.chip }, style]}
       inner={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 18 }}
     >
@@ -541,24 +545,6 @@ function useBounce(from: number, to: number, duration: number, delay: number, ea
     return () => loop.stop();
   }, [v, from, to, duration, delay, easing, native]);
   return v;
-}
-
-function HopDot({ i, color }: { i: number; color: Color }) {
-  const y = useBounce(2, -3, 420, i * 140);
-  return <Animated.View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: color, transform: [{ translateY: y }] }} />;
-}
-
-/** "Writing…", as a chat says it: three dots hopping in a bubble, and what it's doing now. */
-export function TypingBubble({ label }: { label?: string | null }) {
-  const T = useTheme();
-  return (
-    <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: T.panel, paddingHorizontal: 16, paddingVertical: 14, alignSelf: 'flex-start' }, BubbleShape(false)]}>
-      <View style={{ flexDirection: 'row', gap: 5 }}>
-        {[0, 1, 2].map((i) => <HopDot key={i} i={i} color={T.text3} />)}
-      </View>
-      {label != null ? <Text numberOfLines={1} style={[body(15), { color: T.text2, flexShrink: 1 }]}>{label}</Text> : null}
-    </View>
-  );
 }
 
 function BreathDot({ i, color }: { i: number; color: Color }) {
