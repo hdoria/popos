@@ -77,6 +77,19 @@ export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] 
   wake()
 }
 
+// How older runs of routines went (loadRuns in store.ts). What is known of a request since then is newer.
+export function addProgress(progress: BoardReplyProgress[]): void {
+  const next = new Map(board)
+  for (const r of progress) {
+    const list = next.get(r.conversationId) ?? []
+    if (!list.some((had) => had.requestId === r.requestId && had.agentId === r.agentId)) {
+      next.set(r.conversationId, [...list, r])
+    }
+  }
+  board = next
+  wake()
+}
+
 const stepsOf = (list: AgentReplyView[]): string => JSON.stringify(list.map((r) => [r.step, r.draft]))
 const restOf = (list: AgentReplyView[]): string => JSON.stringify(list.map(({ step: _step, draft: _draft, ...rest }) => rest))
 

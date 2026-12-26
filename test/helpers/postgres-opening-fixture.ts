@@ -134,8 +134,8 @@ export async function seedOpening(admin: Pool, size: number): Promise<void> {
       await db.query(`INSERT INTO ${table} (${names}) SELECT ${names} FROM jsonb_to_recordset($1::jsonb) AS r(${columns}, n int) ORDER BY n`,
         [JSON.stringify(rows.map((row, n) => ({ ...row, n })))])
     }
-    await db.query(`INSERT INTO routines (id, name, agent_id, conversation_id, owner, scope, prompt, days, time, enabled, created_at)
-      VALUES ('daily', 'Daily digest', 'scribe', 'general', 'owner', 'channel', 'Summarize the day', '[0,1,2,3,4,5,6]', '08:00', true, $1)`, [h + 9])
+    await db.query(`INSERT INTO routines (id, name, agent_id, conversation_id, owner, scope, prompt, days, time, enabled, last_at, created_at)
+      VALUES ('daily', 'Daily digest', 'scribe', 'general', 'owner', 'channel', 'Summarize the day', '[0,1,2,3,4,5,6]', '08:00', true, $1, $2)`, [h + 4000, h + 9])
   })
 }
 

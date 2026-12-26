@@ -92,7 +92,7 @@ import { heardMessage, heardTyping } from './typists'
 import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
+import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToThread, hashToView, viewToHash } from './address'
 
@@ -176,6 +176,8 @@ export interface State {
   summaryFloor?: number // channel roots before the installation's first invitation
   messages: Record<string, Message[]> // per conversation, oldest first; read through messagesIn and the indexes below
   history: Record<string, number> // per conversation with older messages still in the core: from when it's here whole
+  // PostgreSQL: from when every run of a routine is here, wherever it ran (loadRuns). None was read since the opening: null.
+  runsFrom?: number | null
   approvals: Approval[]
   memories: Memory[]
   artifacts: Artifact[]
@@ -613,6 +615,8 @@ let historyClock = 0
 let historyOpening = 0
 const removedAt = new Map<string, number>()
 export const conversationRevision = (id: string): number => removedAt.get(id) ?? historyOpening
+// Another number with each opening, for what a screen read of the one before.
+export const openingRevision = (): number => historyOpening
 const withdrawn = (id: string): boolean => removedAt.has(id) && !state.conversations.some(c => c.id === id)
 
 // Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show).
@@ -660,6 +664,48 @@ export async function loadThread(rootId: string): Promise<void> {
   const id = list[0]?.conversationId
   if (!id || read < conversationRevision(id) || !state.conversations.some(c => c.id === id)) return
   set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, list) }))
+}
+
+// Whether runs of routines from `from` on aren't here. With every conversation whole, they all are.
+const runsMissing = (from: number): boolean =>
+  onPostgres() && serves('routineRuns') && Object.keys(state.history).length > 0 && from < (state.runsFrom ?? Infinity)
+
+async function readRuns(from: number): Promise<void> {
+  const started = historyClock
+  const before = state.runsFrom ?? undefined
+  const { messages, replies, since } = await call('routineRuns', { from, ...(before === undefined ? {} : { before }) })
+  // It was asked in the opening before this one.
+  if (started < historyOpening) {
+    return
+  }
+  const reads = (id: string): boolean => started >= conversationRevision(id) && state.conversations.some((c) => c.id === id)
+  const read = asReacted(asChanged(messages, started), started).filter((m) => reads(m.conversationId))
+  set((s) => ({
+    ...s,
+    messages: { ...s.messages, ...Object.fromEntries(Object.entries(byConversation(read)).map(([id, list]) => [id, mergeMessages(messagesIn(s, id), list.map((m) => visibleSummary(s, m)))])) },
+    artifacts: withAttached(s.artifacts, read),
+    runsFrom: since
+  }))
+  addProgress(replies.filter((r) => reads(r.conversationId)))
+}
+
+// What routines ran before what the opening brought, back to `from`, for the page that draws runs by day. One read at
+// a time, each going on from the last: a new opening starts over. Rejects when the server can't be asked.
+let runsRead: Promise<void> = Promise.resolve()
+export async function loadRuns(from: number): Promise<void> {
+  const last = runsRead
+  const read = async (): Promise<void> => {
+    await last
+    while (runsMissing(from)) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each stretch starts where the last one ended
+      await readRuns(from)
+    }
+  }
+  const reading = read()
+  runsRead = reading.catch(() => {
+    // Whoever asked says it: the next one still reads.
+  })
+  await reading
 }
 
 // A finished reply arrives with its steps in brief (labels only). The whole steps, when a list of them opens.
@@ -1482,6 +1528,7 @@ export async function start(): Promise<void> {
       summaryFloor: snap.postgres?.summaryFloor,
       messages: byConversation(snap.messages),
       history: snap.since ?? {},
+      runsFrom: null,
       connectors: snap.connectors,
       approvals: snap.approvals,
       memories: snap.memories,

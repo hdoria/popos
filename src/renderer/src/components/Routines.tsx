@@ -62,6 +62,7 @@ import { Select } from './Select'
 import { calledWords, canTurnOn, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
 import { RoutineSources } from './RoutineSources'
+import { OlderRuns } from './OlderRuns'
 
 // Sunday first, seven separated by commas in each catalog.
 const DAYS = (): string[] => L('ui.routines.dayInitials').split(',')
@@ -125,6 +126,10 @@ export function describeRoutine(r: Pick<Routine, 'schedule' | 'trigger'>, connec
   if (t.kind === 'quiet') return capital(quietWords(t.minutes))
   return L('ui.routines.everyEveryminutesMinWhen', { everyMinutes: t.everyMinutes, connectorName, hasConnectorName: connectorName != null, tool: t.tool })
 }
+
+// How far before a week's first day its runs are read. The week is on the server's clock, up to 26 hours from this
+// page's, and the list also tells what failed in the day before now.
+const RUNS_BEFORE_WEEK = 3 * 86_400_000
 
 // The shared calendar functions read local dates. Project instants onto the server's wall clock for display,
 // keeping schedules (already in that zone) unchanged. Never send a projected timestamp back to the server.
@@ -392,6 +397,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
           </div>
         )}
       </div>
+      <OlderRuns from={Math.min(week, startOfWeek(now)) - RUNS_BEFORE_WEEK} />
 
       {view === 'week' ? (
         <>

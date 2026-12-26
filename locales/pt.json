@@ -9968,6 +9968,7 @@
   "ui.routines.copied": "Copiado",
   "ui.routines.copy": "(cópia)",
   "ui.routines.copy2": "Copiar",
+  "ui.routines.couldntLoadTheEarlierRuns": "Não consegui carregar as execuções anteriores.",
   "ui.routines.couldntReadTheConnectorCheck": "Não deu pra ler o {hasName, select, true {{name}} other {conector}}: confira se ele está conectado em Conectores.",
   "ui.routines.createARoutineWithNewRoutine": "Crie uma em “Nova rotina”, ou comece por um destes:",
   "ui.routines.createRoutine": "Criar rotina",

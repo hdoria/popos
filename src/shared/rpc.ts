@@ -1,4 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { RoutineRuns } from './routine-runs'
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
@@ -314,6 +315,9 @@ export interface Api {
   listRoutines(): Routine[]
   // What one can look up by itself, asked when it opens.
   routineSources: (p: { id: string }) => RoutineSources
+  // Runs from `from` until `before`, newest first when they don't all fit. `since`: from when they are whole. Without
+  // `before`, each routine's last ones come too, however old.
+  routineRuns: (p: { from: number; before?: number }) => RoutineRuns
   listSkills(): Skill[]
   saveRoutine(p: { routine: RoutineInput }): Routine // throws a message for the form
   setJevKey(p: { key: string | null }): Promise<void> // checks the key with TypeSafe; throws why it's refused

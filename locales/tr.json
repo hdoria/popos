@@ -7756,6 +7756,7 @@
   "ui.routines.copied": "Kopyalandı",
   "ui.routines.copy": "(kopya)",
   "ui.routines.copy2": "Kopyala",
+  "ui.routines.couldntLoadTheEarlierRuns": "Önceki çalıştırmalar yüklenemedi.",
   "ui.routines.couldntReadTheConnectorCheck": "{hasName, select, true {{name}} other {Bağlayıcı}} okunamadı: Bağlayıcılar bölümünde bağlı olduğunu kontrol et.",
   "ui.routines.createARoutineWithNewRoutine": "“Yeni rutin” ile bir rutin oluştur ya da şunlardan biriyle başla:",
   "ui.routines.createRoutine": "Rutin oluştur",

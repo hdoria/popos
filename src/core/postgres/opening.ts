@@ -6,11 +6,13 @@
 // same millisecond keep the order they were written in, as on SQLite.
 //
 // The messages are each conversation's first page, as Db.openingMessages in src/core/db.ts picks it: the
-// newest OPENING_PAGE outside threads with the whole millisecond of the oldest of them, the threads of the
-// newest replies wherever they started, and every routine's request with its reply, each with all its
-// replies. `since` says, per conversation with older messages outside threads, from when its opening is
-// whole. The conversations the person may read are picked first; only theirs are paged, in a fixed number
-// of queries however many conversations there are, and the history limit is read once.
+// newest OPENING_PAGE outside threads with the whole millisecond of the oldest of them, and the threads of the
+// newest replies wherever they started, each with all its replies. Of the routines' requests from before that page,
+// where SQLite brings every one, only the last of each routine the person sees comes, with its reply: the others come with the
+// conversation's older pages, or with the page that draws them (routine-history.ts). `since` says, per conversation
+// with older messages outside threads, from when its opening is whole. The conversations the person may read are
+// picked first; only theirs are paged, in a fixed number of queries however many conversations there are, and the
+// history limit is read once.
 //
 // Everything is read in one read-only REPEATABLE READ transaction, so the whole opening sees the database as
 // it was at its first query: who the person is now (their role and access come from there, never from the
@@ -151,7 +153,7 @@ export interface MessageRow {
 // measurement). SET LOCAL lasts as long as the transaction, so the connection goes back to the pool as it was.
 // It travels with BEGIN in one round trip, and unlike a connection option it also passes through a connection
 // pooler.
-const SNAPSHOT = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL jit = off'
+export const SNAPSHOT = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL jit = off'
 
 // The opening of the person with this id. Someone removed, or never here, gets an error and nothing else.
 export function openingFor(pool: Pool, who: Pick<Person, 'id'>, page = OPENING_PAGE): Promise<Opening> {
@@ -265,7 +267,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
 
 // One bounded read for the whole board, on the opening's connection. Pass the ids as
 // one array parameter so even a large installation stays under the bind parameter limit.
-async function boardProgress(c: PoolClient, personId: string, requests: string[]): Promise<BoardReplyProgress[]> {
+export async function boardProgress(c: PoolClient, personId: string, requests: string[]): Promise<BoardReplyProgress[]> {
   if (!requests.length) return []
   const r = agentReplies
   const p = toolApprovals
@@ -337,9 +339,27 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
           ORDER BY m.at DESC, m.thread_id LIMIT $3
        ) r
      ),
+     -- The last request of each routine this person sees, however old. It is in the routine's conversation, from
+     -- its last_at on, unless the routine moved there since: only for those is every request read.
+     ran AS (
+       SELECT id, agent_id, conversation_id, last_at FROM routines
+        WHERE conversation_id = ANY($1) AND last_at IS NOT NULL AND (scope = 'channel' OR owner = $6)
+     ),
+     stayed AS (
+       SELECT ran.id AS routine_id, ran.agent_id, a.id, a.conversation_id, a.at FROM ran CROSS JOIN LATERAL (
+         SELECT m.id, m.conversation_id, m.at FROM messages m
+          WHERE m.author_kind = 'routine' AND m.conversation_id = ran.conversation_id AND m.author_id = ran.id AND m.at >= ran.last_at
+          ORDER BY m.at DESC, m.seq DESC LIMIT 1
+       ) a
+     ),
+     moved AS (
+       SELECT DISTINCT ON (ran.id) ran.agent_id, a.id, a.conversation_id, a.at FROM ran
+         JOIN messages a ON a.author_kind = 'routine' AND a.author_id = ran.id AND a.conversation_id = ANY($1)
+        WHERE NOT EXISTS (SELECT 1 FROM stayed WHERE stayed.routine_id = ran.id)
+        ORDER BY ran.id, a.at DESC, a.seq DESC
+     ),
      asks AS (
-       SELECT a.id, a.conversation_id, a.at, x.agent_id FROM messages a LEFT JOIN routines x ON x.id = a.author_id
-        WHERE a.author_kind = 'routine' AND a.conversation_id = ANY($1)
+       SELECT id, conversation_id, at, agent_id FROM stayed UNION ALL SELECT id, conversation_id, at, agent_id FROM moved
      ),
      -- A run with nothing new left no answer to look for among all that was said since.
      answers AS (
