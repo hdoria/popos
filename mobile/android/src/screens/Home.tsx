@@ -166,6 +166,7 @@ export function Home({ servers }: { servers: Servers }) {
   const finish = (back: SignInReturn | null) => {
     const on = back === null ? undefined : list.find((s) => Pairing.origin(s.origin) === back.origin && servers.token(s) !== null)
     if (on === undefined) {
+      if (back !== null) Links.signInEnded(back.state)
       setProblem(HomeProblem(t('Este celular não está conectado ao servidor dessa entrada. Termine no app ou no navegador em que você começou, ou comece de novo por lá.'), t('Não deu pra terminar a entrada')))
       return
     }

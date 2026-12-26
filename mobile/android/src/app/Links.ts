@@ -42,6 +42,13 @@ export const Links = {
     void AsyncStorage.setItem(APPEARANCE, value).catch(() => {});
   },
 
+  /** Nothing more comes of that sign-in's link (SignInReturn): the server answered it, or it isn't for this phone. */
+  signInEnded(state: string): void {
+    if (ended.includes(state)) return;
+    ended = [...ended, state].slice(-20);
+    void AsyncStorage.setItem(ENDED, JSON.stringify(ended)).catch(() => {});
+  },
+
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
     return () => {
@@ -61,7 +68,7 @@ export const Links = {
         changed();
       }
     } catch {}
-    taken = await signInsTaken();
+    ended = await signInsEnded();
     const sub = Linking.addEventListener('url', ({ url }) => take(url));
     try {
       // Expo's, and not React Native's `getInitialURL`: that one goes by the intent the activity was made with, and a
@@ -69,7 +76,7 @@ export const Links = {
       const first = Linking.getLinkingURL();
       Linking.clearInitialURL();
       const state = first === null ? undefined : SignInReturn.parse(first)?.state;
-      if (first !== null && (state === undefined || !taken.includes(state))) take(first);
+      if (first !== null && (state === undefined || !(ended.includes(state) || heard.has(state)))) take(first);
     } catch {}
     if (__DEV__) debugFromEnv();
     return () => sub.remove();
@@ -79,15 +86,17 @@ export const Links = {
 const APPEARANCE = 'appearance';
 
 /**
- * The ways back from a service already taken, by their state (never the code). Opened from the recents, the app gets
+ * The ways back from a service that ended, by their state (never the code). Opened from the recents, the app gets
  * again the link it was once opened with; the server takes each one once, so a second time would only say it failed.
+ * One that didn't end isn't here: the app may have been closed before its code reached the server.
  */
-const TAKEN = 'signIns:taken';
-let taken: readonly string[] = [];
+const ENDED = 'signIns:ended';
+let ended: readonly string[] = [];
+const heard = new Set<string>(); // since the app opened: on their way, or done
 
-async function signInsTaken(): Promise<readonly string[]> {
+async function signInsEnded(): Promise<readonly string[]> {
   try {
-    const kept: unknown = JSON.parse((await AsyncStorage.getItem(TAKEN)) ?? '[]');
+    const kept: unknown = JSON.parse((await AsyncStorage.getItem(ENDED)) ?? '[]');
     return Array.isArray(kept) ? kept.filter((x): x is string => typeof x === 'string') : [];
   } catch {
     return [];
@@ -97,10 +106,7 @@ async function signInsTaken(): Promise<readonly string[]> {
 function take(url: string): void {
   if (__DEV__ && debugFromLink(url)) return;
   const state = SignInReturn.parse(url)?.state;
-  if (state !== undefined && !taken.includes(state)) {
-    taken = [...taken, state].slice(-20);
-    void AsyncStorage.setItem(TAKEN, JSON.stringify(taken)).catch(() => {});
-  }
+  if (state !== undefined) heard.add(state);
   Links.arrived = url;
 }
 

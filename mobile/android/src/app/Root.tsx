@@ -70,7 +70,9 @@ export function RootView({
   useEffect(() => {
     if (returned === null || returned.origin !== Pairing.origin(server.origin)) return
     onReturned()
-    store.launch(() => store.finishSignIn(returned))
+    store.launch(async () => {
+      if (await store.finishSignIn(returned)) Links.signInEnded(returned.state)
+    })
   }, [returned, store]) // eslint-disable-line react-hooks/exhaustive-deps
   const consentKey = `app:ai-consent-${server.id}`
   const [aiConsent, setAiConsent] = useState<boolean | null>(null)

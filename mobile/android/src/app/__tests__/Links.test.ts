@@ -24,6 +24,12 @@ vi.mock('expo-linking', () => ({
 
 const back = (state: string): string => `popos://sign-in-return?url=https%3A%2F%2Fana.example.com&code=the-code&state=${state}`
 
+/** The server said how that one ended. */
+async function ended(state: string): Promise<void> {
+  const { Links } = await import('../Links')
+  Links.signInEnded(state)
+}
+
 /** The app opened from nothing, with the link the system has for it. Null: none reaches Home. */
 async function opened(link: string | null): Promise<string | null> {
   vi.resetModules()
@@ -42,14 +48,33 @@ test('one that came while the app was being brought back is not lost', async () 
   expect(await opened(back('s1'))).toBe(back('s1'))
 })
 
-test("a service's way back is taken once, however often the system gives it again", async () => {
+test("a service's way back that the server answered isn't taken again, however often the system gives it", async () => {
   await opened(back('s1'))
+  await ended('s1')
   system.hear!({ url: back('s2') })
+  await ended('s2')
   expect(await opened(back('s1'))).toBeNull()
   expect(await opened(back('s2'))).toBeNull()
   expect(await opened(back('s3'))).toBe(back('s3'))
   // The code goes nowhere: what is kept says only which one it was.
   expect(JSON.stringify([...kept])).not.toContain('the-code')
+})
+
+test('one the app was closed in the middle of is taken again when it opens', async () => {
+  await opened(back('s1'))
+  // Closed before the server answered: the code may never have reached it.
+  expect(await opened(back('s1'))).toBe(back('s1'))
+  await ended('s1')
+  expect(await opened(back('s1'))).toBeNull()
+})
+
+test('one on its way is not taken a second time by a screen that starts over', async () => {
+  await opened(back('s1'))
+  const { Links } = await import('../Links')
+  Links.arrived = null
+  system.last = back('s1')
+  await Links.start()
+  expect(Links.arrived).toBeNull()
 })
 
 test('one tapped while the app is open is always heard: it may be another try', async () => {
@@ -68,7 +93,7 @@ test('a link to connect this phone is asked about each time, as before', async (
 
 test('what was kept and reads as something else counts for nothing', async () => {
   for (const bad of ['{', 'null', '{"a":1}', '[1,null]']) {
-    kept.set('signIns:taken', bad)
+    kept.set('signIns:ended', bad)
     expect(await opened(back('s1'))).toBe(back('s1'))
   }
 })
