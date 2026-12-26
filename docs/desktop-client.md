@@ -148,8 +148,8 @@ the server kept when the sign-in started. An app from before this link says that
   tells the pages, and half a second later ends the process in which Chromium has the camera, so it is off whatever a
   page does, and any copy it kept ends. Chromium starts that process again by itself, so the app ends it over and over:
   every 50 to 150 ms for three seconds, and then every 5 to 15 seconds, for as long as there is no window, and five
-  more times in the first half second of the next one. No page was measured sending a picture later than 0.51 seconds after the window closed (163 closings on
-  a Mac and 36 on Linux, with Chromium's test camera). When the window opens again the camera is still off, and a page gets it only after the
+  more times in the first half second of the next one. No page was measured sending a picture later than 0.6 seconds after the app was told to close the window, which is up to 0.51 seconds after
+  the window was gone (with Chromium's test camera, on a Mac and on Linux). When the window opens again the camera is still off, and a page gets it only after the
   person clicks or types there. A page opened again comes back to its call with the camera on only if the app says
   that the window didn't close since that server last got the camera. Where no page has had the camera since the app opened, nothing is ended. Because that
   process may end while a page asks which cameras there are, the app has Chromium keep no list of them.
