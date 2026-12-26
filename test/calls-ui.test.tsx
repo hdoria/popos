@@ -186,6 +186,7 @@ let reached = true;
 // The way to the media, while it opens.
 let reaching: Promise<void> | undefined;
 let refuses: string | undefined;
+let refusalWords = "";
 // A device waiting for the person to allow it.
 let allowing: Promise<void> | undefined;
 vi.mock(import("../src/renderer/src/call-media"), () => ({
@@ -202,6 +203,7 @@ vi.mock(import("../src/renderer/src/call-media"), () => ({
         agents: new Map(),
         line: "on",
         seats: new Map(),
+        shown: undefined,
         silent: false,
         ...news,
       });
@@ -219,7 +221,7 @@ vi.mock(import("../src/renderer/src/call-media"), () => ({
         media.push(`${kind} ${on ? "on" : "off"}`);
         await allowing;
         if (refuses !== undefined) {
-          throw new DOMException("", refuses);
+          throw new DOMException(refusalWords, refuses);
         }
       },
     };
@@ -462,6 +464,15 @@ const enter = async (conversation: Conversation): Promise<void> => {
   );
 };
 
+// Whether this browser can show the screen, which a phone's can't.
+const showsScreens = (can: boolean): void => {
+  if (can) {
+    Object.assign(navigator.mediaDevices, { getDisplayMedia: noop });
+  } else {
+    Reflect.deleteProperty(navigator.mediaDevices, "getDisplayMedia");
+  }
+};
+
 const talk = async (): Promise<void> => {
   await show(LIAS, { voice: true });
   await click("Call");
@@ -477,6 +488,14 @@ const pass = (ms: number): void => {
   act(() => {
     vi.advanceTimersByTime(ms);
   });
+};
+
+// What the page says when sharing the screen ends this way.
+const shareTrouble = async (name: string, message = ""): Promise<unknown> => {
+  refuses = name;
+  refusalWords = message;
+  await click("Share your screen");
+  return document.querySelector(".call-trouble")?.textContent;
 };
 
 // In the desktop app, whose window can close; `told` are who hears of it.
@@ -540,6 +559,7 @@ describe("the screens of a call", () => {
     devices.audio = undefined;
     devices.video = undefined;
     refuses = undefined;
+    refusalWords = "";
     allowing = undefined;
     permitting = undefined;
     reaching = undefined;
@@ -838,6 +858,25 @@ describe("the screens of a call", () => {
     }
   });
 
+  it("offers to share the screen only where that can be done", async () => {
+    await enter(SALES);
+    // As on a phone.
+    expect(named("Share your screen")).toBeUndefined();
+    showsScreens(true);
+    try {
+      await enter(SALES);
+      expect(named("Share your screen")?.disabled).toBeFalsy();
+      Object.assign(window, { tucanoDesktop: { camera: true } });
+      await enter(SALES);
+      expect(named("Share your screen")).toBeUndefined();
+      Object.assign(window, { tucanoDesktop: { camera: true, screen: true } });
+      await enter(SALES);
+      expect(named("Share your screen")).toBeDefined();
+    } finally {
+      showsScreens(false);
+    }
+  });
+
   it("turns the camera off with the app's window, before the call and in it, and says nothing went wrong", async () => {
     const { closeWindow, told } = inAppWindow();
     try {
@@ -862,6 +901,92 @@ describe("the screens of a call", () => {
     } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }
+  });
+
+  it("says why the screen couldn't be shared, and nothing to whoever chose not to", async () => {
+    showsScreens(true);
+    try {
+      await enter(SALES);
+      const denied = "Permission denied";
+      await expect(
+        shareTrouble("NotAllowedError", denied)
+      ).resolves.toBeUndefined();
+      await expect(
+        shareTrouble("NotAllowedError", `${denied} by system`)
+      ).resolves.toContain("doesn't let the browser show the screen");
+      await expect(shareTrouble("NotFoundError")).resolves.toContain(
+        "doesn't let the browser show the screen"
+      );
+      await expect(shareTrouble("NotReadableError")).resolves.toContain(
+        "couldn't be shared"
+      );
+      await expect(shareTrouble("NetworkError")).resolves.toContain(
+        "didn't reach the call"
+      );
+      await expect(
+        shareTrouble("NotAllowedError", denied)
+      ).resolves.toBeUndefined();
+      expect(named("Leave the call")).toBeDefined();
+    } finally {
+      showsScreens(false);
+    }
+  });
+
+  it("tells whoever shares their screen, who can stop there, and doesn't share it again by itself", async () => {
+    showsScreens(true);
+    try {
+      await enter(SALES);
+      await click("Share your screen");
+      const own = {
+        muted: false,
+        screen: PICTURE,
+        speaking: false,
+        unheard: false,
+      };
+      await settle(() => {
+        hear({ seats: new Map([["me", own]]) });
+      });
+      expect(words()).toContain("You are sharing your screen.");
+      // Shown to them too, it would hold itself, over and over.
+      expect(document.querySelector(".call-screen")).toBeNull();
+      expect(named("Stop sharing your screen")).toBeDefined();
+      expect(kept.get("tucano.inCall")).not.toContain("screen");
+      await click("Stop");
+      expect(media.slice(-2)).toStrictEqual(["screen on", "screen off"]);
+      await settle(() => {
+        hear({});
+      });
+      expect(words()).not.toContain("You are sharing your screen.");
+    } finally {
+      showsScreens(false);
+    }
+  });
+
+  it("shows someone else's screen, says whose it is, and marks who shares", async () => {
+    await enter(SALES);
+    await under(callIn(SALES, [joined("me"), joined("ana")]));
+    const seat = { muted: false, speaking: false, unheard: false };
+    const shares = new Map([["ana", { ...seat, screen: PICTURE }]]);
+    await settle(() => {
+      hear({ seats: shares, shown: "ana" });
+    });
+    expect(document.querySelector(".call-screen")?.textContent).toBe(
+      "Ana Prado is sharing their screen"
+    );
+    expect(lastSeat()).toContain("Sharing the screen:Ana Prado");
+    await settle(() => {
+      hear({ seats: new Map([["ana", seat]]) });
+    });
+    expect(document.querySelector(".call-screen")).toBeNull();
+    expect(lastSeat()).not.toContain("Sharing");
+    // The line gone, nothing of it stays on screen.
+    await settle(() => {
+      hear({ seats: shares, shown: "ana" });
+    });
+    await settle(() => {
+      hear({ line: "lost" });
+    });
+    expect(document.querySelector(".call-screen")).toBeNull();
   });
 
   it("leaves the camera off when the app's window closes while the call still connects", async () => {
@@ -932,6 +1057,10 @@ describe("the screens of a call", () => {
       "may have, and the app doesn't say",
       async () => await Promise.reject(new Error("No handler registered")),
     ],
+    [
+      "may have, and the app says neither yes nor no",
+      async () => await Promise.resolve("no"),
+    ],
   ])(
     "comes back with the camera off when the app's window %s",
     async (_what, closed) => {
@@ -946,6 +1075,32 @@ describe("the screens of a call", () => {
       }
     }
   );
+
+  it("comes back, with the camera off, when the app never says whether its window closed", async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ["setTimeout", "clearTimeout"],
+    });
+    const never = latch();
+    inAppWindow(async () => {
+      await never.opened;
+    });
+    try {
+      await reloaded();
+      expect(methods()).toStrictEqual([]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await settle();
+      expect(methods()).toStrictEqual(["joinCall"]);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+      expect(kept.get("tucano.inCall")).toContain('"camera":false');
+    } finally {
+      vi.useRealTimers();
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
 
   it("comes back with the camera off in an app that can't say whether its window closed", async () => {
     Object.assign(window, { tucanoDesktop: { camera: true } });

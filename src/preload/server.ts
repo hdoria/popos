@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('tucanoDesktop', {
   os: process.platform,
   // Calls: this app gives the server's page the camera. One from before it doesn't say so (renderer/src/call-devices.ts).
   camera: true,
+  // And the screen the person picks.
+  screen: true,
   // The app's window closed, and no camera stays on (src/main/camera-off.ts).
   onWindowClosed: (off: () => void): (() => void) => {
     const listener = (): void => {

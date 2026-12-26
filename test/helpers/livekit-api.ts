@@ -80,6 +80,11 @@ export class LiveKitApi {
   }
 }
 
+const asks = (publish: unknown, what: string): boolean =>
+  typeof publish === "object" &&
+  publish !== null &&
+  Reflect.get(publish, what) === true;
+
 async function standIn(
   livekit: LiveKitApi,
   req: IncomingMessage,
@@ -105,7 +110,13 @@ async function standIn(
   if (what === "tokens") {
     const grant = {
       canPublish: true,
-      canPublishSources: ["microphone", "camera"],
+      canPublishSources: [
+        ...(asks(body.publish, "audio") ? ["microphone"] : []),
+        ...(asks(body.publish, "video") ? ["camera"] : []),
+        ...(asks(body.publish, "screen")
+          ? ["screen_share", "screen_share_audio"]
+          : []),
+      ],
       canSubscribe: true,
       room,
       roomJoin: true,

@@ -1,7 +1,9 @@
 // A call from the desktop app: its own question about the camera, and both
 // people seen and heard over a real LiveKit, one in the built app and the other
 // in Chromium. The devices are Chromium's fake ones, so a Mac asks nothing: what
-// it would answer is this test's. Needs `npm run build`, a screen, Chromium
+// it would answer is this test's. The screen is real, and what is shown of it is
+// a window of the test's own: a Mac has to let the program that runs this see
+// the screen, or that part is skipped. Needs `npm run build`, a screen, Chromium
 // (Playwright), Docker and LiveKit: runs only with POSTGRES_PROOF=1.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -10,7 +12,12 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 import { chromium, _electron as electron } from "playwright";
-import type { Browser, ElectronApplication, Page as Tab } from "playwright";
+import type {
+  Browser,
+  ElectronApplication,
+  Locator,
+  Page as Tab,
+} from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
@@ -41,6 +48,18 @@ const button = (name: string): string =>
 const REFUSED =
   "document.body.textContent.includes('O aplicativo está sem permissão para usar a câmera.')";
 
+// The window goes with the click, at times before Playwright hears that it
+// clicked. Whoever calls this waits for what comes of it.
+const clickAway = async (what: Locator): Promise<void> => {
+  try {
+    await what.click();
+  } catch (error) {
+    if (!String(error).includes("has been closed")) {
+      throw error;
+    }
+  }
+};
+
 describe.skipIf(!ready)("a call from the desktop app", () => {
   let app: ElectronApplication;
   let bia: Tab;
@@ -63,7 +82,12 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
   const seen = async (what: string, script: string): Promise<void> => {
     await waitFor(
       what,
-      async () => (await inApp(`String(!!(${script}))`)) === "true"
+      async () =>
+        // A page closed as it is asked may never answer.
+        (await Promise.race([
+          inApp(`String(!!(${script}))`),
+          setTimeout(2000, "late"),
+        ])) === "true"
     );
   };
   const press = async (name: string): Promise<void> => {
@@ -115,6 +139,112 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
         ?.sendInputEvent({ keyCode: "Shift", type: "keyDown" });
     }, server.url);
   };
+  // The window where the person picks what to show.
+  const picker = async (): Promise<Tab> => {
+    let found: Tab | undefined;
+    await waitFor("the choice", async () => {
+      found = app.windows().find((one) => one.url().startsWith("popos-picker"));
+      return await Promise.resolve(found !== undefined);
+    });
+    if (found === undefined) {
+      throw new Error("There is no choice");
+    }
+    return found;
+  };
+  const noPicker = async (): Promise<void> => {
+    await waitFor(
+      "the choice to close",
+      async () =>
+        await Promise.resolve(
+          app.windows().every((one) => !one.url().startsWith("popos-picker"))
+        )
+    );
+  };
+  // Without a script in it, the page takes no click of Playwright's: by the
+  // link's own address, as a click there goes.
+  const pickWindow = async (title: string): Promise<void> => {
+    const page = await picker();
+    const html = await page.content();
+    const link = new RegExp(
+      `<a href="(?<url>[^"]+)" title="${title}"`,
+      "u"
+    ).exec(html)?.groups?.url;
+    if (link === undefined) {
+      throw new Error(`${title} isn't among the choices`);
+    }
+    // Too soon after they came up, no choice counts.
+    await setTimeout(1000);
+    await clickAway(page.locator(`a[href="${link}"]`));
+    await noPicker();
+  };
+  const seesTheScreen = async (): Promise<boolean> =>
+    await app.evaluate(
+      ({ systemPreferences }) =>
+        process.platform !== "darwin" ||
+        systemPreferences.getMediaAccessStatus("screen") === "granted"
+    );
+  const openSheet = async (): Promise<void> => {
+    await app.evaluate(async ({ BrowserWindow }) => {
+      const shown = new BrowserWindow({
+        height: 300,
+        show: false,
+        title: "Planilha de teste",
+        width: 400,
+      });
+      await shown.loadURL(
+        "data:text/html,<title>Planilha de teste</title><h1>42"
+      );
+      shown.showInactive();
+    });
+  };
+  const figures = async (): Promise<number> =>
+    await bia.locator("figure video").count();
+  const seesIt = async (): Promise<boolean> =>
+    (await figures()) === 1 &&
+    (await bia
+      .locator("figure video")
+      .evaluate((video: HTMLVideoElement) => video.videoWidth)) > 0;
+
+  // The app's sign that something is shared, and whether it is in sight.
+  const SIGN = "Compartilhando na reunião de ";
+  const signs = async (): Promise<boolean[]> =>
+    await app.evaluate(
+      ({ BrowserWindow }, title) =>
+        BrowserWindow.getAllWindows()
+          .filter((one) => one.getTitle().startsWith(title))
+          .map((one) => one.isVisible() && one.isAlwaysOnTop()),
+      SIGN
+    );
+  const stopAtTheSign = async (): Promise<void> => {
+    for (const one of app.windows()) {
+      // oxlint-disable-next-line no-await-in-loop -- until the one it is
+      const title = await one.title();
+      if (title.startsWith(SIGN)) {
+        // oxlint-disable-next-line no-await-in-loop -- and no other
+        await clickAway(one.getByText("Parar de compartilhar"));
+        return;
+      }
+    }
+    throw new Error("There is no sign");
+  };
+  // For Bia, and for the page itself.
+  const stopped = async (): Promise<void> => {
+    await waitFor("it stopped", async () => (await figures()) === 0);
+    await seen(
+      "the page knowing it",
+      "!document.body.textContent.includes('Você está compartilhando a tela.')"
+    );
+  };
+  // For the app too. Not after a stop on the page: Playwright makes every page
+  // look taken by someone, and that is what the app goes by then
+  // (screen-share-desktop.test.ts).
+  const ended = async (): Promise<void> => {
+    await stopped();
+    await waitFor("the sign to go", async () => {
+      const left = await signs();
+      return left.length === 0;
+    });
+  };
   const seesAna = async (): Promise<boolean> =>
     await bia.evaluate<boolean>(seenOf("Ana Prado"));
   // How much sound reached Bia until now.
@@ -140,12 +270,16 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     const before = await heardByBia();
     await waitFor("her voice", async () => (await heardByBia()) > before + 10);
   };
-  const closeWindow = async (): Promise<void> => {
-    await app.evaluate(({ BrowserWindow }) => {
+  // The app's own window, that the server's page is in.
+  const inWindow = async (does: "close" | "hide" | "show"): Promise<void> => {
+    await app.evaluate(({ BrowserWindow }, what) => {
       BrowserWindow.getAllWindows()
         .find((one) => one.webContents.getURL().startsWith("popos://desktop/"))
-        ?.close();
-    });
+        ?.[what]();
+    }, does);
+  };
+  const closeWindow = async (): Promise<void> => {
+    await inWindow("close");
   };
   // As a click on the app's icon does, or the app opened again.
   const openWindow = async (): Promise<void> => {
@@ -166,10 +300,14 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     // Sooner than anyone would do something in it.
     await setTimeout(700);
   };
-  // The page by itself, without the person.
+  // The page by itself, without the person. Chromium may never answer one that
+  // was busy with the camera as the window closed.
   const pageAsks = async (): Promise<string> =>
     await inApp(
-      "navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'given', (error) => error.name)"
+      `Promise.race([
+        navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'given', (error) => error.name),
+        new Promise((resolve) => { setTimeout(() => { resolve('no answer') }, 10000) }),
+      ])`
     );
 
   const tryCamera = async (): Promise<void> => {
@@ -329,6 +467,133 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await expect(asked()).resolves.toStrictEqual([]);
   }, 180_000);
 
+  it("shows the window the person picks, each time, and stops with it", async ({
+    skip,
+  }) => {
+    if (!(await seesTheScreen())) {
+      skip("This Mac doesn't let this program see the screen");
+    }
+    await openSheet();
+    await press("Compartilhar a tela");
+    await picker();
+    // As the keyboard sends it: Playwright's own keys don't pass by the window.
+    await app.evaluate(({ webContents }) => {
+      webContents
+        .getAllWebContents()
+        .find((one) => one.getURL().startsWith("popos-picker"))
+        ?.sendInputEvent({ keyCode: "Escape", type: "keyDown" });
+    });
+    await noPicker();
+    // Changing one's mind is no trouble.
+    await seen(
+      "the button back",
+      `!${button("Compartilhar a tela")}?.disabled`
+    );
+    await expect(
+      inApp("String(document.querySelector('.call-trouble')?.textContent)")
+    ).resolves.toBe("undefined");
+    // Nor does the page bring it up again before they do something there.
+    await expect(
+      inApp(
+        "navigator.mediaDevices.getDisplayMedia({ video: true }).catch((error) => error.name)"
+      )
+    ).resolves.toBe("AbortError");
+    await touch();
+
+    await press("Compartilhar a tela");
+    await pickWindow("Planilha de teste");
+    await waitFor("the window, in the browser", seesIt);
+    await expect(signs()).resolves.toStrictEqual([true]);
+    await press("Parar");
+    await stopped();
+
+    // Picked again: a yes is for that time alone. And its window closes.
+    await press("Compartilhar a tela");
+    await pickWindow("Planilha de teste");
+    await waitFor("the window again", seesIt);
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((one) => one.getTitle() === "Planilha de teste")
+        ?.destroy();
+    });
+    // A Mac says nothing of a window closed while its program goes on: the last
+    // picture stays until the person stops (docs/postgres-calls.md).
+    if (process.platform === "darwin") {
+      await press("Parar");
+      await stopped();
+    } else {
+      await ended();
+    }
+  }, 180_000);
+
+  it("says so over everything while the page takes it, and ends it whatever the page does", async ({
+    skip,
+  }) => {
+    if (!(await seesTheScreen())) {
+      skip("This Mac doesn't let this program see the screen");
+    }
+    await openSheet();
+    // A page that keeps a copy of what it was given.
+    await inApp(`(() => {
+      const media = navigator.mediaDevices;
+      const ask = media.getDisplayMedia.bind(media);
+      media.getDisplayMedia = async (asks) => {
+        const stream = await ask(asks);
+        window.kept = stream.getVideoTracks()[0].clone();
+        return stream;
+      };
+    })()`);
+    await touch();
+    await press("Compartilhar a tela");
+    await pickWindow("Planilha de teste");
+    await waitFor("the window, in the browser", seesIt);
+
+    // Out of sight, the app's window goes on sharing, and the sign says so.
+    await inWindow("hide");
+    await setTimeout(2000);
+    await expect(seesIt()).resolves.toBeTruthy();
+    await expect(signs()).resolves.toStrictEqual([true]);
+    await inWindow("show");
+
+    // The page says it stopped, and kept a copy, which ends with the rest.
+    await press("Parar");
+    await stopped();
+    await expect(inApp("window.kept.readyState")).resolves.toBe("live");
+    await stopAtTheSign();
+    await seen("the copy over", "window.kept.readyState === 'ended'");
+    await ended();
+
+    await press("Compartilhar a tela");
+    await pickWindow("Planilha de teste");
+    await waitFor("the window again", seesIt);
+    await stopAtTheSign();
+    await ended();
+
+    // Closing the app's window ends it, and the camera with it. She stays in the
+    // call, heard, and shows neither again by herself.
+    await press("Compartilhar a tela");
+    await pickWindow("Planilha de teste");
+    await waitFor("the window once more", seesIt);
+    await closeWindow();
+    await ended();
+    await expect(inApp("window.kept.readyState")).resolves.toBe("ended");
+    await expect(
+      bia.evaluate(
+        "document.querySelector('[aria-label=\"A reunião em que você está\"]').textContent.includes('Ana Prado')"
+      )
+    ).resolves.toBeTruthy();
+    await waitFor("Ana unseen", async () => !(await seesAna()));
+    await goesOnHearing();
+    await openWindow();
+    await seen("the page again", button("Compartilhar a tela"));
+    await seen("the camera off", button("Ligar a câmera"));
+    await setTimeout(2000);
+    await expect(figures()).resolves.toBe(0);
+    await touch();
+    await press("Ligar a câmera");
+    await waitFor("Ana by her own hand", seesAna);
+  }, 180_000);
+
   it("turns the camera off with the app's window, whatever the page does, and the voice goes on", async () => {
     // A page that keeps a copy of each camera it is given.
     await inApp(`(() => {
@@ -430,7 +695,7 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await waitFor("Ana by her own hand", seesAna);
   }, 120_000);
 
-  // The last one: Chromium may find no camera after it, until the app opens again.
+  // None after it needs the camera: Chromium may find none until the app opens again.
   it("gets no page a picture, however busy it is with the camera", async () => {
     await inApp(`(async () => {
       const [track] = (await navigator.mediaDevices.getUserMedia({ video: true })).getVideoTracks();
@@ -462,5 +727,49 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await openWindow();
     await expect(pageAsks()).resolves.not.toBe("given");
     await expect(inApp("window.pictures")).resolves.toBe(pictures);
+  }, 60_000);
+
+  // The last one: the page comes back out of the call.
+  it("gives a page that goes for the screen by itself nothing", async () => {
+    // From a frame in it, nobody is even asked.
+    await expect(
+      inApp(`(async () => {
+        const frame = document.createElement('iframe');
+        document.body.append(frame);
+        try {
+          await frame.contentWindow.navigator.mediaDevices.getDisplayMedia({ video: true });
+          return 'given';
+        } catch (error) {
+          return error.name;
+        } finally {
+          frame.remove();
+        }
+      })()`)
+    ).resolves.toBe("NotAllowedError");
+
+    // The old way asks for the whole screen without a word: the page is closed,
+    // and opens again without it.
+    await inApp("window.before = true");
+    const given: string[] = [];
+    // The answer goes with the page: it fails on a Mac, and never comes on Linux.
+    void (async () => {
+      try {
+        given.push(
+          await inApp(
+            "navigator.mediaDevices.getUserMedia({ video: { mandatory: { chromeMediaSource: 'desktop' } } }).then(() => 'given', (error) => error.name)"
+          )
+        );
+      } catch {
+        // Closed, as it should be.
+      }
+    })();
+    await seen(
+      "the page again",
+      "document.readyState === 'complete' && window.before === undefined"
+    );
+    expect(given).toStrictEqual([]);
+    expect(
+      app.windows().some((one) => one.url().startsWith("popos-picker"))
+    ).toBeFalsy();
   }, 60_000);
 });

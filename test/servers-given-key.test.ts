@@ -57,6 +57,7 @@ vi.doMock(ELECTRON, () => ({
       },
       setDevicePermissionHandler: nothing,
       setPermissionCheckHandler: nothing,
+      setDisplayMediaRequestHandler: nothing,
       setPermissionRequestHandler: nothing,
     }),
   },

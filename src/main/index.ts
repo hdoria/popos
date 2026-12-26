@@ -138,7 +138,8 @@ const fromServer = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => {
   return !!frame && frame === e.sender.mainFrame && !!servers.serverOf(e.sender, frame.url)
 }
 ipcMain.handle('server:update-state', (e) => (fromServer(e) ? updates.get() : null))
-ipcMain.handle('server:closed-since-camera', (e) => fromServer(e) && servers.closedSinceCamera(e.sender))
+// Only a clear no has a page come back seen, and one that isn't known gets none.
+ipcMain.handle('server:closed-since-camera', (e) => !fromServer(e) || servers.closedSinceCamera(e.sender))
 ipcMain.on('server:update-check', (e) => fromServer(e) && updates.check())
 ipcMain.on('server:update-install', (e) => {
   const state = updates.get()

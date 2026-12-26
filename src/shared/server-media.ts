@@ -4,6 +4,13 @@ import { onServer } from "./servers";
 
 export type MediaKind = "camera" | "microphone";
 
+// `own`: it is the server's page in the app's window, not an agent's page or a
+// file in a window of its own, which have the server's address too.
+interface Where {
+  origin: string;
+  own: boolean;
+}
+
 export interface MediaAsk {
   // The frame that asks, by the last address it loaded.
   frameUrl: string;
@@ -26,18 +33,24 @@ export function isOwnPage(url: string, origin: string): boolean {
   );
 }
 
+// The server's own page, in the window's main frame: not an agent's page nor a
+// frame inside it.
+const isItsPage = (
+  { frameUrl, mainFrame }: MediaAsk,
+  { origin, own }: Where
+): boolean => own && mainFrame && isOwnPage(frameUrl, origin);
+
+// Whether it asks for the screen, and may: which one is the person's to pick.
+export const mayAskForScreen = (ask: MediaAsk, where: Where): boolean =>
+  ask.types.length === 0 && isItsPage(ask, where);
+
 // The devices to give, or none: one that may not be given refuses the others.
-// `own`: it is the server's page in the app's window, not an agent's page or a
-// file in a window of its own, which have the server's address too.
-export function mediaGiven(
-  { frameUrl, mainFrame, types }: MediaAsk,
-  { origin, own }: { origin: string; own: boolean }
-): MediaKind[] {
-  if (!onServer(frameUrl, origin)) {
+export function mediaGiven(ask: MediaAsk, where: Where): MediaKind[] {
+  if (!onServer(ask.frameUrl, where.origin)) {
     return [];
   }
-  const page = own && mainFrame && isOwnPage(frameUrl, origin);
-  const kinds = types.map((type) => KINDS[type]);
+  const page = isItsPage(ask, where);
+  const kinds = ask.types.map((type) => KINDS[type]);
   return kinds.every(
     (kind): kind is MediaKind =>
       kind === "microphone" || (kind === "camera" && page)
