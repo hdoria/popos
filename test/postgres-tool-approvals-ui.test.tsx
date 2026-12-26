@@ -138,19 +138,26 @@ describe('a proposal over the field on PostgreSQL', () => {
     const exactly = L('ui.toolApprovals.serviceExactly')
     expect(said()).toStrictEqual([exactly])
     const warnings = [
-      [{ ranCode: true }, L('ui.toolApprovals.serviceAfterCode')],
-      [{ readOutside: true }, L('ui.toolApprovals.serviceAfterReading')],
-      [{ ranCode: true, readOutside: true }, L('ui.toolApprovals.serviceAfterBoth')]
+      [{ ranCode: true }, L('ui.toolApprovals.serviceAfterCode'), L('ui.toolApprovals.serviceCameAfterCode')],
+      [{ readOutside: true }, L('ui.toolApprovals.serviceAfterReading'), L('ui.toolApprovals.serviceCameAfterReading')],
+      [{ ranCode: true, readOutside: true }, L('ui.toolApprovals.serviceAfterBoth'), L('ui.toolApprovals.serviceCameAfterBoth')]
     ] as const
-    for (const [before, words] of warnings) {
+    for (const [before, words, since] of warnings) {
       act(() => {
         agentNews({ conversationId: 'dm', replies: [reply({ ...call, ...before })], type: 'agent_replies' })
       })
       expect(said()).toStrictEqual([exactly, words])
+      // Decided, it still says so, and no longer asks to check anything.
+      for (const [state, status] of [['approved', 'running'], ['approved', 'done'], ['refused', 'refused'], ['expired', 'expired']] as const) {
+        act(() => {
+          agentNews({ conversationId: 'dm', replies: [reply({ ...call, ...before, state, status })], type: 'agent_replies' })
+        })
+        expect(said()).toStrictEqual([since])
+      }
     }
-    // Decided, it no longer asks to check anything.
+    // One from before the server kept it says nothing.
     act(() => {
-      agentNews({ conversationId: 'dm', replies: [reply({ ...call, ranCode: true, readOutside: true, state: 'approved', status: 'done' })], type: 'agent_replies' })
+      agentNews({ conversationId: 'dm', replies: [reply({ ...call, state: 'approved', status: 'done' })], type: 'agent_replies' })
     })
     expect(said()).toStrictEqual([])
     act(() => {
