@@ -23,7 +23,8 @@ let broken = false;
 // What went wrong on the pages.
 const problems: string[] = [];
 
-// A table that only the first state reads, out of its place and back in it.
+// A table that, on these pages, only the first state reads: out of its place
+// and back in it.
 const breaks = async (): Promise<void> => {
   broken = true;
   await server.admin.query(
@@ -81,9 +82,16 @@ describe.skipIf(!ready)("a first state the server failed to read", () => {
     browser = await chromium.launch({ headless: true });
   }, 300_000);
 
-  // Also when a case fails while the table is away.
+  // Also when a case fails while the table is away: its page would go on
+  // starting over, and what went wrong on it would count for the next one.
   afterEach(async () => {
     await mends();
+    await Promise.all(
+      browser.contexts().map(async (context) => {
+        await context.close();
+      })
+    );
+    problems.length = 0;
   });
 
   afterAll(async () => {
@@ -104,7 +112,6 @@ describe.skipIf(!ready)("a first state the server failed to read", () => {
       expect(asked.length).toBeGreaterThan(1);
       await expect(tries(page)).resolves.toBeNull();
       expect(problems).toStrictEqual([]);
-      await page.context().close();
     },
     LATE
   );
@@ -125,7 +132,6 @@ describe.skipIf(!ready)("a first state the server failed to read", () => {
       expect(waits[2]).toBeGreaterThan(3600);
       await expect(tries(page)).resolves.toBeNull();
       expect(problems).toStrictEqual([]);
-      await page.context().close();
     },
     LATE
   );
