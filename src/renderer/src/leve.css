@@ -1898,7 +1898,7 @@ button.lv-set__row {
     box-shadow: none;
   }
   .lv-page {
-    padding: 56px 16px 40px;
+    padding: calc(env(safe-area-inset-top) + 56px) 16px 40px;
   }
   .lv-title {
     font-size: 28px;
@@ -3631,6 +3631,36 @@ button.lv-grow-row:hover {
 }
 .lv-wiki__top .lv-back {
   margin: 0 0 0 -8px;
+}
+/* On a phone the menu's button has that corner: the way back starts beside it, on the same line, or right below it. */
+@media (max-width: 760px) {
+  .lv-main {
+    --beside-menu: 52px;
+  }
+  :root[data-os='mac'] .lv-main {
+    --beside-menu: calc(var(--buttons-w) + 44px);
+  }
+  .lv-frame > .lv-back {
+    margin: calc(env(safe-area-inset-top) + 8px) 0 0 var(--beside-menu);
+  }
+  .lv-cornered {
+    padding-top: calc(env(safe-area-inset-top) + 6px);
+  }
+  .lv-cornered > .lv-back {
+    margin-left: var(--beside-menu);
+  }
+  .lv-chat > .lv-chat__head {
+    padding-top: calc(env(safe-area-inset-top) + 6px);
+  }
+  .lv-chat__head > .lv-back {
+    margin-left: calc(var(--beside-menu) - 24px);
+  }
+  .lvt-ghead > .lv-back {
+    margin-left: calc(var(--beside-menu) - 28px);
+  }
+  .lv-wiki__top {
+    margin-top: -12px;
+  }
 }
 .lv-wiki__head {
   display: flex;
