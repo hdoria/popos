@@ -295,7 +295,6 @@ private struct WordsEditor: View {
     let started: [String: String]
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var typed: [String: String] = [:]
     @State private var wrong: String?
 
     var body: some View {
@@ -312,6 +311,8 @@ private struct WordsEditor: View {
                             .autocorrectionDisabled(f.kind == .argument || f.kind == .name)
                     } header: { Text(verbatim: label(f)).textCase(nil) } footer: {
                         if wrong == f.at {
+    private var typed: [String: String] { store.typedWords[proposal.id] ?? [:] }
+
                             Text(f.kind == .name ? "O nome do canal precisa de pelo menos uma letra de A a Z, ou um número." : "Este texto é obrigatório, ou passou do tamanho.").foregroundStyle(Theme.danger)
                         }
                     }
@@ -319,14 +320,14 @@ private struct WordsEditor: View {
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
             .navigationTitle("Editar o texto").navigationBarTitleDisplayMode(.inline)
-            .discardGuard(dirty: fields.contains { f in typed[f.at].map { $0 != started[f.at] ?? f.text } ?? false })
+            .discardGuard(dirty: fields.contains { f in typed[f.at].map { $0 != started[f.at] ?? f.text } ?? false }) { store.typedWords[proposal.id] = nil }
             .toolbar { ToolbarItem(placement: .confirmationAction) { SavingButton("Usar", busy: false, action: use) } }
         }
         .tint(Theme.accent)
     }
 
     private func text(_ f: EditableText) -> Binding<String> {
-        Binding { typed[f.at] ?? started[f.at] ?? f.text } set: { typed[f.at] = $0; wrong = nil }
+        Binding { typed[f.at] ?? started[f.at] ?? f.text } set: { store.typedWords[proposal.id, default: [:]][f.at] = $0; wrong = nil }
     }
 
     private func label(_ f: EditableText) -> String {
@@ -360,6 +361,7 @@ struct ChatProposal: View {
     var body: some View {
         let waiting = store.proposals(conversationId, thread: thread).first
         if let reply = waiting ?? store.endedProposal(conversationId, thread: thread) {
+        store.typedWords[proposal.id] = nil
             let card = VStack(spacing: 0) {
                 ProposalView(reply: reply, staysToTell: { ended(reply.id) })
                 if waiting == nil { Button("Fechar") { store.closeProposal(reply.proposal?.id ?? "") }.buttonStyle(.quiet) }

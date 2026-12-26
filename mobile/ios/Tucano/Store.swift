@@ -48,6 +48,7 @@ final class Store {
                 index = MessageIndex()
                 replyBook = ReplyBook()
                 ownWords = [:]
+                typedWords = [:]
                 visit += 1
                 lives.removeAll()
                 replyNews += 1
@@ -615,13 +616,16 @@ final class Store {
         replyNews += 1
     }
 
-    private func loadReplies(_ conversationId: String) async {
-        guard phase == .live, replyBook.access.available, serves("agentReplies") else { return }
+    /// False when they couldn't be read.
+    @discardableResult
+    private func loadReplies(_ conversationId: String) async -> Bool {
+        guard phase == .live, replyBook.access.available, serves("agentReplies") else { return false }
         let since = replyBook.reading()
         // Without it, the news of each reply still comes down the stream.
-        guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return }
+        guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return false }
         replyBook.read(conversationId, since: since, list)
         repliesChanged(conversationId)
+        return true
     }
 
     private func loadOpenReplies(_ others: [String] = []) {
@@ -684,6 +688,8 @@ final class Store {
 
     /// What this person wrote over a proposal and hasn't approved, by proposal: every card of it shows the same.
     var ownWords: [String: [String: String]] = [:]
+    /// What is still in the editor of each: the card, and the editor with it, go while the line is down.
+    var typedWords: [String: [String: String]] = [:]
 
     @ObservationIgnored private var visit = 0 // goes up when this phone is signed out
     func isDeciding(_ reply: AgentReply) -> Bool { deciding.has(reply.proposal?.id ?? "") }
@@ -691,8 +697,8 @@ final class Store {
     enum Decided { case ended(ToolProposal), unconfirmed }
 
     /// Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
-    /// showed them. Returns the proposal as it ended, unconfirmed when the server took it but this phone couldn't read
-    /// how it ended, or nil when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
+    /// showed them. Returns the proposal as it ended, unconfirmed when the server took it, or may have, but this phone
+    /// couldn't read how it ended, or nil when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
     /// what the server refused.
     func decide(_ reply: AgentReply, approve: Bool, texts: [String: String] = [:]) async throws -> Decided? {
         guard let p = reply.proposal, let decision = p.decision(approve: approve, texts: texts) else { return nil }
@@ -701,13 +707,17 @@ final class Store {
             var refused: Error?
             do { try await request("decideApproval", decision) } catch { refused = error }
             guard visit == self.visit else { return nil }
-            if refused == nil { ownWords[p.id] = nil }
             replyBook.decided(reply.conversationId, reply: refused == nil ? reply.id : nil)
             repliesChanged(reply.conversationId)
-            await loadReplies(reply.conversationId)
+            let read = await loadReplies(reply.conversationId)
             guard visit == self.visit else { return nil }
-            if let refused { throw refused }
-            return replyBook.proposal(reply.conversationId, p.id).map(Decided.ended) ?? .unconfirmed
+            let now = replyBook.proposal(reply.conversationId, p.id)
+            // Its answer was lost, and it may have been decided: how it is now says so, when it could be read.
+            let lost = (refused as? Refusal)?.offline == true && (!read || now?.waits != true)
+            if let refused, !lost { throw refused }
+            let ended = now.flatMap { $0.waits ? nil : $0 }
+            if refused == nil || ended != nil { ownWords[p.id] = nil }
+            return ended.map(Decided.ended) ?? .unconfirmed
         }
         return ended ?? nil
     }

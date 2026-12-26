@@ -281,7 +281,7 @@ function WordsEditor({ p, started, onDismiss }: { p: ToolProposal; started: OwnT
   const T = useTheme();
   const fields = editableTexts(p);
   const [before] = useState<OwnTexts>(() => Object.fromEntries(fields.map((f) => [f.at, started?.[f.at] ?? f.text])));
-  const [typed, setTyped] = useState(before);
+  const [typed, setTyped] = useState<OwnTexts>(() => ({ ...before, ...store.wordsTyped(p.id) }));
   const [wrong, setWrong] = useState<string | null>(null);
   const use = () => {
     const own = reworded(p, typed);
@@ -293,18 +293,24 @@ function WordsEditor({ p, started, onDismiss }: { p: ToolProposal; started: OwnT
     onDismiss();
   };
   return (
-    <FormSheet onDismiss={onDismiss} title={t('Editar o texto')} dirty={fields.some((f) => typed[f.at] !== before[f.at])} confirm={t('Usar')} onConfirm={use}>
+    <FormSheet onDismiss={close} title={t('Editar o texto')} dirty={fields.some((f) => typed[f.at] !== before[f.at])} confirm={t('Usar')} onConfirm={use}>
       <FormColumn>
         {p.tool === 'service_propose' ? (
           <Text style={[body(14), { color: T.text2, paddingHorizontal: 20 }]}>{t('Só os textos mudam, mas um endereço, uma data ou uma opção podem ser um deles. Confira para onde vai antes de aprovar.')}</Text>
         ) : null}
+    close();
+  };
+  const close = () => {
+    store.typeOver(p.id, null);
         {fields.map((f) => (
           <FormSection key={f.at} header={editLabel(f)} footer={wrong === f.at ? (f.kind === 'name' ? t('O nome do canal precisa de pelo menos uma letra de A a Z, ou um número.') : t('Este texto é obrigatório, ou passou do tamanho.')) : null}>
             <FormField
               value={typed[f.at] ?? ''}
               onValueChange={(v: string) => {
                 setWrong(null);
-                setTyped((now) => ({ ...now, [f.at]: v }));
+                const all = { ...typed, [f.at]: v };
+                setTyped(all);
+                store.typeOver(p.id, all);
               }}
               placeholder=""
               maxLength={f.max}

@@ -200,6 +200,7 @@ export class Store {
       this.s.revision++
       this.replyBook.open({ available: false, paused: false })
       this.ownWords.clear()
+      this.typedWords.clear()
       this.visit++
       this.loaded = false
       this.index=new MessageIndex()
@@ -875,13 +876,17 @@ export class Store {
     this.changed()
   }
 
-  private async loadReplies(conversationId: string): Promise<void> {
-    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies')) return
+  /** False when they couldn't be read. */
+  private async loadReplies(conversationId: string): Promise<boolean> {
+    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies')) return false
     const since = this.replyBook.reading()
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
       if (this.replyBook.read(conversationId, since, list)) this.repliesChanged(conversationId)
-    } catch { /* The news of each reply still comes down the stream. */ }
+      return true
+    } catch { // The news of each reply still comes down the stream.
+      return false
+    }
   }
 
   private loadOpenReplies(others: readonly string[] = []): void {
@@ -953,14 +958,23 @@ export class Store {
     this.changed()
   }
 
+  // What is still in the editor of each: the card, and the editor with it, go while the line is down.
+  private readonly typedWords = new Map<string, OwnTexts>()
+  wordsTyped(id: string): OwnTexts | null { return this.typedWords.get(id) ?? null }
+  /** Redraws nothing: only the editor, which knows it already, shows it. */
+  typeOver(id: string, texts: OwnTexts | null): void {
+    if (texts === null) this.typedWords.delete(id)
+    else this.typedWords.set(id, texts)
+  }
+
   private readonly deciding = new Turns()
   private visit = 0 // goes up when this phone is signed out
   isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
 
   /**
    * Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
-   * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it but this phone couldn't read
-   * how it ended, or null when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
+   * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it, or may have, but this phone
+   * couldn't read how it ended, or null when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
    * what the server refused.
    */
   async decideProposal(reply: AgentReply, approve: boolean, texts: OwnTexts | null = null): Promise<ToolProposal | 'unconfirmed' | null> {
@@ -970,23 +984,25 @@ export class Store {
     try {
       return await this.deciding.run(p.id, async () => {
         this.changed()
-        let decided = false
+        const params: Record<string, JSON> = { id: p.id, decision: approve ? 'approved' : 'refused' }
+        if (approve && texts !== null && Object.keys(texts).length > 0) params.texts = { ...texts }
+        let failed: unknown = null
         try {
-          const params: Record<string, JSON> = { id: p.id, decision: approve ? 'approved' : 'refused' }
-          if (approve && texts !== null && Object.keys(texts).length > 0) params.texts = { ...texts }
           await this.request('decideApproval', params)
-          decided = true
         } catch (e) {
-          if (visit === this.visit) throw e
-        } finally {
-          if (visit === this.visit) {
-            if (decided) this.ownWords.delete(p.id)
-            this.replyBook.decided(reply.conversationId, decided ? reply.id : null)
-            await this.loadReplies(reply.conversationId)
-          }
+          failed = e
         }
         if (visit !== this.visit) return null
-        return this.replyBook.proposal(reply.conversationId, p.id) ?? 'unconfirmed'
+        this.replyBook.decided(reply.conversationId, failed === null ? reply.id : null)
+        const read = await this.loadReplies(reply.conversationId)
+        if (visit !== this.visit) return null
+        const now = this.replyBook.proposal(reply.conversationId, p.id)
+        // Its answer was lost, and it may have been decided: how it is now says so, when it could be read.
+        const lost = failed instanceof Refusal && failed.offline && (!read || now?.waits !== true)
+        if (failed !== null && !lost) throw failed
+        const ended = now?.waits === false ? now : null
+        if (failed === null || ended !== null) this.ownWords.delete(p.id)
+        return ended ?? 'unconfirmed'
       })
     } finally {
       this.changed()

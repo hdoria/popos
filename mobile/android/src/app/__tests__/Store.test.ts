@@ -31,7 +31,7 @@ vi.mock('../Offline', () => ({
 }))
 vi.mock('../../core/Link', () => ({
   Link: class {
-    static Failure = { Refused, SignedOut: class {} }
+    static Failure = { Refused, SignedOut: class {}, Offline: class {} }
     incoming = (hear: (i: unknown) => unknown) => {
       line.hear = hear
       return () => {}
@@ -460,6 +460,59 @@ describe('what an agent proposes', () => {
     expect(store.wordsOver('p1')).toBeNull()
     await store.decideProposal(p2!, false, { title: 'Mine' })
     expect(asked('decideApproval')).toEqual([{ id: 'p1', decision: 'approved', texts: { title: 'Mine' } }, { id: 'p2', decision: 'refused' }])
+  })
+
+  test('with no words of their own, an approval names none', async () => {
+    await store.decideProposal(store.proposals()[0]!, true, {})
+    expect(asked('decideApproval')).toEqual([{ id: 'p1', decision: 'approved' }])
+  })
+
+  describe('whose answer was lost', () => {
+    const lost = (): never => {
+      throw new Error('the line fell')
+    }
+
+    test('but that the server took says how it ended', async () => {
+      const [p1] = store.proposals()
+      store.writeOver('p1', { title: 'Mine' })
+      decide = () => {
+        server.replies = [proposing('p2'), proposing('p1', 'done')]
+        return lost()
+      }
+      expect(await store.decideProposal(p1!, true)).toMatchObject({ id: 'p1', status: 'done' })
+      expect(waits()).toEqual(['p2'])
+      expect(store.wordsOver('p1')).toBeNull()
+    })
+
+    test('and that still waits was not decided: it says there was no connection', async () => {
+      const [p1] = store.proposals()
+      decide = lost
+      await expect(store.decideProposal(p1!, true)).rejects.toMatchObject({ offline: true })
+      expect(waits()).toEqual(['p1', 'p2'])
+    })
+
+    test('with nothing to tell which, it is not said to have been refused or not sent', async () => {
+      const [p1] = store.proposals()
+      store.writeOver('p1', { title: 'Mine' })
+      const others = line.call
+      line.call = (method, params) => (method === 'agentReplies' || method === 'decideApproval' ? lost() : others(method, params))
+      expect(await store.decideProposal(p1!, true)).toBe('unconfirmed')
+      expect(store.wordsOver('p1')).toEqual({ title: 'Mine' })
+    })
+  })
+
+  test('keeps what was being typed while the line is down, and nothing of it for the next person', async () => {
+    store.typeOver('p1', { title: 'Half a' })
+    store.writeOver('p2', { title: 'Mine' })
+    store.phase = 'offline'
+    expect(waits()).toEqual([])
+    store.phase = 'live'
+    await store.reload()
+    await settled()
+    expect(waits()).toEqual(['p1', 'p2'])
+    expect([store.wordsTyped('p1'), store.wordsOver('p2')]).toEqual([{ title: 'Half a' }, { title: 'Mine' }])
+    store.phase = 'signedOut'
+    expect([store.wordsTyped('p1'), store.wordsOver('p2')]).toEqual([null, null])
   })
 
   test('that the server no longer takes says why, keeps the own words and is read again', async () => {
