@@ -215,13 +215,6 @@ describe("a screen shared in a call", () => {
         ),
     ],
     ["the sign closes", (): void => last()[1]?.close()],
-    [
-      "the sign is out of sight",
-      (): void => {
-        fake.inSight = false;
-        last()[1]?.say("hide");
-      },
-    ],
     ["the sign crashes", (): void => last()[1]?.say("render-process-gone")],
     [
       "the app's window closes",
@@ -266,10 +259,24 @@ describe("a screen shared in a call", () => {
     expect(open()).toStrictEqual([true, true]);
   });
 
-  it("goes on when a Mac says that the sign hid, and it is still there", async () => {
+  it("ends when its sign goes out of sight, though nothing says so", async () => {
     await start();
-    last()[1]?.say("hide");
+    fake.captured = true;
+    vi.advanceTimersByTime(60_000);
     expect(open()).toStrictEqual([true, true]);
+    fake.inSight = false;
+    vi.advanceTimersByTime(500);
+    expect(open()).toStrictEqual([false, false]);
+  });
+
+  it("waits for its sign to come, but not for long", async () => {
+    fake.inSight = false;
+    await start();
+    fake.captured = true;
+    vi.advanceTimersByTime(9000);
+    expect(open()).toStrictEqual([true, true]);
+    vi.advanceTimersByTime(1000);
+    expect(open()).toStrictEqual([false, false]);
   });
 
   it("ends once, and leaves the app's window with nothing of it", async () => {
@@ -279,12 +286,11 @@ describe("a screen shared in a call", () => {
     relay?.once("closed", said);
     sign?.once("closed", said);
     sign?.close();
-    fake.inSight = false;
-    sign?.say("hide");
+    sign?.say("render-process-gone");
     expect(said).toHaveBeenCalledTimes(2);
     await start();
     // What ended before says nothing of the one there is now.
-    sign?.say("hide");
+    sign?.say("render-process-gone");
     relay?.say("render-process-gone");
     expect(open()).toStrictEqual([true, true]);
   });

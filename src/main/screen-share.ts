@@ -19,7 +19,7 @@ const PARTITION = "popos-share";
 const SIZE = { height: 1080, width: 1920 };
 const START_MS = 10_000;
 const LOOK_MS = 500;
-// A page that never takes it is given up on.
+// A page that never takes it, or a sign that never comes, is given up on.
 const LOOKS = 20;
 // No such place: nothing is ever loaded from it.
 const STOP = "https://pick.invalid/stop";
@@ -193,15 +193,24 @@ export class ScreenShare {
     }
     const sign = signOf(near, server);
     let taken = false;
+    let seen = false;
     let looks = 0;
+    // The page takes it and the sign is in sight: each has some time to begin,
+    // and none to stop. Looked at, since a Mac says that the sign hid when it is
+    // still there, as another app fills the screen, and nothing when the app is
+    // hidden right then. Shown again, the sign would bring the app's other
+    // windows with it.
     const looking = setInterval(() => {
       looks += 1;
-      const now = !relay.isDestroyed() && relay.webContents.isBeingCaptured();
-      if (now) {
-        taken = true;
-      } else if (taken || looks >= LOOKS) {
+      const late = looks >= LOOKS;
+      const takes = !relay.isDestroyed() && relay.webContents.isBeingCaptured();
+      const inSight = !sign.isDestroyed() && sign.isVisible();
+      if ((!takes && (taken || late)) || (!inSight && (seen || late))) {
         end();
+        return;
       }
+      taken = takes;
+      seen = inSight;
     }, LOOK_MS);
     let ended = false;
     const end = (): void => {
@@ -226,14 +235,6 @@ export class ScreenShare {
     relay.webContents.once("render-process-gone", end);
     sign.once("closed", end);
     sign.webContents.once("render-process-gone", end);
-    // Out of sight, as when a Mac's app is hidden, it says nothing. Shown again
-    // it would bring the app's other windows with it. A Mac also says that it hid
-    // for a moment as another app fills the screen, with it still there.
-    sign.on("hide", () => {
-      if (!sign.isDestroyed() && !sign.isVisible()) {
-        end();
-      }
-    });
     near.once("closed", end);
     return relay.webContents.mainFrame;
   }

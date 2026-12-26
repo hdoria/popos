@@ -67,6 +67,7 @@ describe.skipIf(!ready)("a window shared in a call", () => {
             // The sign is over another app that fills the screen.
             behindSlides: { ...shown, copy: "live" },
             hidden: { ...none, copy: "ended" },
+            hiddenMeanwhile: { ...none, copy: "ended", hid: true },
           }
         : {}),
     });

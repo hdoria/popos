@@ -4,6 +4,7 @@
 // page it reaches look captured. With `--other` it is another app, that fills
 // the screen for a while.
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { setTimeout } from "node:timers/promises";
 
 import {
@@ -94,6 +95,14 @@ protocol.registerSchemesAsPrivileged([
     scheme: IDENTITY.scheme,
   },
 ]);
+
+// Another app of this kind, which fills the screen.
+const fillFromAnother = (): ChildProcess =>
+  spawn(process.execPath, [
+    ...process.argv.slice(1, 2),
+    `--user-data-dir=${app.getPath("userData")}-other`,
+    "--other",
+  ]);
 
 const run = async (): Promise<object> => {
   const sheet = new BrowserWindow({ height: 300, title: SHEET, width: 400 });
@@ -197,11 +206,7 @@ const run = async (): Promise<object> => {
   }
 
   await take();
-  const other = spawn(process.execPath, [
-    ...process.argv.slice(1, 2),
-    `--user-data-dir=${app.getPath("userData")}-other`,
-    "--other",
-  ]);
+  const other = fillFromAnother();
   await setTimeout(6000);
   const behindSlides = { ...shared(), copy: await inPage("copy.readyState") };
   await setTimeout(OTHER_MS);
@@ -214,7 +219,29 @@ const run = async (): Promise<object> => {
   app.hide();
   await setTimeout(1500);
   const hidden = { ...shared(), copy: await inPage("copy.readyState") };
-  return { ...all, afterSlides, behindSlides, hidden };
+  app.show();
+  await setTimeout(1000);
+
+  // Hidden while the Mac still says that the sign hid, as the other app comes.
+  await take();
+  await setTimeout(1000);
+  const sign = BrowserWindow.getAllWindows().find((one) =>
+    one.getTitle().includes(SIGN)
+  );
+  let hid = false;
+  sign?.once("hide", () => {
+    hid = true;
+    app.hide();
+  });
+  const again = fillFromAnother();
+  await setTimeout(4000);
+  const hiddenMeanwhile = {
+    ...shared(),
+    copy: await inPage("copy.readyState"),
+    hid,
+  };
+  again.kill();
+  return { ...all, afterSlides, behindSlides, hidden, hiddenMeanwhile };
 };
 
 void (async () => {
