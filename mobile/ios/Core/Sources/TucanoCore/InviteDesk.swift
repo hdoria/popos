@@ -104,6 +104,11 @@ public final class InviteDesk {
         return ready.first
     }
 
+    /// What the sheet of the links shows now, given the one on it. nil closes it, and the next waits until it is gone.
+    public func sheet(showing shown: MadeInvite?) -> MadeInvite? {
+        shown == nil || shown?.id == link?.id ? link : nil
+    }
+
     public var face: Face {
         if taken { return .taken }
         if ready.isEmpty { return .form }

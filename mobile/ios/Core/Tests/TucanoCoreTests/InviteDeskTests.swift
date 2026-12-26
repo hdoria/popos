@@ -352,6 +352,52 @@ struct InviteDeskTests {
         try await server.ok(3, rows("A2", "B2"))
     }
 
+    /// Two links in line, for an administrator and a member, and which of them comes first.
+    private func inLine(adminFirst: Bool) async throws -> (InviteDesk, [MadeInvite]) {
+        let server = InviteServer()
+        let desk = InviteDesk(server, origin: origin)
+        desk.follow(owner)
+        async let reading: Void = desk.read()
+        try await server.ok(0, rows("A").replacingOccurrences(of: "member", with: adminFirst ? "admin" : "member").dropLast()
+            + "," + rows("B").replacingOccurrences(of: "member", with: adminFirst ? "member" : "admin").dropFirst())
+        await reading
+        for (n, id) in ["A", "B"].enumerated() {
+            let i = try at(desk, id)
+            let work = Task { try await desk.renew(i) }
+            try await server.ok(1 + 2 * n, made(code))
+            _ = try await work.value
+            try await server.ok(2 + 2 * n, #"[{"id":"B","role":"\#(adminFirst ? "member" : "admin")"}]"#)
+            await until { !desk.holds(id) }
+        }
+        #expect(desk.ready.count == 2)
+        return (desk, desk.ready)
+    }
+
+    @Test("the sheet closes when its link goes with the right to make it, and the next one comes after") func sheetTaken() async throws {
+        let (desk, line) = try await inLine(adminFirst: true)
+        #expect(desk.sheet(showing: nil)?.id == line[0].id)
+        desk.follow(InviteRights(role: "admin", permissions: ["invite_members"]))
+        #expect(desk.sheet(showing: line[0]) == nil)
+        desk.sent(line[0].id) // as the sheet says when it is gone
+        #expect(desk.sheet(showing: nil)?.id == line[1].id)
+    }
+
+    @Test("the sheet stays when the link that goes is the one after it") func sheetStays() async throws {
+        let (desk, line) = try await inLine(adminFirst: false)
+        desk.follow(InviteRights(role: "admin", permissions: ["invite_members"]))
+        #expect(desk.sheet(showing: line[0])?.id == line[0].id)
+        desk.sent(line[0].id)
+        #expect(desk.sheet(showing: nil) == nil)
+    }
+
+    @Test("the sheet closed by the person brings the next link, and signed out none") func sheetClosed() async throws {
+        let (desk, line) = try await inLine(adminFirst: false)
+        desk.sent(line[0].id)
+        #expect(desk.sheet(showing: nil)?.id == line[1].id)
+        desk.close()
+        #expect(desk.sheet(showing: line[1]) == nil && desk.sheet(showing: nil) == nil)
+    }
+
     @Test("a link ready to send says whom it is for: the role, what they do, what they see and their teams") func summaries() async throws {
         let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)

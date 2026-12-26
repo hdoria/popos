@@ -419,7 +419,7 @@ struct InvitesCard: View {
         .task(id: store.invitesRevision) { await desk.read() }
         .closedOut(store) { desk.close(); canceling = nil }
         .onChange(of: rights, initial: true) { _, now in desk.follow(now) }
-        .onChange(of: desk.link?.id) { if ready == nil || desk.link == nil { show(desk.link) } }
+        .onChange(of: desk.link?.id) { show(desk.sheet(showing: ready)) }
         .confirmationDialog(canceling?.whom.map { String(localized: "Cancelar o convite pra \($0)?") } ?? String(localized: "Cancelar este convite?"),
                             isPresented: Binding(get: { canceling != nil }, set: { if !$0 { canceling = nil } }), titleVisibility: .visible, presenting: canceling) { i in
             Button("Cancelar convite", role: .destructive) { cancel(i) }
@@ -427,7 +427,7 @@ struct InvitesCard: View {
         } message: { _ in
             Text("O link para de funcionar. Dá pra convidar de novo quando quiser.")
         }
-        .sheet(item: $ready, onDismiss: { if let shown { desk.sent(shown) }; show(desk.link) }) { made in
+        .sheet(item: $ready, onDismiss: { if let shown { desk.sent(shown) }; show(desk.sheet(showing: nil)) }) { made in
             InviteReady(ready: desk.ready.first { $0.id == made.id } ?? made)
         }
     }
