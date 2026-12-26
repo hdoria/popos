@@ -358,7 +358,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
       i.expired ? null : t('vale até %@', day(i.expiresAt)),
       by !== undefined ? t('por %@', by) : null,
       i.teams.length > 0 ? t('Equipes: %@', i.teams.join(', ')) : null,
-      i.expired || i.mail === null || i.mail === 'failed' ? null : i.mail === 'sent' ? t('E-mail enviado') : t('Enviando o e-mail'),
+      i.expired || i.mail === null ? null : i.mail === 'failed' ? t('Não conseguimos confirmar o envio do e-mail') : i.mail === 'sent' ? t('E-mail enviado') : t('Enviando o e-mail'),
     ].filter(Boolean).join(' · ')
   }
 

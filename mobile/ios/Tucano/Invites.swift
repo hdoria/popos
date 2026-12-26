@@ -438,7 +438,8 @@ struct InvitesCard: View {
             switch i.mail {
             case .sent: parts.append(String(localized: "E-mail enviado"))
             case .waiting: parts.append(String(localized: "Enviando o e-mail"))
-            case .failed, nil: break
+            case .failed: parts.append(String(localized: "Não conseguimos confirmar o envio do e-mail"))
+            case nil: break
             }
         }
         return parts.joined(separator: " · ")

@@ -874,6 +874,22 @@
         }
       }
     },
+    "Não conseguimos confirmar o envio do e-mail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "We couldn't confirm that the email was sent"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não conseguimos confirmar o envio do e-mail"
+          }
+        }
+      }
+    },
     "Não pede entrada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It asks for no sign-in"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não pede entrada"}}}},
     "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I don't know whether the service was connected. Check the list before you try again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo."}}}},
     "O convite também vai por e-mail para %@. Se não der para confirmar o envio, a lista de convites avisa.": {
