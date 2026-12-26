@@ -1575,6 +1575,7 @@
   "core.postgresDocuments.tooDeep": "Keep folders within {max} levels.",
   "core.postgresDocuments.tooManyFiles": "You can keep up to {max} files, including the trash.",
   "core.postgresDocuments.full": "Files, previous versions and trash can take up to {mb} MB.",
+  "core.postgresDocuments.fileCutShort": "The server stopped before it read that file, and nothing was saved. Try again in a moment.",
   "core.postgresDocuments.readersBusy": "Two documents are being read. Try uploading the file again in a moment.",
   "core.postgresDocuments.noText": "I could not read any text from this file.",
   "core.dmSummary.failed": "I could not summarize this conversation.",

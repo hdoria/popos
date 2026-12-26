@@ -1575,6 +1575,7 @@
   "core.postgresDocuments.tooDeep": "Use no máximo {max} níveis de pastas.",
   "core.postgresDocuments.tooManyFiles": "Você pode ter até {max} arquivos, incluindo os da lixeira.",
   "core.postgresDocuments.full": "Arquivos, versões anteriores e lixeira podem ocupar até {mb} MB.",
+  "core.postgresDocuments.fileCutShort": "O servidor parou antes de ler esse arquivo, e nada foi salvo. Tente de novo em instantes.",
   "core.postgresDocuments.readersBusy": "Dois documentos estão em leitura. Tente enviar o arquivo de novo em instantes.",
   "core.postgresDocuments.noText": "Não consegui ler texto nesse arquivo.",
   "core.dmSummary.failed": "Não consegui resumir esta conversa.",
