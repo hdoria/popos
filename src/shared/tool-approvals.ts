@@ -565,7 +565,7 @@ export type ToolProposalView = {
   | { tool: 'create_routine'; name: string; prompt: string; schedule: Schedule; channelName?: undefined; channelId?: undefined }
   // call: the service's own name for the tool. arguments: exactly what it runs with, as text. ranCode: code
   // may have run on files sent there, for this answer or for another of the conversation. readOutside: a picture, a PDF or
-  // a web page may have been read, for either.
+  // a web page may have been read, or the web searched, for either.
   | { tool: 'service_propose'; service: string; call: string; arguments: string; ranCode?: true; readOutside?: true; channelName?: undefined; channelId?: undefined }
 )
 

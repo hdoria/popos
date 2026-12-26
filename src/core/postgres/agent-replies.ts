@@ -399,7 +399,7 @@ const FILES_WENT = `r.shares_files AND (NOT r.shares_any_file OR (SELECT count(*
   FROM message_attachments f WHERE f.message_id = r.request_id AND f.kind IN ('image', 'pdf')))`
 
 // Whether another answer than $2, of the conversation $1, asked for this.
-const askedElsewhere = (tool: 'run_code' | 'web_read'): string =>
+const askedElsewhere = (tool: 'run_code' | 'web_read' | 'web_search'): string =>
   `EXISTS (SELECT 1 FROM agent_replies r JOIN reply_receipts x ON x.reply_id = r.id
      WHERE r.conversation_id = $1 AND r.id <> $2
        AND (x.tool = '${tool}' AND x.status = 'ok' OR x.calls @> '[{"tool": "${tool}", "status": "ok"}]'))`
@@ -1534,13 +1534,13 @@ export class AgentReplies implements ChatAgents {
   // What may have shaped what this answer asks for, in it or in another of the conversation, also through a summary or an
   // answer in between, so it isn't only about the messages this one read. `ran`: another asked to run code, which may have
   // found it in a file. `read`: this one or another that ended was sent a picture or a PDF, or another asked to open a web
-  // page. This one opened none: after a page an answer asks for nothing (docs/adr/0018-paginas-da-web.md). The receipts
+  // page or searched for some. This one did neither: after a page an answer asks for nothing (docs/adr/0018-paginas-da-web.md). The receipts
   // tell of the page even once its address is gone, with the words it was in (message-edits.ts).
   private async cameBefore(row: ReplyRow): Promise<{ ran: boolean; read: boolean }> {
     const { rows } = await this.pool.query<{ ran: boolean; read: boolean }>(
       // Sent along with any other file, there may have been none of them. With the message deleted, nobody can tell.
       `SELECT ${askedElsewhere('run_code')} AS ran,
-              ${askedElsewhere('web_read')} OR EXISTS (SELECT 1 FROM agent_replies r
+              ${askedElsewhere('web_read')} OR ${askedElsewhere('web_search')} OR EXISTS (SELECT 1 FROM agent_replies r
                 WHERE r.conversation_id = $1 AND (r.id = $2 OR r.status = 'done') AND ${FILES_WENT}
                   AND (SELECT count(*) = 0 OR bool_or(f.kind IN ('image', 'pdf')) FROM message_attachments f WHERE f.message_id = r.request_id)) AS read`,
       [row.conversation_id, row.id]
