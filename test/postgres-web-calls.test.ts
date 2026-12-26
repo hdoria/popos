@@ -86,8 +86,9 @@ async function person(id: string): Promise<Someone> {
   ]);
   // The app's own page reloads to reconnect when the server restarts, which would
   // take this test's LiveKit client with it: here it runs without its bridge.
+  // It comes empty, because the page also loads again for one that is lost.
   await context.route(/\/tucano-web\.js/u, async (route) => {
-    await route.abort();
+    await route.fulfill({ body: "", contentType: "text/javascript" });
   });
   await watchLines(context);
   const tab = await context.newPage();

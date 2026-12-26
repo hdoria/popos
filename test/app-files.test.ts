@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
-import { accepts, appFile, pickEncoding } from '../src/server/app-files'
+import { accepts, appFile, pickEncoding, versionOf } from '../src/server/app-files'
 
 const root = mkdtempSync(join(tmpdir(), 'tucano-app-files-'))
 mkdirSync(join(root, 'assets'))
@@ -44,6 +45,20 @@ describe("the app's own files", () => {
     expect(plain.headers['content-encoding']).toBeUndefined()
     expect(plain.body!.toString()).toBe(script)
     expect(plain.headers['content-length']).toBe(String(script.length))
+  })
+
+  it('keeps for good one asked for by its content, and only that content', () => {
+    const path = join(root, 'tiny.css')
+    const version = versionOf(path)
+    expect(version).toBe(createHash('sha256').update('a{}').digest('hex').slice(0, 16))
+    const caching = (asked?: string): string | undefined => appFile(path, root, 'text/css', { version: asked }).headers['cache-control']
+    expect(caching(version)).toBe('private, max-age=31536000, immutable')
+    // A page from before asks the new server by the content it knew.
+    expect(caching('0123456789abcdef')).toBe('private, no-cache')
+    expect(caching('')).toBe('private, no-cache')
+    expect(caching()).toBe('private, no-cache')
+    expect(versionOf(join(root, 'gone.css'))).toBeUndefined()
+    expect(appFile(join(root, 'gone.css'), root, 'text/css', {}).status).toBe(404)
   })
 
   it('asks again for the others, and answers "unchanged" when the browser already has them', () => {
