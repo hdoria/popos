@@ -237,18 +237,23 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await expect(message(page).textContent()).resolves.toContain(
         "Part of it didn't arrive."
       );
-      // Another tab counts on its own.
+      // Another tab counts on its own, and opens while this one waits to be
+      // asked. It isn't closed here: closing a tab as it loads may never end.
       const other = await page.context().newPage();
+      other.setDefaultTimeout(20_000);
       await other.goto(origin);
       await expect.poll(() => timesOf("/"), SOON).toBeGreaterThanOrEqual(8);
-      await other.close();
+      lost = () => false;
+      await root(other).getByText("The app, a").waitFor();
+      const loads = timesOf("/");
       // The first thing the keyboard gets to.
+      await page.bringToFront();
       await page.keyboard.press("Tab");
       const button = message(page).getByRole("button", { name: "Reload" });
       await expect(
         button.evaluate((e) => e === document.activeElement)
       ).resolves.toBeTruthy();
-      lost = () => false;
+      expect(timesOf("/")).toBe(loads);
       await page.keyboard.press("Enter");
       await root(page).getByText("The app, a").waitFor();
       await expect(triesOf(page)).resolves.toBeNull();
