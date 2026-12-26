@@ -279,6 +279,21 @@ describe("the way out of a box", () => {
     expect(said.match(/a/gu)?.length).toBeGreaterThan(1999);
   });
 
+  it.each([
+    ["a plain request", "GET http://[2606:4700::1111]/ HTTP/1.1"],
+    ["a line", "CONNECT [2606:4700::1111]:80 HTTP/1.1"],
+  ])("takes an address of the newer kind, for %s", async (_what, line) => {
+    open({
+      dial: () => connect({ allowHalfOpen: true, port }),
+      isPublic: () => true,
+    });
+    const said = await says(
+      `${line}\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`
+    );
+    expect(said).toContain("200 OK");
+    expect(ask).toHaveBeenCalledExactlyOnceWith("[2606:4700::1111]", 80);
+  });
+
   it("reads a request however it is broken up", async () => {
     open();
     const code = await calls();

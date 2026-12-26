@@ -4,8 +4,6 @@
 // and the sites choose how small the pieces are.
 import type { Duplex } from "node:stream";
 
-import { bareName } from "./wire.ts";
-
 const HEAD_BYTES = 32_768;
 const END = "\r\n\r\n";
 
@@ -166,7 +164,7 @@ export function requestOf(text: string): Asked | undefined {
         name === "expect" && value.toLowerCase() === "100-continue"
     );
   return {
-    host: bareName(url),
+    host: url.hostname,
     plain: { body, head, waits },
     port: url.port === "" ? 80 : Number(url.port),
   };
