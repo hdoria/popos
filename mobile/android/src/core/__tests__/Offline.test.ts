@@ -57,6 +57,12 @@ test('only the latest 300 messages are cached, without settings, run data or unr
   expect([...disk.values()].join('')).not.toContain('secret')
 })
 
+test('a message that was taken back is still one offline', () => {
+  const box = new Offline('one')
+  box.cache(Snapshot.decode({ messages: [{ id: 'kept', text: 'note', at: 1 }, { id: 'taken', text: '', at: 2, deletedAt: 3 }] }))
+  expect(box.recent()?.messages.map((m) => [m.id, m.deleted])).toEqual([['taken', true], ['kept', false]])
+})
+
 test('what the server answers is cached, so that offline the app offers what it did', () => {
   const box = new Offline('one')
   box.cache(Snapshot.decode({ postgres: { methods: ['send'] } }))

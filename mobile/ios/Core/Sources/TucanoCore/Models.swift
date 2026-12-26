@@ -217,8 +217,8 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         asked = c.value(.asked, false)
     }
 
-    /// What an agent wrote in answer: not a note that it failed, nor a question of its own.
-    public var isAnswer: Bool { author.agentId != nil && !failed && !asked && !text.isEmpty }
+    /// What an agent wrote in answer: not a note that it failed, nor a question of its own, nor one taken back.
+    public var isAnswer: Bool { author.agentId != nil && !failed && !asked && !deleted && !text.isEmpty }
     public var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
 

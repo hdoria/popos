@@ -141,7 +141,8 @@ final class Offline {
             }
             return ["id": message.id, "at": message.at, "conversationId": message.conversationId,
                     "text": message.text, "author": author, "threadId": message.threadId as Any,
-                    "failed": message.failed, "asked": message.asked]
+                    "failed": message.failed, "asked": message.asked,
+                    "deletedAt": (message.deleted ? message.at : nil) as Any] // when doesn't matter: that it was
         }
         var data: [String: Any] = [
             "messages": messages, "you": you as Any,

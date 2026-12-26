@@ -492,12 +492,13 @@ struct RepliesTests {
         if case .event? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_draft","conversationId":"c","replyId":"r"}}"#) { Issue.record("a draft without words") }
     }
 
-    @Test("a whole answer is not the note left in place of one, nor a question")
+    @Test("a whole answer is not the note left in place of one, nor a question, nor one taken back")
     func isAnswer() throws {
         #expect(try message("Pronto.").isAnswer)
         #expect(try !message("Não consegui.", #""failed":true"#).isAnswer)
         #expect(try !message("Qual prazo?", #""asked":true"#).isAnswer)
         #expect(try !message("").isAnswer)
+        #expect(try !message("Pronto.", #""deletedAt":9"#).isAnswer)
         #expect(try !JSONDecoder().decode(Message.self, from: Data(#"{"id":"m","author":{"kind":"person","id":"p"},"text":"Oi"}"#.utf8)).isAnswer)
     }
 }

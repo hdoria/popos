@@ -585,9 +585,9 @@ export class Message {
     return new Date(Math.trunc(this.at))
   }
 
-  /** What an agent wrote in answer: not a note that it failed, nor a question of its own. */
+  /** What an agent wrote in answer: not a note that it failed, nor a question of its own, nor one taken back. */
   get isAnswer(): boolean {
-    return this.author.kind === 'agent' && !this.failed && !this.asked && this.text.length > 0
+    return this.author.kind === 'agent' && !this.failed && !this.asked && !this.deleted && this.text.length > 0
   }
 
   copy(p: Partial<MessageInit> = {}): Message {
