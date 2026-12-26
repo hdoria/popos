@@ -249,6 +249,7 @@ struct TeamScreen: View {
     @Environment(Store.self) private var store
     @State private var part = 0 // 0 Agentes, 1 Pessoas, 2 Wiki
     @State private var creating = false
+    @State private var importing = false
     @State private var meeting = false // the Tuca making a new agent with you
     @State private var inviting = false
     @Namespace private var segment
@@ -277,6 +278,7 @@ struct TeamScreen: View {
         .navigationTitle("Time")
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $creating) { AgentEditor(existing: nil) { if let id = $0 { store.go(.agent(id)) } } }
+        .sheet(isPresented: $importing) { AgentImport(store: store) }
         .sheet(isPresented: $meeting) { FirstAgentFlow(done: { meeting = false }).environment(store) }
     }
 
@@ -324,6 +326,7 @@ struct TeamScreen: View {
                 Menu {
                     Button("Novo agente com a Tuca", systemImage: "sparkles") { meeting = true }
                     Button("Criar do zero", systemImage: "square.and.pencil") { creating = true }
+                    if store.importsAgents { Button("Importar de um arquivo", systemImage: "square.and.arrow.down") { importing = true } }
                 } label: { round("plus") }
                 .accessibilityLabel("Novo agente")
             }
@@ -420,6 +423,7 @@ struct AgentScreen: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
+    @State private var exporting = false
     @State private var restoring = false
     @State private var opening = false
     @State private var routine: Routine?
@@ -460,6 +464,9 @@ struct AgentScreen: View {
             // Archived or brought back, who may use a computer is another list.
             .task(id: a.archived) { await store.computers.read() }
             .toolbar {
+                if store.exportsAgents && !a.archived && !a.deleted {
+                    ToolbarItem(placement: .primaryAction) { Button { exporting = true } label: { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Exportar") }
+                }
                 if let change = store.offers(a) {
                     ToolbarItem(placement: .primaryAction) {
                         if change == .edit {
@@ -473,6 +480,7 @@ struct AgentScreen: View {
             }
             .toolbarBackground(.hidden, for: .navigationBar)
             .sheet(isPresented: $editing) { AgentEditor(existing: a) }
+            .sheet(isPresented: $exporting) { AgentExport(store: store, agent: a) }
             .confirmationDialog("Trazer de volta pro time", isPresented: $restoring, titleVisibility: .visible) {
                 Button("Trazer de volta") { Task { do { try await store.archiveAgent(a.id, false) } catch { store.problem = error.localizedDescription } } }
             }

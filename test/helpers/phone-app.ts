@@ -1,6 +1,6 @@
-// The Android app's own Link, memory list, proposals and Store (mobile/android/src), for a test against a real server. It is
-// bundled apart, because the root's checks run without the phone's packages, and what the phone itself gives the Store
-// is left empty: its storage, its words and its notifications.
+// The Android app's own Link, memory list, agents in a file, proposals and Store (mobile/android/src), for a test against
+// a real server. It is bundled apart, because the root's checks run without the phone's packages, and what the phone
+// itself gives the Store is left empty: its storage, its words and its notifications.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -26,6 +26,31 @@ export interface PhoneShelf {
   failed: boolean;
   list: { memories: { text: string }[] } | null;
   load: () => Promise<void>;
+}
+
+/** Who asks for the desks of agents in a file: the Store, in the app. */
+export interface PhoneTeam {
+  agents: readonly { handle: string; id: string; name: string }[];
+  reload: () => Promise<void>;
+  request: PhoneLink["call"];
+}
+
+export interface PhoneExport {
+  file: { agents: string[]; name: string; text: string } | null;
+  prepare: () => Promise<void>;
+}
+
+export interface PhoneImport {
+  confirm: () => Promise<void>;
+  done: { id: string; name: string }[] | null;
+  pick: (source: {
+    bytes: () => Promise<Uint8Array>;
+    size: number | null;
+  }) => Promise<void>;
+  preview: {
+    agents: { instructions: string; name: string; was: string | null }[];
+    left: string[];
+  } | null;
 }
 
 export interface PhoneAgent {
@@ -60,6 +85,8 @@ export interface PhoneStore {
 
 export interface PhoneApp {
   AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
+  ImportDesk: new (team: PhoneTeam) => PhoneImport;
   Link: {
     Failure: { Refused: new (why: string) => Error };
     new (
@@ -99,11 +126,13 @@ const EMPTY: Record<string, string> = {
   "@react-native-async-storage/async-storage":
     "export default { getItem: async () => null, setItem: async () => {} }",
 };
-const ENTRY = `export { AgentReply, Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}
+const ENTRY = `export { AgentReply, ExportDesk, ImportDesk, Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}
   export { Store } from ${JSON.stringify(path.join(SOURCE, "app/Store.ts"))}`;
 
 const isApp = (made: object): made is PhoneApp =>
   "AgentReply" in made &&
+  "ExportDesk" in made &&
+  "ImportDesk" in made &&
   "Link" in made &&
   "MemoryShelf" in made &&
   "Store" in made &&

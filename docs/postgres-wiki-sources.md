@@ -36,7 +36,7 @@ Cada link ou arquivo é lido por um [processo só dele](../src/server/reader-pro
 - Uma planilha de 50 mil linhas e 8 colunas cabe nisso com folga. O leitor guarda só o que o V8 precisa para o que é novo (`--max-semi-space-size`), e o que escreve datas, valores e porcentagens é feito uma vez, não a cada célula.
 - Se o servidor acabar no meio de uma leitura, o leitor acaba junto. Se estiver ocupado, acaba em até 60 segundos.
 - No servidor inteiro, um arquivo ou uma página é aberto por vez. Os outros esperam até 20 segundos e depois a pessoa ouve que há leituras em andamento ([servidor](server.md)).
-- A página é baixada antes de pedir essa vez, uma por vez. Um site lento atrasa outros links, mas nenhum arquivo nem a abertura do app. Enquanto baixa ou espera a vez, o leitor ocupa cerca de 40 MB, e 74 MB com a maior página aceita.
+- A página é baixada antes de pedir essa vez, uma por vez. Um site lento atrasa outros links, mas não a abertura do app nem os arquivos. A exceção é o servidor com 64 MB ou mais por enviar: aí só há lugar para um leitor, e o arquivo espera a página ([a regra](server.md)). Enquanto baixa ou espera a vez, o leitor ocupa cerca de 40 MB, e 74 MB com a maior página aceita.
 - Se a pessoa perder o acesso, ou o destino sair da lista, enquanto a página baixa, um agente não a abre.
 - Se faltar memória no contêiner antes disso, o Linux encerra o leitor, e não o servidor. Vale no Compose. No Kubernetes o contêiner inteiro costuma ser encerrado junto, então não dê a ele menos de 1 GiB.
 - O leitor recebe do servidor só o idioma e os certificados de `NODE_EXTRA_CA_CERTS` e `NODE_USE_SYSTEM_CA`.

@@ -44,6 +44,7 @@ final class Offline {
     }
     static func erase(_ id: UUID) {
         try? FileManager.default.removeItem(at: path(id))
+        ExportFile.erase()
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
     }
