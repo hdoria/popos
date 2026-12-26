@@ -53,6 +53,7 @@ const result: ConnectionsView = {
   callback: "",
   connections: [],
   destinations: ANY_DESTINATION,
+  refused: [],
   signedIn: [],
 };
 const LOST = { transport: 0 };

@@ -57,7 +57,7 @@ final class Store: PreferenceKeeper {
                 routines = []
                 artifacts = []
                 connectors = []
-                forgetConnections()
+                forgetConnections(left: true)
                 forgetAi()
                 skillBook.left()
                 computers.left()
@@ -1340,8 +1340,8 @@ final class Store: PreferenceKeeper {
     var managesConnections: Bool { you != nil && isAdmin && serves("connections") }
 
     /// Nothing read before this counts any more: an answer to it is let go.
-    private func forgetConnections() {
-        connectionWork.forget()
+    private func forgetConnections(left: Bool = false) {
+        connectionWork.forget(left: left)
         connections = nil
         connectionsUnread = false
         refusedSignIn = nil
@@ -1351,82 +1351,106 @@ final class Store: PreferenceKeeper {
     func readConnections() async {
         guard phase == .live, managesConnections, connectionWork.read() else { return }
         let session = connectionWork.session
-        var read: Connections?, refused = false
-        do { read = try await link.call("connections", as: Connections.self) }
-        // A no is about who asks: nothing stays. Without an answer, what's here does, and the screen says that it may be old.
-        catch Link.Failure.refused { refused = true } catch {}
+        _ = await askConnections()
         // Said to have ended also when the store stopped meanwhile: it may start again.
         guard let again = connectionWork.ended(in: session), !stopped else { return }
-        connectionsUnread = read == nil
-        if read != nil || refused { connections = read }
         if again { await readConnections() }
+    }
+
+    /// What the server has now, shown unless something asked for after it already is. Neither a list nor a no: there was no answer.
+    private func askConnections() async -> (list: Connections?, refused: Bool) {
+        let session = connectionWork.session, place = connectionWork.turn()
+        var now: Connections?, refused = false
+        do { now = try await link.call("connections", as: Connections.self) }
+        // A no is about who asks: nothing stays. Without an answer, what's here does, and the screen says that it may be old.
+        catch Link.Failure.refused { refused = true } catch {}
+        guard !stopped, session == connectionWork.session, connectionWork.stands(place) else { return (now, refused) }
+        connectionsUnread = now == nil
+        if now != nil || refused { connections = now }
+        return (now, refused)
     }
 
     /// Being changed now: the service itself, or what one agent may do with it.
     func changingConnection(_ id: String, agent: String? = nil) -> Bool { connectionWork.isChanging(agent.map { "\(id) \($0)" } ?? id) }
 
-    /// Once at a time for each thing changed. Nil: it is on its way already, or whoever asked has since lost the right or left.
-    private func changeConnection<T>(_ key: String, _ change: () async throws -> T) async throws -> T? {
+    /// Once at a time for each thing changed. Nil: it is on its way already, or whoever asked has since lost the right or
+    /// left. When the answer is lost, what the server has now says whether it went through (`went`), and `doubt` is said
+    /// when that can't be told either.
+    private func changeConnection<T>(_ key: String, _ what: AskedOfConnections, went: T, doubt: String, _ change: () async throws -> T) async throws -> T? {
         guard connectionWork.change(key) else { return nil }
         let session = connectionWork.session
         do {
             let done = try await change()
             return connectionWork.changed(key, in: session) ? done : nil
+        } catch let lost as Refusal where lost.offline && session == connectionWork.session {
+            let has = await askConnections()
+            guard connectionWork.changed(key, in: session), !has.refused else { return nil }
+            switch what.went(by: has.list) {
+            case .done: return went
+            case .undone: throw Refusal(lost.why)
+            case .unknown: throw Refusal(doubt, offline: true)
+            }
         } catch {
             guard connectionWork.changed(key, in: session) else { return nil }
             throw error
         }
     }
 
-    /// The same, with a banner when it fails: whether it went through.
-    private func tryChange(_ key: String, failed: String, _ change: () async throws -> Void) async -> Bool {
+    /// The same, with a banner when it fails or nobody can tell: whether it went through.
+    private func tryChange(_ key: String, _ what: AskedOfConnections, failed: String, _ change: () async throws -> Void) async -> Bool {
+        let doubt = String(localized: "A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.")
         do {
-            return try await changeConnection(key, change) != nil
+            return try await changeConnection(key, what, went: (), doubt: doubt, change) != nil
         } catch {
-            if phase != .signedOut { problem = (error as? Refusal).map { "\(failed) \($0.why)" } ?? failed }
+            if phase != .signedOut { problem = (error as? Refusal).map { $0.offline ? $0.why : "\(failed) \($0.why)" } ?? failed }
             return false
         }
     }
 
     /// Connects a service, or signs in again to one; what was typed goes up and is kept nowhere. Nil: one is on its way already.
     func connect(_ target: ServiceTarget, _ typed: [String: String]) async throws -> ConnectOutcome? {
-        let late = String(localized: "O serviço está demorando demais. Confira a lista antes de tentar de novo.")
-        let p = target.params(typed)
+        let doubt = String(localized: "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.")
+        let p = target.params(typed), what = target.asked(typed, has: connections)
         if case .again(let c, _) = target {
-            return try await changeConnection(c.id) { try await request("reconnectService", p, as: ConnectOutcome.self, late: late) }
+            return try await changeConnection(c.id, what, went: .connected, doubt: doubt) { try await request("reconnectService", p, as: ConnectOutcome.self) }
         }
-        return try await changeConnection("") { try await request("connectService", p, as: ConnectOutcome.self, late: late) }
+        return try await changeConnection("", what, went: .connected, doubt: doubt) { try await request("connectService", p, as: ConnectOutcome.self) }
     }
     func connectionTools(_ id: String) async throws -> [ConnectionTool] { try await request("connectionTools", ["id": .string(id)], as: [ConnectionTool].self) }
     func checkConnection(_ c: Connection) async {
-        if await tryChange(c.id, failed: String(localized: "Não consegui conferir."), { try await request("checkConnection", ["id": .string(c.id)]) }) {
+        let since = connections?.find(c.id)?.checkedAt ?? c.checkedAt
+        if await tryChange(c.id, .check(c.id, since: since), failed: String(localized: "Não consegui conferir."), { try await request("checkConnection", ["id": .string(c.id)]) }) {
             notice = String(localized: "\(c.name) respondeu e as ferramentas estão atualizadas.")
         }
     }
     func renameConnection(_ c: Connection, _ name: String) async {
-        _ = await tryChange(c.id, failed: String(localized: "Não consegui mudar o nome.")) {
+        _ = await tryChange(c.id, .rename(c.id, name), failed: String(localized: "Não consegui mudar o nome.")) {
             try await request("renameConnection", ["id": .string(c.id), "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines))])
         }
     }
     func removeConnection(_ c: Connection) async -> Bool {
-        await tryChange(c.id, failed: String(localized: "Não consegui remover.")) { try await request("removeConnection", ["id": .string(c.id)]) }
+        await tryChange(c.id, .remove(c.id), failed: String(localized: "Não consegui remover.")) { try await request("removeConnection", ["id": .string(c.id)]) }
     }
     func setConnectionAccess(_ c: Connection, agent: String, _ level: ConnectionLevel) async {
-        _ = await tryChange("\(c.id) \(agent)", failed: String(localized: "Não consegui mudar o acesso.")) {
+        _ = await tryChange("\(c.id) \(agent)", .access(c.id, agent: agent, level), failed: String(localized: "Não consegui mudar o acesso.")) {
             try await request("setConnectionAccess", ["id": .string(c.id), "agentId": .string(agent), "level": .string(level.rawValue)])
         }
     }
     func finishes(_ back: SignInReturn) -> Bool { back.isOf(server.origin) }
-    /// Ends a sign-in whose page sent the person back to the app (SignInReturn).
+    /// Ends a sign-in whose page sent the person back to the app (SignInReturn). The same link come twice at once is
+    /// finished once, and the first says how it ended.
     func finishSignIn(_ back: SignInReturn) async {
-        let session = managesConnections ? connectionWork.session : nil
+        guard connectionWork.finish(back.state) else { return }
+        let hearer = connectionWork.hearer, session = managesConnections ? connectionWork.session : nil
         let end = await link.finishSignIn(back, language: Spoken.shared.isEnglish ? "en" : "pt-BR")
-        guard !stopped, phase != .signedOut, session == nil || session == connectionWork.session else { return }
+        connectionWork.finished(back.state)
+        guard !stopped, phase != .signedOut, hearer == connectionWork.hearer, session == nil || session == connectionWork.session else { return }
         switch end {
         case .connected(let name): notice = String(localized: "\(name) foi conectado.")
         case .refused(let why):
-            problem = why
-            refusedSignIn = RefusedSignIn(state: back.state, why: why)
+            let no = RefusedSignIn(state: back.state, why: why, after: refusedSignIn)
+            problem = no.why
+            refusedSignIn = no
         case .signedOut:
             phase = .signedOut
             return

@@ -37,6 +37,7 @@ export interface PhoneConnections {
   callback: string;
   find: (id: string) => PhoneConnection | null;
   list: PhoneConnection[];
+  refused: string[];
   signedIn: string[];
 }
 
@@ -449,6 +450,15 @@ export interface PhoneApp {
   ) => string[];
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
+  signInWait: (
+    waited: { page: string; signIn: string; since: number },
+    now: {
+      now: number;
+      refused: null;
+      signedIn: string[];
+      turnedDown: string[];
+    }
+  ) => { kind: string };
   withWiki: (fields: PhoneAgentFields, on: boolean) => PhoneAgentFields;
 }
 
@@ -488,6 +498,7 @@ const FROM = {
     "connectOutcome",
     "connectParams",
     "fetchHttp",
+    "signInWait",
   ],
 };
 const NAMES = Object.values(FROM).flat();
