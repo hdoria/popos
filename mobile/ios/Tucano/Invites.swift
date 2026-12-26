@@ -306,6 +306,7 @@ private struct InviteReady: View {
     let ready: MadeInvite
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
+    @State private var expires = false // copied at least once: it says for how long until the sheet closes
 
     var body: some View {
         ScrollView {
@@ -360,8 +361,16 @@ private struct InviteReady: View {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     withAnimation { copied = true }
                     Task { try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation { copied = false } }
+                    var lasts = AttributedString(lasting)
+                    lasts.accessibilitySpeechAnnouncementPriority = .high // the button's new words don't cut it
+                    withAnimation { expires = true }
+                    AccessibilityNotification.Announcement(lasts).post()
                 }
                 .buttonStyle(QuietButtonStyle(color: Theme.text))
+                if expires {
+                    Text(lasting).font(.system(size: 13)).foregroundStyle(Theme.text2)
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }
                 Text("Vale por 7 dias, pra uma pessoa.").font(.system(size: 13)).foregroundStyle(Theme.text3)
             }
             .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 6)
@@ -373,6 +382,8 @@ private struct InviteReady: View {
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(34)
     }
+
+    private var lasting: String { String(localized: "O link copiado fica \(InviteLimits.copiedMinutes) minutos na área de transferência.") }
 }
 
 /// The invites no one used yet: another link for one, or taking it back. Never their codes.

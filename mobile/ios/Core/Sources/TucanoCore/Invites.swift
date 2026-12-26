@@ -9,7 +9,8 @@ public enum InviteRole: String, Sendable { case member, admin }
 /// How much of each field the server's page takes (PeopleRoles.tsx).
 public enum InviteLimits {
     /// How long a copied link stays on the clipboard: enough to paste it in a message, and not for any app opened later to read it.
-    public static let copied: TimeInterval = 10 * 60
+    public static let copied = TimeInterval(copiedMinutes * 60)
+    public static let copiedMinutes = 10
     public static let name = 60
     public static let about = 200
     public static let email = 254

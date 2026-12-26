@@ -1040,6 +1040,7 @@
         }
       }
     },
+    "O link copiado fica %lld minutos na área de transferência.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The copied link stays on the clipboard for %lld minutes."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O link copiado fica %lld minutos na área de transferência."}}}},
     "O link só aparece agora. Se perder, gere outro em Pessoas.": {
       "localizations": {
         "en": {
