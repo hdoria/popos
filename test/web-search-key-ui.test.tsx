@@ -43,20 +43,27 @@ const answers = (): Record<string, object> => ({
 const asked: Asked[] = [];
 // What the server says no to, and with which words.
 const refuses = new Map<string, string>();
+// What it answers only once the test says so.
+const waits = new Map<string, () => void>();
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
   postMessage: (request: Asked): void => {
     asked.push(request);
     const refusal = refuses.get(request.method);
     const result = answers()[request.method] ?? {};
-    queueMicrotask(() => {
+    const answer = (): void => {
       port.onmessage({
         data: {
           id: request.id,
           ...(refusal === undefined ? { result } : { error: refusal }),
         },
       });
-    });
+    };
+    if (waits.has(request.method)) {
+      waits.set(request.method, answer);
+    } else {
+      queueMicrotask(answer);
+    }
   },
 };
 const arrive = (): void => {
@@ -200,6 +207,7 @@ describe("the key agents search the web with", () => {
   beforeEach(async () => {
     asked.length = 0;
     refuses.clear();
+    waits.clear();
     settings = { key: null };
     role = "owner";
     sure = true;
@@ -255,6 +263,32 @@ describe("the key agents search the web with", () => {
     await click(L("ui.aiProviders.replace"));
     expect(field()?.getAttribute("value") ?? "").toBe("");
     expect(document.documentElement.outerHTML).not.toContain(KEY);
+  });
+
+  it("answers whoever closed it while the key was on its way, and leaves alone the one opened since", async () => {
+    const sendsAndCloses = async (): Promise<() => void> => {
+      await click(L("ui.webSearchKey.add"));
+      await type(KEY);
+      waits.set("setWebSearchKey", vi.fn<() => void>());
+      await save();
+      await click(L("ui.dialogs.cancel"));
+      expect(field()).toBeNull();
+      return waits.get("setWebSearchKey") ?? vi.fn<() => void>();
+    };
+    await show();
+    const taken = await sendsAndCloses();
+    await click(L("ui.webSearchKey.add"));
+    taken();
+    await settle();
+    expect(field()).not.toBeNull();
+    await click(L("ui.dialogs.cancel"));
+
+    refuses.set("setWebSearchKey", "Exa did not accept this key.");
+    const refused = await sendsAndCloses();
+    expect(toasts).not.toHaveBeenCalled();
+    refused();
+    await settle();
+    expect(toasts).toHaveBeenCalledWith("Exa did not accept this key.");
   });
 
   it("stays open with the server's words when the key was not taken", async () => {

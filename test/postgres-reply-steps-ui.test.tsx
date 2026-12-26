@@ -229,12 +229,23 @@ describe("an agent at work, where its answer will be", () => {
         webSearches: ["team plans", "yearly prices"],
       })
     );
-    expect(lineOver()).toContain(
-      L("ui.postgresAgents.stoppedSearched", {
-        searches: "“team plans”, “yearly prices”",
-        service: "Exa",
+    const went = L("ui.postgresAgents.stoppedSearched", {
+      searches: "“team plans”, “yearly prices”",
+      service: "Exa",
+    });
+    expect(lineOver()).toContain(went);
+    // Also when it can't be asked for again, until it is put away.
+    const over = { attemptUnavailable: true, finishedAt: 2 } as const;
+    await hears(
+      reply({
+        ...over,
+        status: "cancelled",
+        webSearches: ["team plans", "yearly prices"],
       })
     );
+    expect(lineOver()).toContain(went);
+    await hears(reply({ ...over, status: "cancelled" }));
+    expect(lineOver()).toBe("");
   });
 
   it("names the service in use, and keeps to thinking for anything it doesn't know", async () => {

@@ -310,25 +310,25 @@ const ReadsWiki = ({
   );
 };
 
-// Why the agent can't be let search now, or why letting it does nothing yet.
+// Why the agent can't be let search now.
 const searchTrouble = (
   web: boolean,
   settings: WebSearchSettings | undefined
-): { locks: boolean; why: string } | undefined => {
+): string | undefined => {
   if (!web) {
     const option = L("ui.agentPage.readWeb");
-    return { locks: true, why: L("ui.agentPage.searchNeedsWeb", { option }) };
+    return L("ui.agentPage.searchNeedsWeb", { option });
   }
   const place = L("ui.peopleRoles.title");
   if (settings === undefined) {
-    return { locks: true, why: L("ui.workspaceManager.loading") };
+    return L("ui.workspaceManager.loading");
   }
   if (settings.key === null) {
-    return { locks: true, why: L("ui.agentPage.searchNeedsKey", { place }) };
+    return L("ui.agentPage.searchNeedsKey", { place });
   }
   return settings.key.state === "ready"
     ? undefined
-    : { locks: false, why: L("ui.agentPage.searchKeyStopped", { place }) };
+    : L("ui.agentPage.searchKeyStopped", { place });
 };
 
 // The search goes with the pages, and takes the installation's key
@@ -357,7 +357,7 @@ const SearchOfAgent = ({
         <span className="grow">{L("ui.agentPage.searchWeb")}</span>
         <Toggle
           describedBy={why}
-          disabled={trouble?.locks === true && !on}
+          disabled={trouble !== undefined && !on}
           label={L("ui.agentPage.searchWeb")}
           on={on}
           onChange={(webSearch) => {
@@ -369,7 +369,7 @@ const SearchOfAgent = ({
         {web && answer.failed ? (
           <Waiting answer={answer} />
         ) : (
-          trouble !== undefined && <p>{trouble.why}</p>
+          trouble !== undefined && <p>{trouble}</p>
         )}
         <p className="muted">
           {L("ui.agentPage.searchLead", {
@@ -391,7 +391,7 @@ const WebOfAgent = ({
   agent: Agent;
   edits: AgentEdits;
 }): ReactNode => {
-  const { web: saved, webSearch } = fieldsOf(agent);
+  const { web: saved, webSearch: searches } = fieldsOf(agent);
   const on = edits.web ?? saved;
   return (
     <Card lead={L("ui.agentPage.webLead")} title={L("ui.agentPage.web")}>
@@ -399,7 +399,7 @@ const WebOfAgent = ({
         <p className="small">
           {L(on ? "ui.agentPage.readsWeb" : "ui.agentPage.noWeb")}{" "}
           {serves("webSearch") &&
-            L(webSearch ? "ui.agentPage.searchesWeb" : "ui.agentPage.noSearch")}
+            L(searches ? "ui.agentPage.searchesWeb" : "ui.agentPage.noSearch")}
         </p>
       ) : (
         <>
@@ -412,7 +412,7 @@ const WebOfAgent = ({
                 // The server takes the search away with it, and refuses one
                 // still to save.
                 const drops = !web && edits.webSearch === true;
-                editAgent(agent, { web, ...(drops ? { webSearch } : {}) });
+                editAgent(agent, { web, ...(drops && { webSearch: false }) });
               }}
             />
           </div>

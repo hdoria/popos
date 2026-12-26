@@ -278,7 +278,7 @@ const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { connect } = await import("../src/renderer/src/rpc");
 const { setServed } = await import("../src/renderer/src/served");
 const { setTab } = await import("../src/renderer/src/store");
-const { discardEdits, editsOf } =
+const { discardEdits, editsOf, editsSaved, savingEdits } =
   await import("../src/renderer/src/agent-edits");
 
 const rowsOf = (title: string): (string | null)[] | undefined => {
@@ -486,10 +486,34 @@ describe("an agent's page", () => {
     expect(searchIs()).toStrictEqual(["false", true]);
     expect(why()).toContain(L("ui.agentPage.searchNeedsKey", { place }));
     expect(why()).not.toContain(reading);
-    keyIs("review");
+    // Nor with one that stopped working, but what is on can be turned off.
+    for (const state of ["review", "unreadable"] as const) {
+      keyIs(state);
+      desk = { web: true };
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page after the other
+      await open("ferramentas");
+      expect(searchIs()).toStrictEqual(["false", true]);
+      expect(why()).toContain(L("ui.agentPage.searchKeyStopped", { place }));
+      desk = { web: true, webSearch: true };
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page after the other
+      await open("ferramentas");
+      expect(searchIs()).toStrictEqual(["true", false]);
+    }
+  });
+
+  it("leaves no search to save without the pages, whatever a save on its way holds", async () => {
+    desk = { web: true, webSearch: true };
     await open("ferramentas");
-    expect(searchIs()).toStrictEqual(["false", false]);
-    expect(why()).toContain(L("ui.agentPage.searchKeyStopped", { place }));
+    await flip(search());
+    const sent = editsOf("a1");
+    expect(sent).toStrictEqual({ webSearch: false });
+    savingEdits("a1", sent);
+    await flip(search());
+    await flip(web());
+    expect(editsOf("a1")).toStrictEqual({ web: false, webSearch: false });
+    expect(searchIs()).toStrictEqual(["false", true]);
+    editsSaved({ ...agentOf("a1", "Desk"), ...desk }, sent);
+    discardEdits("a1");
   });
 
   it("keeps the search locked while nobody knows of a key, and lets one already on be turned off", async () => {

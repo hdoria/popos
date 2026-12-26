@@ -223,8 +223,8 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
   // One message may have called several agents. The server returns the latest attempt for each. The one a choice held
   // says nothing: archived, there may be others to choose.
   const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r) && (r.picked === 'choosing' || !names.find((a) => a.id === r.agentId)?.archived))
-  const ended = last && !closed.has(last.id) && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused') ? last : undefined
-  const text = ended && said(ended, nameOf(ended))
+  const ended = last && !closed.has(last.id) && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused' || last.webSearches) ? last : undefined
+  const text = ended && (ended.webSearches ? stopped(ended, nameOf(ended)) : said(ended, nameOf(ended)))
   const status = ended !== undefined && text !== undefined && (
     <div className="agent-status" role="status" aria-live="polite">
       <div className="agent-status__line is-fail">

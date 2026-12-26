@@ -3,7 +3,7 @@
 // for the owner and administrators. It is typed here, checked by the service
 // before it is kept, and never comes back: the server says its last characters.
 // Read again on every 'connections' event, so another tab's change shows here.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode, SyntheticEvent } from "react";
 
 import type { AiConnectionState } from "../../../shared/ai-providers";
@@ -47,6 +47,14 @@ function KeyDialog({
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Closed while the key was on its way, there may be another one open.
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const hint = useId();
   const leaves = useId();
   const save = async (e: SyntheticEvent): Promise<void> => {
@@ -58,8 +66,14 @@ function KeyDialog({
     setError(null);
     try {
       await call("setWebSearchKey", { key: key.trim() });
-      onClose();
+      if (open.current) {
+        onClose();
+      }
     } catch (error_) {
+      if (!open.current) {
+        failed(error_);
+        return;
+      }
       setError(message(error_));
       setBusy(false);
     }

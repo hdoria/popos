@@ -10,7 +10,7 @@ import type { State } from "../src/renderer/src/store";
 import { WEB_LIMITS } from "../src/shared/agent-web-tools";
 import { toAgent } from "../src/shared/agents";
 import { L, setLang } from "../src/shared/lang";
-import type { Agent, Conversation } from "../src/shared/types";
+import type { Agent, Conversation, Message } from "../src/shared/types";
 import { SEARCH_SERVICE } from "../src/shared/web-search";
 
 const { document, window } = parseHTML(
@@ -90,7 +90,7 @@ const { createRoot } = await import("react-dom/client");
 const { MessageDraft } =
   await import("../src/renderer/src/components/Attachments");
 const { draftFor } = await import("../src/renderer/src/composer-drafts");
-const { Composer } =
+const { Composer, MessageRow } =
   await import("../src/renderer/src/components/Conversation");
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { setServed } = await import("../src/renderer/src/served");
@@ -326,6 +326,27 @@ describe("having the agent search the web for one answer", () => {
     expect(choice()).toBe("none");
     await render("dm1", [lia]);
     expect(choice()).toBe("off");
+  });
+
+  it("has what was searched for under the answer, over the pages it read", async () => {
+    const answer = {
+      at: 1,
+      author: { id: "a1", kind: "agent" },
+      conversationId: "dm1",
+      id: "m1",
+      text: "Ten a month.",
+      webPages: ["https://example.com/plans"],
+      webSearches: ["team plans"],
+    } as const satisfies Message;
+    await act(async () => {
+      root.render(<MessageRow grouped={false} message={answer} />);
+      await Promise.resolve();
+    });
+    const under = [...document.querySelectorAll(".web-pages")];
+    expect(under.map((e) => e.textContent)).toStrictEqual([
+      expect.stringContaining("team plans"),
+      expect.stringContaining("example.com/plans"),
+    ]);
   });
 
   it("is part of the request: the same one tried again keeps its id only with the same choice", async () => {
