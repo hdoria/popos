@@ -16,7 +16,7 @@ import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { delay } from '../core/L';
 import { Author, at, obj, plain, type Agent, type Connector, type Routine } from '../core/Models';
-import { shownInTest } from '../core/AgentForm';
+import { shownInTest, wikiReading } from '../core/AgentForm';
 import { decodeChoice, modelOf } from '../core/AiOptions';
 import aiCatalog from '../generated/ai-catalog.json';
 import { AgentFace } from '../ui/Components';
@@ -178,7 +178,7 @@ function NewAgentCard({ onClick }: { onClick: () => void }) {
       <Image source={toucan} contentFit="cover" style={{ width: 52, height: 52, borderRadius: 17 }} />
       <View style={{ alignItems: 'center', gap: 4 }}>
         <Text style={[body(15, 'bold'), { color: T.text }]}>{t('Novo agente')}</Text>
-        <Text style={[body(13), { color: T.text2, textAlign: 'center' }]}>{t('A Tuca monta com você')}</Text>
+        <Text style={[body(13), { color: T.text2, textAlign: 'center' }]}>{t('Você diz o que ele faz e como trabalha')}</Text>
       </View>
     </Pressable>
   );
@@ -469,6 +469,7 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
   // Archived or brought back, who may use one is another list.
   useEffect(() => void computers.read(), [computers, a.archived]);
   const computer = computers.standing(a);
+  const wiki = wikiReading(a);
   const teal = T.agentText('teal');
   const tealSoft = T.agentSoft('teal');
   return (
@@ -478,6 +479,9 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
         {web ? <ToolRow icon={Icons.Language} tint={teal} fill={tealSoft} name={t('Web')} access={t('Liberado')} accessColor={teal} /> : null}
         {computer !== null ? (
           <ToolRow icon={Icons.DesktopWindows} tint={teal} fill={tealSoft} name={t('Computador')} access={computerWord(computer)} accessColor={computer === 'ready' ? teal : T.warn} />
+        ) : null}
+        {wiki !== null ? (
+          <ToolRow icon={Icons.MenuBook} tint={teal} fill={tealSoft} name={t('Wiki')} access={wiki === 'read' ? t('Só lê') : t('Acesso desconhecido')} accessColor={wiki === 'read' ? teal : T.warn} />
         ) : null}
         {grants.map(([c, level]) => {
           const writes = level === 'read_write';
@@ -493,7 +497,7 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
             />
           );
         })}
-        {!web && computer === null && grants.length === 0 ? (
+        {!web && computer === null && wiki === null && grants.length === 0 ? (
           <View style={{ alignSelf: 'stretch', minHeight: 54, justifyContent: 'center' }}>
             <Text style={[body(15), { color: T.text3 }]}>{t('Só conversa: não usa ferramentas.')}</Text>
           </View>

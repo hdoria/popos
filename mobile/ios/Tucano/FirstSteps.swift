@@ -133,7 +133,7 @@ private struct FirstStepsCard: View {
     private func subtitle(_ s: Step) -> String {
         switch s {
         case .ai: String(localized: "Claude, ChatGPT, Gemini…: os agentes pensam com a assinatura que você já tem")
-        case .agent: String(localized: "Você escolhe o que ele faz, a Tuca monta")
+        case .agent: String(localized: "Você diz o que ele faz e como trabalha")
         case .task: String(localized: "Peça algo a um agente, ele começa na hora")
         case .invite: String(localized: "Cada pessoa ganha conversas próprias")
         case .tool: String(localized: "Os agentes passam a usar seus e-mails, arquivos e a agenda")

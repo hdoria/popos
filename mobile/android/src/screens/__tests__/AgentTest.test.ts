@@ -1,13 +1,16 @@
 import { createElement as h, type ReactElement } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { type AgentFields, agentFields } from '../../core/AgentForm'
-import { Agent } from '../../core/Models'
+import { type AgentFields, JobDraft, agentFields } from '../../core/AgentForm'
+import { Agent, Conversation } from '../../core/Models'
 import { AgentEditor } from '../AgentEditor'
 import { AgentInTest, TestBadge } from '../AgentTest'
 import { AgentTemplate, FirstAgentFlow } from '../StartFirstAgent'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, Refusal: class extends Error { constructor(readonly why: string) { super(why) } } }))
+const phone = vi.hoisted(() => {
+  class Refusal extends Error { constructor(readonly why: string) { super(why) } }
+  return { store: {} as Record<string, unknown>, Refusal, NameTaken: class extends Refusal {} }
+})
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks, useContext: () => null }))
 vi.mock('react-native', () => ({
@@ -19,7 +22,7 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-svg', () => ({ default: 'Svg', Rect: 'Rect' }))
 vi.mock('expo-haptics', () => ({ performAndroidHapticsAsync: async () => {}, AndroidHaptics: {} }))
 vi.mock('expo-image', () => named('Image'))
-vi.mock('../../app/Store', () => ({ Refusal: phone.Refusal, useStore: () => phone.store }))
+vi.mock('../../app/Store', () => ({ NameTaken: phone.NameTaken, Refusal: phone.Refusal, useStore: () => phone.store }))
 vi.mock('../../ui/Avatars', () => ({ AvatarArt: {}, LiveAvatar: 'LiveAvatar' }))
 vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'Field', 'Icon', 'QuietButton'), Icons: { AutoMirrored: { Rounded: {} } } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
@@ -60,16 +63,16 @@ beforeEach(() => {
   const ask = (name: string) => async (...args: unknown[]) => { sent.push([name, ...args]); return answer() }
   phone.store = {
     get agents() { return team }, get team() { return team }, get managesAgents() { return manages }, get lacksFirstAgent() { return lacks },
-    conversations: [], people: [], me: null, isAdmin: false, draftsAgents: false, aiRevision: 0, phase: 'live',
+    agent: (id: string) => team.find((a) => a.id === id) ?? null, conversations: [], people: [], me: null, isAdmin: false, draftsAgents: false, aiRevision: 0, phase: 'live',
     serves: (method: string) => method === 'wiki', madeBefore: () => null, editsChannel: () => false,
     offers: () => (manages ? 'edit' : null), releases: (a: Agent) => manages && a.raw.testing === true, releasing: () => false,
     testsAgents: (first = false) => manages && !first,
     launch: (work: () => Promise<unknown>) => void working.push(work()),
-    createAgent: ask('create'), updateAgent: ask('update'), releaseAgent: ask('release'),
+    draftAgent: ask('draft'), createAgent: ask('create'), updateAgent: ask('update'), releaseAgent: ask('release'),
   }
 })
 
-interface Shown { title?: string; checked?: boolean; enabled?: boolean; onChange?: (on: boolean) => void; onClick?: () => void; onConfirm?: () => void; onValueChange?: (text: string) => void }
+interface Shown { title?: string; checked?: boolean; enabled?: boolean; onChange?: (on: boolean) => void; onClick?: () => void; onConfirm?: () => void; onValueChange?: (text: string) => void; onSelect?: (id: string) => void; options?: [string, string][]; footer?: string | null; message?: string; confirmEnabled?: boolean }
 const find = (all: Piece[], type: string, title?: string): Shown | undefined =>
   all.find((p) => p.type === type && (title === undefined || p.props.title === title))?.props as Shown | undefined
 const says = (all: Piece[], text: string): boolean => JSON.stringify(all.map((p) => ({ ...p.props, children: typeof p.props.children === 'string' ? p.props.children : null }))).includes(text)
@@ -124,15 +127,153 @@ describe('the form of an agent', () => {
       await Promise.all(working)
       return sent.at(-1)![3] as AgentFields
     }
+    const wiki = (): Shown => find(onScreen(changing(a)), 'FormPicker', 'Wiki da equipe')!
     expect(says(onScreen(changing(a)), 'O app não conhece a escolha atual')).toBe(true)
     expect(await saved()).toEqual(was)
-    // On and off again is no choice.
-    const wiki = (on: boolean): void => find(onScreen(changing(a)), 'FormToggle', WIKI)!.onChange!(on)
-    wiki(true)
-    expect((await saved()).wiki).toBe('read')
-    wiki(true)
-    wiki(false)
-    expect((await saved()).wiki).toBe('write')
+    // Not reading it is one choice, and the one it had is another.
+    expect(wiki().options!.map(([id]) => id)).toEqual(['write', 'none', 'read'])
+    wiki().onSelect!('none')
+    expect((await saved()).wiki).toBe('none')
+    wiki().onSelect!('write')
+    expect(await saved()).toEqual(was)
+  })
+
+  test('a wiki choice the app knows is on or off', async () => {
+    const a = agent({ wiki: 'read' })
+    find(onScreen(changing(a)), 'FormToggle', WIKI)!.onChange!(false)
+    expect(find(onScreen(changing(a)), 'FormPicker', 'Wiki da equipe')).toBeUndefined()
+    find(onScreen(changing(a)), 'FormSheet')!.onConfirm!()
+    await Promise.all(working)
+    expect((sent[0]![3] as AgentFields).wiki).toBe('none')
+  })
+
+  const type = (place: ReactElement, was: string, now: string): void =>
+    (onScreen(place).find((p) => p.type === 'FormField' && p.props.value === was)!.props as Shown).onValueChange!(now)
+  const save = async (place: ReactElement): Promise<Piece[]> => {
+    find(onScreen(place), 'FormSheet')!.onConfirm!()
+    await Promise.all(working)
+    return onScreen(place)
+  }
+
+  test('a name the server says is in use is told by the name, until it changes', async () => {
+    answer = async () => { throw new phone.NameTaken('in use') }
+    const told = (all: Piece[]): boolean => all.some((p) => p.type === 'FormSection' && (p.props as Shown).footer === 'in use')
+    name(making())
+    const refused = await save(making())
+    expect([told(refused), find(refused, 'Notice')]).toEqual([true, undefined])
+    type(making(), 'Ana', 'Bia')
+    expect(told(onScreen(making()))).toBe(false)
+  })
+
+  test('what someone else changed meanwhile is told by its names, and replaced only when the person chooses', async () => {
+    const theirs = (more: object): void => { team = [agent({ role: 'Vendas', ...more })] }
+    team = [agent({ role: 'Pesquisa' })]
+    const place = (): ReactElement => changing(agent({ role: 'Pesquisa' }))
+    type(place(), 'Pesquisa', 'Redação')
+    type(place(), 'Lia', 'Lia Nova')
+    theirs({ name: 'Lia Dela' })
+    const asked = find(await save(place()), 'Confirm', 'Este agente mudou')!
+    expect(sent).toEqual([])
+    expect(asked.message).toBe('Alguém mudou isto enquanto você editava: %@. Salvar troca o da outra pessoa pelo seu.')
+    // Changed once more with the question open: it is asked again.
+    theirs({ name: 'Lia Outra' })
+    asked.onConfirm!()
+    expect(sent).toEqual([])
+    find(onScreen(place()), 'Confirm', 'Este agente mudou')!.onConfirm!()
+    await Promise.all(working)
+    expect(sent.map((s) => (s[3] as AgentFields).role)).toEqual(['Redação'])
+  })
+
+  test('what this form saved itself is not someone else: a channel that failed can be asked for again', async () => {
+    team = [agent({ role: 'Pesquisa' })]
+    const place = (): ReactElement => changing(agent({ role: 'Pesquisa' }))
+    answer = async () => { team = [agent({ role: 'Redação' })]; throw new phone.Refusal('channel') }
+    type(place(), 'Pesquisa', 'Redação')
+    await save(place())
+    type(place(), 'Redação', 'Revisão')
+    expect(find(await save(place()), 'Confirm', 'Este agente mudou')).toBeUndefined()
+    expect(sent.map((s) => (s[3] as AgentFields).role)).toEqual(['Redação', 'Revisão'])
+  })
+
+  describe('while a draft is written', () => {
+    let arrive: ((d: JobDraft) => void)[]
+    let fail: ((e: Error) => void)[]
+    beforeEach(() => {
+      arrive = []
+      fail = []
+      phone.store.draftsAgents = true
+      answer = () => new Promise((done, no) => { arrive.push(done as (d: JobDraft) => void); fail.push(no) })
+      name(making())
+      const field = onScreen(making()).find((p) => (p.props as { placeholder?: string }).placeholder?.startsWith('Ex.: responder'))!
+      field.props.onValueChange!('responder dúvidas de clientes')
+    })
+    const button = (title: string): Shown | undefined => find(onScreen(making()), 'FormButton', title)
+    const settled = (): Promise<void> => new Promise((done) => setTimeout(done))
+    const draft = (role: string): JobDraft => new JobDraft(role, `${role}.`, [])
+    const holds = (text: string): boolean => onScreen(making()).some((p) => p.type === 'FormField' && p.props.value === text)
+    const canSave = (): boolean => find(onScreen(making()), 'FormSheet')!.confirmEnabled!
+
+    test('two quick taps ask for one, and it holds the saving', async () => {
+      const { onClick } = button('Escrever um rascunho')!
+      onClick!()
+      onClick!()
+      expect(sent).toHaveLength(1)
+      expect(canSave()).toBe(false)
+      arrive[0]!(draft('Suporte'))
+      await settled()
+      expect([holds('Suporte'), canSave()]).toEqual([true, true])
+    })
+
+    test('the person may stop waiting: the form is free at once, and the draft that comes later stays out of it', async () => {
+      button('Escrever um rascunho')!.onClick!()
+      button('Parar de esperar')!.onClick!()
+      expect([canSave(), button('Parar de esperar')]).toEqual([true, undefined])
+      // Another is asked for: the first one doesn't pass for it, nor lets it go.
+      button('Escrever um rascunho')!.onClick!()
+      arrive[0]!(draft('Antigo'))
+      await settled()
+      expect([holds('Antigo'), canSave(), sent.length]).toEqual([false, false, 2])
+      arrive[1]!(draft('Suporte'))
+      await settled()
+      expect([holds('Suporte'), canSave()]).toEqual([true, true])
+    })
+
+    test('the failure of one no longer waited for is not told', async () => {
+      button('Escrever um rascunho')!.onClick!()
+      button('Parar de esperar')!.onClick!()
+      fail[0]!(new phone.Refusal('late'))
+      await settled()
+      expect(find(onScreen(making()), 'Notice')).toBeUndefined()
+    })
+  })
+
+  test('only an administrator is offered the web', () => {
+    const web = (): Shown | undefined => find(onScreen(changing(agent())), 'FormToggle', 'Abrir páginas da web')
+    expect(web()).toBeUndefined()
+    phone.store.isAdmin = true
+    expect(web()).toBeDefined()
+  })
+
+  test('the channels are held while the agent is in test', () => {
+    phone.store.conversations = [new Conversation({ id: 'c', name: 'vendas' })]
+    phone.store.editsChannel = () => true
+    phone.store.serves = () => true
+    phone.store.aiOptions = () => new Promise(() => {})
+    const channel = (place: ReactElement): Shown => find(onScreen(place), 'FormToggle', '# vendas')!
+    expect(channel(making()).enabled).toBe(false)
+    find(onScreen(making()), 'FormToggle', TEST)!.onChange!(false)
+    expect(channel(making()).enabled).toBe(true)
+    clearScreen()
+    expect([agent({ testing: true }), agent()].map((a) => { clearScreen(); return channel(changing(a)).enabled })).toEqual([false, true])
+  })
+
+  test('saving follows the rule of the form', () => {
+    const saves = (): boolean => find(onScreen(making()), 'FormSheet')!.confirmEnabled!
+    expect(saves()).toBe(false)
+    name(making())
+    expect(saves()).toBe(true)
+    type(making(), 'Ana', 'Lia')
+    expect(saves()).toBe(false)
   })
 })
 

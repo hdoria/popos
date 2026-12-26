@@ -313,7 +313,7 @@ function subtitle(s: FirstStep): string {
     case 'ai':
       return t('Claude, ChatGPT, Gemini…: os agentes pensam com a assinatura que você já tem');
     case 'agent':
-      return t('Você escolhe o que ele faz, a Tuca monta');
+      return t('Você diz o que ele faz e como trabalha');
     case 'task':
       return t('Peça algo a um agente, ele começa na hora');
     case 'invite':

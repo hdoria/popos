@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, Text, type TextInput, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
-import { Refusal, useStore } from '../app/Store';
+import { NameTaken, Refusal, useStore } from '../app/Store';
 import {
-  type AgentFields, AgentLimits, JobDraft, agentFields, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, openForm, overwrites, readsWiki, savesForm, takeDraft, wikiKnown, withAvatar, withColor, withWiki,
+  type AgentFields, AgentLimits, JobDraft, type SentField, agentFields, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, openForm, overwritten, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
 } from '../core/AgentForm';
 import { type AiEntry, type AiNote, type AiOptions, choiceKey } from '../core/AiOptions';
 import { at, deepEqual, obj, plain, type Agent, type JSON } from '../core/Models';
@@ -25,6 +25,21 @@ const COLORS = (): [string, string][] => [
 
 const EFFORTS = (): [string, string][] => [['low', t('Baixo')], ['medium', t('Médio')], ['high', t('Alto')]];
 export const effortName = (id: string): string => EFFORTS().find(([x]) => x === id)?.[1] ?? id;
+
+/** What the form calls a field that someone else changed too. */
+function fieldName(field: SentField): string {
+  switch (field) {
+    case 'name': return t('Nome');
+    case 'handle': return t('Apelido');
+    case 'role': return t('Papel');
+    case 'instructions': return t('Instruções');
+    case 'look': return t('Aparência');
+    case 'effort': return t('Esforço');
+    case 'web': return t('Web');
+    case 'wiki': return t('Wiki');
+    case 'ai': return t('Modelo');
+  }
+}
 
 /** The drawn characters an agent can take (Open Bot Avatar's starters and gallery, MIT), as the desktop offers them. */
 export const Characters = {
@@ -101,23 +116,37 @@ export function AgentEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
-  const [replacing, setReplacing] = useState(false);
+  const [replacing, setReplacing] = useState<{ fields: SentField[]; theirs: AgentFields } | null>(null); // what someone else changed too, as it is now
+  const known = useRef<AgentFields[]>([]); // what the person chose to replace, and what this form saved itself
+  const [taken, setTaken] = useState<{ why: string; name: string; handle: string } | null>(null); // the server refused this name or handle
+  const nameField = useRef<ComponentRef<typeof TextInput>>(null);
   const alive = useRef(true);
   const sending = useRef(false); // at once, before the next drawing: two quick taps save it once
 
+  const turns = useRef(0);
+  const waiting = useRef<number | null>(null); // the draft waited for, at once like `sending`
   const writeDraft = () => {
-    if (drafting || !JobDraft.takes(job)) return;
-    setForm(askDraft);
+    if (waiting.current !== null || !JobDraft.takes(job)) return;
+    const turn = ++turns.current;
+    waiting.current = turn;
+    setForm((s) => askDraft(s, turn));
     store.launch(async () => {
       try {
         const d = await store.draftAgent(job, f.ai);
-        setForm((s) => takeDraft(s, d));
+        setForm((s) => takeDraft(s, turn, d));
       } catch (e) {
-        setForm(dropDraft);
+        setForm((s) => dropDraft(s, turn));
         if (!(e instanceof Refusal)) throw e;
-        if (alive.current) setError(e.why);
+        if (alive.current && waiting.current === turn) setError(e.why);
+      } finally {
+        if (waiting.current === turn) waiting.current = null;
       }
     });
+  };
+  /** The server may still be writing it: what it brings changes nothing here. */
+  const leaveDraft = () => {
+    waiting.current = null;
+    setForm((s) => dropDraft(s));
   };
 
   useEffect(() => {
@@ -155,7 +184,8 @@ export function AgentEditor({
   const wrong = formProblem(f, was, id, store.agents);
   // While it is being made, the agent that already arrived isn't another one with this name.
   const whoError =
-    wrong === null || busy ? null
+    busy ? null
+    : wrong === null ? (taken !== null && taken.name === f.name && taken.handle === f.handle ? taken.why : null)
     : wrong === 'name-taken' ? t('Já existe um agente com esse nome.')
     : wrong === 'handle-taken' ? t('@%@ já existe.', f.handle)
     : t('Escolha um apelido com 2 a 32 letras minúsculas, números, - ou _.');
@@ -163,13 +193,19 @@ export function AgentEditor({
   const tests = existing === null && store.testsAgents(first);
   const testing = existing === null ? tests && f.testing : inTest(existing);
 
-  const save = (replace = false) => {
-    if (!replace && existing !== null && overwrites(was, f, existing)) {
-      setReplacing(true);
-      return;
-    }
+  const save = () => {
     if (sending.current) return;
+    if (existing !== null) {
+      const now = store.agent(existing.id) ?? existing;
+      const fields = overwritten(was, f, now, ...known.current);
+      if (fields.length > 0) {
+        setReplacing({ fields, theirs: agentFields(now, []) });
+        return;
+      }
+      known.current.push(f);
+    }
     sending.current = true;
+    setTaken(null);
     setBusy(true);
     store.launch(async () => {
       try {
@@ -183,7 +219,10 @@ export function AgentEditor({
         if (existing === null) created(made);
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
-        setError(e.why);
+        if (e instanceof NameTaken) {
+          setTaken({ why: e.why, name: f.name, handle: f.handle });
+          nameField.current?.focus(); // brings what is said of it into view
+        } else setError(e.why);
       } finally {
         sending.current = false;
         setBusy(false);
@@ -198,6 +237,7 @@ export function AgentEditor({
   const channels = store.serves('setChannelMembers')
     ? store.conversations.filter((c) => store.editsChannel(c)).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))
     : [];
+  const wikis = wikiChoices(was);
   const drafts = existing === null && store.draftsAgents;
   // Everything the form has open goes with it.
   if (!allowed) return null;
@@ -240,6 +280,7 @@ export function AgentEditor({
           <FormSection footer={whoError} footerColor={T.danger}>
             <FormField
               value={f.name}
+              inputRef={nameField}
               onValueChange={(v: string) => {
                 const name = clip(v, AgentLimits.name);
                 set(handleTyped ? { name } : { name, handle: handleFrom(name) });
@@ -289,6 +330,7 @@ export function AgentEditor({
                 enabled={JobDraft.takes(job)}
                 onClick={writeDraft}
               />
+              {drafting ? <FormButton title={t('Parar de esperar')} onClick={leaveDraft} /> : null}
             </FormSection>
           ) : null}
           <FormSection header={t('Como trabalha')}>
@@ -324,9 +366,16 @@ export function AgentEditor({
               header={t('O que pode usar')}
               footer={store.serves('wiki') && !wikiKnown(f) ? t('O app não conhece a escolha atual deste agente sobre a wiki. Ela fica como está até você mudar aqui.') : null}
             >
-              {store.serves('wiki') ? (
-                <FormToggle title={t('Permitir que este agente consulte a wiki da equipe pelo serviço de IA')} checked={readsWiki(f)} onChange={(on) => setForm((s) => ({ ...s, fields: withWiki(s.fields, was, on) }))} />
-              ) : null}
+              {!store.serves('wiki') ? null : wikis.length > 0 ? (
+                <FormPicker
+                  title={t('Wiki da equipe')}
+                  selected={f.wiki}
+                  options={wikis.map((x) => [x, x === 'none' ? t('Não consulta') : x === 'read' ? t('Consulta') : t('Fica como está')])}
+                  onSelect={(wiki) => set({ wiki })}
+                />
+              ) : (
+                <FormToggle title={t('Permitir que este agente consulte a wiki da equipe pelo serviço de IA')} checked={readsWiki(f)} onChange={(on) => setForm((s) => ({ ...s, fields: withWiki(s.fields, on) }))} />
+              )}
               {existing !== null && store.isAdmin ? <FormToggle title={t('Abrir páginas da web')} checked={f.web} onChange={(web) => set({ web })} /> : null}
             </FormSection>
           ) : null}
@@ -353,14 +402,14 @@ export function AgentEditor({
       </FormSheet>
       {/* Here, not at the bottom of a long form: a save that didn't go through has to be seen. */}
       {error != null ? <Notice title={t('Não deu certo')} message={error} onDismiss={() => setError(null)} /> : null}
-      {replacing ? (
+      {replacing !== null ? (
         <Confirm
-          title={t('As instruções mudaram')}
-          message={t('Alguém mudou as instruções deste agente enquanto você editava. Salvar troca o texto da outra pessoa pelo seu.')}
+          title={t('Este agente mudou')}
+          message={t('Alguém mudou isto enquanto você editava: %@. Salvar troca o da outra pessoa pelo seu.', replacing.fields.map(fieldName).join(', '))}
           action={t('Salvar o meu')}
           destructive
-          onDismiss={() => setReplacing(false)}
-          onConfirm={() => save(true)}
+          onDismiss={() => setReplacing(null)}
+          onConfirm={() => { known.current.push(replacing.theirs); save(); }}
         />
       ) : null}
       {picking ? <CharacterPicker color={tint} selected={avatar} onSelect={(a) => set({ look: withAvatar(f.look, a) })} onDismiss={() => setPicking(false)} /> : null}

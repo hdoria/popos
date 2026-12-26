@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { Server } from '../../app/Servers'
-import { Refusal, Store } from '../../app/Store'
+import { NameTaken, Refusal, Store } from '../../app/Store'
 import { AgentAccess } from '../AgentAccess'
 import { type AgentFields, agentFields, firstAsked, newAgent } from '../AgentForm'
 import { Link } from '../Link'
@@ -123,7 +123,7 @@ test('a refusal reaches the form in the words of the server', async () => {
   const { store } = await open(team(manager), { updateAgent: () => { throw new Link.Failure.Refused('That name or handle is already in use.') } })
   const a = store.agents[0]
   const was = agentFields(a, store.conversations)
-  await expect(store.updateAgent(a, was, { ...was, name: 'Ana' })).rejects.toEqual(new Refusal('That name or handle is already in use.'))
+  await expect(store.updateAgent(a, was, { ...was, name: 'Ana' })).rejects.toEqual(new NameTaken('That name or handle is already in use.'))
 })
 
 test('a draft goes with the model chosen for the agent', async () => {
@@ -360,4 +360,75 @@ test('a release still on its way at the sign-out keeps nothing busy, and says no
   expect(store.releasing('t')).toBe(false)
   answer()
   expect(await late).toBe(false)
+})
+
+/** From now on the whole state doesn't come. */
+const dropLine = () => {
+  const answer = call.getMockImplementation()!
+  call.mockImplementation(async (...args: unknown[]) => { if (args[0] === 'snapshot') throw new Error('offline'); return answer(...args) })
+}
+const UNREAD = '%@ foi criado, mas o app perdeu contato com o servidor e ainda não mostra esse agente. Confira a lista quando a conexão voltar.|Ana'
+
+test('made as the line went down, the agent is not said to be one this person has no access to', async () => {
+  const { store, sent } = await open(team(manager), { createAgent: () => { dropLine(); return { id: 'novo', name: 'Ana' } } })
+  expect(await store.createAgent({ ...newAgent, name: 'Ana' }, false)).toBeNull()
+  expect(store.problem).toBe(UNREAD)
+  expect(methods(sent)).toEqual(['createAgent'])
+})
+
+test('made as the line went down, the channels it did not go into are told', async () => {
+  const { store } = await open(team(manager), { createAgent: () => { dropLine(); return { id: 'novo', name: 'Ana' } } })
+  await store.createAgent({ ...newAgent, name: 'Ana', channels: new Set(['c2']) }, false)
+  expect(store.problem).toBe(`${UNREAD} Ele ainda não entrou nos canais que você escolheu.`)
+})
+
+const IN_USE = 'Esse nome ou identificador já está em uso.'
+const MAYBE = 'Esse nome já está em uso, talvez pelo agente que você acabou de criar e ainda não vê. Confirme com o dono ou um administrador antes de criar outro.'
+/** Whoever manages agents and sees only the ones picked for them. */
+const picked = (): Snapshot => {
+  const snapshot = team(manager)
+  return { ...snapshot, people: [new Person({ id: 'me', role: 'member', limited: true })] } as Snapshot
+}
+/** A server that makes the agent and whose first answer is lost. */
+const losing = () => {
+  const names: JSON[] = []
+  return {
+    names,
+    createAgent: (p: Record<string, JSON>): JSON => {
+      if (names.includes(p.name)) throw new Link.Failure.Refused(IN_USE)
+      names.push(p.name)
+      throw new Error('offline')
+    },
+  }
+}
+
+test('asked again for one made that this person does not see, it is made once, and what is not known is said as such', async () => {
+  const server = losing()
+  const { store } = await open(picked(), { createAgent: server.createAgent })
+  await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
+  await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toEqual(new NameTaken(MAYBE))
+  await expect(store.createAgent({ ...newAgent, name: 'Ana', instructions: 'Outra.' }, false)).rejects.toEqual(new NameTaken(MAYBE))
+  expect(server.names).toEqual(['Ana'])
+})
+
+test('a name in use says only that to who lost no answer, and to who would see the agent', async () => {
+  const { store } = await open(picked(), { createAgent: () => { throw new Link.Failure.Refused(IN_USE) } })
+  await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toEqual(new NameTaken(IN_USE))
+  const { store: all } = await open(team(manager), { createAgent: losing().createAgent })
+  await expect(all.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
+  await expect(all.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toEqual(new NameTaken(IN_USE))
+})
+
+test('another refusal of an agent is no matter of its name', async () => {
+  const { store } = await open(team(manager), { createAgent: () => { throw new Link.Failure.Refused('Não.') } })
+  const refused = await store.createAgent({ ...newAgent, name: 'Ana' }, false).catch((e: unknown) => e)
+  expect(refused).toBeInstanceOf(Refusal)
+  expect(refused).not.toBeInstanceOf(NameTaken)
+})
+
+test('given back, the access offers it again', async () => {
+  const { store } = await open(team({ service: 'available', manage: false }))
+  expect(store.managesAgents).toBe(false)
+  hear(store, { type: 'agent_access', access: { service: 'available', manage: true } })
+  expect([store.managesAgents, store.draftsAgents]).toEqual([true, true])
 })

@@ -42,7 +42,13 @@ struct AgentEditor: View {
     @State private var busy = false
     @State private var error: String?
     @State private var archiving = false
-    @State private var replacing = false
+    @State private var replacing: Overwrite? // what someone else changed too, as it is now
+    @State private var known: [AgentFields] = [] // what the person chose to replace, and what this form saved itself
+    @State private var taken: Taken? // the server refused this name or handle
+    @FocusState private var naming: Bool
+
+    private struct Overwrite { let fields: [AgentFields.Sent]; let theirs: AgentFields }
+    private struct Taken { let why: String; let name: String; let handle: String }
 
     private var f: AgentFields {
         get { form.fields }
@@ -73,7 +79,7 @@ struct AgentEditor: View {
             Form {
                 look
                 Section {
-                    TextField("Nome", text: limited(\.name, AgentLimits.name)).font(.headline)
+                    TextField("Nome", text: limited(\.name, AgentLimits.name)).font(.headline).focused($naming)
                         .onChange(of: f.name) { if !handleTyped && existing == nil { f.handle = AgentHandle.from(f.name) } }
                     HStack(spacing: 2) {
                         Text("@").foregroundStyle(Theme.text3)
@@ -98,7 +104,11 @@ struct AgentEditor: View {
                 if store.serves("wiki") || (existing != nil && store.isAdmin) {
                     Section {
                         if store.serves("wiki") {
-                            Toggle("Permitir que este agente consulte a wiki da equipe pelo serviço de IA", isOn: Binding(get: { f.readsWiki }, set: { f.take(wiki: $0, since: was ?? f) }))
+                            if let choices = was?.wikiChoices, !choices.isEmpty {
+                                Picker("Wiki da equipe", selection: $form.fields.wiki) { ForEach(choices, id: \.self) { Text(Self.wikiName($0)).tag($0) } }
+                            } else {
+                                Toggle("Permitir que este agente consulte a wiki da equipe pelo serviço de IA", isOn: Binding(get: { f.readsWiki }, set: { f.take(wiki: $0) }))
+                            }
                         }
                         if existing != nil, store.isAdmin { Toggle("Abrir páginas da web", isOn: $form.fields.web) }
                     } header: { Text("O que pode usar") } footer: {
@@ -135,10 +145,12 @@ struct AgentEditor: View {
             .alert("Não deu certo", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(error ?? "") }
-            .alert("As instruções mudaram", isPresented: $replacing) {
+            .alert("Este agente mudou", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), presenting: replacing) { other in
                 Button("Cancelar", role: .cancel) {}
-                Button("Salvar o meu", role: .destructive) { Task { await save(replace: true) } }
-            } message: { Text("Alguém mudou as instruções deste agente enquanto você editava. Salvar troca o texto da outra pessoa pelo seu.") }
+                Button("Salvar o meu", role: .destructive) { Task { known.append(other.theirs); await save() } }
+            } message: { other in
+                Text("Alguém mudou isto enquanto você editava: \(other.fields.map(Self.fieldName).joined(separator: ", ")). Salvar troca o da outra pessoa pelo seu.")
+            }
             .sheet(isPresented: $picking) { CharacterPicker(color: tint, selected: Binding(get: { f.look.avatar }, set: { f.look.take(avatar: $0) })) }
             .confirmationDialog("", isPresented: $archiving) {
                 if let a = existing {
@@ -200,6 +212,7 @@ struct AgentEditor: View {
                 }
             }
             .disabled(form.drafting || !JobDraft.takes(asked))
+            if form.drafting { Button("Parar de esperar", action: leaveDraft) }
         } header: { Text("O que ele vai fazer") } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if form.draft == nil { Text("Uma IA escreve o papel e as instruções, e você ajusta antes de criar.") }
@@ -263,6 +276,29 @@ struct AgentEditor: View {
         }
     }
 
+    private static func wikiName(_ choice: String) -> String {
+        switch choice {
+        case "none": String(localized: "Não consulta")
+        case "read": String(localized: "Consulta")
+        default: String(localized: "Fica como está")
+        }
+    }
+
+    /// What the form calls a field that someone else changed too.
+    private static func fieldName(_ field: AgentFields.Sent) -> String {
+        switch field {
+        case .name: String(localized: "Nome")
+        case .handle: String(localized: "Apelido")
+        case .role: String(localized: "Papel")
+        case .instructions: String(localized: "Instruções")
+        case .look: String(localized: "Aparência")
+        case .effort: String(localized: "Esforço")
+        case .web: String(localized: "Web")
+        case .wiki: String(localized: "Wiki")
+        case .ai: String(localized: "Modelo")
+        }
+    }
+
     private var channels: [Conversation] {
         store.serves("setChannelMembers") ? store.conversations.filter(store.editsChannel).sorted { $0.name < $1.name } : []
     }
@@ -292,8 +328,9 @@ struct AgentEditor: View {
     private var id: String? { existing?.id ?? store.madeBefore(f.name)?.id }
     private var whoError: String? {
         // While it is being made, the agent that already arrived isn't another one with this name.
-        switch busy ? nil : f.problem(since: was ?? f, of: id, among: store.agents) {
-        case nil: nil
+        if busy { return nil }
+        return switch f.problem(since: was ?? f, of: id, among: store.agents) {
+        case nil: taken?.name == f.name && taken?.handle == f.handle ? taken?.why : nil
         case .nameTaken: String(localized: "Já existe um agente com esse nome.")
         case .handle(.invalid): String(localized: "Escolha um apelido com 2 a 32 letras minúsculas, números, - ou _.")
         case .handle(.taken): String(localized: "@\(f.handle) já existe.")
@@ -312,19 +349,30 @@ struct AgentEditor: View {
 
     private func writeDraft() {
         guard !form.drafting, JobDraft.takes(asked) else { return }
-        form.ask()
+        let turn = form.ask()
         writing = Task {
             do {
                 let d = try await store.draftAgent(asked, ai: f.ai)
-                if !Task.isCancelled { form.take(d) }
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-            form.drop()
+                if !Task.isCancelled { form.take(d, turn) }
+            } catch { if !Task.isCancelled, form.waits(for: turn) { self.error = error.localizedDescription } }
+            form.drop(turn)
         }
     }
 
-    private func save(replace: Bool = false) async {
+    /// The server may still be writing it: what it brings changes nothing here.
+    private func leaveDraft() {
+        writing?.cancel()
+        form.drop()
+    }
+
+    private func save() async {
         guard let was, !busy else { return }
-        if !replace, let current, f.overwrites(current, since: was) { replacing = true; return }
+        if let current {
+            let fields = f.overwritten(current, since: was, known: known)
+            if !fields.isEmpty { replacing = Overwrite(fields: fields, theirs: AgentFields(current, in: [])); return }
+            known.append(f)
+        }
+        taken = nil
         busy = true
         defer { busy = false }
         do {
@@ -334,6 +382,9 @@ struct AgentEditor: View {
             if existing == nil { created(made) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
+        } catch let e as NameTaken {
+            taken = Taken(why: e.why, name: f.name, handle: f.handle)
+            naming = true // brings what is said of it into view
         } catch { self.error = error.localizedDescription }
     }
 }

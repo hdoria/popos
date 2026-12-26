@@ -51,7 +51,7 @@ import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../co
 import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
 import type { MemoryShelf } from '../core/AgentMemories'
-import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, newAgent } from '../core/AgentForm'
+import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, mayBeMade, nameInUse, newAgent, unseen } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
@@ -65,6 +65,14 @@ export class Refusal extends Error {
   constructor(readonly why: string, readonly offline: boolean = false) {
     super(why)
     this.name = 'Refusal'
+  }
+}
+
+/** The refusal is of an agent's name or handle: the form says it next to them. */
+export class NameTaken extends Refusal {
+  constructor(why: string) {
+    super(why)
+    this.name = 'NameTaken'
   }
 }
 
@@ -288,7 +296,7 @@ export class Store {
   private bumping = false
   private lastBump = 0
   /** The snapshot on its way, if there is one. */
-  private reloading: Promise<void> | null = null
+  private reloading: Promise<boolean> | null = null
   /** A snapshot came: what is here isn't from the cache. */
   loaded = false
 
@@ -533,28 +541,30 @@ export class Store {
   }
 
   /** The whole state again, as it is from now on: one already on its way may be from before. */
-  async reload(): Promise<void> {
+  async reload(): Promise<void> { await this.reloaded() }
+  /** The same, and whether it came. */
+  private async reloaded(): Promise<boolean> {
     await this.reloading
-    await this.catchUp()
+    return this.catchUp()
   }
 
   /**
    * The whole state, for a line that opens or comes back: the one on its way serves. One at a time:
    * with two, the failure of one would undo what the other brought.
    */
-  private catchUp(): Promise<void> {
+  private catchUp(): Promise<boolean> {
     this.reloading ??= this.takeSnapshot().finally(() => { this.reloading = null })
     return this.reloading
   }
 
-  private async takeSnapshot(): Promise<void> {
+  private async takeSnapshot(): Promise<boolean> {
     this.newsMeanwhile = false
     this.accessMeanwhile = null
     this.withdrawn.clear()
     const asked = this.history.asking()
     try {
       const snap = await this.link.call('snapshot', Snapshot)
-      if (this.closed || this.phase === 'signedOut') return
+      if (this.closed || this.phase === 'signedOut') return false
       this.s.settings = snap.settings
       for (const [key, value] of Object.entries(snap.settings.raw)) this.picks.reread(key, value)
       this.s.firstSetup = snap.firstSetup
@@ -612,13 +622,15 @@ export class Store {
       this.keepCopy()
       void this.flushQueue()
       this.registerPush()
+      return true
     } catch (e) {
       if (e instanceof Link.Failure.SignedOut) {
         this.phase = 'signedOut'
-        return
+        return false
       }
       // A key taken off stays said: the snapshot can't come without one (only a hello clears it).
       if (this.phase !== 'signedOut') this.phase = 'offline'
+      return false
     }
   }
 
@@ -1427,11 +1439,15 @@ export class Store {
     const id = await this.makeAgent(f, handleTyped, first)
     if (id === null || visit !== this.visit) return null
     if (first) this.set('firstSetup', { agentId: id, later: false })
-    if (this.agent(id) === null) await this.reload()
+    const read = this.agent(id) !== null || (await this.reloaded())
     if (visit !== this.visit) return null
     if (this.agent(id) === null) {
+      const why = unseen(f, read)
       // The server would leave it out of the channels too, and say nothing.
-      this.problem = t('%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.', f.name.trim())
+      this.problem = why === 'no-access'
+        ? t('%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.', f.name.trim())
+        : t('%@ foi criado, mas o app perdeu contato com o servidor e ainda não mostra esse agente. Confira a lista quando a conexão voltar.', f.name.trim())
+          + (why === 'not-read-nor-placed' ? ` ${t('Ele ainda não entrou nos canais que você escolheu.')}` : '')
       return null
     }
     if (inTest(this.agent(id)!)) return id
@@ -1447,6 +1463,10 @@ export class Store {
   private lostCreation: LostCreation | null = null
   /** The agent with this name that a creation made though its answer never came. */
   madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
+  /** Tells the refusal of a name apart from the others. */
+  private async naming<T>(call: Promise<T>): Promise<T> {
+    try { return await call } catch (e) { throw e instanceof Refusal && nameInUse(e.why) ? new NameTaken(e.why) : e }
+  }
   /**
    * Makes the agent; asked again after an answer that never came, goes on with the one it made. Null when this phone was
    * signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
@@ -1454,12 +1474,12 @@ export class Store {
   private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean): Promise<string | null> {
     const { visit } = this
     const lost = this.lostCreation
-    if (lost !== null && this.madeBefore(f.name) === null) await this.reload()
+    const read = lost === null || this.madeBefore(f.name) !== null || (await this.reloaded())
     if (visit !== this.visit) return null
     const made = this.madeBefore(f.name)
     if (lost !== null && made !== null) {
       const p = changes(made.id, { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }, f)
-      if (p !== null) await this.request('updateAgent', p)
+      if (p !== null) await this.naming(this.request('updateAgent', p))
       if (visit !== this.visit) return null
       if (lost.asked.testing && !f.testing) {
         await this.request('releaseAgent', { id: made.id })
@@ -1471,8 +1491,11 @@ export class Store {
     }
     const before = new Set(this.agents.map((a) => a.id))
     try {
-      return (await this.request('createAgent', { ...creation(f, handleTyped), ...(first && { first }) }, Agent)).id
+      return (await this.naming(this.request('createAgent', { ...creation(f, handleTyped), ...(first && { first }) }, Agent))).id
     } catch (e) {
+      if (e instanceof NameTaken && mayBeMade(lost, f.name, this.me, read)) {
+        throw new NameTaken(t('Esse nome já está em uso, talvez pelo agente que você acabou de criar e ainda não vê. Confirme com o dono ou um administrador antes de criar outro.'))
+      }
       if (e instanceof Refusal && e.offline && visit === this.visit) this.lostCreation = { asked: f, before }
       throw e
     }
@@ -1480,7 +1503,7 @@ export class Store {
   /** Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. */
   async updateAgent(a: Agent, was: AgentFields, now: AgentFields): Promise<void> {
     const p = changes(a.id, was, now)
-    if (p !== null) await this.request('updateAgent', p)
+    if (p !== null) await this.naming(this.request('updateAgent', p))
     for (const c of channelChanges(a.id, was, now, this.conversations)) await this.setMembers(c.id, c.agentIds)
   }
   /** What an agent for this job would be told. Nothing is saved. */

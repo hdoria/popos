@@ -383,7 +383,7 @@ struct TeamScreen: View {
             Image("Toucan").resizable().scaledToFill().frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
             VStack(spacing: 4) {
                 Text("Novo agente").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
-                Text("A Tuca monta com você").font(.system(size: 13)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                Text("Você diz o que ele faz e como trabalha").font(.system(size: 13)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
             }
         }
         .padding(16)
@@ -617,6 +617,7 @@ struct AgentScreen: View {
         }()
         let teal = Theme.agentText("teal"), tealSoft = Theme.agentSoft("teal")
         let computer = store.computers.standing(a)
+        let wiki = a.wikiReading
         return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Pode usar"))
             VStack(spacing: 0) {
@@ -624,11 +625,14 @@ struct AgentScreen: View {
                 if let computer {
                     tool("desktopcomputer", teal, tealSoft, String(localized: "Computador"), computer.word, computer == .ready ? teal : Theme.warn)
                 }
+                if let wiki {
+                    tool("book.closed", teal, tealSoft, String(localized: "Wiki"), wiki == .read ? String(localized: "Só lê") : String(localized: "Acesso desconhecido"), wiki == .read ? teal : Theme.warn)
+                }
                 ForEach(grants, id: \.0.id) { c, level in
                     let writes = level == "read_write"
                     tool(Self.icon(c.name), Theme.actionText, Theme.accentSoft, c.name, writes ? String(localized: "Lê e escreve") : String(localized: "Só lê"), writes ? Theme.actionText : teal)
                 }
-                if !web && computer == nil && grants.isEmpty {
+                if !web && computer == nil && wiki == nil && grants.isEmpty {
                     Text("Só conversa: não usa ferramentas.").font(.system(size: 15)).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                 }
