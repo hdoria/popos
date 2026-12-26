@@ -216,7 +216,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await owner.keyboard.press('ArrowRight')
     await owner.keyboard.press('ArrowRight')
     await expect(themes.locator(':focus').textContent()).resolves.toBe('Escuro')
-    await expect(themes.getByRole('radio', { checked: true }).textContent()).resolves.toBe('Sistema')
+    await expect(themes.getByRole('radio', { checked: true }).textContent()).resolves.toBe('Do sistema')
     expect(ownerWatch.methods).not.toContain('setMyTheme')
     await owner.keyboard.press('Space')
     await expect.poll(() => theme(owner)).toBe('dark')
