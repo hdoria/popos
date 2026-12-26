@@ -269,9 +269,18 @@ describe("the line of a routine's runs with nothing new, on the screen", () => {
   it("keeps the run being read where it is when the page before puts others above it", async () => {
     await render([c, d], { focus: "c", older: true });
     const list = document.querySelector<HTMLElement>(".messages");
-    const { scrollTop } = list ?? { scrollTop: Number.NaN };
+    if (!list) {
+      throw new Error("The conversation has no list");
+    }
+    // Close enough to the start for the page before to be asked for.
+    list.scrollTop = 200;
+    await act(async () => {
+      list.dispatchEvent(new window.Event("scroll"));
+      await Promise.resolve();
+    });
+    expect(loadOlder).toHaveBeenCalledWith(garden.id);
     await render([a, b, c, d], { focus: "c", older: true });
-    expect(list?.scrollTop).toBe(scrollTop + 2 * ROW);
+    expect(list.scrollTop).toBe(200 + 2 * ROW);
   });
 
   it("stays open, under the same button and with the right count, as runs come and go", async () => {
