@@ -88,4 +88,9 @@ test("tells a final answer from one that may change", async () => {
   await expect(to.send(MAIL)).rejects.not.toThrow("ana@example.com");
   smtp.refuse("451 later");
   await expect(to.send(MAIL)).rejects.not.toBeInstanceOf(MailRefusedError);
+  // Taken, and gone before it said so: it went, and nobody here knows.
+  smtp.refuse(undefined);
+  smtp.hangUp(true);
+  await expect(to.send(MAIL)).rejects.not.toBeInstanceOf(MailRefusedError);
+  expect(smtp.mails).toHaveLength(1);
 });

@@ -185,6 +185,8 @@ import { ReplyRows } from './ReplyRows'
 import { WebPages } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
+import { filesWords, stands, useFilesChoice } from '../files-choice'
+import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
@@ -4618,14 +4620,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   }
   const callees = onPostgres() ? callsWith(text) : []
   const calleeIds = callees.map((a) => a.id).join(' ')
-  const computing = useAgentsWithComputer(callees.length > 0 && images.length > 0)
-  const onComputers = callees.length > 0 && callees.every((a) => computing.includes(a.id))
+  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && images.length > 0)
+  const allOn = (ids: readonly string[]): boolean => callees.length > 0 && callees.every((a) => ids.includes(a.id))
+  const onComputers = allOn(computing)
   const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => onComputers || !isFile(a) || /\.pdf$/i.test(a.name))
-  // Consent belongs to the exact selection in this draft, to whom it goes and to what the option said when it was
-  // ticked: any file, or pictures and PDFs only. Another selection, agent or reach needs a new click.
-  const [approvedFiles, setApprovedFiles] = useState<{ any: boolean; items: typeof images; to: string }>()
-  const shareFiles = shareable && images === approvedFiles?.items && calleeIds === approvedFiles.to && onComputers === approvedFiles.any
-  useEffect(() => setApprovedFiles(undefined), [draft, images, shareable, onComputers, calleeIds])
+  const offered = { any: onComputers, items: images, to: calleeIds }
+  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared } = useFilesChoice(draft, shareable, offered)
+  const words = filesWords(onComputers, callees.length)
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
   // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
@@ -4680,8 +4681,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const submit = (): void => {
     if (uploading || leaving) return
     const now = draft.read()
-    const agreed = shareFiles && now.items === approvedFiles?.items && callsWith(now.text).map((a) => a.id).join(' ') === approvedFiles.to
-    const share = agreed && approvedFiles.any ? 'any' : agreed
+    // What was chosen on the screen, if what would go now is still the same.
+    const agreed = shareFiles && stands(offered, { any: allOn(computingNow()), items: now.items, to: callsWith(now.text).map((a) => a.id).join(' ') })
+    const share = agreed && offered.any ? 'any' : agreed
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs), share, docs)
     setMention(null)
@@ -4826,20 +4828,19 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           {/* Pictures and files need the server's uploads, which PostgreSQL doesn't take yet. */}
           <AttachButton add={(files) => void addFiles(files)} />
           {shareable && (
-            <label className="row composer__consent" title={L(onComputers ? 'ui.postgresAgents.shareAllFilesHint' : 'ui.postgresAgents.shareFilesHint')}>
-              <input type="checkbox" name="shareFiles" checked={shareFiles} onChange={(e) => setApprovedFiles(e.target.checked ? { any: onComputers, items: images, to: calleeIds } : undefined)} />
-              <span className="composer__hint">{L(onComputers ? 'ui.postgresAgents.shareAllFiles' : 'ui.postgresAgents.shareFiles', { name: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name)) })}</span>
-              {/* As for the documents below. */}
-              {shareFiles && <span className="composer__hint" data-hint="files">{L(onComputers ? 'ui.postgresAgents.shareAllFilesHint' : 'ui.postgresAgents.shareFilesHint')}</span>}
-            </label>
+            <ComposerConsent
+              checked={shareFiles}
+              hint={L(words.hint)}
+              label={L(words.label, { name: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name)) })}
+              name="shareFiles"
+              onChange={chooseFiles}
+              what="files"
+            />
           )}
+          {/* There before it speaks, also once the option is gone, or a screen reader says nothing. */}
+          {onPostgres() && images.length > 0 && <span className="sr-only" role="status">{filesCleared && L('ui.postgresAgents.shareFilesCleared')}</span>}
           {docsOffered && (
-            <label className="row composer__consent" title={L('ui.agentKnowledge.personalHint')}>
-              <input type="checkbox" name="sharePersonalDocs" checked={sharePersonalDocs} onChange={(e) => chooseDocs(e.target.checked)} />
-              <span className="composer__hint">{L('ui.agentKnowledge.sharePersonal')}</span>
-              {/* Said in full once chosen, where a pointer's tooltip doesn't reach (a phone). */}
-              {sharePersonalDocs && <span className="composer__hint" data-hint="personal-docs">{L('ui.agentKnowledge.personalHint')}</span>}
-            </label>
+            <ComposerConsent checked={sharePersonalDocs} hint={L('ui.agentKnowledge.personalHint')} label={L('ui.agentKnowledge.sharePersonal')} name="sharePersonalDocs" onChange={chooseDocs} what="personal-docs" />
           )}
           {tools}
           <span className={`composer__hint ${note ? 'composer__hint--warn' : ''}`}>
