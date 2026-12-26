@@ -186,7 +186,7 @@ export class PostgresPeople {
   }
 
   // Taking an invite back (by its id, the code's hash), as PostgresAdministration.revokeInvite decides: an admin's
-  // invite is the owner's to take back. One already used or taken back stays as it is.
+  // invite is the owner's to take back. One already used or taken back is refused.
   async revokeInvite(by: Pick<Person, 'id'>, id: string, now = Date.now()): Promise<void> {
     await new PostgresAdministration(this.pool).revokeInvite(by.id, id, now)
   }

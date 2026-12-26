@@ -10,7 +10,8 @@ import type { Params, Result } from '../../shared/rpc'
 import type { Person, WikiSource } from '../../shared/types'
 import { adminError, isAdmin } from '../policy-people'
 import { blockedRefusal, destinationRules, tellBlocked } from './destinations'
-import { bodyOf, cleanFileName, decodeUpload, DOC_LIMITS, fileKind } from './documents-rules'
+import { bodyOf, cleanFileName, decodeUpload, DOC_LIMITS, fileKind, refuseIfStopped } from './documents-rules'
+import type { Extract } from './documents-rules'
 import type { Tx } from './drizzle'
 import type { Reach } from './page-reach'
 import { readWithin } from './page-reach'
@@ -23,7 +24,6 @@ import { wikiChanges } from './wiki-changes-schema'
 import { cleanTitle, clip, invalid, refuse, WIKI_LIMITS } from './wiki-rules'
 import { wikiInstructions, wikiSources as sources } from './wiki-sources-schema'
 
-type Extract = (name: string, data: Buffer) => Promise<string>
 // led: the places it was asked of, redirects included, by their origins. blocked: where the team's list stopped it, the
 // address asked for or one it redirected to.
 export type LinkRead = { title: string; text: string; led?: string[] } | { blocked: string }
@@ -96,14 +96,14 @@ function fileSource(title: string, data: Buffer, text: string | null): Contribut
 
 // Check the original bytes and read them before opening a transaction. A failed or empty
 // extraction saves nothing. A worker that is busy returns its own refusal.
-export async function wikiFile(input: Params<'wikiAddFile'>, extract: Extract): Promise<Contribution> {
+export async function wikiFile(input: Params<'wikiAddFile'>, extract: Extract, stopped?: AbortSignal): Promise<Contribution> {
   const data = decodeUpload(input?.data)
   const { title, kind } = readableFile(input.name, data)
   // UTF-8 needs at most four bytes per character. fileKind already validated the whole
   // upload. Keep the full original, but avoid spreading a 10 MiB text into a character array.
   const plain = kind === 'text' || kind === 'markdown' || kind === 'csv'
   const read = plain ? data.subarray(0, DOC_LIMITS.text * 4) : data
-  return fileSource(title, data, await bodyOf(kind, title, read, extract))
+  return fileSource(title, data, await bodyOf(kind, title, read, extract, stopped))
 }
 
 // A transaction that also needs Documentos takes this lock first, in the order of agent-knowledge.ts.
@@ -223,13 +223,15 @@ export class PostgresWikiSources extends PostgresWiki {
     return this.write(actorId, (db, person) => insertSource(db, person, note, now))
   }
 
-  async addFile(actorId: string, input: Params<'wikiAddFile'>, now = Date.now()): Promise<WikiSource> {
+  // `stopped`, here and below: aborted when the server stops. A file or link still being read ends there, wherever it
+  // is; one already read is saved.
+  async addFile(actorId: string, input: Params<'wikiAddFile'>, now = Date.now(), stopped?: AbortSignal): Promise<WikiSource> {
     const askedAt = Date.now()
-    const file = await wikiFile(input, this.options.extract ?? (async () => ''))
+    const file = await wikiFile(input, this.options.extract ?? (async () => ''), stopped)
     return this.write(actorId, (db, person) => insertSource(db, person, file, now), askedAt)
   }
 
-  async addLink(actorId: string, input: Params<'wikiAddLink'>, now = Date.now()): Promise<WikiSource> {
+  async addLink(actorId: string, input: Params<'wikiAddLink'>, now = Date.now(), stopped?: AbortSignal): Promise<WikiSource> {
     const askedAt = Date.now()
     const url = publicLink(input?.url)
     const reach: Reach = async () => {
@@ -239,13 +241,17 @@ export class PostgresWikiSources extends PostgresWiki {
     // Whoever is not here, or asks for a place left out, is told so now and not once their turn comes. The connection is
     // released before the reader starts, and write() checks them and the list again.
     const list = await reach()
+    const cutShort = L('core.postgresWiki.linkCutShort')
+    refuseIfStopped(stopped, cutShort)
     if (this.readingLinks.has(actorId)) return refuse(L('core.postgresWiki.linksBusy'))
     const reading: LinkReading = { reach, stop: new AbortController() }
     this.readingLinks.set(actorId, reading)
+    const cut = stopped === undefined ? reading.stop.signal : AbortSignal.any([reading.stop.signal, stopped])
     let page: LinkRead | undefined
     try {
-      page = list && (await readWithin(reach, async (asked) => await this.pageAt(url, asked, reading.stop.signal, actorId)))
+      page = list && (await readWithin(reach, async (asked) => await this.pageAt(url, asked, cut, actorId)))
       reading.stop.signal.throwIfAborted()
+      refuseIfStopped(stopped, cutShort)
     } finally {
       this.readingLinks.delete(actorId)
     }

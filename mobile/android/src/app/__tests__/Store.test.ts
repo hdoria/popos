@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
-import type { Connection } from '../../core/Connections'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { type Connection, Connections } from '../../core/Connections'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
 import { Conversation, type DecodableLike, type JSON as Json, Routine, WikiPage, WikiVersion, decodeWith } from '../../core/Models'
@@ -19,12 +19,13 @@ import { Store } from '../Store'
  * The replies, the proposals, the inbox and the invites between the Store and the server: what goes up (each call and its
  * parameters) and what the news that comes down changes. The Link is the only thing invented.
  */
-const { erased, line, Refused } = vi.hoisted(() => ({
+const { erased, line, Refused, Timeout } = vi.hoisted(() => ({
   erased: [] as string[],
   line: { call: (_method: string, _params: unknown): unknown => null, hear: (_: unknown): unknown => null },
   Refused: class {
     constructor(readonly why: string, readonly code: string | null = null) {}
   },
+  Timeout: class {},
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...with_: unknown[]) => [x, ...with_].join('|'), L10n: { isEnglish: false } }))
@@ -45,7 +46,7 @@ vi.mock('../Offline', () => ({
 }))
 vi.mock('../../core/Link', () => ({
   Link: class {
-    static Failure = { Refused, SignedOut: class {}, Offline: class {} }
+    static Failure = { Refused, SignedOut: class {}, Offline: class {}, Timeout }
     incoming = (hear: (i: unknown) => unknown) => {
       line.hear = hear
       return () => {}
@@ -819,6 +820,150 @@ describe('the inbox, with an access that changed', () => {
   })
 })
 
+test('a conversation silenced shows as one only while the server sends notices to silence', async () => {
+  store.muted = ['c']
+  expect(store.silenced('c')).toBe(false)
+  server.methods = [...server.methods!, 'setPush']
+  await store.reload()
+  expect([store.silenced('c'), store.silenced('other')]).toEqual([true, false])
+  expect(store.muted).toEqual(['c'])
+})
+
+describe('the inbox, when a read fails or a time is over', () => {
+  /** What the server sends, with this long left for each question. */
+  const timed = (left: Record<string, number>): Json => ({
+    approvals: [],
+    questions: Object.entries(left).map(([id, ms]) => ({ ...(question(id) as object), deadlineAt: 5_000_000 + ms })),
+    refreshInMs: Math.min(...Object.values(left)),
+  })
+  const after = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+  const reads = (): number => asked('inbox').length
+
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => {
+    store.close()
+    vi.useRealTimers()
+  })
+
+  test('a question dismissed leaves, also with the reads that follow failing, and they are tried again', async () => {
+    const serves = refusing('inbox')
+    const dismissing = store.dismissQuestion(store.asked[0]!)
+    await news({ type: 'agent_replies', conversationId: 'c', replies: [reply('r1', 'done')] })
+    await dismissing
+    await after(0)
+    expect([waiting(), reads()]).toEqual([[], 1])
+    await after(1_999)
+    expect(reads()).toBe(1)
+    await after(1)
+    expect(reads()).toBe(2)
+    await after(3_999)
+    expect(reads()).toBe(2)
+    serves()
+    server.inbox = inbox('q2')
+    await after(1)
+    expect([waiting(), reads()]).toEqual([['q2'], 3])
+    await after(600_000)
+    expect(reads()).toBe(3)
+  })
+
+  test('a read from before it was dismissed does not bring it back', async () => {
+    const answers = held('inbox')
+    await news({ type: 'inbox' })
+    await store.dismissQuestion(store.asked[0]!)
+    answers[0]!(inbox('q1', 'q2'))
+    await after(0)
+    expect(waiting()).toEqual(['q2'])
+  })
+
+  test('one the server refuses to dismiss stays', async () => {
+    refusing('cancelQuestion')
+    await expect(store.dismissQuestion(store.asked[0]!)).rejects.toMatchObject({ why: 'not now' })
+    expect(waiting()).toEqual(['q1'])
+  })
+
+  test('two taps dismiss once, each question on its own, and both hear how it ended', async () => {
+    await news({ type: 'inbox', inbox: inbox('q1', 'q2') })
+    const [q1, q2] = ['q1', 'q2'].map((id) => store.asked.find((q) => q.id === id)!)
+    const answers = held('cancelQuestion')
+    const taps = [store.dismissQuestion(q1!), store.dismissQuestion(q1!), store.dismissQuestion(q2!)]
+    expect(asked('cancelQuestion')).toEqual([{ messageId: 'q1' }, { messageId: 'q2' }])
+    answers[1]!(null)
+    await taps[2]
+    expect(waiting()).toEqual(['q1'])
+    void store.dismissQuestion(q1!)
+    expect(asked('cancelQuestion')).toHaveLength(2)
+    answers[0]!(null)
+    await Promise.all(taps)
+    expect(waiting()).toEqual([])
+  })
+
+  test('nothing is tried while the line is out, and the next one brings the whole state', async () => {
+    refusing('inbox')
+    await news({ type: 'inbox' })
+    await after(0)
+    expect(reads()).toBe(1)
+    await line.hear({ kind: 'down' })
+    await after(600_000)
+    expect(reads()).toBe(1)
+    server.inbox = inbox('q5')
+    await line.hear({ kind: 'hello', client: 'y' })
+    await after(600_000)
+    expect([waiting(), reads()]).toEqual([['q5'], 1])
+  })
+
+  test('a question whose time is over leaves by itself, whatever the phone’s date says', async () => {
+    await news({ type: 'inbox', inbox: timed({ q1: 5_000, q2: 60_000 }) })
+    const redraws = vi.fn()
+    store.subscribe(redraws)
+    vi.setSystemTime(Date.now() + 999_999_999)
+    await after(4_999)
+    expect(waiting().sort()).toEqual(['q1', 'q2'])
+    expect(redraws).not.toHaveBeenCalled()
+    server.inbox = timed({ q2: 55_000 })
+    await after(2)
+    expect([waiting(), reads()]).toEqual([['q2'], 1])
+    expect(redraws).toHaveBeenCalled()
+  })
+
+  test('it leaves without the line too, and as the app comes back from a sleep', async () => {
+    await news({ type: 'inbox', inbox: timed({ q1: 5_000, q2: 60_000, q3: 900_000 }) })
+    await line.hear({ kind: 'down' })
+    await after(5_001)
+    expect(waiting().sort()).toEqual(['q2', 'q3'])
+    refusing('snapshot')
+    store.pause()
+    vi.setSystemTime(Date.now() + 120_000)
+    store.resume()
+    expect(waiting()).toEqual(['q3'])
+    await after(0)
+    expect([waiting(), reads()]).toEqual([['q3'], 0])
+  })
+
+  test.each([['signing out', () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })], ['leaving this Tucano', () => store.stop()]])(
+    'after %s, nothing that was waiting for its turn goes', async (_what, leave) => {
+      await news({ type: 'inbox', inbox: timed({ q1: 5_000 }) })
+      refusing('inbox')
+      await news({ type: 'inbox' })
+      await after(0)
+      expect([reads(), vi.getTimerCount()]).toEqual([1, 1])
+      await leave()
+      expect(vi.getTimerCount()).toBe(0)
+      await after(600_000)
+      expect(reads()).toBe(1)
+    })
+
+  test('a read that fails after signing out leaves nothing to try in the next session', async () => {
+    const answers = held('inbox')
+    await news({ type: 'inbox' })
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    server.inbox = inbox('new')
+    await line.hear({ kind: 'hello', client: 'y' })
+    answers[0]!('not an inbox')
+    await after(600_000)
+    expect([waiting(), reads()]).toEqual([['new'], 1])
+  })
+})
+
 describe('the people and the pictures', () => {
   test("a person's picture comes and goes without the others", async () => {
     await news({ type: 'people', people: [{ id: 'me', name: 'Me' }, { id: 'p', name: 'Pat', picture: 'data:image/png;base64,AA' }] })
@@ -1300,6 +1445,176 @@ describe('the connected services', () => {
     ends[0]!.bring({ kind: 'refused', why: 'Not yours.' })
     await end
     expect(store.problem).toBe('Not yours.')
+  })
+
+  /** The line falls (or `failure`) before the answer to one method; what the server has by then is `has` (undefined: the line stays down). */
+  const lost = (name: string, has?: Json, failure: unknown = new Error('the line fell')): void => {
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'connections' && has === undefined) throw new Error('no line')
+      const answer = others(method, params)
+      if (method !== name) return answer
+      server.answers.connections = has ?? null
+      throw failure
+    }
+  }
+  const one = (more: Record<string, Json>): Json => ({ connections: [row('c1', more)], callback: '', signedIn: [] })
+  const DOUBT = 'A resposta do servidor não chegou, e não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.'
+  const NOT_KNOWN = 'Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.'
+  const actions: { name: string; act: () => Promise<boolean>; done: Json; undone?: Json; failed: string }[] = [
+    { name: 'checkConnection', act: () => store.checkConnection(found('c1')), done: one({ checkedAt: 2 }), undone: list(), failed: 'Não consegui conferir.' },
+    { name: 'renameConnection', act: () => store.renameConnection(found('c1'), ' New '), done: one({ name: 'New' }), undone: list(), failed: 'Não consegui mudar o nome.' },
+    { name: 'removeConnection', act: () => store.removeConnection(found('c1')), done: list(), failed: 'Não consegui remover.' },
+    { name: 'setConnectionAccess', act: () => store.setConnectionAccess(found('c1'), 'a', 'write'), done: one({ access: [{ agentId: 'a', level: 'write' }] }), undone: list(), failed: 'Não consegui mudar o acesso.' },
+  ]
+  test.each(actions)('$name, with its answer lost, is told by what the server has', async ({ name, act, done, undone, failed }) => {
+    const others = line.call
+    await as('admin')
+    lost(name, done)
+    expect(await act()).toBe(true)
+    expect(store.problem).toBeNull()
+    expect(store.connections).toEqual(Connections.decode(done))
+
+    // The service is gone: there is nothing left to change.
+    if (undone !== undefined) {
+      line.call = others
+      await as('admin')
+      lost(name, undone)
+      expect(await act()).toBe(false)
+      expect(store.problem).toContain(failed)
+      expect(store.connections).toEqual(Connections.decode(undone))
+    }
+
+    // As it was before, the server may still be at it; and with no way to read it, nobody knows. Neither is a no.
+    for (const has of [one({}), undefined]) {
+      line.call = others
+      await as('admin')
+      store.problem = null
+      lost(name, has)
+      expect(await act()).toBe(false)
+      expect(store.problem).toBe(DOUBT)
+      expect(ids()).toEqual(['c1'])
+      expect(store.changingConnection('c1')).toBe(false)
+    }
+
+    // The server's own no is said as one, and asks nothing more.
+    line.call = others
+    await as('admin')
+    const answers = held(name)
+    const no = act()
+    answers[0]!.fail('Not that.')
+    expect(await no).toBe(false)
+    expect(store.problem).toContain('Not that.')
+    expect(asked('connections')).toHaveLength(1)
+  })
+
+  test('a service whose answer was lost is connected if it is new there, and else nobody knows', async () => {
+    const others = line.call
+    const typed = { url: 'https://x.example/mcp', name: 'X', auth: 'none' }
+    await as('admin')
+    lost('connectService', list('c1', 'c2'))
+    expect(await store.connect({ kind: 'address' }, typed)).toEqual({ kind: 'connected' })
+    expect(ids()).toEqual(['c1', 'c2'])
+    for (const has of [list('c1'), undefined]) {
+      line.call = others
+      await as('admin')
+      lost('connectService', has)
+      await expect(store.connect({ kind: 'address' }, typed)).rejects.toMatchObject({ why: NOT_KNOWN })
+      expect(store.changingConnection('')).toBe(false)
+    }
+  })
+
+  test('a service that takes too long to connect is looked for in the list, as when the line falls', async () => {
+    const others = line.call
+    const typed = { url: 'https://x.example/mcp', name: 'X', auth: 'none' }
+    await as('admin')
+    lost('connectService', list('c1', 'c2'), new Timeout())
+    expect(await store.connect({ kind: 'address' }, typed)).toEqual({ kind: 'connected' })
+    expect(ids()).toEqual(['c1', 'c2'])
+    line.call = others
+    await as('admin')
+    lost('connectService', list('c1'), new Timeout())
+    await expect(store.connect({ kind: 'address' }, typed)).rejects.toMatchObject({ why: NOT_KNOWN })
+
+    const again = { kind: 'again', connection: found('c1'), entry: null } as const
+    line.call = others
+    await as('admin')
+    lost('reconnectService', one({ checkedAt: 2 }), new Timeout())
+    expect(await store.connect(again, {})).toEqual({ kind: 'connected' })
+    expect(found('c1').checkedAt).toBe(2)
+    line.call = others
+    await as('admin')
+    lost('reconnectService', one({}), new Timeout())
+    await expect(store.connect(again, {})).rejects.toMatchObject({ why: NOT_KNOWN })
+  })
+
+  test('with its answer lost, a change is held until it is known, and says nothing to who lost the right meanwhile', async () => {
+    await as('admin')
+    lost('removeConnection', list())
+    const reads = held('connections')
+    const removed = store.removeConnection(found('c1'))
+    await settled()
+    expect(store.changingConnection('c1')).toBe(true)
+    expect(await store.removeConnection(found('c1'))).toBe(false)
+    await people('member')
+    reads[0]!.bring(list('c1'))
+    expect(await removed).toBe(false)
+    expect([store.connections, store.problem, store.notice]).toEqual([null, null, null])
+  })
+
+  test('with its answer lost and the list refused, a change says nothing: whoever asked no longer manages them', async () => {
+    await as('admin')
+    lost('renameConnection', list('c1'))
+    const reads = held('connections')
+    const renamed = store.renameConnection(found('c1'), 'New')
+    await settled()
+    reads[0]!.fail('Not yours.')
+    expect(await renamed).toBe(false)
+    expect([store.connections, store.problem]).toEqual([null, null])
+  })
+
+  test('of two reads at once, the older never takes the place of the newer', async () => {
+    await as('admin')
+    lost('removeConnection', list())
+    const reads = held('connections')
+    void store.readConnections()
+    const removed = store.removeConnection(found('c1'))
+    await settled()
+    reads[1]!.bring(list())
+    expect(await removed).toBe(true)
+    reads[0]!.bring(list('c1'))
+    await settled()
+    expect(ids()).toEqual([])
+  })
+
+  test('the same link delivered twice at once is finished once, and the first no stays the reason', async () => {
+    await as('admin')
+    const back = { origin: 'http://localhost', code: 'c', state: 's' }
+    const ends = held('GET connectors/callback')
+    const first = store.finishSignIn(back)
+    expect(await store.finishSignIn(back)).toEqual({ kind: 'inDoubt' })
+    expect(store.problem).toBeNull()
+    expect(ends).toHaveLength(1)
+    ends[0]!.bring({ kind: 'refused', why: 'It said no.' })
+    await first
+    const again = store.finishSignIn(back)
+    ends[1]!.bring({ kind: 'refused', why: 'Unknown or used.' })
+    await again
+    expect(store.problem).toBe('It said no.')
+    expect(store.refusedSignIn).toEqual({ state: 's', why: 'It said no.' })
+  })
+
+  test('how a sign-in ended is not for who managed them meanwhile and lost the right', async () => {
+    await as('member')
+    const ends = held('GET connectors/callback')
+    // The app was just opened by the link: it doesn't know yet that this person manages them.
+    const end = store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })
+    await people('admin')
+    await settled()
+    await people('member')
+    ends[0]!.bring({ kind: 'connected', name: 'Linear' })
+    expect(await end).toEqual({ kind: 'connected', name: 'Linear' })
+    expect([store.notice, store.problem]).toEqual([null, null])
   })
 
   test('a sign-in that came back by the browser is finished here, and says how it ended', async () => {

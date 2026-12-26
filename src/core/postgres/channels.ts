@@ -27,6 +27,8 @@ import type { Pool, PoolClient } from 'pg'
 import { freeChannelName } from '../../shared/free-names'
 import { L } from '../../shared/lang'
 import { seesAgent } from '../../shared/access'
+import { afterChange } from '../../shared/channel-change'
+import type { AddRemove } from '../../shared/channel-change'
 import { channelName, pairName, type Conversation, type Message, type Person, type PersonAccess, type Role } from '../../shared/types'
 import { channelEditError, mayEditChannel } from '../people-rules'
 import { adminError, isAdmin } from '../policy-people'
@@ -177,17 +179,18 @@ export class PostgresChannels {
     return this.edit(who.id, p.conversationId, 'reply-location', async (_c, conv) => threadsChange(conv, p.on))
   }
 
-  // The agents fixed in a channel, by whoever may edit it: these, of the agents the caller sees, not set aside and released.
-  // The ones the caller doesn't see stay as they were (membersFor in src/core/access-policy.ts), so someone shown
-  // only some agents never takes away one they don't know of.
-  setChannelMembers(who: Pick<Person, 'id'>, p: { id: string; agentIds: string[] }): Promise<void> {
+  // The agents fixed in a channel, by whoever may edit it: who comes in and who goes out, over whoever is there once
+  // the channel is locked, or the whole list. Only of the agents the caller sees, not set aside and released: any other
+  // stays as it was, so someone shown only some agents never takes away one they don't know of, and a pinned, archived
+  // one, absent from the picker, keeps its place for restoration.
+  setChannelMembers(who: Pick<Person, 'id'>, p: { id: string } & ({ agentIds: string[] } | AddRemove)): Promise<void> {
     return this.edit(who.id, p.id, 'channel', async (c, conv, at) => {
       if (conv.pair) return undefined
       const active = new Set((await releasedAgents(c)).map((a) => a.id))
-      const shown = (id: string): boolean => seesAgent(at.person, [], id)
-      const next = [...new Set(p.agentIds)].filter((id) => active.has(id) && shown(id))
-      // A pinned, archived agent is absent from the picker. Keep it in place for restoration.
-      const all = [...next, ...conv.members.filter((id) => !active.has(id) || !shown(id))]
+      const may = (id: string): boolean => active.has(id) && seesAgent(at.person, [], id)
+      const all = 'agentIds' in p
+        ? [...new Set(p.agentIds.filter(may)), ...conv.members.filter((id) => !may(id))]
+        : afterChange(conv.members, p, may)
       // Without its lead, the channel goes back to answering only who is mentioned.
       const leadGone = conv.lead !== undefined && !all.includes(conv.lead)
       return sameList(all, conv.members) ? undefined : { agentIds: all, ...(leadGone ? { answers: 'mention', leadAgentId: null } : {}) }

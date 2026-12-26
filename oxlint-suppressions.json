@@ -17139,7 +17139,7 @@
       "count": 18
     },
     "curly": {
-      "count": 164
+      "count": 163
     },
     "eqeqeq": {
       "count": 17
@@ -17238,7 +17238,7 @@
       "count": 1
     },
     "react/set-state-in-effect": {
-      "count": 7
+      "count": 6
     },
     "require-unicode-regexp": {
       "count": 30
@@ -17280,7 +17280,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 295
+      "count": 294
     },
     "typescript/strict-void-return": {
       "count": 3
@@ -17531,7 +17531,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 52
+      "count": 51
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -19100,7 +19100,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 8
+      "count": 7
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
@@ -24987,12 +24987,6 @@
     },
     "unicorn/catch-error-name": {
       "count": 4
-    },
-    "unicorn/consistent-function-scoping": {
-      "count": 1
-    },
-    "unicorn/no-array-sort": {
-      "count": 4
     }
   },
   "src/renderer/src/components/leve/team/InviteSheets.tsx": {
@@ -28128,7 +28122,7 @@
       "count": 1
     },
     "curly": {
-      "count": 66
+      "count": 65
     },
     "import/consistent-type-specifier-style": {
       "count": 9
@@ -30280,7 +30274,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 260
+      "count": 259
     },
     "typescript/consistent-type-definitions": {
       "count": 5

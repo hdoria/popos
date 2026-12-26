@@ -75,15 +75,31 @@ function overLimit(sizes: readonly number[]): FileLimit | null {
   return sizes.reduce((sum, size) => sum + size, 0) > FILE_LIMITS.totalMB * MB ? 'total' : null
 }
 
-/** What the person ticked, and the lists of files they had in front of them. */
-export interface GivenLeave {
-  readonly leave: FileLeave
+/** A computer takes one agent at a time (src/core/postgres/computers.ts): of several, one runs code. */
+export const takesTurns = (offer: FileOffer): boolean => offer.any && offer.agents.length > 1
+
+/** The person's choice about these files, for what the option said then. `on` false: it went by itself, and that is said. */
+export interface FilesChoice {
+  readonly on: boolean
+  readonly now: FileLeave | null
+  readonly text: string
   readonly files: readonly unknown[]
 }
 
-/** The same lists of files, the same agents and the same reach as when it was ticked. */
-export const stands = (given: GivenLeave | null, now: FileLeave | null, files: readonly unknown[]): boolean =>
-  given !== null && now !== null && given.leave.any === now.any && same(given.leave.to, now.to) && same(given.files, files)
+/**
+ * The choice, by what would go now (src/renderer/src/files-choice.ts): other files, agents or reach take it back for
+ * good. The person who picked other files or wrote for other agents knows why. With the same words someone else made
+ * the change, and they are told. The same one when nothing changed. null: nothing chosen, nothing to say.
+ */
+export function follow(last: FilesChoice | null, text: string, now: FileLeave | null, files: readonly unknown[]): FilesChoice | null {
+  if (last === null || !same(last.files, files)) return null
+  if (sameLeave(last.now, now)) return last.text === text ? last : { ...last, text }
+  const called = last.now !== null && now !== null && same(last.now.to, now.to)
+  return !called && last.text !== text ? null : { on: false, now, text, files }
+}
+
+const sameLeave = (a: FileLeave | null, b: FileLeave | null): boolean =>
+  a === null || b === null ? a === b : a.any === b.any && same(a.to, b.to)
 
 const same = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
 

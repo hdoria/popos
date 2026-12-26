@@ -10,7 +10,7 @@ import type { DocFile } from '../src/core/postgres/documents'
 import { Refusal } from '../src/core/postgres/refusal'
 import { DOCUMENT_METHODS, isDocumentPath, serveDocument, serveDocuments } from '../src/server/postgres-documents'
 import type { PostgresMethod } from '../src/server/postgres-chat'
-import { setLang } from '../src/shared/lang'
+import { L, setLang } from '../src/shared/lang'
 import type { Method } from '../src/shared/rpc'
 
 setLang('en')
@@ -85,6 +85,35 @@ describe('what a file is', () => {
     expect(await bodyOf('pdf', 'f.pdf', Buffer.from('%PDF-'), async () => Promise.reject(new Error('unreadable')))).toBeNull()
     expect((await bodyOf('text', 'f.txt', Buffer.from('z'.repeat(DOC_LIMITS.text + 10)), async () => ''))!.length).toBe(DOC_LIMITS.text)
     expect(summaryOf('# Título\n\n| a | b |\n**forte**')).toBe('Título a b forte')
+  })
+
+  it('keeps nothing of a file the server stopped before reading, and all of one it had read', async () => {
+    const stop = new AbortController()
+    const bytes = Buffer.from('%PDF-')
+    const given: unknown[] = []
+    const read = async () => await bodyOf('pdf', 'f.pdf', bytes, async (_name, _data, stopped) => {
+      given.push(stopped)
+      stop.abort()
+      return await Promise.resolve('Texto lido')
+    }, stop.signal)
+    const cutShort = L('core.postgresDocuments.fileCutShort')
+    await expect(read()).resolves.toBe('Texto lido')
+    expect(given).toStrictEqual([stop.signal])
+    // It had stopped by now: no reader is asked.
+    await expect(read()).rejects.toThrow(cutShort)
+    expect(given).toHaveLength(1)
+    // Cut short, a reader has no words or fails.
+    const cut = async (said: Promise<string>) => {
+      const now = new AbortController()
+      return await bodyOf('pdf', 'f.pdf', bytes, async () => {
+        now.abort()
+        return await said
+      }, now.signal)
+    }
+    await expect(cut(Promise.resolve(''))).rejects.toThrow(cutShort)
+    await expect(cut(Promise.reject(new Error('unreadable')))).rejects.toThrow(cutShort)
+    // What needs no reader is there already.
+    await expect(bodyOf('text', 'f.txt', Buffer.from('Oi'), async () => '', stop.signal)).resolves.toBe('Oi')
   })
 
   it('searches words literally', () => {

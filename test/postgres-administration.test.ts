@@ -219,7 +219,9 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
 
     expect(await here.admin.revokeInvite(FIXTURE.owner, renewed.id, later)).toEqual({ notices: [], invitesRevoked: [renewed.id] })
     expect(await here.people.inviteOpen(renewed.code, later)).toBe(false)
-    expect(await here.admin.revokeInvite(FIXTURE.owner, renewed.id, later)).toEqual({ notices: [], invitesRevoked: [] })
+    // Already taken back, given another link or never here: nothing was cancelled, and the person hears so.
+    const again = [renewed.id, first.id, 'never-here'].map(async (id) => await refused(here.admin.revokeInvite(FIXTURE.owner, id, later)))
+    expect(await Promise.all(again)).toEqual(['not-found', 'not-found', 'not-found'])
 
     // An admin's invite is the owner's.
     const admin = await newcomer('admin')
@@ -227,7 +229,9 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     expect(await refused(here.admin.revokeInvite(admin.id, forAdmin.id))).toBe('owner-only')
     expect(await refused(here.admin.renewInvite(admin.id, forAdmin.id))).toBe('owner-only')
     expect(await refused(here.admin.invites(FIXTURE.member))).toBe('not-allowed')
-    expect(await refused(here.admin.revokeInvite(FIXTURE.member, forAdmin.id))).toBe('not-allowed')
+    // Whoever may not take invites back hears the same of one open, one closed and one never here.
+    const asked = [forAdmin.id, renewed.id, 'never-here'].map(async (id) => await refused(here.admin.revokeInvite(FIXTURE.member, id)))
+    expect(await Promise.all(asked)).toEqual(['not-allowed', 'not-allowed', 'not-allowed'])
     await here.admin.revokeInvite(FIXTURE.owner, forAdmin.id)
   }, 60_000)
 
@@ -420,7 +424,7 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
 
     const invite = await here.admin.createInvite(FIXTURE.owner, { role: 'member' })
     expect(await there.people.inviteOpen(invite.code)).toBe(false)
-    expect(await there.admin.revokeInvite(FIXTURE.owner, invite.id)).toEqual({ notices: [], invitesRevoked: [] })
+    expect(await refused(there.admin.revokeInvite(FIXTURE.owner, invite.id))).toBe('not-found')
     expect(await here.people.inviteOpen(invite.code)).toBe(true)
     await here.admin.revokeInvite(FIXTURE.owner, invite.id)
     await here.admin.setPersonRoles(FIXTURE.owner, FIXTURE.member, [])

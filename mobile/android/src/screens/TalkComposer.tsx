@@ -6,7 +6,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { stopReading } from '../app/ReadAloud';
-import { type FileLeave, type GivenLeave, stands } from '../core/AgentFiles';
+import { type FileLeave, type FilesChoice, follow } from '../core/AgentFiles';
 import { Attach } from '../core/Attach';
 import { useTabShown } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
@@ -16,7 +16,7 @@ import { t } from '../ui/L10n';
 import { alpha, body, useTheme } from '../ui/Theme';
 import { AnimatedVisibility, DropdownMenu, MenuItem, Spinner, useHapticFeedback } from './Chat';
 import { PausedMention } from './Paused';
-import { SendFiles } from './SendFiles';
+import { FilesCleared, SendFiles } from './SendFiles';
 import { rememberDictation, type Dictation } from './TalkDictation';
 
 /** A photo ready to go with a message: as the agents get it (a JPEG, base64), and its thumbnail. A file that isn't a photo too, as it is. */
@@ -76,13 +76,13 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
 
   // The leave for the agents to have the files is for one message, exactly as the person saw it: these files, in this
   // conversation, to these agents. Anything else takes it back for good.
-  const [given, setGiven] = useState<GivenLeave | null>(null);
+  const [choice, setChoice] = useState<FilesChoice | null>(null);
   const attached = images.length > 0 || docs.length > 0;
   const held = [images, docs, conversationId, thread, store];
   const offerNow = () => store.fileOffer(text, conversationId, [...images, ...docs]);
   const offer = offerNow();
-  const allowed = stands(given, offer?.leave ?? null, held);
-  useEffect(() => { if (given !== null && !allowed) setGiven(null); }, [given, allowed]);
+  const files = follow(choice, text, offer?.leave ?? null, held);
+  useEffect(() => { if (files !== choice) setChoice(files); }, [files, choice]);
   // Whether the agents have a computer to open any file on.
   useEffect(() => { if (attached) void store.computers.read(); }, [attached, store]);
   const sentOnce = useRef<Picked[] | null>(null);
@@ -95,7 +95,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
   useEffect(() => {
     if (shownNow) return;
     dictation.stop();
-    setGiven(null);
+    setChoice(null);
   }, [shownNow, dictation]);
 
   const canSend = text.trim().length > 0 || images.length > 0 || docs.length > 0;
@@ -183,7 +183,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
     if (busy || !canSend || sentOnce.current === images) return;
     dictation.stop();
     const now: FileLeave | null = offerNow()?.leave ?? null;
-    if (!store.enqueue(conversationId, thread, text.trim(), { images, docs }, allowed && stands(given, now, held) ? now : null)) return;
+    if (!store.enqueue(conversationId, thread, text.trim(), { images, docs }, follow(files, text, now, held)?.on === true ? now : null)) return;
     sentOnce.current = images;
     haptic.performHapticFeedback('contextClick');
     setText(''); setImages([]); setDocs([]);
@@ -303,7 +303,8 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
           ))}
         </ScrollView>
       ) : null}
-      {offer !== null ? <SendFiles offer={offer} on={allowed} onChange={(on) => setGiven(on && offer.leave !== null ? { leave: offer.leave, files: held } : null)} /> : null}
+      {offer !== null ? <SendFiles offer={offer} on={files?.on === true} onChange={(on) => setChoice(on && offer.leave !== null ? { on, now: offer.leave, text, files: held } : null)} /> : null}
+      {attached ? <FilesCleared cleared={files?.on === false} /> : null}
       <View style={{ alignSelf: 'stretch', paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
         <View ref={attachAnchor} collapsable={false} style={{ paddingBottom: 2 }}>
           <Pressable

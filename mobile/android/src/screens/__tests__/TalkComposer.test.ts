@@ -71,6 +71,7 @@ const type = (text: string, ...where: Parameters<typeof draw>) => draw(...where)
 const labelled = (label: string, all = draw()) => all.find((p) => (p.props as { accessibilityLabel?: string }).accessibilityLabel === label)!.props
 
 const ONE = 'Enviar imagens e PDFs para Lia'
+const CLEARED = 'Mudou quem receberia os arquivos ou o que pode ir, e a opção de enviar os arquivos foi desmarcada.'
 const HINT = 'Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.'
 
 describe('the option to send the files', () => {
@@ -145,6 +146,53 @@ describe('the option to send the files', () => {
     expect(said()).toContain('Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.')
     computing = []
     expect(ticked()).toBe(false)
+  })
+
+  test('says that only one of several agents runs code, when they have a computer', () => {
+    computing = ['lia', 'bob']
+    type('@lia @bob read')
+    expect(said()).toContain('Enviar os arquivos para Lia e Bob. Só um por vez roda código')
+    expect(box()!.accessibilityHint).toBe('Vão para o computador dos agentes só com esta mensagem. Enquanto um usa, o outro responde sem rodar código. O serviço de IA recebe as imagens, os PDFs e o que eles lerem nos outros arquivos.')
+    computing = ['lia']
+    expect(said()).toContain('Enviar imagens e PDFs para Lia e Bob')
+  })
+
+  test('says that it went when someone else changed what could go, also once it isn’t there', () => {
+    const region = () => draw().find((p) => p.type === 'View' && (p.props as { accessibilityLiveRegion?: string }).accessibilityLiveRegion === 'polite')
+    type('@lia read')
+    // There before it speaks, or a screen reader says nothing.
+    expect(region()).toBeDefined()
+    box()!.onPress()
+    expect(said()).not.toContain(CLEARED)
+    computing = ['lia']
+    expect(said()).toContain(CLEARED)
+    expect(draw().find((p) => p.type === 'Text' && p.props.children === CLEARED)!.within.some((p) => (p.props as { accessibilityLiveRegion?: string }).accessibilityLiveRegion === 'polite')).toBe(true)
+    type('@lia read it')
+    expect(said()).toContain(CLEARED)
+    box()!.onPress()
+    expect(said()).not.toContain(CLEARED)
+    const offered = phone.store.fileOffer
+    phone.store.fileOffer = () => null
+    expect(box()).toBeUndefined()
+    expect(said()).toContain(CLEARED)
+    phone.store.fileOffer = offered
+    expect(ticked()).toBe(false)
+    labelled('Enviar').onPress!()
+    expect(said()).not.toContain(CLEARED)
+  })
+
+  test.each([
+    ['wrote for another agent', () => type('@lia @bob read')],
+    ['took the words away', () => type('')],
+    ['took the tick away', () => box()!.onPress()],
+    ['left the screen', () => { shown.now = false; draw(); shown.now = true }],
+  ])('says nothing of it to whoever %s', (_what, change) => {
+    type('@lia read')
+    box()!.onPress()
+    expect(ticked()).toBe(true)
+    change()
+    expect(ticked()).not.toBe(true)
+    expect(said()).not.toContain(CLEARED)
   })
 
   test('sends nothing when what it says changed after the last drawing', () => {

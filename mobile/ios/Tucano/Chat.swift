@@ -599,6 +599,10 @@ struct Composer: View {
                 }
             }
             if let offer { SendFiles(offer: offer, draft: draft) }
+            if draft.leaveCleared {
+                Text(Self.leaveCleared).font(.caption).foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
                     Button("Fotos", systemImage: "photo.on.rectangle") { pickPhotos = true }
@@ -663,12 +667,16 @@ struct Composer: View {
         .tint(Theme.accent)
         .disabled(draft.posting)
         .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
+        .onChange(of: draft.text) { draft.offered(offer?.leave) }
+        .onChange(of: draft.leaveCleared) { if draft.leaveCleared { UIAccessibility.post(notification: .announcement, argument: Self.leaveCleared) } }
         // Whether the agents have a computer to open any file on.
         .task(id: attached) { if attached { await store.computers.read() } }
         .onDisappear { dictation.stop(); draft.leave = nil }
     }
 
     private var canSend: Bool { draft.hasContent }
+
+    private static var leaveCleared: String { String(localized: "Mudou quem receberia os arquivos ou o que pode ir, e a opção de enviar os arquivos foi desmarcada.") }
 
     private var placeholder: String {
         guard let c = store.conversation(conversationId) else { return String(localized: "Mensagem") }
@@ -755,7 +763,9 @@ private struct SendFiles: View {
 
     private var on: Bool { draft.leave != nil && draft.leave == offer.leave }
     private var hint: String {
-        offer.any
+        offer.takesTurns
+            ? String(localized: "Vão para o computador dos agentes só com esta mensagem. Enquanto um usa, o outro responde sem rodar código. O serviço de IA recebe as imagens, os PDFs e o que eles lerem nos outros arquivos.")
+            : offer.any
             ? String(localized: "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.")
             : String(localized: "Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.")
     }
@@ -777,6 +787,7 @@ private struct SendFiles: View {
 
     private var title: Text {
         let names = offer.agents.map(\.name).formatted(.list(type: .and))
+        if offer.takesTurns { return Text("Enviar os arquivos para \(names). Só um por vez roda código") }
         return Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)")
     }
 

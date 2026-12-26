@@ -90,6 +90,10 @@ struct AgentFilesTests {
     func computers() {
         #expect(offer([Self.notes]) { _ in true }?.leave == FileLeave(any: true, to: ["lia"]))
         #expect(offer([Self.notes, Self.pdf], called: [lia, bob]) { $0.id == "lia" }?.leave == FileLeave(any: false, to: ["lia", "bob"]))
+        // Of several, one runs code at a time.
+        #expect(offer([Self.notes], called: [lia, bob]) { _ in true }?.takesTurns == true)
+        #expect(offer([Self.notes]) { _ in true }?.takesTurns == false)
+        #expect(offer([Self.pdf], called: [lia, bob])?.takesTurns == false)
         #expect(offer([Self.notes], called: [lia, bob]) { $0.id == "lia" } == nil)
     }
 

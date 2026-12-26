@@ -61,6 +61,8 @@ import type { CoreEvent } from '../../shared/rpc'
 import type { ChannelPerson, Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
 import { withoutGoal } from '../job-goal'
 import { channelEditError, mayEditChannel } from '../people-rules'
+import { afterChange } from '../../shared/channel-change'
+import type { AddRemove } from '../../shared/channel-change'
 import { permissionsIn, shareAdministration } from './administration'
 import { refuseWhilePaused } from './agent-pause'
 import { attachmentDetails, attachmentFile, attachmentText, olderMessages, searchMessages, threadMessages } from './history'
@@ -237,7 +239,9 @@ export class PostgresChat {
   // Who reads a channel: exactly these people (whoever looks after it always stays), which closes it; null
   // opens it to everyone again, while no one else was ever in it. Only whoever looks after a channel changes
   // a closed one, and only while they still read it. A DM, a pair or a channel that isn't there: nothing.
-  setChannelPeople(who: Pick<Person, 'id'>, p: { id: string; people: string[] | null }, now = Date.now()): Promise<void> {
+  // Or, in a closed one, who comes in and who goes out, over whoever is in it once the channel is locked: whoever left
+  // meanwhile stays out. That neither opens a channel nor closes it.
+  setChannelPeople(who: Pick<Person, 'id'>, p: { id: string; people?: string[] | null } & AddRemove, now = Date.now()): Promise<void> {
     return this.changeMembership(p.id, async (c, revoke) => {
       await shareAdministration(c)
       const at = await place(c, who.id, p.id, 'FOR NO KEY UPDATE')
@@ -250,8 +254,9 @@ export class PostgresChat {
       const known = new Set(at.everyone.map((q) => q.id))
       if (conv.archived) throw new Refusal(setAsideError())
       const made = conv.createdBy ?? at.ownerId
+      const inside = (conv.people ?? []).map((q) => q.id)
       // Someone suspended keeps their place in a closed channel, which whoever edits the list can't see.
-      const suspended = await suspendedAmong(c, (conv.people ?? []).map((q) => q.id))
+      const suspended = await suspendedAmong(c, inside)
       const keeper = known.has(made) || suspended.includes(made) ? made : person.id
       if (p.people === null) {
         if (!conv.people) return []
@@ -264,8 +269,16 @@ export class PostgresChat {
         const everyone = readers(await place(c, who.id, conv.id, 'FOR NO KEY UPDATE'), opened)
         return [...(await conversationEvents(c, opened, everyone)), ...(await callNews(c, conv.id, everyone))]
       }
-      const next = [...new Set([keeper, ...suspended, ...p.people.filter((id) => known.has(id))])]
-      const before = conv.people ? conv.people.map((q) => q.id) : [...known]
+      if (!p.people && !conv.people) {
+        throw new Refusal(L('core.index.channelOpenToEveryone'))
+      }
+      const picked = p.people ? p.people.filter((id) => known.has(id)) : afterChange(inside, p, (id) => known.has(id))
+      const next = [...new Set([keeper, ...suspended, ...picked])]
+      // Who comes in is there and who goes out isn't: nothing changed, and nobody hears of it.
+      if (!p.people && next.length === inside.length && next.every((id) => inside.includes(id))) {
+        return []
+      }
+      const before = conv.people ? inside : [...known]
       await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND NOT person_id = ANY($2)', [conv.id, next])
       // Everyone gets the same context boundary on closure. Only continuing readers keep earlier calls.
       const continuing = conv.people ? [] : readers(at, conv).map((q) => q.id)

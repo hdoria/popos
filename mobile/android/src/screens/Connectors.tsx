@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
+import { Links } from '../app/Links';
 import { useNav, Route } from '../app/Nav';
 import { useStore, type Store } from '../app/Store';
 import {
@@ -400,7 +401,7 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
     const tick = setInterval(() => setNow(Date.now()), 5000);
     return () => clearInterval(tick);
   }, [waited]);
-  const wait = waited === null ? null : signInWait(waited, { now, signedIn: store.connections?.signedIn ?? [], refused: store.refusedSignIn });
+  const wait = waited === null ? null : signInWait(waited, { now, signedIn: store.connections?.signedIn ?? [], turnedDown: store.connections?.refused ?? [], refused: store.refusedSignIn });
   // The server says that this sign-in ended, however the person came back.
   const ended = wait?.kind === 'connected';
   const close = useRef(onDismiss);
@@ -422,6 +423,7 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
       if (out === null || !live.current) return;
       setNow(Date.now());
       setForm((asked) => ServiceForm.answered(asked, out, Date.now()));
+      if (out.kind === 'page') Links.signInBegun(store.server.id);
       if (out.kind === 'connected') onDismiss();
     } catch (e) {
       if (live.current) setFailed(youWords(e));
@@ -560,10 +562,11 @@ function OwnApp({ guide, callback, typed, set, busy }: { guide: OwnAppGuide | nu
 /** The service's own page, in the phone's browser. Only on https: with any other there is no button, and why is said. */
 function SignInStep({ page, wait, onAgain }: { page: string; wait: SignInWait; onAgain: () => void }) {
   const T = useTheme();
-  if (wait.kind === 'over') {
+  if (wait.kind === 'over' || wait.kind === 'refused') {
+    const why = wait.kind === 'refused' ? t('A entrada foi recusada. Nada foi conectado.') : (wait.why ?? t('O prazo de 10 minutos para entrar passou.'));
     return (
       <YouSection>
-        <YouText text={wait.why ?? t('O prazo de 10 minutos para entrar passou.')} color={T.danger} />
+        <YouText text={why} color={T.danger} />
         <YouDivider />
         <YouAction title={t('Começar de novo')} icon={Icons.Refresh} onClick={onAgain} />
       </YouSection>

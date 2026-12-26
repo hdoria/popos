@@ -21,6 +21,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type Step, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource } from '../shared/types'
 import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, personHandles, routineDetail, stripInvisible, type Purged } from './people'
 import { restricted, seesAgent } from '../shared/access'
+import { afterChange } from '../shared/channel-change'
 import { mayDeleteMessage, mayEditMessage } from '../shared/message-rights'
 import { answersInThread, editable, onlyMine, tailOf, underWay } from '../shared/message-versions'
 import { assertAgentVisible, assertChannelVisible, assertReplyVisible, grantOwnChannel, membersFor, restrictedIds, agentsFor } from './access-policy'
@@ -3354,8 +3355,9 @@ const api: Handlers = {
     })
     emitConversations([id])
   },
-  // Who reads a channel: exactly these people (whoever looks after it always stays), or everyone again.
-  setChannelPeople: ({ id, people: who }, ctx) => {
+  // Who reads a channel: exactly these people (whoever looks after it always stays), or everyone again; or, in a closed
+  // one, who comes in and who goes out.
+  setChannelPeople: ({ id, people: who, add, remove }, ctx) => {
     const conv = db.conversation(id)
     if (conv?.kind !== 'channel' || conv.pair) return
     if (!mayEditChannel(ctx.person, conv, db.ownerId())) throw new Error(channelEditError())
@@ -3372,10 +3374,14 @@ const api: Handlers = {
       emitConversations([id])
       return
     }
+    if (!who && !conv.people) {
+      throw new Error(L('core.index.channelOpenToEveryone'))
+    }
     const known = new Set(db.people().map((p) => p.id))
-    const next = [...new Set([keeper, ...who.filter((p) => known.has(p))])]
     // Whoever read it and is left out drops it now, as they would one that was deleted.
     const before = conv.people ? conv.people.map((p) => p.id) : [...known]
+    const picked = who ? who.filter((p) => known.has(p)) : afterChange(before, { add, remove }, (p) => known.has(p))
+    const next = [...new Set([keeper, ...picked])]
     db.setChannelPeople(id, next)
     if (keeper !== made) db.setChannelKeeper(id, keeper)
     for (const p of before) if (!next.includes(p)) leftChannel(id, p)
@@ -3437,13 +3443,16 @@ const api: Handlers = {
     db.setTopic(id, topic.trim() || undefined)
     emitConversations([id])
   },
-  setChannelMembers: ({ id, agentIds }, ctx) => {
+  setChannelMembers: ({ id, agentIds, add, remove }, ctx) => {
     const conv = db.conversation(id)
     if (conv?.kind !== 'channel') return
     if (!mayEditChannel(ctx.person, conv, db.ownerId())) throw new Error(channelEditError())
     assertChannelVisible(db, ctx.person, conv)
-    const known = new Set(db.agents().filter((a) => !a.archived).map((a) => a.id))
-    db.setMembers(id, membersFor(db, ctx.person, conv.members, agentIds.filter((a) => known.has(a))))
+    const team = db.agents()
+    const known = new Set(team.filter((a) => !a.archived).map((a) => a.id))
+    db.setMembers(id, agentIds
+      ? membersFor(db, ctx.person, conv.members, agentIds.filter((a) => known.has(a)))
+      : afterChange(conv.members, { add, remove }, (a) => known.has(a) && seesAgent(ctx.person, team, a)))
     emitConversations([id])
   },
   // Everything that only made sense there goes too: replies still running stop,

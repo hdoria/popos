@@ -20,6 +20,7 @@ import { FeedbackDialog } from './Feedback'
 import { STORE } from '../../../shared/store'
 import { useDesktopLayout } from './DesktopBar'
 import { onPostgres, serves } from '../served'
+import { useChoice, usePeopleChoice } from '../channel-choice'
 import { call } from '../rpc'
 import type { MessageHit, Person } from '../../../shared/types'
 
@@ -318,16 +319,11 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
   const keptBy = conv.createdBy ?? people.find((p) => p.role === 'owner')?.id
   const others = people.filter((p) => p.id !== you)
   const inIt = conv.people?.map((p) => p.id) ?? []
-  const [everyone, setEveryone] = useState(!conv.people)
-  const [picked, setPicked] = useState<string[]>(inIt.filter((p) => p !== you))
+  const { change, everyone, has, locked, setEveryone, turn } = usePeopleChoice(conv, you)
   const [next, setNext] = useState(conv.people?.find((p) => p.id !== you)?.id ?? '')
   const [error, setError] = useState<string | null>(null)
-  // What was said to its people stays theirs: a closed channel that had someone else never opens again.
-  const locked = !!conv.people && conv.people.length > 1
-  const toggle = (id: string): void => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
   const fail = (e: unknown): void => setError(message(e))
-  // Whoever saves it stays in it: closing someone else's open channel doesn't shut them out of it.
-  const save = (): void => void setChannelPeople(conv.id, everyone ? null : [you, ...picked]).then(onClose, fail)
+  const save = (): void => (change ? void setChannelPeople(conv.id, change).then(onClose, fail) : onClose())
   const rest = inIt.filter((p) => p !== you)
   // On PostgreSQL a channel is set aside only by its keeper: anyone else leaves it, even when they see no one else in it.
   const aside = rest.length === 0 && (keeper || !onPostgres())
@@ -358,9 +354,9 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
           </button>
         )}
         {(mayEdit ? others : people.filter((p) => inIt.includes(p.id))).map((p) => {
-          const on = mayEdit ? everyone || picked.includes(p.id) : true
+          const on = mayEdit ? everyone || has(p.id) : true
           return (
-            <button key={p.id} className={`member ${on ? 'is-on' : ''}`} disabled={!mayEdit || everyone} onClick={() => toggle(p.id)}>
+            <button key={p.id} className={`member ${on ? 'is-on' : ''}`} disabled={!mayEdit || everyone} onClick={() => turn(p.id, !on)}>
               <MeAvatar initials={initials(p.name)} picture={p.picture} size={28} />
               <span className="member__text grow">
                 <strong>{p.id === you ? L('ui.dialogs.you') : p.name}</strong>
@@ -416,20 +412,18 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
 
 function MembersDialog({ id, name, members, onClose }: { id: string; name: string; members: string[]; onClose: () => void }): ReactNode {
   const agents = useStore((s) => s.agents.filter(isReleased))
-  const [picked, setPicked] = useState<string[]>(members)
+  const { change, has, turn } = useChoice(members)
   const [error, setError] = useState<string | null>(null)
-  const toggle = (a: string): void => setPicked(picked.includes(a) ? picked.filter((x) => x !== a) : [...picked, a])
-  const changed = picked.length !== members.length || picked.some((a) => !members.includes(a))
-  // Archived agents can't be shown, so they don't show up in the count either (they stay picked: saving keeps them in the channel).
-  const inRoom = picked.filter((a) => agents.some((x) => x.id === a))
+  // Archived agents can't be shown, so they don't show up in the count either (they stay in the channel).
+  const inRoom = agents.filter((a) => has(a.id))
   return (
     <Modal usage="channel_agents" title={L('ui.dialogs.agentsInName', { name })} onClose={onClose}>
       <p className="muted small modal__lead">{L('ui.dialogs.whoeverIsInTheChannelReads')}</p>
       <div className="member-list">
         {agents.map((a) => {
-          const on = picked.includes(a.id)
+          const on = has(a.id)
           return (
-            <button key={a.id} className={`member ${on ? 'is-on' : ''}`} onClick={() => toggle(a.id)}>
+            <button key={a.id} className={`member ${on ? 'is-on' : ''}`} onClick={() => turn(a.id, !on)}>
               <AgentAvatar agent={a} size={28} />
               <span className="member__text grow">
                 <strong>{a.name}</strong>
@@ -451,7 +445,7 @@ function MembersDialog({ id, name, members, onClose }: { id: string; name: strin
         <button className="btn btn--ghost btn--sm" onClick={onClose}>
           {L('ui.dialogs.cancel')}
         </button>
-        <button className="btn btn--primary btn--sm" disabled={!changed} onClick={() => setChannelMembers(id, picked).then(onClose, (e: unknown) => setError(message(e)))}>
+        <button className="btn btn--primary btn--sm" disabled={!change} onClick={() => change && setChannelMembers(id, change).then(onClose, (e: unknown) => setError(message(e)))}>
           {L('ui.dialogs.save')}
         </button>
       </footer>

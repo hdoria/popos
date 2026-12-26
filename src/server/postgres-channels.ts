@@ -43,8 +43,8 @@ export function serveChannels(pages: PostgresChatPages, pool: Pool): PostgresCha
   })
   pages.register('setChannelMembers', async ({ person, params }) => {
     checked('setChannelMembers', params)
-    const { id, agentIds } = params as Params<'setChannelMembers'>
-    await channels.setChannelMembers(person, { id, agentIds })
+    const { id, agentIds, add, remove } = params as Params<'setChannelMembers'>
+    await channels.setChannelMembers(person, agentIds ? { id, agentIds } : { id, add, remove })
   })
   serveChannelAnswers(pages, channels)
   pages.register('leaveChannel', async ({ person, params, now }) => {

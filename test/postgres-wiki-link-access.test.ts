@@ -1,7 +1,7 @@
 // A link's page is long in coming, and meanwhile its person may lose access or
 // the team may leave its place out (src/core/postgres/wiki-sources.ts): then it
-// is not opened, or not saved. The readers wait as a server's do (document-reader.ts), and
-// the site is the test's own. Only fabricated content. Run with POSTGRES_PROOF=1.
+// is not opened, or not saved. Or the server stops, and it is let go of. The readers wait as a server's do
+// (document-reader.ts), and the site is the test's own. Only fabricated content. Run with POSTGRES_PROOF=1.
 import {
   appendFileSync,
   mkdtempSync,
@@ -25,6 +25,7 @@ import {
 
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { PostgresPeople } from "../src/core/postgres/people";
+import { WIKI_LOCK } from "../src/core/postgres/wiki";
 import { PostgresWikiSources } from "../src/core/postgres/wiki-sources";
 import {
   linkReader,
@@ -180,7 +181,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     };
 
     // The wiki of a server with this site's readers, and `moved`, which tells it that who may be here changed.
+    // `stop`: the server stops.
     const serving = (site: ReturnType<typeof slowSite>) => {
+      const stopped = new AbortController();
       const methods = new Map<string, PostgresMethod>();
       const heard: (() => void)[] = [];
       serveWikiSources(
@@ -202,11 +205,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             now: 5,
             params: { url },
             person: { about: "", id, name: "Someone", role: "member" },
+            stopped: stopped.signal,
           }),
         moved: (): void => {
           for (const hear of heard) {
             hear();
           }
+        },
+        stop: (): void => {
+          stopped.abort();
         },
       };
     };
@@ -426,6 +433,96 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         // With both of them back it is saved.
         await allow(...places);
         await expect(add(who, link)).resolves.toMatchObject({ kind: "link" });
+      },
+      MINUTE
+    );
+
+    it(
+      "is let go of when the server stops, in line or downloading, and its person is told so",
+      async () => {
+        const second = await joins("Karen");
+        const before = await wiki.list(owner);
+        const site = slowSite();
+        const { add, stop } = serving(site);
+        const downloading = refusalOf(add(member));
+        await site.asked(1);
+        const inLine = refusalOf(add(second));
+        await site.inLine(second);
+        stop();
+        const told = {
+          message: L("core.postgresWiki.linkCutShort"),
+          name: "Refusal",
+        };
+        await expect(soon(downloading)).resolves.toMatchObject(told);
+        await expect(soon(inLine)).resolves.toMatchObject(told);
+        expect(site.alive()).toBeFalsy();
+        // Those that come now are told the same, and no site is asked. A server that stops has taken back what its
+        // readers wait on: without that they are two at once, and a third would hear that they are busy.
+        free();
+        const late = await Promise.all(
+          [member, second, owner].map(async (id) => await refusalOf(add(id)))
+        );
+        expect(late).toMatchObject([told, told, told]);
+        expect(site.steps()).toStrictEqual(["asked"]);
+        await expect(wiki.list(owner)).resolves.toStrictEqual(before);
+      },
+      MINUTE
+    );
+
+    it(
+      "is let go of when the server stops while it is opened, and not saved",
+      async () => {
+        const before = await wiki.list(owner);
+        const site = slowSite();
+        const { add, stop } = serving(site);
+        const told = refusalOf(add(member, `${SLOW}?slow`));
+        site.come();
+        await site.asked(2);
+        expect(site.steps()).toStrictEqual(["asked", "opened"]);
+        stop();
+        await expect(soon(told)).resolves.toMatchObject({
+          message: L("core.postgresWiki.linkCutShort"),
+        });
+        expect(site.alive()).toBeFalsy();
+        await expect(wiki.list(owner)).resolves.toStrictEqual(before);
+      },
+      MINUTE
+    );
+
+    it(
+      "is saved when the server stops after it was read",
+      async () => {
+        const site = slowSite();
+        const { add, stop } = serving(site);
+        // Whoever saves waits here, with the page already read.
+        const holder = await sql.connect();
+        try {
+          await holder.query("SELECT pg_advisory_lock($1)", [WIKI_LOCK]);
+          const saved = add(member, `${SLOW}?saved`);
+          site.come();
+          await vi.waitUntil(
+            async () => {
+              const { rowCount } = await sql.query(
+                "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = $1 AND NOT granted",
+                [WIKI_LOCK]
+              );
+              return rowCount === 1;
+            },
+            { timeout: 20_000 }
+          );
+          stop();
+          await holder.query("SELECT pg_advisory_unlock($1)", [WIKI_LOCK]);
+          await expect(soon(saved)).resolves.toMatchObject({
+            kind: "link",
+            title: "Page",
+          });
+        } finally {
+          holder.release(true);
+        }
+        const kept = await wiki.list(owner);
+        expect(kept.map(({ origin }) => origin)).toContainEqual({
+          url: `${SLOW}?saved`,
+        });
       },
       MINUTE
     );

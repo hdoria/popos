@@ -32,9 +32,9 @@
 // not taken, may say it is done: they never go out without a note that nothing was made (proposal-refusals.ts).
 //
 // A wiki page (wiki-proposals.ts): a call carries create_wiki_page for whoever calls an agent that reads the wiki, and
-// edit_wiki_page once it read a page. They are the only ones that follow a lookup, and only while it read nothing but the
-// wiki: what it finds in a document, a thread, a note or a service never leads to a write. A page read and edited before
-// the proposal goes out starts the answer over, as below.
+// edit_wiki_page once it read a page. They are the only ones that follow a lookup, but for a change in a service, and only
+// while it read nothing but the wiki: what it finds in a document, a thread, a note or a service never leads to a write
+// here. A page read and edited before the proposal goes out starts the answer over, as below.
 //
 // A document (document-proposals.ts): a call carries create_document, before it looks anything up, with the paths of the
 // folders the agent reads there and whoever asked may change. Those go in no answer that may open a page or read a
@@ -157,6 +157,7 @@ import { everyReaderSees } from './message-readers'
 import { writerReads } from './routine-writer'
 import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
 import { agentReplies, agents } from './schema'
+import type { ReceiptCall } from './schema'
 import { keptHere, severalAtOnce } from '../ai/service'
 import type { AgentService, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
@@ -405,11 +406,15 @@ const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread
 const FILES_WENT = `r.shares_files AND (NOT r.shares_any_file OR (SELECT count(*) <= ${AGENT_FILES.count} AND coalesce(sum(f.size), 0) <= ${AGENT_FILES.total}
   FROM message_attachments f WHERE f.message_id = r.request_id AND f.kind IN ('image', 'pdf')))`
 
-// Whether another answer than $2, of the conversation $1, asked for this.
-const askedElsewhere = (tool: 'run_code' | 'web_read' | 'web_search'): string =>
+// Whether another answer than $2, of the conversation $1, asked for one of these.
+const askedElsewhere = (...tools: ReceiptCall['tool'][]): string =>
   `EXISTS (SELECT 1 FROM agent_replies r JOIN reply_receipts x ON x.reply_id = r.id
      WHERE r.conversation_id = $1 AND r.id <> $2
-       AND (x.tool = '${tool}' AND x.status = 'ok' OR x.calls @> '[{"tool": "${tool}", "status": "ok"}]'))`
+       AND (${tools.map((tool) => `x.tool = '${tool}' AND x.status = 'ok' OR x.calls @> '[{"tool": "${tool}", "status": "ok"}]'`).join(' OR ')}))`
+
+// What tells an agent the name, the summary or the text of a file of Documents, which may come from outside the team. Never
+// a page of the wiki, which somebody of the team wrote or approved (docs/adr/0011-conectores-remotos.md).
+const READS_DOCUMENTS: ReceiptCall['tool'][] = ['docs_list', 'docs_search', 'docs_read']
 
 const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
   'not-called': 'core.postgresAgentFiles.notCalled',
@@ -1531,10 +1536,7 @@ export class AgentReplies implements ChatAgents {
     } else if (served === 'timeout') {
       await this.fail(row, served)
     } else if ('proposal' in served) {
-      const before = await this.cameBefore(row)
-      const ranCode = state.computer?.ran === true || before.ran ? { ranCode: true as const } : {}
-      const readOutside = before.read ? { readOutside: true as const } : {}
-      const proposal: Proposal = { args: { ...served.proposal, ...ranCode, ...readOutside }, tool: 'service_propose' }
+      const proposal: Proposal = { args: { ...served.proposal, ...await this.cameBefore(row, state) }, tool: 'service_propose' }
       await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, recalled: state.recalled, uses: state.uses, state })
       return state.edited === true && await this.startOver(row, state)
     } else {
@@ -1554,19 +1556,23 @@ export class AgentReplies implements ChatAgents {
 
   // What may have shaped what this answer asks for, in it or in another of the conversation, also through a summary or an
   // answer in between, so it isn't only about the messages this one read. `ran`: another asked to run code, which may have
-  // found it in a file. `read`: this one or another that ended was sent a picture or a PDF, or another asked to open a web
-  // page or searched for some. This one did neither: after a page an answer asks for nothing (docs/adr/0018-paginas-da-web.md). The receipts
-  // tell of the page even once its address is gone, with the words it was in (message-edits.ts).
-  private async cameBefore(row: ReplyRow): Promise<{ ran: boolean; read: boolean }> {
+  // found it in a file. `read`: this one or another that ended was sent a picture or a PDF, or another asked to read a
+  // document, a service or a web page, or searched for some. What this one ran or read of a service or of Documents it
+  // knows by itself, and it read no page: after one an answer asks for nothing (docs/adr/0018-paginas-da-web.md). The
+  // receipts tell of what was asked even once the document is gone, or the page's address with the words it was in
+  // (message-edits.ts).
+  private async cameBefore(row: ReplyRow, { computer, results, uses }: Reading): Promise<{ ranCode?: true; readOutside?: true }> {
     const { rows } = await this.pool.query<{ ran: boolean; read: boolean }>(
       // Sent along with any other file, there may have been none of them. With the message deleted, nobody can tell.
       `SELECT ${askedElsewhere('run_code')} AS ran,
-              ${askedElsewhere('web_read')} OR ${askedElsewhere('web_search')} OR EXISTS (SELECT 1 FROM agent_replies r
+              ${askedElsewhere(...READS_DOCUMENTS, 'service_read', 'web_read', 'web_search')} OR EXISTS (SELECT 1 FROM agent_replies r
                 WHERE r.conversation_id = $1 AND (r.id = $2 OR r.status = 'done') AND ${FILES_WENT}
                   AND (SELECT count(*) = 0 OR bool_or(f.kind IN ('image', 'pdf')) FROM message_attachments f WHERE f.message_id = r.request_id)) AS read`,
       [row.conversation_id, row.id]
     )
-    return { ran: rows[0]?.ran === true, read: rows[0]?.read === true }
+    const ran = computer?.ran === true || rows[0]?.ran === true
+    const read = readFrom(uses) !== undefined || results.some((r) => READS_DOCUMENTS.includes(r.call.name)) || rows[0]?.read === true
+    return { ...(ran ? { ranCode: true } : {}), ...(read ? { readOutside: true } : {}) }
   }
 
   private freshRead(call: AbortController): Reading {

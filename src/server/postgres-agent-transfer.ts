@@ -37,9 +37,8 @@ export function serveAgentTransfer(
     async ({ params, person }) =>
       await files.preview(person.id, checked("previewAgentFile", params).text)
   );
-  pages.register(
-    "importAgentFile",
-    async ({ params, person }) =>
-      await files.import(person.id, checked("importAgentFile", params).text)
-  );
+  pages.register("importAgentFile", async ({ params, person }) => {
+    const { clientId, text } = checked("importAgentFile", params);
+    return await files.import(person.id, text, clientId ?? undefined);
+  });
 }

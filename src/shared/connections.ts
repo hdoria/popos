@@ -56,6 +56,8 @@ export interface ConnectionsView {
   callback: string;
   // The sign-ins at a service's page this person finished a moment ago.
   signedIn: string[];
+  // And those that ended with a no, the service's or this server's.
+  refused: string[];
 }
 export interface ConnectionTool {
   name: string;
@@ -68,7 +70,7 @@ export interface ConnectionApp {
   clientSecret?: string;
 }
 // id: connected. page: the service's own page, where the person signs in;
-// signIn names it in ConnectionsView.signedIn once done.
+// signIn names it in ConnectionsView.signedIn once done, or in refused.
 // needsApp: it only signs in an app registered with it ahead of time.
 export type ConnectOutcome =
   | { id: string }

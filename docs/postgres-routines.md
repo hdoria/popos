@@ -72,6 +72,8 @@ The [decision](adr/0011-conectores-remotos.md#rotinas) says why a routine may re
 
 A routine that looks at something every hour mostly finds nothing. Each run is told to answer only "Nothing new." then, in the server's language, and an answer that is only that ends the run without a message. Nobody who follows the routine gets a notice or an unread marker. The request says "Nothing new." under it, for everyone who reads it, at once and when they open the conversation later. The routines page shows the same for that run.
 
+In the page's conversation, runs in a row of the same routine that ended this way on the same day are one line: how many, and from when to when. It opens to each run with its time, and each run to its request. The phone apps show each request. A run that answered, failed or has a thread stays whole, between two lines. Opening one of them from the routines page or from Usage and limits opens the line on it.
+
 The mark says that the run ended with nothing new, and not what it read, where, or for whom.
 
 Anything more than the phrase is an answer and is posted as any other. These never end quietly:

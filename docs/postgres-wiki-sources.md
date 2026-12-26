@@ -38,6 +38,7 @@ Cada link ou arquivo é lido por um [processo só dele](../src/server/reader-pro
 - No servidor inteiro, um arquivo ou uma página é aberto por vez. Os outros esperam até 20 segundos e depois a pessoa ouve que há leituras em andamento ([servidor](server.md)).
 - A página é baixada antes de pedir essa vez, uma por vez. O lugar passa de uma pessoa para outra: quem tem vários links parados entra na fila uma vez só, e o link de outra pessoa espera no máximo um deles. Um site lento não atrasa a abertura do app nem os arquivos. A exceção é o servidor com 64 MB ou mais por enviar: aí só há lugar para um leitor, o arquivo espera a página, e vai primeiro quem achar o lugar livre, sem rodízio entre pessoas ([a regra](server.md)). Enquanto baixa ou espera a vez, o leitor ocupa cerca de 40 MB só dele, e 74 MB com a maior página aceita. Um site pode fazê-lo guardar mais, mandando a página em pedaços de 1 byte. Por isso, até a página ser aberta, o processo todo tem até 160 MiB, contando o que divide com o servidor. Passou disso, a leitura acaba ali, como no limite acima. Pode acontecer também com uma página de mais de 10 MiB que venha em pedaços de 50 bytes ou menos.
 - Se a pessoa perder o acesso, ou o endereço pedido sair da lista, enquanto a página baixa, ela não é aberta, nem para um agente nem para a wiki. Se quem sair da lista for um lugar para onde a página foi redirecionada, ou se a mudança vier com ela já aberta, o texto é descartado: não é gravado nem chega ao agente. O link que alguém pôs na wiki para de ser lido assim que essa pessoa perde o acesso, e o lugar passa para o próximo. Fechar a tela não o interrompe: a página é lida e guardada.
+- Quando o servidor para, por uma atualização ou um reinício, os links e os arquivos que ainda esperam a vez, baixam ou são abertos param na hora, e quem os adicionou ouve que nada foi salvo. Vale também para os arquivos de Documentos. O que já foi lido termina de ser gravado antes. Assim um site que não responde ou um arquivo que custa a abrir não segura [a parada](server.md).
 - Se faltar memória no contêiner antes disso, o Linux encerra o leitor, e não o servidor. Vale no Compose. No Kubernetes o contêiner inteiro costuma ser encerrado junto, então não dê a ele menos de 1 GiB.
 - O leitor recebe do servidor só o idioma e os certificados de `NODE_EXTRA_CA_CERTS` e `NODE_USE_SYSTEM_CA`.
 - O leitor de links só vai aos endereços que os [conectores](adr/0011-conectores-remotos.md) aceitam. Ficam de fora a rede interna, os metadados das nuvens, as faixas de documentação e os endereços IPv6 que carregam um IPv4 dentro, como os de NAT64.
@@ -73,9 +74,9 @@ A remoção recusa propostas pendentes ou em conflito ligadas à fonte. O histó
 
 ## Verificação
 
-Os testes usam conteúdo fictício. O primeiro comando dispensa banco. O segundo cria instalações descartáveis em Docker e também compara o esquema Drizzle com o catálogo migrado.
+Os testes usam conteúdo fictício. O primeiro comando dispensa banco. O segundo cria instalações descartáveis em Docker e também compara o esquema Drizzle com o catálogo migrado. O `postgres-stop-links` para o servidor montado (`npm run build`).
 
 ```sh
 NODE_OPTIONS=--no-experimental-sqlite npx vitest run test/postgres-wiki-sources-rules.test.ts test/postgres-wiki-sources-ui.test.tsx test/wiki-extract.test.ts test/safe-fetch.test.ts test/read-document.test.ts test/slow-links.test.ts test/postgres-document-reader.test.ts
-POSTGRES_PROOF=1 npx vitest run test/postgres-wiki-sources.test.ts test/postgres-wiki-link-access.test.ts test/postgres-wiki-messages.test.ts test/postgres-documents-wiki.test.ts test/postgres-drizzle-schema.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-wiki-sources.test.ts test/postgres-wiki-link-access.test.ts test/postgres-stop-links.test.ts test/postgres-stop-files.test.ts test/postgres-wiki-messages.test.ts test/postgres-documents-wiki.test.ts test/postgres-drizzle-schema.test.ts
 ```

@@ -26,6 +26,17 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 - Migration `0048_channel_labels.sql` starts existing channels without a display label. During edits an omitted label leaves the current one in place. Empty text clears it. Different channels can use the same label. A label cannot change who has access.
 - `setTopic({ id, topic })` uses the same access rules. Topics accept up to 500 characters. Whitespace around the text is trimmed. Empty text clears the topic. Open the settings from the channel name or the sidebar.
 
+## Who reads a channel
+
+`setChannelPeople({ id, add, remove })` lets people into a closed channel and takes others out. `setChannelPeople({ id, people })` closes a channel to exactly those people, or opens it to everyone with `null`. `PostgresChat` in `src/core/postgres/chat.ts` holds the rules, and [Taking someone out of a closed channel](postgres-channel-revocation.md) says what the person taken out gets.
+
+- **Whoever leaves while the window is open stays out.** The server applies `add` and `remove` to the people in the channel once its row is locked, and reads again who may change it and who is still here. Over the same person, the last one stands.
+- **Opening and closing are asked by themselves.** `add` and `remove` never close an open channel. If the channel was opened meanwhile, the call is refused with "This channel is open to everyone now. To choose who reads it, close it first." A call that brings `people`, even `null`, together with `add` or `remove` is refused, and so is one that brings none of them.
+- **Both ways allow the same.** Only whoever looks after a closed channel changes it, and only while in it. They always stay. Someone suspended keeps their place, and someone removed, suspended or unknown isn't let in.
+- A closed channel opens only while no one else is in it and no one else wrote there.
+- Letting in someone who is there, or taking out someone who isn't, sends no event and records no revocation.
+- The channel's window and Leve's sheet of a group (`usePeopleChoice` in `src/renderer/src/channel-choice.ts`) send only what the person turned: `null` when they open it, the whole list when they close it, and otherwise `add` and `remove`. Turning nothing sends nothing. A page opened before this still sends the whole list, which puts back whoever left meanwhile.
+
 ## A conversation between two people
 
 `openPair({ personId })` returns the conversation of the caller and that person, and makes it the first time.
@@ -91,11 +102,13 @@ The [revocation registry](postgres-restore.md#the-revocation-registry) records t
 
 ## Fixed agents
 
-`setChannelMembers({ id, agentIds })` sets the agents fixed in a channel (`conversations.agent_ids`, migration `0016_channel_archive.sql`). The opening and each `conversation` event list only the agents visible to the reader in `members`.
+`setChannelMembers({ id, add, remove })` puts agents in a channel and takes others out (`conversations.agent_ids`, migration `0016_channel_archive.sql`). `setChannelMembers({ id, agentIds })` leaves only those instead, for a caller that knows the whole list, such as the phone apps. The opening and each `conversation` event list only the agents visible to the reader in `members`.
 
 - The same people edit them as rename the channel (`mayEditChannel`). A pair and a DM have no fixed agents; the database refuses them too.
 - Only agents not set aside and that the caller sees (`seesAgent`) are added. Agents the caller doesn't see stay as they were, so a person shown only some agents never removes one they don't know of. This is `membersFor` in `src/core/access-policy.ts`.
-- Saving the same list sends no event.
+- **Two people at once both get what they asked.** The server applies `add` and `remove` to the list as it is once the channel's row is locked, and reads again who may edit the channel, which agents they see and who leads it. So a change to one agent never undoes a change to another. Over the same agent, the last one stands, and every page that reads the channel hears what is left. The channel's window, Leve's sheet of a group and an agent's page all send only what the person turned. Of two whole lists sent from the same start, the last one stands.
+- A call brings the list or the change. Both together, or neither, are refused. An agent both in `add` and `remove` stays.
+- Putting in an agent who is there, taking out one who isn't, or saving the same list sends no event.
 - Taking an agent out ends at once what it was answering there without being mentioned, waiting or under way, and aborts its call, as archiving does (`src/core/postgres/agent-leaving.ts`). The run of a routine it does there ends too. What someone called it for with an @ goes on, since an @ calls an agent from outside the channel too, and so does what it is answering in other channels.
 - What it proposed there and still waits for a decision ends in the same transaction, when the change is what takes the approval away: `revoked`, or `expired` past its time, as when the agent is archived. Whoever asked sees the card close, and nobody else hears of it. The rule is the one the approval checks (`stillProposed` in `src/core/postgres/proposal-standing.ts`), asked before and after the change. So what someone called the agent for with an @ still waits, and so does what a person can't approve only because their role may not call agents for now.
 - Storing an agent here doesn't make it answer by itself. That is the next choice.

@@ -82,6 +82,7 @@ const PREVIEW: AgentFilePreview = {
     },
   ],
   left: ["access", "routines"],
+  once: true,
   skills: [
     {
       body: "1. Read the numbers.",
@@ -184,6 +185,10 @@ const inMenu = (): (string | undefined)[] =>
     item.textContent?.trim()
   );
 const calls = (): string[] => asked.map(({ method }) => method);
+const imports = (): unknown[] =>
+  asked
+    .filter(({ method }) => method === "importAgentFile")
+    .map(({ params }) => params);
 const pick = async (file: { size: number; text: () => Promise<string> }) => {
   const input = document.querySelector('input[type="file"]');
   if (input === null) {
@@ -501,7 +506,7 @@ describe("agents in a file", () => {
         confirm?.dispatchEvent(new window.Event("click", { bubbles: true }));
       }
     });
-    expect(asked.slice(1)).toStrictEqual([
+    expect(asked.slice(1)).toMatchObject([
       { method: "importAgentFile", params: { text: "the file" } },
     ]);
     expect(toast).toHaveBeenCalledWith(
@@ -526,6 +531,31 @@ describe("agents in a file", () => {
     );
     expect(onClose).not.toHaveBeenCalled();
     expect(button(L("ui.agentTransfer.confirm", { n: 2 }))).toBeDefined();
+  });
+
+  it("asks again for the same import after a failure, and picking again is another one", async () => {
+    const { importAgentFile: done } = answers;
+    answers.importAgentFile = { error: "No answer" };
+    await show(<NewAgentDialog onClose={onClose} />);
+    await pick(fileOf("the file"));
+    const confirm = async (): Promise<void> => {
+      await click(button(L("ui.agentTransfer.confirm", { n: 2 })));
+    };
+    await confirm();
+    await confirm();
+    const [first, second] = imports();
+    expect(first).toHaveProperty("clientId");
+    expect(second).toStrictEqual(first);
+    await click(button(L("ui.newAgent.back")));
+    await pick(fileOf("the file"));
+    if (done !== undefined) {
+      answers.importAgentFile = done;
+    }
+    await confirm();
+    expect(imports()).toHaveLength(3);
+    expect(imports()[2]).toMatchObject({ text: "the file" });
+    expect(imports()[2]).not.toStrictEqual(first);
+    expect(openDm).toHaveBeenCalledWith("n1");
   });
 
   it("says what is wrong with a file, and sends none that is too long", async () => {
