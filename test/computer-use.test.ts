@@ -58,12 +58,14 @@ const setup = (left = () => 60_000) => {
 const time = () => 30_000;
 
 describe("the computer of an answer", () => {
-  it("says that another answer of the same person has it", async () => {
+  it("says that the computer is in use, and not that this person has it elsewhere", async () => {
     const { open, use } = setup();
     open.mockRejectedValueOnce(new OneEachError());
     const said = told(await use.run(does("one"), time));
     expect(said.error).toBe("computer_busy");
-    expect(said.fix).toContain("Each person has one at a time");
+    expect(said.fix).toBe(
+      "The computer is in use, and nothing ran. Say so, and that they can ask again in a few minutes."
+    );
     // The next one asks again.
     expect(told(await use.run(does("two"), time))).toMatchObject({
       stdout: "42",

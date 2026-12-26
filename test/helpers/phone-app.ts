@@ -57,6 +57,13 @@ export interface PhoneShelf {
   load: () => Promise<void>;
 }
 
+/** What a routine on the phone's screen can look up. */
+export interface PhoneSourcesShelf {
+  failed: boolean;
+  shared: boolean;
+  sources: { kinds: string[]; review: boolean } | null;
+}
+
 /** What the form of an agent keeps, of what the tests choose. */
 export interface PhoneAgentFields {
   readonly instructions: string;
@@ -155,7 +162,10 @@ export interface PhoneStore {
   setMyName: (name: string) => Promise<void>;
   setMyPicture: (picture: string | null) => Promise<void>;
   setPaused: (paused: boolean) => Promise<void>;
+  servesSources: boolean;
   settings: { raw: Record<string, unknown> };
+  /** Reads it now, and again with the news. Returns how to end it. */
+  showsSources: (shelf: PhoneSourcesShelf) => () => void;
   start: () => void;
   stop: () => void;
   team: { id: string; name: string }[];
@@ -188,8 +198,12 @@ export interface PhoneApp {
     server: { request: PhoneLink["call"]; you: string },
     agentId: string | null
   ) => PhoneShelf;
+  SourcesShelf: new (store: PhoneStore, routine: object) => PhoneSourcesShelf;
   OpenSummary: { channel: (id: string, summary: object) => PhoneSummary };
-  Routine: { list: PhoneDecoder<object[]> };
+  Routine: {
+    decode: (json: unknown) => object;
+    list: PhoneDecoder<object[]>;
+  };
   Snapshot: PhoneDecoder<{
     conversations: { id: string; isChannel: boolean }[];
     served: { methods: Set<string> | null };
@@ -249,6 +263,7 @@ const FROM = {
     "OpenSummary",
     "Routine",
     "Snapshot",
+    "SourcesShelf",
     "fetchHttp",
   ],
 };

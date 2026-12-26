@@ -35,6 +35,7 @@ import { computerWord } from './Computers';
 import { startsInvites } from './Invites';
 import { AgentsPaused } from './Paused';
 import { PeopleContent } from './People';
+import { OpenRoutine, opens } from './OpenRoutine';
 import { RoutineEditor } from './RoutineEditor';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
 import { TeamMeeting, TeamWikiAdd, TeamWikiPart } from './TeamPending';
@@ -270,7 +271,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           </Pressable>}
           <AgentMonth store={store} a={a} />
           <AgentTools store={store} a={a} />
-          <AgentRoutines store={store} a={a} edit={(r) => { if (store.canEdit(r)) setRoutine(r); }} />
+          <AgentRoutines store={store} a={a} edit={(r) => { if (opens(store, r)) setRoutine(r); }} />
           <AgentMemoriesOf key={a.id} agent={a} />
           <AgentDetails store={store} a={a} />
         </View>
@@ -311,7 +312,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           }
         />
       ) : null}
-      {routine != null ? <RoutineEditor existing={routine} onDismiss={() => setRoutine(null)} /> : null}
+      {routine != null ? <OpenRoutine routine={routine} onDismiss={() => setRoutine(null)} /> : null}
     </View>
   );
 }
@@ -615,7 +616,7 @@ export function RoutinesScreen() {
       >
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, gap: 10 }}>
           {sorted.map((r) => (
-            <RoutineCard key={r.id} store={store} r={r} tap={() => { if (store.canEdit(r)) setEditing(r); }} />
+            <RoutineCard key={r.id} store={store} r={r} tap={() => { if (opens(store, r)) setEditing(r); }} />
           ))}
           {store.routines.length === 0 ? (
             <Empty
@@ -627,7 +628,7 @@ export function RoutinesScreen() {
           ) : null}
         </ScrollView>
       </Screen>
-      {editing != null ? <RoutineEditor existing={editing} onDismiss={() => setEditing(null)} /> : null}
+      {editing != null ? <OpenRoutine routine={editing} onDismiss={() => setEditing(null)} /> : null}
       {adding ? <RoutineEditor existing={null} onDismiss={() => setAdding(false)} /> : null}
     </>
   );

@@ -44,6 +44,7 @@ import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, lacksFirstAgent, lookOf, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
+import type { SourcesShelf } from '../core/RoutineSources'
 import { Served } from '../core/Served'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
@@ -217,6 +218,7 @@ export class Store {
       this.typedWords.clear()
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
+      for (const shelf of this.sources) shelf.forget()
       this.loaded = false
       this.history.clear()
       this.drafts.clear()
@@ -602,6 +604,7 @@ export class Store {
       this.changed()
       this.computers.doubt()
       this.loadOpenReplies(snap.proposedIn)
+      for (const shelf of this.sources) void shelf.load()
       if (this.newsMeanwhile) {
         void this.readInbox()
         void this.readRoutines()
@@ -623,6 +626,7 @@ export class Store {
     // Late news: neither an agent deleted for good nor what is in a conversation this person lost comes back.
     if (this.history.gone(contentOf(e)) || (e.kind === 'agent' && this.onPostgres && revives(this.agent(e.agent.id), e.agent))) return
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
+    for (const shelf of this.sources) shelf.heard(e, e.kind === 'conversation' ? this.conversation(e.conversation.id) : null)
     switch (e.kind) {
       case 'message': {
         const m = e.message
@@ -748,6 +752,7 @@ export class Store {
         this.computers.doubt()
         break
       case 'skillsChanged': break // the SkillBook heard it
+      case 'connections': break // the open routine's sources heard it
       case 'other': break
     }
   }
@@ -822,6 +827,9 @@ export class Store {
 
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
   private get onPostgres(): boolean { return this.s.served.methods !== null }
+
+  /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
+  get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
 
   /** Written by this phone's person. */
   isMine(a: Author): boolean {
@@ -1181,6 +1189,14 @@ export class Store {
   shows(shelf: MemoryShelf): () => void {
     this.shelves.add(shelf)
     return () => { this.shelves.delete(shelf) }
+  }
+
+  private readonly sources = new Set<SourcesShelf>()
+  /** The screen of a routine, with what it can look up: read now, or as soon as the line opens. Returns how to end it. */
+  showsSources(shelf: SourcesShelf): () => void {
+    this.sources.add(shelf)
+    if (this.phase === 'live') void shelf.load()
+    return () => { this.sources.delete(shelf) }
   }
 
   private readonly deciding = new Turns()

@@ -1,6 +1,7 @@
 // Clock routines on PostgreSQL. A person's routine stays theirs even when its destination is a channel.
 // A channel routine runs for the administrator who last saved it. Watching it gives no right to change it.
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { and, asc, count, eq, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
@@ -17,7 +18,7 @@ import { drizzleOn, type Tx } from './drizzle'
 import type { Ended } from './message-edits'
 import { sees } from './opening'
 import { Refusal } from './refusal'
-import { cleanRoutine, scheduleNext } from './routine-rules'
+import { cleanRoutine, datePassed, scheduleNext } from './routine-rules'
 import { endRuns, outdatesRuns } from './routine-runs'
 import { agents, conversationPeople, conversations, routines, routineWatchers } from './schema'
 import { transaction } from './transaction'
@@ -117,13 +118,26 @@ async function lockRoutine(c: PoolClient, personId: string, id: string, moveTo?:
 
 // Both the editor and a confirmed document reminder check the destination in
 // the caller's transaction before inserting a schedule.
-function scheduleFields(owner: string, input: RoutineInput, now: number) {
+function scheduleFields(owner: string, input: RoutineInput, nextAt: number | null) {
   const { agentId, conversationId, prompt, name, schedule, enabled } = input
   return {
     owner, scope: input.scope ?? 'me', agentId, conversationId, name, prompt, schedule,
-    days: JSON.stringify(schedule.days), time: schedule.time, enabled,
-    nextAt: enabled ? scheduleNext(schedule, now) ?? null : null
+    days: JSON.stringify(schedule.days), time: schedule.time, enabled, nextAt
   }
+}
+
+// When a routine saved as `schedule` runs next, from the row the save has locked. The clock may have taken a time while
+// the save waited for that lock, which puts `last_at` past the `now` the save came with: that time doesn't come back.
+// One that is due and that the clock didn't take yet stays due, also when it was run by hand meanwhile.
+function nextTime(row: Row, wasOn: boolean, schedule: RoutineInput['schedule'], now: number): number {
+  const { lastAt, nextAt } = row
+  const from = Math.max(now, lastAt ?? 0)
+  const due = wasOn && nextAt !== null && nextAt <= from && scheduleNext(schedule, nextAt - 1) === nextAt
+  const next = due ? nextAt : scheduleNext(schedule, from)
+  if (next === undefined) {
+    throw datePassed(schedule)
+  }
+  return next
 }
 
 // With the agent's id, the turn of whoever turns one more of its routines on.
@@ -146,7 +160,8 @@ const record = (db: Tx, personId: string, now: number, kind: RoutineActivity['ki
   recordActivity(db, personId, now, { kind, target: id, detail: { scope } })
 
 export async function insertRoutine(db: Tx, owner: string, input: RoutineInput, now: number): Promise<Routine> {
-  const [row] = await db.insert(routines).values({ ...scheduleFields(owner, input, now), id: randomUUID(), createdAt: now }).returning()
+  const nextAt = input.enabled ? scheduleNext(input.schedule, now) ?? null : null
+  const [row] = await db.insert(routines).values({ ...scheduleFields(owner, input, nextAt), id: randomUUID(), createdAt: now }).returning()
   await record(db, owner, now, 'routine.created', row!)
   return routineFromRow(row!)
 }
@@ -159,7 +174,7 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   await shareAdministration(c)
   const person = await actor(c, personId)
   const ownerId = await ownerIdIn(c)
-  const { id, name, agentId, conversationId, prompt, enabled, schedule, scope: requested } = cleanRoutine(input, now)
+  const { id, name, agentId, conversationId, prompt, enabled: asked, schedule, scope: requested, wasEnabled, wasSchedule } = cleanRoutine(input, now)
   const prev = id ? await lockRoutine(c, personId, id, conversationId) : undefined
   const scope = requested ?? prev?.row.scope ?? 'me'
   if (prev && prev.row.scope !== scope) return gone()
@@ -179,6 +194,12 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   // An agent already past the limit keeps its routines, which can still be edited, turned off and deleted.
   const wasOn = prev !== undefined && routineFromRow(prev.row).enabled
   const keepsPlace = wasOn && prev.row.agentId === agentId
+  // A page opened before the clock turned off one that runs only once still shows it on. When the person didn't change
+  // that, it stays on or off as it is by now. Only another time for one that runs once turns it on again: another than
+  // the page showed, since someone else may have changed the one it has by now.
+  const again = asked && previous?.once === true && !isDeepStrictEqual(wasSchedule ?? previous, schedule)
+  const untouched = prev !== undefined && wasEnabled === asked && !again
+  const enabled = untouched ? wasOn : asked
   const cleaned = { ...target, name, prompt, schedule, enabled }
   // Decided once for both: ending the runs under way, and the revision that refuses new attempts at the others.
   const outdated = prev !== undefined && outdatesRuns({ ...prev.row, enabled: wasOn }, cleaned)
@@ -186,7 +207,8 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   const ended = outdated ? await endRuns(db, prev.row, now) : []
   if (enabled && !keepsPlace) await requireRoutineRoom(db, agentId)
   if (!prev) return { routine: await insertRoutine(db, personId, cleaned, now), ended }
-  const fields = { ...scheduleFields(personId, cleaned, now), revision: prev.row.revision + Number(outdated) }
+  const nextAt = enabled ? nextTime(prev.row, wasOn, schedule, now) : null
+  const fields = { ...scheduleFields(personId, cleaned, nextAt), revision: prev.row.revision + Number(outdated) }
   const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
   await record(db, personId, now, 'routine.updated', updated!)
   const routine = routineFromRow(updated!)

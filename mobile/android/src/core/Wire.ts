@@ -173,6 +173,8 @@ export type Event =
   | { readonly kind: 'agentAccess'; readonly access: AgentAccess }
   /** What is connected for agents to answer through changed (`aiOptions`). */
   | { readonly kind: 'ai' }
+  /** The connected services, or what some agent may do with them, changed (`connections`). */
+  | { readonly kind: 'connections' }
   /** The replies this person asked for in a conversation, all of them again. */
   | { readonly kind: 'agentReplies'; readonly conversationId: string; readonly replies: AgentReply[] }
   /** All the words so far of a reply being written, in place of the ones before. */
@@ -279,6 +281,8 @@ export const Event = {
         return { kind: 'agentAccess', access: AgentAccess.decode(at(o, 'access') ?? null) }
       case 'ai':
         return { kind: 'ai' }
+      case 'connections':
+        return { kind: 'connections' }
       case 'agent_replies': {
         const replies = field('replies', AgentReply.list)
         return replies === null ? null : { kind: 'agentReplies', conversationId: plain(at(o, 'conversationId')) ?? '', replies }
