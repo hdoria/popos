@@ -894,14 +894,14 @@ export class PostgresAdministration {
     })
   }
 
-  // Taking back an invite no one used yet; an admin's is the owner's. One already used, taken back or never here
-  // changes nothing.
+  // Taking back an invite no one used yet; an admin's is the owner's. One already used, taken back, renewed or never
+  // here is refused: after a renewal the new link still works, and whoever asked would believe it doesn't.
   revokeInvite(actorId: string, inviteId: string, now = Date.now()): Promise<Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
       const invite = (await c.query<{ role: Role }>('SELECT role FROM invites WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE', [inviteId])).rows[0]
-      if (!invite) return NONE
+      if (!invite) return refuse('not-found', L('core.people.thatInviteIsNoLongerValid'))
       if (invite.role === 'admin' && actor.role !== 'owner') refuse('owner-only')
       await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = $1', [inviteId, now])
       await dropInviteEmails(c, [inviteId])

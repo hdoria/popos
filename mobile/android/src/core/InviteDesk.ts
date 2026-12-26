@@ -1,5 +1,6 @@
 import { type InviteChoices, type InviteDraft, type InviteMail, type InviteRights, type InviteSummary, NewInvite, OpenInvite, inviteLink } from './Invites'
 import type { JSON } from './Models'
+import { asServerKeeps } from './Names'
 import { Reread } from './Reread'
 
 /** Who asks the server (the Store). What it throws says in `offline` whether the answer never came: only then may the thing have been done. */
@@ -10,6 +11,9 @@ export interface InviteLine {
 /** The server's no: what was asked wasn't done. Anything else (no answer, or one that can't be read) leaves it in doubt. */
 export const refused = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === false
 
+/** The server's no because the invite isn't open: used, cancelled, or with another link by now. */
+const notOpen = (e: unknown): boolean => refused(e) && e instanceof Error && 'code' in e && e.code === 'not-found'
+
 /** An invite just made or renewed, for the sheet that sends it. Its link lives only there. */
 export class MadeInvite {
   readonly link!: string
@@ -17,6 +21,8 @@ export class MadeInvite {
   constructor(
     /** Its own on this desk: two may wait to be sent. */
     readonly id: number,
+    /** What the list of open invites calls it. */
+    readonly invite: string | null,
     link: string,
     readonly name: string,
     readonly email: string,
@@ -26,7 +32,25 @@ export class MadeInvite {
     // The code is in it: out of what a log or JSON.stringify writes.
     Object.defineProperty(this, 'link', { value: link, enumerable: false })
   }
+
+  /** The same link, saying what the server kept of it. What was chosen for them to see is not in the list. */
+  as(i: OpenInvite): MadeInvite {
+    return new MadeInvite(this.id, this.invite, this.link, i.name?.trim() ?? '', i.email ?? this.email, this.mail, { ...i.summary, sees: this.summary.sees })
+  }
 }
+
+/**
+ * How taking an invite back ended. 'gone': it was no longer open (used, cancelled, or with another link by now), and
+ * nothing was cancelled. 'closed': no longer open either, and it may have been this person who did it: they had asked
+ * before, and the answer never came.
+ */
+export type Revoked = 'done' | 'gone' | 'closed'
+
+/**
+ * What the sheet of a new invite shows: the form, the link made, or why there is neither. 'waiting': what the person may
+ * do is being asked again. 'taken': they may no longer make that invite, and the server took it back.
+ */
+export type InviteFace = 'form' | 'waiting' | 'taken' | MadeInvite
 
 /**
  * Making, renewing and taking back invites, and the list of the ones open: what goes to the server,
@@ -44,6 +68,12 @@ export class InviteDesk {
 
   /** The invites with something asked, and whether the answer (or the failure) came. */
   private readonly held = new Map<string, boolean>()
+  /** The invites this person cancelled here, and whether the server said so. */
+  private readonly cancelled = new Map<string, boolean>()
+  /** What the person may do, as the screen last told; null while no one knows, and undefined before it tells. */
+  private rights: InviteRights | null | undefined
+  /** A link went with the right to make it. */
+  private taken = false
   private reads = new Reread()
   private reading: Promise<void> = Promise.resolve()
   /** What the last reading failed with. */
@@ -57,6 +87,32 @@ export class InviteDesk {
   /** The last reading failed. */
   get lost(): boolean {
     return this.failure !== null
+  }
+
+  /** The link to show now: none while no one knows what the person may do. */
+  get link(): MadeInvite | null {
+    return this.rights === null ? null : (this.ready[0] ?? null)
+  }
+
+  get face(): InviteFace {
+    if (this.taken) return 'taken'
+    return this.ready.length === 0 ? 'form' : (this.link ?? 'waiting')
+  }
+
+  /** What the person may do now. A link they could no longer make goes, and doesn't come back with the right. */
+  follow(rights: InviteRights | null): void {
+    const before = this.face
+    this.rights = rights
+    const kept = this.ready.filter((m) => this.keeps(m.summary))
+    if (kept.length < this.ready.length) {
+      this.ready = kept
+      this.taken = true
+    }
+    if (this.face !== before) this.changed()
+  }
+
+  private keeps(s: InviteSummary): boolean {
+    return !this.rights || this.rights.keeps(s)
   }
 
   /** Why this draft can't go: what was picked is gone, or the rights aren't the ones the form opened with. */
@@ -73,7 +129,9 @@ export class InviteDesk {
     this.changed()
     try {
       const answer = await this.line.request('invitePerson', draft.params(opened))
-      return this.made(session, answer, draft.name.trim(), draft.email.trim(), draft.summary(opened, here.teams))
+      const made = this.made(session, answer, asServerKeeps(draft.name), draft.email.trim(), draft.summary(opened, here.teams))
+      if (made !== null) void this.read() // it says what the server kept
+      return made
     } catch (e) {
       if (session !== this.session) return null
       if (!refused(e)) {
@@ -88,9 +146,9 @@ export class InviteDesk {
     }
   }
 
-  /** The first of `ready` was sent, or closed. */
-  sent(): void {
-    this.ready = this.ready.slice(1)
+  /** This one was sent, or closed: a second tap takes no other. */
+  sent(id: number): void {
+    this.ready = this.ready.filter((m) => m.id !== id)
     this.changed()
   }
 
@@ -100,8 +158,9 @@ export class InviteDesk {
     this.list = null
     this.ready = []
     this.failure = null
-    this.sending = this.unsure = false
+    this.sending = this.unsure = this.taken = false
     this.held.clear()
+    this.cancelled.clear()
     this.reads = new Reread()
     this.changed()
   }
@@ -133,10 +192,11 @@ export class InviteDesk {
   }
 
   /**
-   * Takes it back. 'gone': it is no longer open (used, cancelled, or with another link by now), and nothing
-   * was asked, for the server takes an old id in silence. null when it is held. Throws when it can't look.
+   * Takes it back, and the list is read again. It looks at the list first: an older server takes an id that
+   * isn't open in silence. null when it is held. Throws when it can't look, or the server says another no.
    */
-  async revoke(i: OpenInvite): Promise<'done' | 'gone' | null> {
+  async revoke(i: OpenInvite): Promise<Revoked | null> {
+    if (this.cancelled.get(i.id) === true) return 'done'
     if (!this.take(i)) return null
     const { session } = this
     await this.read()
@@ -145,17 +205,30 @@ export class InviteDesk {
       this.held.delete(i.id)
       this.changed()
       if (this.failure !== null) throw this.failure.error
-      return 'gone'
+      return this.closed(i)
     }
     try {
       await this.line.request('revokeInvite', { id: i.id })
-      return 'done'
     } catch (e) {
       if (session !== this.session) return null
-      throw e
-    } finally {
+      if (notOpen(e)) {
+        this.held.set(i.id, true)
+        await this.read()
+        return session === this.session ? this.closed(i) : null
+      }
+      if (!refused(e)) this.cancelled.set(i.id, false)
       this.answered(i, session)
+      throw e
     }
+    if (session !== this.session) return null
+    this.cancelled.set(i.id, true)
+    this.answered(i, session)
+    return 'done'
+  }
+
+  /** It isn't open, and not by this asking. */
+  private closed(i: OpenInvite): Revoked {
+    return this.cancelled.has(i.id) ? 'closed' : 'gone'
   }
 
   /** The list again, one reading at a time. Ends with one asked after this. */
@@ -166,7 +239,7 @@ export class InviteDesk {
 
   private async readOnce(): Promise<void> {
     const { session } = this
-    // Another link gives an invite another id, and taking back the old one does nothing, in silence.
+    // Another link gives an invite another id, and taking back the old one does nothing.
     // So a row waits for a list asked after its answer, or after its failure, which may be only the answer's.
     const answered = [...this.held].filter(([, done]) => done).map(([id]) => id)
     try {
@@ -175,6 +248,10 @@ export class InviteDesk {
       this.list = list
       this.failure = null
       for (const id of answered) this.held.delete(id)
+      this.ready = this.ready.map((m) => {
+        const kept = list.find((i) => i.id === m.invite)
+        return kept === undefined ? m : m.as(kept)
+      })
     } catch (error) {
       if (session !== this.session) return
       if (refused(error)) this.list = null
@@ -203,7 +280,12 @@ export class InviteDesk {
     const invite = NewInvite.decode(answer)
     const link = inviteLink(this.origin, invite.code)
     if (link === null) throw new Error('no link')
-    const made = new MadeInvite((this.count += 1), link, name, email, invite.mail, summary)
+    const made = new MadeInvite((this.count += 1), invite.id, link, name, email, invite.mail, summary)
+    if (!this.keeps(summary)) {
+      this.taken = true
+      this.changed()
+      return null
+    }
     this.ready = [...this.ready, made]
     this.changed()
     return made

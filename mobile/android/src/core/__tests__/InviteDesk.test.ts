@@ -10,7 +10,8 @@ const inviter = new InviteRights({ role: 'member', permissions: ['invite_members
 const here = { agents: [new Agent({ id: 'a1', name: 'Ana' })], channels: [], teams: InviteTeam.list([{ id: 't1', name: 'Vendas', right: 'edit' }]) }
 const row = (id: string): Record<string, JSON> => ({ id, role: 'member', name: 'Júlia', about: '', createdBy: 'p1', createdAt: 1, expiresAt: 2, expired: false })
 /** What the Store throws (Refusal): the server's no, or no answer at all. */
-const no = (offline: boolean) => Object.assign(new Error('não'), { offline })
+const no = (offline: boolean, code: string | null = null) => Object.assign(new Error('não'), { offline, code })
+const notFound = () => no(false, 'not-found')
 
 /** A server whose answers wait until the test gives them. */
 class Server {
@@ -58,7 +59,7 @@ describe('InviteDeskTests', () => {
     expect([made?.link, made?.mail]).toEqual([`${origin}/?invite=${code}`, 'waiting'])
     // Made: this desk's form is over, whatever is tapped before it closes.
     expect(await desk.make(new InviteDraft(), owner, owner, here)).toBeNull()
-    expect(server.asked).toHaveLength(1)
+    expect(server.methods).toEqual(['invitePerson', 'openInvites'])
   })
 
   test('nothing goes up while the choices or the rights are not the ones on screen', async () => {
@@ -214,6 +215,69 @@ describe('InviteDeskTests', () => {
     expect([desk.list?.map((i) => i.id), desk.holds('A')]).toEqual([['A2'], false])
   })
 
+  test('one that got another link between the look and the asking says so, with the list of now', async () => {
+    const { server, desk } = await opened('A')
+    const work = desk.revoke(at(desk, 'A'))
+    server.last('openInvites').ok([row('A')])
+    await settled()
+    server.last('revokeInvite').fail(notFound())
+    await settled()
+    expect(desk.holds('A')).toBe(true) // the list on screen is still the one from before
+    server.last('openInvites').ok([row('A2')])
+    expect(await work).toBe('gone')
+    expect([desk.list?.map((i) => i.id), desk.holds('A'), server.methods.length]).toEqual([['A2'], false, 4])
+  })
+
+  test('refused for another reason, the person hears that reason', async () => {
+    const { server, desk } = await opened('A')
+    const work = desk.revoke(at(desk, 'A'))
+    server.last('openInvites').ok([row('A')])
+    await settled()
+    server.last('revokeInvite').fail(no(false, 'not-allowed'))
+    await expect(work).rejects.toThrow('não')
+  })
+
+  test('whoever cancelled it once is never told that nothing was cancelled', async () => {
+    const { server, desk } = await opened('A')
+    const a = at(desk, 'A')
+    const work = desk.revoke(a)
+    expect(await desk.revoke(a)).toBeNull() // two taps
+    server.last('openInvites').ok([row('A')])
+    await settled()
+    server.last('revokeInvite').ok(null)
+    expect(await work).toBe('done')
+    server.last('openInvites').ok([])
+    await settled()
+    expect(await desk.revoke(a)).toBe('done') // a tap on what was still drawn
+    expect(server.methods).toEqual(['openInvites', 'openInvites', 'revokeInvite', 'openInvites'])
+  })
+
+  test.each([
+    ['the list', async (server: Server) => server.last('openInvites').ok([])],
+    [
+      "the server's no",
+      async (server: Server) => {
+        server.last('openInvites').ok([row('A')])
+        await settled()
+        server.last('revokeInvite').fail(notFound())
+        await settled()
+        server.last('openInvites').ok([])
+      },
+    ],
+  ])('cancelled again after a lost answer, and closed by %s: it is closed, and no one says that nothing was cancelled', async (_, closed) => {
+    const { server, desk } = await opened('A')
+    const first = desk.revoke(at(desk, 'A'))
+    server.last('openInvites').ok([row('A')])
+    await settled()
+    server.last('revokeInvite').fail(no(true))
+    await expect(first).rejects.toThrow('não')
+    server.last('openInvites').ok([row('A')]) // the server hadn't got to it yet
+    await settled()
+    const again = desk.revoke(at(desk, 'A'))
+    await closed(server)
+    expect(await again).toBe('closed')
+  })
+
   test('without the list nothing is taken back, and the person hears why', async () => {
     const { server, desk } = await opened('A')
     const work = desk.revoke(at(desk, 'A'))
@@ -233,10 +297,11 @@ describe('InviteDeskTests', () => {
     await both[0]
     expect(desk.ready).toEqual([await both[1], await both[0]])
     expect(new Set(desk.ready.map((m) => m.id)).size).toBe(2)
-    desk.sent()
+    const [shown, next] = desk.ready
+    desk.sent(shown!.id)
+    desk.sent(shown!.id) // two taps close one, not the next unseen
     expect(desk.ready.map((m) => m.link)).toEqual([`${origin}/?invite=${code}`])
-    desk.sent()
-    desk.sent()
+    desk.sent(next!.id)
     expect(desk.ready).toEqual([])
   })
 
@@ -246,12 +311,91 @@ describe('InviteDeskTests', () => {
     const making = desk.make(new InviteDraft({ about: ' financeiro ', teams: ['t1'] }), owner, owner, here)
     server.last('invitePerson').ok({ id: 'h9', code, expiresAt: 9 })
     expect((await making)?.summary).toEqual({ role: 'member', about: 'financeiro', sees: 'picked', teams: ['Vendas'] })
-    const list = desk.read()
     server.last('openInvites').ok([{ ...row('A'), about: 'vendas', teams: ['Suporte'] }])
-    await list
+    await settled()
     const renewing = desk.renew(at(desk, 'A'))
     server.last('renewInvite').ok({ id: 'A2', code, expiresAt: 9 })
     expect((await renewing)?.summary).toEqual({ role: 'member', about: 'vendas', sees: null, teams: ['Suporte'] })
+  })
+
+  test('a link just made says what the server kept: the names as it writes them, and the teams as they are called now', async () => {
+    const server = new Server()
+    const desk = new InviteDesk(server, origin)
+    const making = desk.make(new InviteDraft({ name: ' Ana \u200b  Prado ', about: 'cuida  de tudo', email: 'Ana@Example.com', teams: ['t1'] }), owner, owner, here)
+    server.last('invitePerson').ok({ id: 'h9', code, expiresAt: 9 })
+    const made = await making
+    // Until the list comes, the rule the server has for names.
+    expect([made?.name, made?.summary.teams]).toEqual(['Ana Prado', ['Vendas']])
+    server.last('openInvites').ok([row('A'), { ...row('h9'), name: 'Ana Prado', about: 'cuida  de tudo', email: 'ana@example.com', teams: ['Comercial'] }])
+    await settled()
+    expect(desk.ready).toHaveLength(1)
+    const [kept] = desk.ready
+    expect(kept).toMatchObject({ id: made?.id, name: 'Ana Prado', email: 'ana@example.com', summary: { role: 'member', about: 'cuida  de tudo', sees: 'picked', teams: ['Comercial'] } })
+    expect(kept?.link).toBe(made?.link)
+  })
+
+  test('a list that does not have it yet, or never came, leaves what is said of a link', async () => {
+    const server = new Server()
+    const desk = new InviteDesk(server, origin)
+    const making = desk.make(new InviteDraft({ name: 'Ana' }), owner, owner, here)
+    server.last('invitePerson').ok({ id: 'h9', code, expiresAt: 9 })
+    await making
+    server.last('openInvites').ok([row('A')])
+    await settled()
+    void desk.read()
+    server.last('openInvites').fail(no(true))
+    await settled()
+    expect(desk.ready.map((m) => m.name)).toEqual(['Ana'])
+  })
+
+  test.each([
+    ['may invite no more', new InviteRights({ role: 'owner' }), 'member', true],
+    ['sees less now', inviter.within(true), 'member', true],
+    ['is no longer the owner', new InviteRights({ role: 'admin', permissions: ['invite_members'] }), 'admin', false],
+    ['may not say what others see', inviter, 'member', false],
+  ] as const)('whoever %s loses the link on screen, and it does not come back', async (_, after, role, seesAll) => {
+    const server = new Server()
+    let drawn = 0
+    const desk = new InviteDesk(server, origin, () => (drawn += 1))
+    desk.follow(owner)
+    const making = desk.make(new InviteDraft({ role, seesAll }), owner, owner, here)
+    expect(desk.face).toBe('form')
+    server.last('invitePerson').ok({ id: 'h9', code, expiresAt: 9 })
+    const made = await making
+    expect([desk.face, desk.link]).toEqual([made, made])
+    // While no one knows what they may do, the link doesn't show.
+    desk.follow(null)
+    expect([desk.face, desk.link]).toEqual(['waiting', null])
+    desk.follow(owner)
+    expect(desk.face).toBe(made)
+    const before = drawn
+    desk.follow(after)
+    desk.follow(after)
+    expect([desk.face, desk.link, desk.ready, drawn]).toEqual(['taken', null, [], before + 1])
+    desk.follow(owner)
+    expect(desk.face).toBe('taken')
+  })
+
+  test('a link that comes after the right to make it is gone never shows', async () => {
+    const server = new Server()
+    const desk = new InviteDesk(server, origin)
+    desk.follow(owner)
+    const making = desk.make(new InviteDraft(), owner, owner, here)
+    desk.follow(new InviteRights({ role: 'owner' }))
+    server.last('invitePerson').ok({ id: 'h9', code, expiresAt: 9 })
+    expect(await making).toBeNull()
+    expect([desk.face, desk.ready]).toEqual(['taken', []])
+  })
+
+  test('a link that whoever made it could still make stays', async () => {
+    const server = new Server()
+    const desk = new InviteDesk(server, origin)
+    desk.follow(owner)
+    const making = desk.make(new InviteDraft({ seesAll: true }), owner, owner, here)
+    server.last('invitePerson').ok({ id: 'h9', code, expiresAt: 9 })
+    const made = await making
+    desk.follow(inviter)
+    expect(desk.face).toBe(made)
   })
 
   test('signed out, nothing stays: not the list, not a link, not one still on its way', async () => {
