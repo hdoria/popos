@@ -56,24 +56,85 @@ describe("a site's name", () => {
     const names = new Names([`127.0.0.1:${mute.address().port}`]);
     await Promise.all([
       expect(names.find("site.test")).rejects.toThrow("Nobody knows"),
-      expect(names.said("site.test")).rejects.toThrow("Nobody said"),
+      expect(names.all("site.test")).rejects.toThrow("Nobody said"),
     ]);
   }, 15_000);
 
-  it("has no address when that is what was said", async () => {
-    mute = createSocket("udp4");
-    const said = mute;
+  // Answers each kind of question with a code of its own: 0 with an address, 2
+  // that it failed (SERVFAIL), 3 that there is no such name, 5 that it won't say
+  // (REFUSED).
+  const says = async (v4: number, v6: number): Promise<Names> => {
+    const said = createSocket("udp4");
+    mute = said;
     said.on("message", (question, { address, port }) => {
-      const answer = Buffer.from(question);
-      // An answer, and that there is no such name.
-      answer.writeUInt16BE(0x81_83, 2);
-      said.send(answer, port, address);
+      const kind = question.readUInt16BE(question.indexOf(0, 12) + 1);
+      const code = kind === 28 ? v6 : v4;
+      const answer = Buffer.from(
+        question.subarray(0, question.indexOf(0, 12) + 5)
+      );
+      answer.writeUInt16BE(0x81_80 + code, 2);
+      answer.writeUInt16BE(code === 0 ? 1 : 0, 6);
+      answer.writeUInt32BE(0, 8);
+      const bytes = kind === 28 ? [...Buffer.alloc(15), 1] : [93, 184, 216, 34];
+      const record = Buffer.from([
+        0xc0,
+        12,
+        0,
+        kind,
+        0,
+        1,
+        0,
+        0,
+        0,
+        9,
+        0,
+        bytes.length,
+        ...bytes,
+      ]);
+      said.send(
+        code === 0 ? Buffer.concat([answer, record]) : answer,
+        port,
+        address
+      );
     });
     said.bind(0, "127.0.0.1");
     await once(said, "listening");
-    const names = new Names([`127.0.0.1:${said.address().port}`]);
-    await expect(names.said("site.test")).resolves.toStrictEqual([]);
-    await expect(names.find("site.test")).rejects.toThrow("Nobody knows");
+    return new Names([`127.0.0.1:${said.address().port}`]);
+  };
+
+  it("has all its addresses, or none when that is what was said", async () => {
+    const v4 = { address: "93.184.216.34", family: 4 };
+    const both = await says(0, 0);
+    await expect(both.all("site.test")).resolves.toStrictEqual([
+      v4,
+      { address: "::1", family: 6 },
+    ]);
+    mute?.close();
+    const one = await says(0, 3);
+    await expect(one.all("site.test")).resolves.toStrictEqual([v4]);
+    mute?.close();
+    const none = await says(3, 3);
+    await expect(none.all("site.test")).resolves.toStrictEqual([]);
+    await expect(none.find("site.test")).rejects.toThrow("Nobody knows");
+  });
+
+  it.each([
+    ["one half fails", 0, 2],
+    ["the other half fails", 2, 0],
+    ["one half isn't told", 0, 5],
+    ["one half fails and there is no other", 3, 2],
+  ])("has no telling when %s", async (_what, v4, v6) => {
+    const names = await says(v4, v6);
+    await expect(names.all("site.test")).rejects.toThrow("Nobody said");
+  });
+
+  it.each([
+    [2, 2],
+    [5, 5],
+    [2, 5],
+  ])("may be one they can't tell of: %i and %i", async (v4, v6) => {
+    const names = await says(v4, v6);
+    await expect(names.all("site.test")).resolves.toBe("unable");
   });
 });
 
@@ -92,7 +153,7 @@ describe("the addresses a box is kept from", () => {
     return [{ address, family: address.includes(":") ? 6 : 4 }];
   });
   // What the name servers say, which may be something else.
-  const asSite = vi.fn<(host: string) => Promise<Address[]>>();
+  const asSite = vi.fn<(host: string) => Promise<Address[] | "unable">>();
   const kept = (own = "link.example"): Kept =>
     new Kept({ asSite, lookup, own, ranges: [["203.0.114.0", 24]] });
 
@@ -125,6 +186,31 @@ describe("the addresses a box is kept from", () => {
     expect(other.addresses.check("93.184.216.41")).toBeTruthy();
     asSite.mockRejectedValue(new Error("Nobody said"));
     await expect(kept().list()).rejects.toThrow("Nobody said");
+  });
+
+  it("are the ones that were told before, while the name servers can't tell", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const one = kept();
+      asSite.mockResolvedValueOnce([{ address: "8.8.4.4", family: 4 }]);
+      await one.list();
+      asSite.mockResolvedValue("unable");
+      vi.advanceTimersByTime(29_000);
+      await one.list();
+      expect(asSite).toHaveBeenCalledOnce();
+      // Half a minute is as long as an answer is believed.
+      vi.advanceTimersByTime(2000);
+      const { addresses } = await one.list();
+      expect(asSite).toHaveBeenCalledTimes(2);
+      expect(addresses.check("8.8.4.4")).toBeTruthy();
+      expect(addresses.check("93.184.216.34")).toBeTruthy();
+      // Nobody can say anything of this one.
+      await expect(one.list("nobody.example")).rejects.toThrow(
+        "Nobody can tell"
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("are asked of no name server when the server goes by its address", async () => {

@@ -102,7 +102,7 @@ A box never has a network of its own. An environment can be opened with a way ou
 For each connection:
 
 1. The link asks the server. The server checks again [who may use the computer](#who-may-use-it), then the installation's [allowed destinations](postgres-destinations.md). If the person or the agent may no longer use it, the environment ends.
-2. The link looks the name up once. When any address it gives is inside, the connection is refused. While the link can't find out where the server's own names lead, nothing goes out.
+2. The link looks the name up once. When any address it gives is inside, the connection is refused. While the link can't find out where the server's own names lead, [nothing goes out](#when-nothing-goes-out).
 3. The link connects to the address it checked, and never looks the name up again.
 
 | Where the code wants to go | What happens |
@@ -119,11 +119,12 @@ The programs in the box find the way out in their usual variables (`HTTPS_PROXY`
 | Limit of an environment | Value |
 | --- | --- |
 | Sent and received, together | About 1 GB, counted ten times a second. Past it, everything open is cut and nothing else goes |
-| Connections at once | 32, with the ones that wait. Each carries one request of plain `http`, and then it is closed |
-| New connections | About 20 a second, 2 questions to the server at once |
+| Connections at once | 32, with the ones that wait. Each carries one request of plain `http`, with up to 200 headers, and then it is closed |
+| New connections | About 20 a second, 2 questions to the server at once. One that is over sooner holds its place for a tenth of a second |
 | Time to connect | 10 seconds |
 
 - **What isn't checked.** The link knows the site's name and nothing of what goes over `https`. A site that serves others from the same address can take the code to one of those. Over port 443 any protocol passes, not only the web's, so someone outside can keep a live terminal in the box while a script runs.
+- **Whoever stops talking early.** A program that closes its side of the connection right after it asks, as `nc -N` does, may get a 502: the link takes it for one that left.
 - **When the list changes.** A connection already open goes on until the script ends or the environment does. The next one follows the new list.
 - **What stays.** Neither the link nor the server writes where the code went. The [team history](postgres-destinations.md#when-something-is-refused) has only what the installation's list refused: the site and never the path, each place once, and up to 10 for each environment.
 
@@ -136,6 +137,13 @@ POPOS_REFUSED_ADDRESSES=203.0.113.7, 2001:db8::/32
 ```
 
 It takes addresses and ranges, never names. The link doesn't start with one it can't read.
+
+### When nothing goes out
+
+The link keeps the code from every address of the server, so it has to know them all. It looks up the server's two names, the one it calls and the one people open, both as its own machine does and by asking the name servers for IPv4 and IPv6. It believes the answers for half a minute.
+
+- **One of the two questions fails** (SERVFAIL, REFUSED or no answer in time). Every connection gets a 502, and the next one asks again. A domain whose name servers always fail for IPv6 has no network in its computers until that is fixed. Saying that there is no IPv6 address isn't a failure.
+- **The name servers can tell nothing of a name, and the link's machine knows it,** as with a name written only in its `/etc/hosts`. The network works. What the name servers said before, if anything, is still refused.
 
 ## In an answer
 

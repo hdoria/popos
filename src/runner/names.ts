@@ -9,14 +9,16 @@ export interface Address {
 
 const ASK_MS = 2000;
 const TRIES = 2;
-// How a name server says that it has no address for a name.
-const NONE = new Set(["ENODATA", "ENOTFOUND", "EREFUSED", "ESERVFAIL"]);
+// How a name server says that it has no address for a name, and that it can't
+// tell.
+const NONE = ["ENODATA", "ENOTFOUND"];
+const UNABLE = ["EREFUSED", "ESERVFAIL"];
 
-const isNone = (error: unknown): boolean =>
+const isOf = (error: unknown, codes: string[]): boolean =>
   error instanceof Error &&
   "code" in error &&
   typeof error.code === "string" &&
-  NONE.has(error.code);
+  codes.includes(error.code);
 
 const addressesOf = (both: PromiseSettledResult<string[]>[]): Address[] =>
   both.flatMap((found) =>
@@ -55,9 +57,18 @@ export class Names {
 
   // All there are, or none when that is what was said. Rejects when a part of
   // the answer didn't come, since whoever keeps away from them needs them all.
-  readonly said = async (host: string): Promise<Address[]> => {
+  // "unable": the name servers can tell nothing of it, as some say of a name
+  // that only the machine's own list has.
+  readonly all = async (host: string): Promise<Address[] | "unable"> => {
     const both = await this.both(host);
-    if (both.some((one) => one.status === "rejected" && !isNone(one.reason))) {
+    if (
+      both.every((one) => one.status === "rejected" && isOf(one.reason, UNABLE))
+    ) {
+      return "unable";
+    }
+    if (
+      both.some((one) => one.status === "rejected" && !isOf(one.reason, NONE))
+    ) {
       throw new Error("Nobody said where the name leads");
     }
     return addressesOf(both);

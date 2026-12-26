@@ -64,9 +64,11 @@ export class Kept {
     own: string;
     ranges: [string, number][];
     // For tests: who looks up, in each way.
-    asSite?: ((host: string) => Promise<Address[]>) | undefined;
+    asSite?: ((host: string) => Promise<Address[] | "unable">) | undefined;
     lookup?: ((host: string) => Promise<Address[]>) | undefined;
   };
+  // What the name servers last said of each, for when they can't tell.
+  private readonly last = new Map<string, Address[]>();
   private readonly sites = new Names();
 
   constructor(o: Kept["o"]) {
@@ -97,7 +99,7 @@ export class Kept {
   }
 
   private async look(name: string): Promise<Found> {
-    const asSite = this.o.asSite ?? this.sites.said;
+    const asSite = this.o.asSite ?? this.sites.all;
     const [known, found] = await Promise.allSettled([
       (this.o.lookup ?? system)(name),
       isIP(name) === 0 ? asSite(name) : [],
@@ -108,10 +110,13 @@ export class Kept {
     if (found.status === "rejected") {
       throw found.reason;
     }
-    return {
-      asSite: found.value,
-      system: known.status === "fulfilled" ? known.value : undefined,
-    };
+    const own = known.status === "fulfilled" ? known.value : undefined;
+    if (found.value !== "unable") {
+      this.last.set(name, found.value);
+    } else if (own === undefined) {
+      throw new Error("Nobody can tell where the server's name leads");
+    }
+    return { asSite: this.last.get(name) ?? [], system: own };
   }
 
   private async of(name: string): Promise<Found> {
