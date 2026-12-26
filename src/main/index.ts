@@ -188,7 +188,6 @@ function createWindow(): BrowserWindow {
   win.webContents.once('did-finish-load', () => servers.place())
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
-    servers.windowClosed()
     stillOpen()
   })
   // The window only ever shows the connection page: web and mail links go to the system, anything else nowhere.

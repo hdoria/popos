@@ -98,7 +98,8 @@ export class VoiceService {
   }
 
   // What lets this person into the room for the next minute, with their camera,
-  // microphone and screen, without the sound of the computer they share. Undefined: there is no room.
+  // microphone and screen. With the screen the voice service also lets in the
+  // computer's sound, which the page never sends. Undefined: there is no room.
   async credential(
     callId: string,
     person: { id: string; name: string }

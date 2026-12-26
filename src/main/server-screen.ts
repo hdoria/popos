@@ -20,6 +20,8 @@ import type { SharedFrame } from "./screen-share";
 export type Shown = DesktopCapturerSource;
 
 const PICKER = "popos-picker";
+// A click or a key meant for what was there before the choices came up.
+const TOO_SOON_MS = 700;
 const MAC_SETTINGS =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
@@ -95,10 +97,12 @@ async function pick(
   });
   picker.removeMenu();
   let picked: Shown | undefined;
+  let since = Number.POSITIVE_INFINITY;
   picker.webContents.on("will-navigate", (event, url) => {
     event.preventDefault();
     const said = pickOf(url);
-    if (said !== undefined) {
+    const soon = performance.now() - since < TOO_SOON_MS;
+    if (said === "cancel" || (said !== undefined && !soon)) {
       picked = said === "cancel" ? undefined : sources[said];
       picker.close();
     }
@@ -111,6 +115,7 @@ async function pick(
   });
   picker.once("ready-to-show", () => {
     picker.show();
+    since = performance.now();
   });
   // oxlint-disable-next-line promise/avoid-new -- the window tells by an event
   const closed = new Promise<void>((resolve) => {
@@ -125,7 +130,18 @@ async function pick(
     }
   }
   await closed;
+  // With the pictures of everything the person has open.
+  ses.protocol.unhandle(PICKER);
   return picked;
+}
+
+// The page is only told that it got nothing, as when the person cancels.
+export async function sayNotShared(window: BrowserWindow): Promise<void> {
+  await dialog.showMessageBox(window, {
+    detail: L("main.servers.pickAnother"),
+    message: L("main.servers.couldntShareIt"),
+    type: "warning",
+  });
 }
 
 export async function chooseScreen(

@@ -67,6 +67,11 @@ const fake = vi.hoisted(() => ({
   sees: "granted",
   // The servers of the calls it was shown in.
   sharedAt: [] as string[],
+  // Whether what was picked can be shown, and what was asked of the picker.
+  shows: true,
+  picker: undefined as unknown,
+  // How long the choices are up before the person follows one.
+  thinksMs: 1000,
   system: true,
   systemAnswering: Promise.resolve(),
   systemAsked: [] as string[],
@@ -103,26 +108,45 @@ vi.mock(import("electron"), () => {
   const electron: unknown = {
     // The one that asks what to show: the person follows a link in it.
     // oxlint-disable-next-line eslint/prefer-arrow-callback -- made with `new`, which an arrow refuses
-    BrowserWindow: vi.fn<() => object>(function picker() {
+    BrowserWindow: vi.fn<(asks?: object) => object>(function picker(asks) {
+      fake.picker = asks;
+      let closed = false;
       const told = new Map<string, (...said: unknown[]) => void>();
       const hears = (event: string, listener: () => void): void => {
         told.set(event, listener);
       };
       return {
-        close: () => told.get("closed")?.(),
+        close: () => {
+          closed = true;
+          told.get("closed")?.();
+        },
         isDestroyed: () => false,
         loadURL: async () => {
           // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- kept by the stand-in above
           const answer = fake.handlers.get("choices") as () => Response;
           fake.choices.push(await answer().text());
           await fake.picking;
-          told.get("will-navigate")?.(
-            { preventDefault: vi.fn<() => void>() },
-            fake.follows
-          );
+          const now = vi.spyOn(performance, "now").mockReturnValue(5000);
+          const follow = (url: string): void => {
+            told.get("will-navigate")?.(
+              { preventDefault: vi.fn<() => void>() },
+              url
+            );
+          };
+          // Before they come up, and right after.
+          follow("https://pick.invalid/0");
+          told.get("ready-to-show")?.();
+          now.mockReturnValue(5000 + fake.thinksMs);
+          follow(fake.follows);
+          now.mockRestore();
+          // Whoever was too quick gives up.
+          if (!closed) {
+            follow("https://pick.invalid/cancel");
+          }
         },
         once: hears,
         removeMenu: vi.fn<() => void>(),
+        show: vi.fn<() => void>(),
         webContents: {
           on: hears,
           setWindowOpenHandler: vi.fn<() => void>(),
@@ -184,11 +208,11 @@ vi.mock(import("../src/main/screen-share"), () => {
       return {
         start: async (picked: unknown, at: string): Promise<unknown> => {
           await Promise.resolve();
+          if (!fake.shows) {
+            throw new Error("The screen took too long");
+          }
           fake.sharedAt.push(at);
           return { shows: picked };
-        },
-        stop: (): void => {
-          fake.sharedAt.length = 0;
         },
       };
     }),
@@ -326,6 +350,8 @@ beforeEach(async () => {
   fake.picking = undefined;
   fake.sees = "granted";
   fake.sharedAt.length = 0;
+  fake.shows = true;
+  fake.thinksMs = 1000;
   fake.screens = [
     source("screen:1:0", "Entire screen"),
     source("window:7:0", "Payroll & <b>pay</b>"),
@@ -601,12 +627,45 @@ describe("the screen a server's page shows", () => {
     expect(fake.sharedAt).toStrictEqual(["ana.example.com", "ana.example.com"]);
   });
 
-  it("ends when the app's window closes, not when another server is on screen", async () => {
-    await askForScreen("ana", { sender: page("ana") });
-    await servers.show("bia");
-    expect(fake.sharedAt).toHaveLength(1);
-    servers.windowClosed();
+  it("isn't picked by a click or a key meant for what was there before", async () => {
+    fake.thinksMs = 600;
+    await expect(
+      askForScreen("ana", { sender: page("ana") })
+    ).resolves.toBeNull();
     expect(fake.sharedAt).toStrictEqual([]);
+  });
+
+  it("is picked in a page without a script, whose pictures are gone after", async () => {
+    await askForScreen("ana", { sender: page("ana") });
+    expect(fake.picker).toMatchObject({
+      webPreferences: { javascript: false, sandbox: true },
+    });
+    expect(fake.handlers.has("choices")).toBeFalsy();
+  });
+
+  it("is told to the person when it couldn't be shown", async () => {
+    fake.shows = false;
+    const sender = page("ana");
+    await expect(askForScreen("ana", { sender })).resolves.toBeNull();
+    expect(fake.asked).toStrictEqual(["Couldn't share what you picked"]);
+    // Nothing to do there first: they didn't cancel.
+    fake.shows = true;
+    await expect(askForScreen("ana", { sender })).resolves.not.toBeNull();
+  });
+
+  it("brings up no choice that the page didn't ask to have", async () => {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- kept by the stand-in above
+    const choice = fake.handlers.get("persist:server-ana screen") as (
+      request: object,
+      give: (streams: unknown) => void
+    ) => void;
+    const given = vi.fn<(streams: unknown) => void>();
+    choice({ videoRequested: true }, given);
+    await vi.waitFor(() => {
+      expect(given).toHaveBeenCalledOnce();
+    });
+    expect(given).toHaveBeenCalledWith(null);
+    expect(fake.choices).toStrictEqual([]);
   });
 
   it.each([

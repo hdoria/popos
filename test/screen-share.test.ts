@@ -10,11 +10,13 @@ type Told = Map<string, ((...said: unknown[]) => void)[]>;
 const fake = vi.hoisted(() => ({
   // Whether a page takes what the hidden window shows.
   captured: false,
+  // Whether the sign can be seen.
+  inSight: true,
   // What the hidden window says once it shows what was picked.
   shows: async (): Promise<unknown> => await Promise.resolve([1600, 1200]),
   // Whether the sign's page comes.
   signLoads: true,
-  windows: [] as ReturnType<typeof windowOf>[],
+  windows: [] as (ReturnType<typeof windowOf> & { asks?: object })[],
 }));
 
 // As much of a window as this uses.
@@ -48,8 +50,17 @@ const { windowOf } = vi.hoisted(() => ({
           throw new Error("refused");
         }
       },
+      isVisible: () => fake.inSight,
+      on: hears,
       once: hears,
+      removeListener: (event: string, listener: () => void): void => {
+        told.set(
+          event,
+          (told.get(event) ?? []).filter((one) => one !== listener)
+        );
+      },
       say,
+      setAlwaysOnTop: vi.fn<() => void>(),
       setContentProtection: vi.fn<() => void>(),
       setContentSize: vi.fn<(width: number, height: number) => void>(),
       setVisibleOnAllWorkspaces: vi.fn<() => void>(),
@@ -69,8 +80,8 @@ const { windowOf } = vi.hoisted(() => ({
 vi.mock(import("electron"), () => {
   const electron: unknown = {
     // oxlint-disable-next-line eslint/prefer-arrow-callback -- made with `new`, which an arrow refuses
-    BrowserWindow: vi.fn<() => object>(function made() {
-      const one = windowOf();
+    BrowserWindow: vi.fn<(asks?: object) => object>(function made(asks) {
+      const one = { ...windowOf(), asks };
       fake.windows.push(one);
       return one;
     }),
@@ -105,13 +116,18 @@ const picked = { id: "window:7:0" } as Electron.DesktopCapturerSource;
 const start = async (): Promise<unknown> =>
   await share.start(picked, "ana.example.com", near);
 // The hidden window and the sign of the share that began last.
-const last = (): ReturnType<typeof windowOf>[] => fake.windows.slice(-2);
+const last = (): typeof fake.windows => fake.windows.slice(-2);
+const { platform } = process;
+const on = (value: string): void => {
+  Object.defineProperty(process, "platform", { value });
+};
 const open = (): boolean[] => last().map((one) => !one.isDestroyed());
 
 beforeEach(() => {
   vi.useFakeTimers();
   setLang("en");
   fake.captured = false;
+  fake.inSight = true;
   fake.signLoads = true;
   fake.shows = async () => await Promise.resolve([1600, 1200]);
   near = new BrowserWindow();
@@ -120,6 +136,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  on(platform);
   share.stop();
   vi.useRealTimers();
 });
@@ -134,6 +151,40 @@ describe("a screen shared in a call", () => {
     expect(sign?.showInactive).toHaveBeenCalledOnce();
     expect(open()).toStrictEqual([true, true]);
   });
+
+  it("is shown where nobody sees it, by a page that can do nothing else", async () => {
+    await start();
+    expect(last()[0]?.asks).toMatchObject({
+      show: false,
+      webPreferences: { sandbox: true },
+    });
+    expect(last()[1]?.asks).toMatchObject({
+      webPreferences: { javascript: false, sandbox: true },
+    });
+  });
+
+  it.each([
+    ["darwin", "panel"],
+    ["linux", undefined],
+    ["win32", undefined],
+  ])(
+    "keeps its sign over everything else on %s, and out of the picture",
+    async (system, type) => {
+      on(system);
+      await start();
+      const [, sign] = last();
+      expect(Reflect.get(sign?.asks ?? {}, "type")).toBe(type);
+      expect(sign?.setAlwaysOnTop).toHaveBeenLastCalledWith(
+        true,
+        "screen-saver"
+      );
+      expect(sign?.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(
+        true,
+        expect.objectContaining({ visibleOnFullScreen: true })
+      );
+      expect(sign?.setContentProtection).toHaveBeenLastCalledWith(true);
+    }
+  );
 
   it("goes on while the page takes it, and ends when it no longer does", async () => {
     await start();
@@ -164,6 +215,20 @@ describe("a screen shared in a call", () => {
         ),
     ],
     ["the sign closes", (): void => last()[1]?.close()],
+    [
+      "the sign is out of sight",
+      (): void => {
+        fake.inSight = false;
+        last()[1]?.say("hide");
+      },
+    ],
+    ["the sign crashes", (): void => last()[1]?.say("render-process-gone")],
+    [
+      "the app's window closes",
+      (): void => {
+        near.destroy();
+      },
+    ],
     ["the system stops it", (): void => last()[0]?.close()],
     [
       "what shows it crashes",
@@ -201,6 +266,29 @@ describe("a screen shared in a call", () => {
     expect(open()).toStrictEqual([true, true]);
   });
 
+  it("goes on when a Mac says that the sign hid, and it is still there", async () => {
+    await start();
+    last()[1]?.say("hide");
+    expect(open()).toStrictEqual([true, true]);
+  });
+
+  it("ends once, and leaves the app's window with nothing of it", async () => {
+    await start();
+    const [relay, sign] = last();
+    const said = vi.fn<() => void>();
+    relay?.once("closed", said);
+    sign?.once("closed", said);
+    sign?.close();
+    fake.inSight = false;
+    sign?.say("hide");
+    expect(said).toHaveBeenCalledTimes(2);
+    await start();
+    // What ended before says nothing of the one there is now.
+    sign?.say("hide");
+    relay?.say("render-process-gone");
+    expect(open()).toStrictEqual([true, true]);
+  });
+
   it("isn't shared when the app's window closed meanwhile", async () => {
     const asked = start();
     near.destroy();
@@ -231,6 +319,20 @@ describe("a screen shared in a call", () => {
 });
 
 describe("the sign", () => {
+  it("cuts a long address at the start, where anyone can write anything", () => {
+    const { document } = parseHTML(
+      signPage("example.com.a-long-one.evil.example.net")
+    );
+    const address = document.querySelector("p b");
+    expect(address?.textContent).toBe(
+      "example.com.a-long-one.evil.example.net"
+    );
+    expect(address?.querySelector("bdi")?.getAttribute("dir")).toBe("ltr");
+    expect(document.querySelector("style")?.textContent).toMatch(
+      /b\{direction:rtl;[^}]*text-overflow:ellipsis/u
+    );
+  });
+
   it("says where it is shared, in the person's language, without a script", () => {
     setLang("pt");
     const { document } = parseHTML(signPage('<script>1</script> & "co"'));

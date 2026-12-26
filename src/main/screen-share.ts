@@ -41,15 +41,21 @@ const SHOW = `(async () => {
 const safe = (text: string): string =>
   text.replaceAll(/["&<>]/gu, (one) => `&#${one.codePointAt(0)};`);
 
+// Of a long address the end is what shows: whose it is comes last, and anyone
+// can write what they want before it.
 export function signPage(server: string): string {
   const words = safe(L("main.servers.youShareAt", { server }));
+  const [before = "", after = ""] = L("main.servers.youShareAt", {
+    server: "\n",
+  }).split("\n");
   return `<!doctype html><html lang="${lang()}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${words}</title><style>
 :root{color-scheme:light dark}
 body{box-sizing:border-box;display:flex;gap:12px;align-items:center;height:100vh;margin:0;padding:0 10px 0 16px;overflow:hidden;font:13px system-ui;background:#1d1a16;color:#fff;-webkit-app-region:drag}
-p{flex:1;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+p{display:flex;flex:1;min-width:0;margin:0;white-space:pre}
+b{direction:rtl;min-width:0;overflow:hidden;text-overflow:ellipsis}
 a{padding:6px 12px;border-radius:8px;background:#c4322b;color:#fff;text-decoration:none;-webkit-app-region:no-drag}
 a:focus-visible{outline:2px solid #fff;outline-offset:2px}
-</style><p title="${words}">${words}</p><a href="${STOP}">${safe(L("main.servers.stopSharing"))}</a></html>`;
+</style><p title="${words}">${safe(before)}<b><bdi dir="ltr">${safe(server)}</bdi></b>${safe(after)}</p><a href="${STOP}">${safe(L("main.servers.stopSharing"))}</a></html>`;
 }
 
 // Loads the page and shows it there, and says its size.
@@ -129,6 +135,8 @@ function signOf(near: BrowserWindow, server: string): BrowserWindow {
     resizable: false,
     show: false,
     skipTaskbar: true,
+    // On a Mac, only a panel comes over another app that fills the screen.
+    ...(process.platform === "darwin" ? { type: "panel" } : {}),
     webPreferences: { javascript: false, sandbox: true },
     x: Math.round(workArea.x + (workArea.width - SIGN.width) / 2),
     y: workArea.y + workArea.height - SIGN.height - 16,
@@ -139,6 +147,8 @@ function signOf(near: BrowserWindow, server: string): BrowserWindow {
     skipTransformProcessType: true,
     visibleOnFullScreen: true,
   });
+  // Over a video that floats above all windows too.
+  sign.setAlwaysOnTop(true, "screen-saver");
   sign.setContentProtection(true);
   sign.webContents.on("will-navigate", (event, url) => {
     event.preventDefault();
@@ -193,8 +203,15 @@ export class ScreenShare {
         end();
       }
     }, LOOK_MS);
+    let ended = false;
     const end = (): void => {
+      // Closing what is left tells of it again.
+      if (ended) {
+        return;
+      }
+      ended = true;
       clearInterval(looking);
+      near.removeListener("closed", end);
       if (this.end === end) {
         this.end = undefined;
       }
@@ -208,6 +225,16 @@ export class ScreenShare {
     relay.once("closed", end);
     relay.webContents.once("render-process-gone", end);
     sign.once("closed", end);
+    sign.webContents.once("render-process-gone", end);
+    // Out of sight, as when a Mac's app is hidden, it says nothing. Shown again
+    // it would bring the app's other windows with it. A Mac also says that it hid
+    // for a moment as another app fills the screen, with it still there.
+    sign.on("hide", () => {
+      if (!sign.isDestroyed() && !sign.isVisible()) {
+        end();
+      }
+    });
+    near.once("closed", end);
     return relay.webContents.mainFrame;
   }
 

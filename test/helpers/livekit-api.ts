@@ -113,7 +113,9 @@ async function standIn(
       canPublishSources: [
         ...(asks(body.publish, "audio") ? ["microphone"] : []),
         ...(asks(body.publish, "video") ? ["camera"] : []),
-        ...(asks(body.publish, "screen") ? ["screen_share"] : []),
+        ...(asks(body.publish, "screen")
+          ? ["screen_share", "screen_share_audio"]
+          : []),
       ],
       canSubscribe: true,
       room,

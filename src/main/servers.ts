@@ -22,7 +22,7 @@ import { finishSignIn } from './finish-sign-in'
 import { askForCamera, giveMedia, Refusals } from './server-media'
 import { ScreenShare } from './screen-share'
 import type { SharedFrame } from './screen-share'
-import { chooseScreen, screenGate } from './server-screen'
+import { chooseScreen, sayNotShared, screenGate } from './server-screen'
 import { redeemCode, thisDevice } from './redeem'
 import { signOut } from './sign-out'
 
@@ -579,15 +579,20 @@ export class Servers {
       if (picked === undefined) {
         this.refusals.hold(id)
       }
-      return picked && this.seen(id) ? await this.share.start(picked, serverName(origin), window) : undefined
+      if (picked === undefined || !this.seen(id)) {
+        return undefined
+      }
+      try {
+        return await this.share.start(picked, serverName(origin), window)
+      } catch {
+        if (!window.isDestroyed()) {
+          await sayNotShared(window)
+        }
+        return undefined
+      }
     } finally {
       this.screenAsked = false
     }
-  }
-
-  // The app's window closed: nothing of a call goes on being shown from it.
-  windowClosed(): void {
-    this.share.stop()
   }
 
   // Whether the person has a question about the camera or the screen in front of them: no other comes over it.

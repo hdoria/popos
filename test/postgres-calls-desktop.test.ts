@@ -154,6 +154,8 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     if (link === undefined) {
       throw new Error(`${title} isn't among the choices`);
     }
+    // Too soon after they came up, no choice counts.
+    await setTimeout(1000);
     await page.locator(`a[href="${link}"]`).click();
     await noPicker();
   };

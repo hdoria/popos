@@ -41,7 +41,7 @@ describe.skipIf(!ready)("a window shared in a call", () => {
     const told = execFileSync(
       String(electron),
       [path.join(dir, "main.cjs"), `--user-data-dir=${path.join(dir, "data")}`],
-      { encoding: "utf-8", env, timeout: 60_000 }
+      { encoding: "utf-8", env, timeout: 90_000 }
     );
     const said: unknown = JSON.parse(
       /^SAID (?<json>.+)$/mu.exec(told)?.groups?.json ?? "null"
@@ -51,8 +51,24 @@ describe.skipIf(!ready)("a window shared in a call", () => {
     expect(said).toMatchObject({
       copyKept: { ...shown, copy: "live" },
       letGo: none,
+      // Right after they come up, neither a click nor a key picks anything.
+      picks: {
+        click: { picked: true, stayed: false },
+        clickAtOnce: { picked: false, stayed: true },
+        keys: { picked: true, stayed: false },
+        keysAtOnce: { picked: false, stayed: true },
+      },
+      signCrashed: { ...none, copy: "ended" },
       stopped: { ...none, copy: "ended" },
       taken: shown,
+      ...(process.platform === "darwin"
+        ? {
+            afterSlides: shown,
+            // The sign is over another app that fills the screen.
+            behindSlides: { ...shown, copy: "live" },
+            hidden: { ...none, copy: "ended" },
+          }
+        : {}),
     });
-  }, 90_000);
+  }, 120_000);
 });

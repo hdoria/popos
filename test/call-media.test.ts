@@ -148,10 +148,13 @@ vi.mock("livekit-client", () => {
             await publishing();
             sent.push(track);
           },
-          unpublishTrack: async (track: Track) => {
+          // As LiveKit does here: it keeps the device, unless told to stop it.
+          unpublishTrack: async (track: Track, stops = false) => {
             await Promise.resolve();
             sent = sent.filter((one) => one !== track);
-            track.stop();
+            if (stops) {
+              track.stop();
+            }
           },
         },
         on: (event: string, listener: Listener) => {

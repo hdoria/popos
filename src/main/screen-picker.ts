@@ -40,7 +40,7 @@ const STYLE = `
 :root{color-scheme:light dark}
 body{box-sizing:border-box;display:flex;flex-direction:column;height:100vh;margin:0;padding:20px 20px 16px;font:14px system-ui;background:#f6f3ee;color:#1d1a16}
 h1{margin:0 0 4px;font-size:17px}
-p{margin:0;opacity:.75}
+p{margin:0;opacity:.75;overflow-wrap:anywhere}
 h2{margin:16px 0 8px;font-size:13px}
 main{flex:1;min-height:0;margin:0 -6px;overflow-y:auto;padding:0 6px 6px}
 ul{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0;padding:0;list-style:none}
