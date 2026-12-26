@@ -1769,6 +1769,7 @@
   "shared.questions.whatComesNext": "Sırada ne var?",
   "shared.quotaWindow.inMMin": "{hasH, select, true {{h} sa } other {}}{m} dk içinde",
   "shared.quotaWindow.now": "şimdi",
+  "shared.routineNews.lostSource": "“{name}” rutini artık eskiden baktığı her şeye bakamıyor. Şimdi nelere baktığını görmek için rutini aç. Bunu yalnızca bir kez söylüyorum: sonraki çalışmaları onsuz devam eder ve “{noNewsPhrase}” ile bitebilir.",
   "shared.routineNews.nothingNew": "Yeni bir şey yok.",
   "shared.rpcShapes.fileTooBigUpToMaxwikifile": "Dosya çok büyük (en fazla {maxWikiFile} MB).",
   "shared.rpcShapes.invalidRequestField": "Geçersiz istek ({field}).",

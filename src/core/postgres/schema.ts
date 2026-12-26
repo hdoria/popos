@@ -364,6 +364,22 @@ export const routineWatchers = pgTable(
   (t) => [primaryKey({ columns: [t.routineId, t.personId] })]
 )
 
+// 0101: which sources its runs looked something up in, never what they read there (routine-used-sources.ts). The id of
+// a folder or of a connector, and '' for the wiki.
+export const routineUsedSources = pgTable(
+  'routine_used_sources',
+  {
+    routineId: text('routine_id').notNull().references(() => routines.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['folder', 'service', 'wiki'] }).notNull(),
+    sourceId: text('source_id').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.routineId, t.kind, t.sourceId] }),
+    check('routine_used_sources_kind_check', sql.raw(`(kind = ANY (ARRAY['folder'::text, 'service'::text, 'wiki'::text]))`)),
+    check('routine_used_sources_id_check', sql.raw(`((kind = 'wiki'::text) = (source_id = ''::text))`))
+  ]
+)
+
 // 0004: each change that took people out of a channel. No foreign key: a revocation of a conversation that is
 // gone still counts.
 export const channelRevocations = pgTable('channel_revocations', {

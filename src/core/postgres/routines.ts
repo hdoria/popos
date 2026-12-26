@@ -20,7 +20,7 @@ import { sees } from './opening'
 import { Refusal } from './refusal'
 import { cleanRoutine, datePassed, scheduleNext } from './routine-rules'
 import { endRuns, outdatesRuns } from './routine-runs'
-import { agents, conversationPeople, conversations, routines, routineWatchers } from './schema'
+import { agents, conversationPeople, conversations, routines, routineUsedSources, routineWatchers } from './schema'
 import { transaction } from './transaction'
 
 type Row = typeof routines.$inferSelect
@@ -209,6 +209,11 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   if (!prev) return { routine: await insertRoutine(db, personId, cleaned, now), ended }
   const nextAt = enabled ? nextTime(prev.row, wasOn, schedule, now) : null
   const fields = { ...scheduleFields(personId, cleaned, nextAt), revision: prev.row.revision + Number(outdated) }
+  // What its runs looked up (routine-used-sources.ts) was for another request, agent or place, or told whoever saved it
+  // before of a source this person may not know of. Turned off and on again, it is the same routine.
+  if (outdatesRuns({ ...prev.row, enabled: false }, cleaned)) {
+    await db.delete(routineUsedSources).where(eq(routineUsedSources.routineId, prev.row.id))
+  }
   const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
   await record(db, personId, now, 'routine.updated', updated!)
   const routine = routineFromRow(updated!)
