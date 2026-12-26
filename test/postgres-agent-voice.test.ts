@@ -543,6 +543,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(asked).toHaveLength(2);
     });
 
+    it.each([
+      ["in the middle of", (name: string) => name.slice(0, 3)],
+      ["right after", (name: string) => `${name}:`],
+    ])(
+      "asks once more a model that stops %s the person's name",
+      async (_where, stopped) => {
+        const { rows } = await sql.query<{ name: string }>(
+          "SELECT name FROM people WHERE id = $1",
+          [owner.id]
+        );
+        const call = await start();
+        model = async (request, signal) => {
+          if (asked.length > 1) {
+            return { cut: false, ok: true, text: "Bom dia." };
+          }
+          request.wrote?.(stopped(rows[0]?.name ?? ""));
+          return await stalls(request, signal);
+        };
+        const answer = await reply(call.id);
+        await expect(answer.text()).resolves.toBe(
+          '{"delta":"Bom dia."}\n{"done":true}\n'
+        );
+        expect(asked).toHaveLength(2);
+      }
+    );
+
     it("says once why no answer came", async () => {
       const call = await start();
       model = stalls;

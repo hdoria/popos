@@ -158,6 +158,30 @@ const unnamed = (turn: ReplyTurn, name: string): ReplyTurn =>
       }
     : turn;
 
+// Told by the voice service that each line begins with who said it, a model was
+// seen to begin with the person nine times in ten. Told otherwise, it answered in
+// a word. What is held back here is no word yet for whoever counts the silence.
+const nameless = (service: AgentService, name: string): AgentService => ({
+  ...service,
+  reply: async (request, signal) => {
+    const outcome = await service.reply(
+      {
+        ...request,
+        wrote: (text) => {
+          const words = unlabeled(text, name);
+          if (words !== undefined && words !== "") {
+            request.wrote?.(words);
+          }
+        },
+      },
+      signal
+    );
+    return outcome.ok
+      ? { ...outcome, text: unlabeled(outcome.text, name) ?? outcome.text }
+      : outcome;
+  },
+});
+
 // Nobody is left in silence: what kept an answer from starting is said in its
 // place.
 const inPlace = (
@@ -362,8 +386,8 @@ export class AgentVoice {
     this.answering.get(callId)?.abort();
     this.answering.set(callId, mine);
     try {
-      const outcome = await answerAloud(
-        service,
+      return await answerAloud(
+        nameless(service, person.name),
         {
           asker: person.name,
           input: input.map((turn) => unnamed(turn, person.name)),
@@ -375,25 +399,11 @@ export class AgentVoice {
             await onCall(c, callId, agentId);
             return true;
           }),
-          // Told by the service that each line begins with who said it, a model
-          // was seen to begin with this person nine times in ten. Told
-          // otherwise, it answered in a word.
-          wrote: (text) => {
-            const words = unlabeled(text, person.name);
-            if (words !== undefined) {
-              wrote(words);
-            }
-          },
+          wrote,
         },
         this.o.listening ?? LISTENING,
         AbortSignal.any([signal, mine.signal])
       );
-      return outcome.ok
-        ? {
-            ...outcome,
-            text: unlabeled(outcome.text, person.name) ?? outcome.text,
-          }
-        : outcome;
     } finally {
       if (this.answering.get(callId) === mine) {
         this.answering.delete(callId);
