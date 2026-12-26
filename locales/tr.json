@@ -6898,7 +6898,7 @@
   "ui.postgresAgents.shareAllFilesOneRuns": "Dosyaları gönder: {name}. Aynı anda yalnızca biri kod çalıştırır",
   "ui.postgresAgents.shareAllFilesOneRunsHint": "Yalnızca bu mesajla ajanların bilgisayarına giderler. Biri kullanırken diğeri kod çalıştırmadan yanıtlar. Yapay zekâ hizmeti görselleri, PDF'leri ve ajanların diğer dosyalarda okuduklarını alır.",
   "ui.postgresAgents.shareAllFilesHint": "Yalnızca bu mesajla ajanın bilgisayarına giderler. Yapay zekâ hizmeti görselleri, PDF'leri ve ajanın diğer dosyalarda okuduklarını alır.",
-  "ui.postgresAgents.shareFilesCleared": "Ajanlara gönderilebilecekler değişti, bu yüzden dosyaları gönderme seçeneğinin işareti kaldırıldı.",
+  "ui.postgresAgents.shareFilesCleared": "Dosyaları kimin alacağı ya da nelerin gönderilebileceği değişti, bu yüzden dosyaları gönderme seçeneğinin işareti kaldırıldı.",
   "ui.postgresAgents.failSignedOut": "{name} yanıt veremedi: aboneliğinde yeniden oturum açılması gerekiyor.",
   "ui.postgresAgents.failPlanLimit": "{name} yanıt veremedi: aboneliği plan sınırına ulaştı.",
   "ui.postgresAgents.failSpendingLimit": "{name} yanıt veremedi: bu ayın yapay zekâ sınırında bunun için yer kalmadı.",

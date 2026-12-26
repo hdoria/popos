@@ -4627,7 +4627,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const onComputers = allOn(computing)
   const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => onComputers || !isFile(a) || /\.pdf$/i.test(a.name))
   const offered = { any: onComputers, items: images, to: calleeIds }
-  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared } = useFilesChoice(draft, shareable, offered)
+  const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared } = useFilesChoice({ draft, text }, shareable, offered)
   const words = filesWords(onComputers, callees.length)
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these

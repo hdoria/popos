@@ -9601,7 +9601,7 @@
   "ui.postgresAgents.shareAllFilesOneRuns": "Send the files to {name}. Only one at a time runs code",
   "ui.postgresAgents.shareAllFilesOneRunsHint": "They go to the agents' computer with this message only. While one uses it, another answers without running code. The AI service gets the pictures and PDFs, and what they read in the other files.",
   "ui.postgresAgents.shareAllFilesHint": "They go to the agent's computer with this message only. The AI service gets the pictures and PDFs, and what the agent reads in the other files.",
-  "ui.postgresAgents.shareFilesCleared": "What can go to the agents has changed, so the option to send the files is no longer ticked.",
+  "ui.postgresAgents.shareFilesCleared": "Who would get the files, or what can go, has changed, so the option to send the files is no longer ticked.",
   "ui.postgresAgents.failSignedOut": "{name} couldn't answer: its subscription needs someone to sign in again.",
   "ui.postgresAgents.failPlanLimit": "{name} couldn't answer: its subscription reached the plan's limit.",
   "ui.postgresAgents.failProgram": "{name} couldn't answer: its subscription's program can't run on this server.",

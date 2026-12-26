@@ -9601,7 +9601,7 @@
   "ui.postgresAgents.shareAllFilesOneRuns": "Enviar os arquivos para {name}. Só um por vez roda código",
   "ui.postgresAgents.shareAllFilesOneRunsHint": "Vão para o computador dos agentes só com esta mensagem. Enquanto um usa, o outro responde sem rodar código. O serviço de IA recebe as imagens, os PDFs e o que eles lerem nos outros arquivos.",
   "ui.postgresAgents.shareAllFilesHint": "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.",
-  "ui.postgresAgents.shareFilesCleared": "O que pode ir para os agentes mudou, e a opção de enviar os arquivos foi desmarcada.",
+  "ui.postgresAgents.shareFilesCleared": "Mudou quem receberia os arquivos ou o que pode ir, e a opção de enviar os arquivos foi desmarcada.",
   "ui.postgresAgents.failSignedOut": "{name} não respondeu: a assinatura que usa precisa que alguém entre de novo.",
   "ui.postgresAgents.failPlanLimit": "{name} não respondeu: a assinatura que usa chegou ao limite do plano.",
   "ui.postgresAgents.failProgram": "{name} não respondeu: o programa da assinatura que usa não consegue rodar neste servidor.",
