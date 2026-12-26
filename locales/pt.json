@@ -7497,7 +7497,7 @@
   "ui.myEmail.sent": "Digite os 6 dígitos que enviamos para {email}. Eles valem por 10 minutos.",
   "ui.myEmail.taken": "Outra conta daqui já usa esse e-mail. Use outro ou fale com quem cuida deste servidor.",
   "ui.myEmail.title": "E-mail para entrar",
-  "ui.myEmail.unsent": "Não conseguimos enviar o código para {email}. Confira o endereço e peça outro código daqui a pouco. Se continuar, fale com quem cuida deste servidor.",
+  "ui.myEmail.unsent": "Não conseguimos confirmar o envio do código para {email}. Se ele chegar em até 10 minutos, pode usar. Se não, confira o endereço e peça outro código daqui a pouco. Se continuar assim, fale com quem cuida deste servidor.",
   "ui.notices.approvalsQuestionsToRead": "O que espera uma resposta sua e, depois, o que é só para ler.",
   "ui.notices.failed": "Não consegui marcar como lido. Tente de novo.",
   "ui.notices.markAll": "Marcar tudo como lido",

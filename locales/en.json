@@ -7497,7 +7497,7 @@
   "ui.myEmail.sent": "Type the 6 digits we sent to {email}. They work for 10 minutes.",
   "ui.myEmail.taken": "Another account here already uses that email. Use a different one or talk to whoever runs this server.",
   "ui.myEmail.title": "Email to sign in",
-  "ui.myEmail.unsent": "We couldn’t send the code to {email}. Check the address and ask for another code in a moment. If it keeps failing, talk to whoever runs this server.",
+  "ui.myEmail.unsent": "We couldn’t confirm that the code was sent to {email}. If it arrives within 10 minutes, you can use it. If not, check the address and ask for another code in a moment. If this keeps happening, talk to whoever runs this server.",
   "ui.notices.approvalsQuestionsToRead": "What needs your response, then what is only to read.",
   "ui.notices.failed": "Couldn't mark as read. Try again.",
   "ui.notices.markAll": "Mark all as read",
