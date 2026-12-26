@@ -20818,13 +20818,13 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 18
+      "count": 17
     },
     "react/jsx-handler-names": {
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 57
+      "count": 55
     },
     "typescript/no-misused-promises": {
       "count": 1

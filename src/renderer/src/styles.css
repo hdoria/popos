@@ -13284,36 +13284,7 @@ button.agent-card__now:hover {
 .server-bar__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace-picker__head--servers { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
 
-/* ---------- Tucano with a team: who I am, people, activity ---------- */
-.me-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 10px 8px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  text-align: left;
-  color: var(--text);
-}
-.me-row:hover {
-  background: var(--hover);
-}
-.me-row__who {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.2;
-}
-.me-row__who strong {
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.me-row__who span {
-  font-size: 11px;
-  color: var(--text-3);
-}
+/* ---------- Tucano with a team: people, activity ---------- */
 .row--end {
   justify-content: flex-end;
 }
