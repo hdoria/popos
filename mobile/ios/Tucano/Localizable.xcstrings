@@ -4397,6 +4397,22 @@
         }
       }
     },
+    "Antes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antes"
+          }
+        }
+      }
+    },
     "Apaga as mensagens e as rotinas que postam nele. Não dá pra desfazer.": {
       "localizations": {
         "en": {
@@ -10948,6 +10964,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pausar tudo"
+          }
+        }
+      }
+    },
+    "Pedido de %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request from %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pedido de %@"
           }
         }
       }
