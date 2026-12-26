@@ -49,7 +49,8 @@ export const AgentSeat = ({
   mine: Mine;
 }): ReactNode => {
   const you = useStore((s) => s.you);
-  const doing = agents.get(agent.id);
+  // While this page has no line of its own, it knows nothing of the agent's.
+  const doing = line === "on" ? agents.get(agent.id) : undefined;
   const entry = `${own}/${agent.id}`;
   useArrived(entry, doing !== undefined);
   const speaking = doing === "speaking";
@@ -74,7 +75,6 @@ export const AgentSeat = ({
             {doingWords(doing, seats.get(you)?.muted !== false)}
           </span>
         )}
-        {/* While this page has no line of its own, it knows nothing of the agent's. */}
         {doing === undefined && line === "on" && (
           <span className="call-seat__state" role="status">
             <Missing entry={entry} never={L("ui.calls.agentMissing")} />

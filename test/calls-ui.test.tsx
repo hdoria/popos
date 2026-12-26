@@ -572,6 +572,15 @@ describe("the screens of a call", () => {
     expect(said({ ...doing("listening"), seats: muted })).toBe(
       "LiaYour microphone is off"
     );
+    // Off, it keeps nobody from seeing what the agent does.
+    expect(said({ ...doing("thinking"), seats: muted })).toBe("LiaThinking");
+    expect(said({ ...doing("speaking"), seats: muted })).toBe("LiaSpeaking");
+    expect(said({ ...doing("working"), seats: muted })).toBe(
+      "LiaWorking on it"
+    );
+    // Without a line, this page knows nothing of what the agent does.
+    expect(said({ ...doing("listening"), line: "retrying" })).toBe("Lia");
+    expect(said(doing("listening"))).toBe("LiaListening");
     // It isn't being alone: the agent is there.
     expect(words()).not.toContain("Only you are here");
   });
@@ -581,14 +590,19 @@ describe("the screens of a call", () => {
     await talk();
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
+      expect(lastSeat()).toBe("LiaConnecting…");
+      pass(8000);
       act(() => {
-        hear({ agents: new Map([["lia", "listening"]]) });
+        hear(doing("listening"));
       });
+      expect(lastSeat()).not.toContain("Connecting");
+      // It came, so this is another wait, as long as the first.
       act(() => {
         hear({});
       });
+      pass(9999);
       expect(lastSeat()).toBe("LiaConnecting…");
-      pass(10_000);
+      pass(1);
       expect(lastSeat()).toBe("LiaThe agent isn't in the call");
       act(() => {
         hear({ line: "retrying" });
@@ -597,6 +611,26 @@ describe("the screens of a call", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("shows on another device the call they have with an agent", async () => {
+    await show(LIAS, {
+      calls: [callIn(LIAS, [joined("me")], "me")],
+      voice: true,
+    });
+    expect(words()).toContain("You are in it from another tab or device.");
+    expect(named("Call")).toBeUndefined();
+    await click("Join here");
+    expect(words()).toContain("Your voice is transcribed by Deepgram");
+    expect(named("Turn the camera on")).toBeUndefined();
+    answers.joinCall = () => ({
+      ...callIn(LIAS, [joined("me")], "me"),
+      entry: "entry-2",
+    });
+    await click("Join");
+    expect(asked).toContainEqual(["joinCall", { callId: "call-lias" }]);
+    expect(words()).not.toContain("You are in it from another");
+    expect(named("Hang up")).toBeDefined();
   });
 
   it("calls the other person, heard and not seen, and says who is being called", async () => {
