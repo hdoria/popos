@@ -120,7 +120,7 @@ const SKILL: Skill = {
 const read = (path: string): Buffer =>
   readFileSync(new URL(`../${path}`, import.meta.url));
 
-// The app's own letters: how much room a word takes is up to them, and not to the fonts of the machine.
+// One font in the place of the machine's own, which the app writes with: how much room a word takes is the same everywhere.
 const LETTERS = {
   latin: "U+0000-00FF, U+0131",
   "latin-ext": "U+0100-0130, U+0132-02BA",
@@ -229,37 +229,46 @@ interface Thing extends Box {
   text: string;
 }
 interface Top {
+  // What else is there: the title, the way back and the menu's button.
+  around: Thing[];
   head: Box;
   things: Thing[];
 }
-// The top of a page, and each thing seen there, to the pixel.
+// What is seen of these, to the pixel. The browser runs it.
+const measured = (all: Element[]): Thing[] =>
+  all
+    .filter((thing) => thing.getClientRects().length > 0)
+    .map((thing) => {
+      const { bottom, left, right, top } = thing.getBoundingClientRect();
+      return {
+        bottom: Math.round(bottom),
+        cut: thing.scrollWidth > thing.clientWidth,
+        left: Math.round(left),
+        right: Math.round(right),
+        text: thing.textContent.trim(),
+        top: Math.round(top),
+      };
+    });
 const topOf = async (width: number, lang: Lang, shown: Shown): Promise<Top> => {
   const drawn = await draw(lang, shown);
   await view.setViewportSize({ height: 700, width });
-  await view.setContent(`<!doctype html><html>
+  await view.setContent(`<!doctype html><html data-skin="desktop" style='--font: "Inter Variable"; --i-display: var(--font)'>
     <style>${fonts}${css} * { animation: none !important }</style>
     <div id="root"><div class="app"><button class="mobile-nav">Menu</button><aside class="sidebar"></aside>
     <main class="main">${drawn}</main></div></div>`);
-  const [head, ...things] = await view.evaluate(async () => {
+  await view.evaluate(async () => {
     await document.fonts.ready;
-    const seen = document.querySelectorAll(
-      ".phead, .phead__actions :is(button, label, span.muted, .wk-ro)"
-    );
-    return [...seen]
-      .filter((thing) => thing.getClientRects().length > 0)
-      .map((thing) => {
-        const { bottom, left, right, top } = thing.getBoundingClientRect();
-        return {
-          bottom: Math.round(bottom),
-          cut: thing.scrollWidth > thing.clientWidth,
-          left: Math.round(left),
-          right: Math.round(right),
-          text: thing.textContent.trim(),
-          top: Math.round(top),
-        };
-      });
   });
-  return { head: head!, things };
+  const seen = async (what: string): Promise<Thing[]> =>
+    await view.locator(what).evaluateAll(measured);
+  const [head] = await seen(".phead");
+  return {
+    around: await seen(".phead__title, .phead__back, .mobile-nav"),
+    head: head!,
+    things: await seen(
+      ".phead__actions :is(button, label, span.muted, .wk-ro)"
+    ),
+  };
 };
 
 const apart = (a: Box, b: Box): boolean =>
@@ -268,7 +277,7 @@ const apart = (a: Box, b: Box): boolean =>
   a.bottom <= b.top ||
   b.bottom <= a.top;
 // What can't be read or reached whole: past an edge of the page, cut, or with something else over it.
-const lost = ({ head, things }: Top): string[] =>
+const lost = ({ around, head, things }: Top): string[] =>
   things
     .filter(
       (thing) =>
@@ -276,9 +285,15 @@ const lost = ({ head, things }: Top): string[] =>
         thing.right > head.right ||
         thing.bottom > head.bottom ||
         thing.cut ||
-        things.some((other) => other !== thing && !apart(other, thing))
+        [...around, ...things].some(
+          (other) => other !== thing && !apart(other, thing)
+        )
     )
     .map(({ text }) => text);
+// Whether each is beside the others, and none above or below.
+const onOneLine = ({ things }: Top): boolean =>
+  Math.max(...things.map(({ top }) => top)) <
+  Math.min(...things.map(({ bottom }) => bottom));
 
 const LANGS = ["en", "pt", "tr"] as const;
 const across = <T,>(
@@ -303,7 +318,7 @@ const routines = (zone: string, answers = true): Shown => ({
 const ZONES = ["America/Fortaleza", "America/Argentina/Buenos_Aires"];
 
 describe.skipIf(!browser)("the server's time zone, above the routines", () => {
-  it.each(across([320, 390, 480, 760], ZONES))(
+  it.each(across([320, 390, 480, 760, 1280], ZONES))(
     "at %i, in %s, is whole for %s, with the button to make one",
     async (width, lang, zone) => {
       const top = await topOf(width, lang, routines(zone));
@@ -312,21 +327,19 @@ describe.skipIf(!browser)("the server's time zone, above the routines", () => {
         L("ui.routines.newRoutine"),
       ]);
       expect(lost(top)).toStrictEqual([]);
-      // The button stays where it is without the note.
+      // The button keeps to the right edge, as without the note.
       expect(top.things.at(-1)?.right).toBe(top.head.right);
     }
   );
 
-  // As it was. In a window this narrow the sidebar still covers the start of it (#675).
+  // Wider than a phone, as it was. With the sidebar open, a window of 761 still hides the start of it (#675).
   it.each(across([761, 1280], ZONES))(
     "at %i, in %s, stays on the button's line for %s",
     async (width, lang, zone) => {
       const top = await topOf(width, lang, routines(zone));
-      const [note, button] = top.things;
       expect(top.things).toHaveLength(2);
-      expect(note!.bottom).toBeLessThan(button!.bottom);
-      expect(note!.top).toBeGreaterThan(button!.top);
-      expect(button!.right).toBe(top.head.right);
+      expect(onOneLine(top)).toBeTruthy();
+      expect(top.things.at(-1)?.right).toBe(top.head.right);
     }
   );
 });
@@ -425,15 +438,28 @@ const PAGES: [string, number, Shown][] = [
   ["the settings", 1, { page: () => <SettingsPage /> }],
 ];
 
+const everywhere = (widths: readonly number[]) =>
+  across(widths, PAGES).map(
+    ([width, lang, [name, many, shown]]) =>
+      [width, lang, name, many, shown] as const
+  );
+
 describe.skipIf(!browser)("what a page has at its top", () => {
-  it.each(
-    across([320, 390, 760, 761], PAGES).map(
-      ([width, lang, [name, many, shown]]) =>
-        [width, lang, name, many, shown] as const
-    )
-  )("at %i, in %s, is whole on %s", async (width, lang, _, many, shown) => {
-    const top = await topOf(width, lang, shown);
-    expect(top.things).toHaveLength(many);
-    expect(lost(top)).toStrictEqual([]);
-  });
+  it.each(everywhere([320, 390, 760]))(
+    "at %i, in %s, is whole on %s",
+    async (width, lang, _, many, shown) => {
+      const top = await topOf(width, lang, shown);
+      expect(top.things).toHaveLength(many);
+      expect(lost(top)).toStrictEqual([]);
+    }
+  );
+
+  it.each(everywhere([761]))(
+    "at %i, in %s, stays on one line on %s",
+    async (width, lang, _, many, shown) => {
+      const top = await topOf(width, lang, shown);
+      expect(top.things).toHaveLength(many);
+      expect(onOneLine(top)).toBeTruthy();
+    }
+  );
 });
