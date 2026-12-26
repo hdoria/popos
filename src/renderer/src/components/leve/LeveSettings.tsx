@@ -305,14 +305,7 @@ function SoloSettings(): ReactNode {
 
 // "Mostrar tudo?": what appears and what stays the same, said before the mode changes.
 function FullSheet({ onClose }: { onClose: () => void }): ReactNode {
-  const box = useSheetFocus()
-  useEffect(() => {
-    const esc = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [onClose])
+  const box = useSheetFocus(onClose)
   return (
     <div className="lv-sheet" role="presentation" onClick={onClose}>
       <div ref={box} className="lv-sheet__box" role="dialog" aria-modal="true" aria-labelledby="lv-full" onClick={(e) => e.stopPropagation()}>
