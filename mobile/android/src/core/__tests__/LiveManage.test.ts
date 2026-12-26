@@ -10,7 +10,7 @@ describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_MANAGE'))('LiveMan
   test('wiki changes, channel, routine, skill, agent, settings', async () => {
     const [link, events] = await liveLink()
     const snap = await link.call('snapshot', Snapshot)
-    console.log(`skills: ${snap.skills.length}, isolated computers: ${snap.isolatedComputers}, settings fields: ${Object.keys(snap.settings.raw).length}`)
+    console.log(`skills: ${snap.skills.length}, settings fields: ${Object.keys(snap.settings.raw).length}`)
     expect(Object.keys(snap.agents[0].raw).length).toBeGreaterThan(0)
 
     // the wiki's pending changes, read only

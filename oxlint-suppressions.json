@@ -10794,17 +10794,14 @@
     "typescript/no-non-null-assertion": {
       "count": 7
     },
-    "typescript/parameter-properties": {
-      "count": 1
-    },
     "typescript/promise-function-async": {
-      "count": 7
+      "count": 6
     },
     "typescript/return-await": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 9
+      "count": 8
     },
     "unicorn/no-array-sort": {
       "count": 1
@@ -20229,10 +20226,10 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-non-null-assertion": {
-      "count": 8
+      "count": 5
     },
     "typescript/strict-boolean-expressions": {
       "count": 1
@@ -47916,7 +47913,7 @@
   },
   "test/postgres-message-attachments-web.test.ts": {
     "curly": {
-      "count": 9
+      "count": 8
     },
     "import/consistent-type-specifier-style": {
       "count": 4
@@ -61511,7 +61508,7 @@
       "count": 18
     },
     "typescript/no-unsafe-assignment": {
-      "count": 5
+      "count": 4
     },
     "typescript/no-unsafe-call": {
       "count": 18

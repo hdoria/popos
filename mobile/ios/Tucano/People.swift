@@ -12,7 +12,7 @@ struct PersonFace: View {
 
     var body: some View {
         Group {
-            if let picture = BrowserScreen.image(person?.picture) {
+            if let picture = UIImage(dataURL: person?.picture) {
                 Image(uiImage: picture).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
             } else {
                 Text(initials).font(.system(size: size * 0.4, weight: .bold, design: .rounded)).foregroundStyle(.white)

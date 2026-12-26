@@ -328,9 +328,6 @@ export class Agent {
   readonly archived: boolean
   /** Deleted for good: always archived too, and it doesn't come back. */
   readonly deleted: boolean
-  readonly computer: boolean
-  readonly computerKind: string | null
-  readonly browser: boolean
   readonly kind: string | null
   /** A drawn character (open-bot-avatar), as its page draws it. */
   readonly avatar: JSON | null
@@ -350,9 +347,6 @@ export class Agent {
     this.used = f.used ?? 0
     this.archived = f.archived ?? false
     this.deleted = f.deleted ?? false
-    this.computer = f.computer ?? false
-    this.computerKind = f.computerKind ?? null
-    this.browser = f.browser ?? false
     this.kind = f.kind ?? null
     this.avatar = f.avatar ?? null
     this.raw = f.raw ?? {}
@@ -392,9 +386,6 @@ export class Agent {
       used: c.dbl('used', 0),
       archived: c.bool('archived', false),
       deleted: c.bool('deleted', false),
-      computer: c.bool('computer', false),
-      computerKind: c.str('computerKind'),
-      browser: c.bool('browser', false),
       kind: c.str('kind'),
       avatar: c.maybe('avatar', Decodable.json),
       raw: c.o,
@@ -1205,10 +1196,7 @@ export class Snapshot {
   readonly memories: Memory[]
   readonly connectors: Connector[]
   readonly skills: Skill[]
-  readonly isolatedComputers: boolean
   readonly artifacts: Artifact[]
-  readonly computers: ComputerInfo[]
-  readonly browsers: BrowserView[]
   // People (a Tucano with people: src/core/people.ts snapshotFor). An older server sends none of these.
   readonly people: Person[]
   /** Those who left: their names, for what they wrote before. */
@@ -1231,6 +1219,8 @@ export class Snapshot {
   readonly arrival: Arrival | null
   /** The conversations with a proposal waiting for this person. */
   readonly proposedIn: string[]
+  /** The time zone the server's clock is in, which routines run by. */
+  readonly serverZone: string | null
 
   constructor(f: SnapshotInit = {}) {
     this.since = f.since ?? null
@@ -1243,10 +1233,7 @@ export class Snapshot {
     this.memories = f.memories ?? []
     this.connectors = f.connectors ?? []
     this.skills = f.skills ?? []
-    this.isolatedComputers = f.isolatedComputers ?? false
     this.artifacts = f.artifacts ?? []
-    this.computers = f.computers ?? []
-    this.browsers = f.browsers ?? []
     this.people = f.people ?? []
     this.former = f.former ?? []
     this.you = f.you ?? null
@@ -1259,6 +1246,7 @@ export class Snapshot {
     this.firstSetup = f.firstSetup ?? null
     this.arrival = f.arrival ?? null
     this.proposedIn = f.proposedIn ?? []
+    this.serverZone = f.serverZone ?? null
   }
 
   copy(p: Partial<SnapshotInit> = {}): Snapshot {
@@ -1287,10 +1275,7 @@ export class Snapshot {
       memories: c.value('memories', [], Memory.list),
       connectors: c.value('connectors', [], Connector.list),
       skills: c.value('skills', [], Skill.list),
-      isolatedComputers: c.bool('isolatedComputers', false),
       artifacts: c.value('artifacts', [], Artifact.list),
-      computers: c.value('computers', [], ComputerInfo.list),
-      browsers: c.value('browsers', [], BrowserView.list),
       people: c.value('people', [], Person.list),
       former: c.value('former', [], Person.list),
       you: c.str('you'),
@@ -1303,6 +1288,7 @@ export class Snapshot {
       firstSetup: firstSetupOf(postgres),
       arrival: arrivalOf(postgres),
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
+      serverZone: str(at(obj(at(c.o, 'postgres')), 'timeZone')) ?? null,
     })
   }
 
@@ -1743,7 +1729,7 @@ export class WikiHit {
   static list: Decodable<WikiHit[]> = (json) => listOf(WikiHit)(json)
 }
 
-// What agents made, their computers and browsers. These (to the end of the file) read as Swift's
+// What agents made. These (to the end of the file) read as Swift's
 // synthesized Decodable does: the fields without a default must be there, and one that's there
 // must be of its type.
 
@@ -1802,153 +1788,6 @@ export class Artifact {
   }
 
   static list: Decodable<Artifact[]> = (json) => listOf(Artifact)(json)
-}
-
-export type ServiceInit = Init<Service, 'name' | 'port'>
-
-export class Service {
-  readonly name: string
-  readonly command: string | null
-  readonly port: number
-  readonly url: string | null
-  readonly running: boolean | null
-
-  constructor(f: ServiceInit) {
-    this.name = f.name
-    this.command = f.command ?? null
-    this.port = f.port
-    this.url = f.url ?? null
-    this.running = f.running ?? null
-  }
-
-  copy(p: Partial<ServiceInit> = {}): Service {
-    return new Service({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): Service {
-    const c = keyed(json, true)
-    return new Service({ name: c.need('name', Decodable.string), command: c.str('command'), port: c.need('port', Decodable.int), url: c.str('url'), running: c.bool('running') })
-  }
-
-  static list: Decodable<Service[]> = (json) => listOf(Service)(json)
-}
-
-export type ComputerInfoInit = Init<ComputerInfo, 'agentId'>
-
-/** An agent's computer: its state and the services (sites, apps) it has running. */
-export class ComputerInfo {
-  readonly agentId: string
-  readonly state: string | null
-  readonly detail: string | null
-  readonly services: Service[] | null
-  readonly kind: string | null
-
-  constructor(f: ComputerInfoInit) {
-    this.agentId = f.agentId
-    this.state = f.state ?? null
-    this.detail = f.detail ?? null
-    this.services = f.services ?? null
-    this.kind = f.kind ?? null
-  }
-
-  copy(p: Partial<ComputerInfoInit> = {}): ComputerInfo {
-    return new ComputerInfo({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): ComputerInfo {
-    const c = keyed(json, true)
-    return new ComputerInfo({
-      agentId: c.need('agentId', Decodable.string),
-      state: c.str('state'),
-      detail: c.str('detail'),
-      services: c.maybe('services', Service.list),
-      kind: c.str('kind'),
-    })
-  }
-
-  static list: Decodable<ComputerInfo[]> = (json) => listOf(ComputerInfo)(json)
-}
-
-export type BrowserViewInit = Init<BrowserView, 'agentId'>
-
-/** An agent's browser, as the server sees it: its page now (a picture), what it's doing, whether I took it over. */
-export class BrowserView {
-  readonly agentId: string
-  readonly url: string | null
-  readonly title: string | null
-  /** data:image/jpeg */
-  readonly frame: string | null
-  readonly shown: boolean | null
-  readonly doing: BrowserView.Doing | null
-  readonly at: number | null
-
-  constructor(f: BrowserViewInit) {
-    this.agentId = f.agentId
-    this.url = f.url ?? null
-    this.title = f.title ?? null
-    this.frame = f.frame ?? null
-    this.shown = f.shown ?? null
-    this.doing = f.doing ?? null
-    this.at = f.at ?? null
-  }
-
-  copy(p: Partial<BrowserViewInit> = {}): BrowserView {
-    return new BrowserView({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): BrowserView {
-    const c = keyed(json, true)
-    return new BrowserView({
-      agentId: c.need('agentId', Decodable.string),
-      url: c.str('url'),
-      title: c.str('title'),
-      frame: c.str('frame'),
-      shown: c.bool('shown'),
-      doing: c.maybe('doing', BrowserView.Doing),
-      at: c.dbl('at'),
-    })
-  }
-
-  static list: Decodable<BrowserView[]> = (json) => listOf(BrowserView)(json)
-}
-
-export namespace BrowserView {
-  export class Doing {
-    readonly label: string | null
-    readonly detail: string | null
-
-    constructor(f: Init<Doing> = {}) {
-      this.label = f.label ?? null
-      this.detail = f.detail ?? null
-    }
-
-    copy(p: Partial<Init<Doing>> = {}): Doing {
-      return new Doing({ ...this, ...p })
-    }
-
-    equals(other: unknown): boolean {
-      return deepEqual(this, other)
-    }
-
-    static decode(json: JSON): Doing {
-      const c = keyed(json, true)
-      return new Doing({ label: c.str('label'), detail: c.str('detail') })
-    }
-
-    static list: Decodable<Doing[]> = (json) => listOf(Doing)(json)
-  }
 }
 
 // usage

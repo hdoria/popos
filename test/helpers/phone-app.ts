@@ -1,4 +1,4 @@
-// The Android app's own Store, Link and memory list (mobile/android/src), for a test against a real server. It is
+// The Android app's own Store, Link, memory list and proposals (mobile/android/src), for a test against a real server. It is
 // bundled apart, because the root's checks run without the phone's packages, and what the phone itself gives the Store
 // is left empty: its storage, its words and its notifications.
 import { mkdtempSync } from "node:fs";
@@ -14,6 +14,12 @@ const SOURCE = path.join(import.meta.dirname, "../../mobile/android/src");
 export interface PhoneLink {
   call: (method: string, params?: object) => Promise<unknown>;
   incoming: (hear: () => void) => () => void;
+  stop: () => void;
+}
+
+export interface PhoneProposal {
+  decidable: boolean;
+  id: string;
 }
 
 export interface PhoneShelf {
@@ -22,8 +28,26 @@ export interface PhoneShelf {
   load: () => Promise<void>;
 }
 
+export interface PhoneAgent {
+  id: string;
+  name: string;
+}
+
+/** What the tests look at of the Store: the root's types don't reach the phone's packages. */
 export interface PhoneStore {
+  agent: (id: string) => PhoneAgent | null;
+  allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
   arrival: { agentIds: string[]; byId: string | null } | null;
+  computers: {
+    allows: (agentId: string) => boolean;
+    lost: boolean;
+    read: () => Promise<void>;
+    standing: (agent: PhoneAgent) => string | null;
+    view: {
+      agents: readonly string[];
+      runners: readonly { name: string; ready: number; standing: string }[];
+    } | null;
+  };
   createAgent: (
     fields: Record<string, unknown>,
     handleTyped: boolean,
@@ -34,16 +58,21 @@ export interface PhoneStore {
   lacksFirstAgent: boolean;
   language: string | null;
   leftStep: (step: string, later?: boolean) => Promise<void>;
+  managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
   paused: boolean;
   phase: string;
   problem: string | null;
   putOffFirstSetup: () => Promise<void>;
+  request: (
+    method: string,
+    params?: Record<string, unknown>
+  ) => Promise<unknown>;
   setLanguage: (language: string) => Promise<void>;
+  setLook: (look: string, keepBlack: (black: boolean) => void) => Promise<void>;
   setMyName: (name: string) => Promise<void>;
   setMyPicture: (picture: string | null) => Promise<void>;
   setPaused: (paused: boolean) => Promise<void>;
-  setLook: (look: string, keepBlack: (black: boolean) => void) => Promise<void>;
   settings: { raw: Record<string, unknown> };
   start: () => void;
   stop: () => void;
@@ -53,13 +82,17 @@ export interface PhoneStore {
 }
 
 export interface PhoneApp {
-  Link: new (
-    origin: string,
-    token: string,
-    pin: null,
-    opening: undefined,
-    http: unknown
-  ) => PhoneLink;
+  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  Link: {
+    Failure: { Refused: new (why: string) => Error };
+    new (
+      origin: string,
+      token: string,
+      pin: null,
+      opening: undefined,
+      http: unknown
+    ): PhoneLink;
+  };
   MemoryShelf: new (
     server: { request: PhoneLink["call"]; you: string },
     agentId: string | null
@@ -90,14 +123,19 @@ const EMPTY: Record<string, string> = {
   "@react-native-async-storage/async-storage":
     "export default { getItem: async () => null, setItem: async () => {} }",
 };
-const ENTRY = `export { Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}
+const ENTRY = `export { AgentReply, Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}
   export { newAgent } from ${JSON.stringify(path.join(SOURCE, "core/AgentForm.ts"))}
   export { Store } from ${JSON.stringify(path.join(SOURCE, "app/Store.ts"))}`;
 
 const isApp = (made: object): made is PhoneApp =>
-  ["Link", "MemoryShelf", "Store", "fetchHttp", "newAgent"].every(
-    (name) => name in made
-  );
+  [
+    "AgentReply",
+    "Link",
+    "MemoryShelf",
+    "Store",
+    "fetchHttp",
+    "newAgent",
+  ].every((name) => name in made);
 
 export const phoneApp = async (): Promise<PhoneApp> => {
   const outDir = mkdtempSync(path.join(tmpdir(), "phone-app-"));

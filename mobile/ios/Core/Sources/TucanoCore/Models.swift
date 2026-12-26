@@ -64,15 +64,12 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public var used: Double
     public var archived: Bool
     public var deleted: Bool // for good: always archived too, and it doesn't come back
-    public var computer: Bool
-    public var computerKind: String?
-    public var browser: Bool
     public var kind: String?
     public var avatar: JSON? // a drawn character (open-bot-avatar), as its page draws it
 
     /// Everything the server sent: the form reads from it what no list shows (AgentForm.swift).
     public var raw: [String: JSON] = [:]
-    enum K: String, CodingKey { case id, name, handle, role, color, customColor, picture, modelId, limit, used, archived, deleted, computer, computerKind, browser, kind, avatar }
+    enum K: String, CodingKey { case id, name, handle, role, color, customColor, picture, modelId, limit, used, archived, deleted, kind, avatar }
     public init(from d: Decoder) throws {
         if case .object(let o)? = try? JSON(from: d) { raw = o }
         let c = try d.container(keyedBy: K.self)
@@ -88,9 +85,6 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
         used = c.value(.used, 0)
         archived = c.value(.archived, false)
         deleted = c.value(.deleted, false)
-        computer = c.value(.computer, false)
-        computerKind = c.maybe(.computerKind)
-        browser = c.value(.browser, false)
         kind = c.maybe(.kind)
         avatar = c.maybe(.avatar)
     }
@@ -98,7 +92,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public init(id: String, name: String, role: String = "", color: String = "graphite", archived: Bool = false, kind: String? = nil) {
         self.id = id; self.name = name; handle = name.lowercased(); self.role = role; self.color = color
         self.kind = kind
-        modelId = ""; limit = 0; used = 0; self.archived = archived; deleted = false; computer = false; browser = false
+        modelId = ""; limit = 0; used = 0; self.archived = archived; deleted = false
     }
 
     /// The color as the drawn character takes it (#rrggbb), as the desktop does (ui.tsx HEX).
@@ -492,10 +486,7 @@ public struct Snapshot: Decodable, Sendable {
     public var memories: [Memory]
     public var connectors: [Connector]
     public var skills: [Skill]
-    public var isolatedComputers: Bool
     public var artifacts: [Artifact]
-    public var computers: [ComputerInfo]
-    public var browsers: [BrowserView]
     // People (a Tucano with people: src/core/people.ts snapshotFor). An older server sends none of these.
     public var people: [Person]
     public var former: [Person] // those who left: their names, for what they wrote before
@@ -510,8 +501,9 @@ public struct Snapshot: Decodable, Sendable {
     public var firstSetup: FirstSetup? // what the installation still lacks, for its owner
     public var arrival: Arrival? // what receives this person, whom an invite just brought
     public var proposedIn: [String] // the conversations with a proposal waiting for this person
+    public var serverZone: String? // the time zone the server's clock is in, which routines run by
 
-    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres }
+    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, artifacts, people, former, you, needsName, inbox, postgres }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         settings = c.value(.settings, Settings())
@@ -523,10 +515,7 @@ public struct Snapshot: Decodable, Sendable {
         memories = c.value(.memories, [])
         connectors = c.value(.connectors, [])
         skills = c.value(.skills, [])
-        isolatedComputers = c.value(.isolatedComputers, false)
         artifacts = c.value(.artifacts, [])
-        computers = c.value(.computers, [])
-        browsers = c.value(.browsers, [])
         people = c.value(.people, [])
         former = c.value(.former, [])
         you = c.maybe(.you)
@@ -541,6 +530,7 @@ public struct Snapshot: Decodable, Sendable {
         replies = ReplyAccess(available: agentAccess.answers, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(postgres, conversations)
         proposedIn = proposedAtOpening(postgres)
+        if case .object(let o)? = postgres { serverZone = o["timeZone"]?.string }
     }
 }
 
@@ -718,7 +708,7 @@ public struct WikiHit: Decodable, Identifiable, Hashable, Sendable {
 }
 
 
-// MARK: what agents made, their computers and browsers
+// MARK: what agents made
 
 /// A file an agent showed in the chat: served by the server at /artifact/<id>/<name>.
 public struct Artifact: Decodable, Identifiable, Hashable, Sendable {
@@ -732,35 +722,6 @@ public struct Artifact: Decodable, Identifiable, Hashable, Sendable {
     public var size: Double?
     public var createdAt: Double?
     public var path: String { "artifact/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name)" }
-}
-
-public struct Service: Decodable, Hashable, Sendable {
-    public var name: String
-    public var command: String?
-    public var port: Int
-    public var url: String?
-    public var running: Bool?
-}
-
-/// An agent's computer: its state and the services (sites, apps) it has running.
-public struct ComputerInfo: Decodable, Hashable, Sendable {
-    public var agentId: String
-    public var state: String?
-    public var detail: String?
-    public var services: [Service]?
-    public var kind: String?
-}
-
-/// An agent's browser, as the server sees it: its page now (a picture), what it's doing, whether I took it over.
-public struct BrowserView: Decodable, Hashable, Sendable {
-    public var agentId: String
-    public var url: String?
-    public var title: String?
-    public var frame: String? // data:image/jpeg
-    public var shown: Bool?
-    public var doing: Doing?
-    public var at: Double?
-    public struct Doing: Decodable, Hashable, Sendable { public var label: String?; public var detail: String? }
 }
 
 // MARK: usage

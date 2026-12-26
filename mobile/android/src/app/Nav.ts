@@ -26,7 +26,7 @@ export type Route =
   | { readonly kind: 'wikiSchema' }
   | { readonly kind: 'advanced' }
   | { readonly kind: 'people' }
-  | { readonly kind: 'browser'; readonly agentId: string }
+  | { readonly kind: 'computers' }
 
 /** Kotlin's constructors: `Route.Chat(id)`, `Route.Org`… */
 export const Route = {
@@ -51,7 +51,7 @@ export const Route = {
   WikiSchema: { kind: 'wikiSchema' } as Route,
   Advanced: { kind: 'advanced' } as Route,
   People: { kind: 'people' } as Route,
-  Browser: (agentId: string): Route => ({ kind: 'browser', agentId }),
+  Computers: { kind: 'computers' } as Route,
 
   /** A conversation or a thread: their own bottom (the composer), no tab bar. */
   isConversation(r: Route | null | undefined): boolean {

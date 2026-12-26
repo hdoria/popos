@@ -23,7 +23,6 @@ const EXCEPTIONS: Record<string, string[]> = {
     'addAccount', 'installEngine', 'loginAccount', 'loginEngine', 'loginInput', 'loginScreen', 'refreshEngines',
     'removeAccount', 'stopLogin', 'testEngine',
   ],
-  '#493 computers and browsers': ['browserAction', 'browserInput', 'computerAction', 'stopService'],
   '#494 import and export': ['exportTeam', 'harnessMcps', 'importAgents', 'importHarnessMcp', 'importTeam', 'localPath'],
   '#495 integrations': ['checkTrigger', 'setGithubToken', 'setJevKey', 'setTelegramToken', 'unpairTelegram'],
   '#150 push notifications': ['setPush'],
@@ -103,8 +102,6 @@ function read(files: string[]) {
     // A gate names a method without calling it.
     const code = text.replace(GATE, '')
     for (const call of code.matchAll(CALL)) {
-      // `act` is the Store's own; a screen has another, for its browser.
-      if (call[1] === 'act' && !/^Store\.\w+$/.test(file)) continue
       const before = code.slice(Math.max(0, call.index - 30), call.index)
       const after = code.slice(call.index + call[0].length)
       if ([ELSEWHERE, DEFINED].some((other) => other.before.test(before) || other.after.test(after))) continue

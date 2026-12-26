@@ -4,6 +4,9 @@ import TucanoCore
 struct DocumentReview: View {
     @Environment(Store.self) private var store
     let item: WaitingDocument
+    /// What it is in a list with, so a tap meant for the one that was in its place decides nothing.
+    let among: String
+    @State private var standing = Standing()
     @State private var asking = false
     @State private var note = ""
     @State private var busy = false
@@ -87,6 +90,7 @@ struct DocumentReview: View {
             }.tint(Theme.ink).font(.subheadline.weight(.semibold))
         }
         .disabled(busy)
+        .stands($standing, among: among)
         .onChange(of: item.doc.version) {
             reviewed = -1
             versions = []
@@ -96,6 +100,7 @@ struct DocumentReview: View {
         }
     }
     private func decide() {
+        guard standing.takes else { return }
         guard !busy, let current = store.waitingDocuments.first(where: { $0.id == item.id }),
               current.doc.version == item.doc.version, reviewed == nil || reviewed == item.doc.version else {
             store.problem = String(localized: "Confira a versão mais recente."); return

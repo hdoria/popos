@@ -7,6 +7,7 @@ import { AgentFace } from '../ui/Components';
 import { BigButton, Field, Icon, IconTile, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
+import { useStanding } from '../ui/Standing';
 import { body, display, useTheme } from '../ui/Theme';
 import { absolute, ArtifactKinds } from './Artifacts';
 import { useHapticFeedback } from './Chat';
@@ -15,8 +16,9 @@ import { useHapticFeedback } from './Chat';
 // file in a folder that asks for approval. Here they are read, approved, or sent back with what to
 // change; the folders themselves stay on the computer's screen. (Documents.swift on the iPhone.)
 
-/** The document's card, inside a frame of the caller's (Hoje's card, the inbox's list). `big`: Hoje's larger words. */
-export function DocumentReview({ document, big = false }: { document: WaitingDocument; big?: boolean }) {
+/** The document's card, inside a frame of the caller's (Hoje's card, the inbox's list), `among` the others there. `big`: Hoje's larger words. */
+export function DocumentReview({ document, among, big = false }: { document: WaitingDocument; among: string; big?: boolean }) {
+  const takes = useStanding(among);
   const store = useStore();
   const T = useTheme();
   const haptic = useHapticFeedback();
@@ -52,6 +54,7 @@ export function DocumentReview({ document, big = false }: { document: WaitingDoc
   const saver = agentId != null ? (store.agent(agentId)?.name ?? t('Um agente')) : personId != null ? store.name(personId) : t('Alguém');
 
   const approve = () => {
+    if (!takes()) return;
     setBusy(true);
     store.launch(async () => {
       try {

@@ -26,7 +26,6 @@ const LINES = 200;
 const STATUS: Record<VoiceRefusalCode, number> = {
   "call.agent_not_in": 403,
   "call.ended": 409,
-  "call.no_model": 409,
   "call.not_started": 409,
   "call.speaker": 403,
 };

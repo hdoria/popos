@@ -15,12 +15,17 @@ import type {
   Trouble,
   Wants,
 } from "../src/renderer/src/call-devices";
-import type { MediaNews, Picture } from "../src/renderer/src/call-media";
+import type {
+  AgentDoing,
+  MediaNews,
+  Picture,
+} from "../src/renderer/src/call-media";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { ACCESS_SHIM } from "../src/server/web-shim";
+import type { AgentServiceState } from "../src/shared/agents";
 import type { Call, CallPerson, EnteredCall } from "../src/shared/calls";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
-import type { Conversation } from "../src/shared/types";
+import type { Agent, Conversation } from "../src/shared/types";
 import { latch } from "./helpers/latch";
 
 const noop = (): void => {};
@@ -193,7 +198,13 @@ vi.mock(import("../src/renderer/src/call-media"), () => ({
       throw new Error("no way there");
     }
     hear = (news) => {
-      listener({ line: "on", seats: new Map(), silent: false, ...news });
+      listener({
+        agents: new Map(),
+        line: "on",
+        seats: new Map(),
+        silent: false,
+        ...news,
+      });
     };
     hear({});
     return {
@@ -246,6 +257,28 @@ const SALES: Conversation = {
   kind: "channel",
   members: [],
   name: "sales",
+};
+const LIA: Agent = {
+  archived: false,
+  color: "violet",
+  computer: false,
+  effort: "medium",
+  grants: {},
+  handle: "lia",
+  id: "lia",
+  instructions: "",
+  limit: 0,
+  memory: "auto",
+  modelId: "claude:opus",
+  name: "Lia",
+  role: "",
+  used: 0,
+};
+const LIAS: Conversation = {
+  id: "lias",
+  kind: "dm",
+  members: ["lia"],
+  name: "lia",
 };
 const METHODS: Method[] = ["declineCall", "joinCall", "leaveCall", "startCall"];
 
@@ -316,13 +349,27 @@ const Page = ({ conversation }: { conversation: Conversation }): ReactNode => {
 };
 const show = async (
   conversation: Conversation,
-  { calls, methods = METHODS }: { calls?: Call[]; methods?: Method[] } = {}
+  {
+    agent = LIA,
+    calls,
+    methods = METHODS,
+    paused = false,
+    service = "available",
+    voice = false,
+  }: {
+    agent?: Agent;
+    calls?: Call[];
+    methods?: Method[];
+    paused?: boolean;
+    service?: AgentServiceState;
+    voice?: boolean;
+  } = {}
 ): Promise<void> => {
   const snapshot = postgresSnapshot(
     {
-      agents: [],
+      agents: [agent],
       boardReplies: [],
-      conversations: [PAIR, SALES],
+      conversations: [PAIR, SALES, LIAS],
       former: [],
       managesAgents: false,
       messages: [],
@@ -335,7 +382,7 @@ const show = async (
       ...(calls ? { calls } : {}),
     },
     {
-      agents: { manage: false, service: "available" },
+      agents: { manage: false, service },
       installation: "Team",
       methods,
       name: "Bia Lima",
@@ -345,6 +392,12 @@ const show = async (
   // Put off, as anyone in a call before it is done did.
   if (snapshot.postgres !== undefined) {
     snapshot.postgres.firstSetup = { later: true };
+    if (voice) {
+      snapshot.postgres.agentVoice = true;
+    }
+  }
+  if (paused) {
+    snapshot.settings.paused = true;
   }
   const entered = (people: CallPerson[]) => () => ({
     ...callIn(conversation, people, "me"),
@@ -409,6 +462,17 @@ const enter = async (conversation: Conversation): Promise<void> => {
   );
 };
 
+const talk = async (): Promise<void> => {
+  await show(LIAS, { voice: true });
+  await click("Call");
+  await click("Call");
+  await under(callIn(LIAS, [joined("me")], "me"));
+};
+
+const doing = (what: AgentDoing): Partial<MediaNews> => ({
+  agents: new Map([["lia", what]]),
+});
+
 const pass = (ms: number): void => {
   act(() => {
     vi.advanceTimersByTime(ms);
@@ -457,6 +521,116 @@ describe("the screens of a call", () => {
     expect(named("Call")).toBeUndefined();
     await show({ ...SALES, archived: true });
     expect(named("Meet")).toBeUndefined();
+  });
+
+  it("offers a call to an agent only where agents have a voice", async () => {
+    await show(LIAS);
+    expect(named("Call")).toBeUndefined();
+    await show(LIAS, { voice: true });
+    expect(named("Call")).toBeDefined();
+    await show(LIAS, { agent: { ...LIA, archived: true }, voice: true });
+    expect(named("Call")).toBeUndefined();
+    await show(LIAS, { service: "unavailable", voice: true });
+    expect(named("Call")).toBeUndefined();
+    await show(LIAS, { paused: true, voice: true });
+    expect(named("Call")).toBeUndefined();
+  });
+
+  it("says who hears them before they call an agent, and shows it no camera", async () => {
+    kept.set("tucano.call", '{"camera":true,"microphone":true}');
+    await show(LIAS, { voice: true });
+    await click("Call");
+    expect(words()).toContain("Call with Lia");
+    expect(words()).toContain("Your voice is transcribed by Deepgram");
+    expect(named("Turn the camera off")).toBeUndefined();
+    expect(open).toBe(1);
+    await click("Call");
+    expect(asked).toContainEqual(["startCall", { conversationId: "lias" }]);
+    expect(wanted).toStrictEqual({ camera: false, microphone: true });
+    // The next call with people starts as the last one did.
+    expect(kept.get("tucano.call")).toContain('"camera":true');
+    expect(named("Turn the camera on")).toBeUndefined();
+    await click("Hang up");
+    expect(asked.at(-1)?.[0]).toBe("leaveCall");
+  });
+
+  it("tells what the agent in the call is doing", async () => {
+    await talk();
+    const mine = { muted: false, speaking: false, unheard: false };
+    const seats = new Map([["me", mine]]);
+    const said = (news: Partial<MediaNews>): string => {
+      act(() => {
+        hear({ seats, ...news });
+      });
+      return lastSeat();
+    };
+    expect(said(doing("listening"))).toBe("LiaListening");
+    expect(said(doing("thinking"))).toBe("LiaThinking");
+    expect(said(doing("speaking"))).toBe("LiaSpeaking");
+    expect(said(doing("working"))).toBe("LiaWorking on it");
+    const muted = new Map([["me", { ...mine, muted: true }]]);
+    expect(said({ ...doing("listening"), seats: muted })).toBe(
+      "LiaYour microphone is off"
+    );
+    // Off, it keeps nobody from seeing what the agent does.
+    expect(said({ ...doing("thinking"), seats: muted })).toBe("LiaThinking");
+    expect(said({ ...doing("speaking"), seats: muted })).toBe("LiaSpeaking");
+    expect(said({ ...doing("working"), seats: muted })).toBe(
+      "LiaWorking on it"
+    );
+    // Without a line, this page knows nothing of what the agent does.
+    expect(said({ ...doing("listening"), line: "retrying" })).toBe("Lia");
+    expect(said(doing("listening"))).toBe("LiaListening");
+    // It isn't being alone: the agent is there.
+    expect(words()).not.toContain("Only you are here");
+  });
+
+  it("says that the agent never came, or is gone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await talk();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      expect(lastSeat()).toBe("LiaConnecting…");
+      pass(8000);
+      act(() => {
+        hear(doing("listening"));
+      });
+      expect(lastSeat()).not.toContain("Connecting");
+      // It came, so this is another wait, as long as the first.
+      act(() => {
+        hear({});
+      });
+      pass(9999);
+      expect(lastSeat()).toBe("LiaConnecting…");
+      pass(1);
+      expect(lastSeat()).toBe("LiaThe agent isn't in the call");
+      act(() => {
+        hear({ line: "retrying" });
+      });
+      expect(lastSeat()).toBe("Lia");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows on another device the call they have with an agent", async () => {
+    await show(LIAS, {
+      calls: [callIn(LIAS, [joined("me")], "me")],
+      voice: true,
+    });
+    expect(words()).toContain("You are in it from another tab or device.");
+    expect(named("Call")).toBeUndefined();
+    await click("Join here");
+    expect(words()).toContain("Your voice is transcribed by Deepgram");
+    expect(named("Turn the camera on")).toBeUndefined();
+    answers.joinCall = () => ({
+      ...callIn(LIAS, [joined("me")], "me"),
+      entry: "entry-2",
+    });
+    await click("Join");
+    expect(asked).toContainEqual(["joinCall", { callId: "call-lias" }]);
+    expect(words()).not.toContain("You are in it from another");
+    expect(named("Hang up")).toBeDefined();
   });
 
   it("calls the other person, heard and not seen, and says who is being called", async () => {

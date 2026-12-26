@@ -35,9 +35,14 @@ struct AgentFace: View {
         RoundedRectangle(cornerRadius: size * 0.06, style: .continuous).fill(.white).frame(width: size * 0.13, height: size * 0.22)
     }
 
-    private var picture: UIImage? {
-        guard let p = agent?.picture, let comma = p.firstIndex(of: ","), let data = Data(base64Encoded: String(p[p.index(after: comma)...])) else { return nil }
-        return UIImage(data: data)
+    private var picture: UIImage? { UIImage(dataURL: agent?.picture) }
+}
+
+extension UIImage {
+    /// A picture that came inside its own address (data:image/…;base64,…), as the server keeps the ones of agents, people and the company.
+    convenience init?(dataURL: String?) {
+        guard let dataURL, let comma = dataURL.firstIndex(of: ","), let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])) else { return nil }
+        self.init(data: data)
     }
 }
 

@@ -28,7 +28,7 @@ import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AgentEditor } from './AgentEditor';
 import { AgentMemoriesOf } from './AgentMemories';
-import { BrowserCard, ComputerCard } from './AgentPanels';
+import { computerWord } from './Computers';
 import { startsInvites } from './Invites';
 import { PeopleContent } from './People';
 import { RoutineEditor } from './RoutineEditor';
@@ -211,7 +211,7 @@ export function usageTokens(n: number): string {
 
 /**
  * One agent: who it is and what it's doing, a conversation a tap away; what it did this month, what
- * it may use, what it does on its own; its computer and browser. (AgentScreen)
+ * it may use, what it does on its own. (AgentScreen)
  */
 export function AgentScreen({ agentId }: { agentId: string }) {
   const store = useStore();
@@ -243,8 +243,6 @@ export function AgentScreen({ agentId }: { agentId: string }) {
   }
   const latest = Array.from(store.messages.values()).filter(m => Author.agentId(m.author) === a.id && m.isAnswer)
     .sort((u,v) => v.at - u.at)[0];
-  const computer = a.computer && store.serves('computerAction');
-  const browser = store.browsers[a.id] != null && store.serves('browserAction', 'browserInput');
   return (
     <View style={{ flex: 1, backgroundColor: T.bg }}>
       <ScrollView style={{ flex: 1 }}>
@@ -261,13 +259,6 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           <AgentTools store={store} a={a} />
           <AgentRoutines store={store} a={a} edit={(r) => { if (store.canEdit(r)) setRoutine(r); }} />
           <AgentMemoriesOf key={a.id} agent={a} />
-          {computer || browser ? (
-            <View style={{ gap: 10 }}>
-              <GroupLabel text={t('Computador e navegador')} />
-              {computer ? <ComputerCard agent={a} /> : null}
-              {browser ? <BrowserCard agent={a} /> : null}
-            </View>
-          ) : null}
           <AgentDetails store={store} a={a} />
         </View>
       </ScrollView>
@@ -442,7 +433,7 @@ function caseInsensitive(x: string, y: string): number {
   return x.length - y.length;
 }
 
-/** Pode usar: the web, its computer and browser, the connectors it was given and how. */
+/** Pode usar: the web, the computer, the connectors it was given and how. */
 function AgentTools({ store, a }: { store: Store; a: Agent }) {
   const T = useTheme();
   const w = at(a.raw, 'web');
@@ -457,6 +448,10 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
     grants.push([c, l]);
   }
   grants.sort((p, q) => caseInsensitive(p[0].name, q[0].name));
+  const { computers } = store;
+  // Archived or brought back, who may use one is another list.
+  useEffect(() => void computers.read(), [computers, a.archived]);
+  const computer = computers.standing(a);
   const teal = T.agentText('teal');
   const tealSoft = T.agentSoft('teal');
   return (
@@ -464,9 +459,8 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
       <GroupLabel text={t('Pode usar')} />
       <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 4 }}>
         {web ? <ToolRow icon={Icons.Language} tint={teal} fill={tealSoft} name={t('Web')} access={t('Liberado')} accessColor={teal} /> : null}
-        {a.browser ? <ToolRow icon={Icons.Explore} tint={teal} fill={tealSoft} name={t('Navegador próprio')} access={t('Liberado')} accessColor={teal} /> : null}
-        {a.computer ? (
-          <ToolRow icon={Icons.DesktopWindows} tint={teal} fill={tealSoft} name={t('Computador')} access={a.computerKind === 'mac' ? t('Este computador') : t('Linux isolado')} accessColor={teal} />
+        {computer !== null ? (
+          <ToolRow icon={Icons.DesktopWindows} tint={teal} fill={tealSoft} name={t('Computador')} access={computerWord(computer)} accessColor={computer === 'ready' ? teal : T.warn} />
         ) : null}
         {grants.map(([c, level]) => {
           const writes = level === 'read_write';
@@ -482,7 +476,7 @@ function AgentTools({ store, a }: { store: Store; a: Agent }) {
             />
           );
         })}
-        {!web && !a.browser && !a.computer && grants.length === 0 ? (
+        {!web && computer === null && grants.length === 0 ? (
           <View style={{ alignSelf: 'stretch', minHeight: 54, justifyContent: 'center' }}>
             <Text style={[body(15), { color: T.text3 }]}>{t('Só conversa: não usa ferramentas.')}</Text>
           </View>
@@ -498,7 +492,7 @@ function ToolRow({ icon, tint, fill, name, access, accessColor }: { icon: IconNa
     <View accessible style={{ alignSelf: 'stretch', minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <IconTile icon={icon} tint={tint} fill={fill} size={32} />
       <Text numberOfLines={1} ellipsizeMode="tail" style={[body(15, 'semibold'), { color: T.text, flex: 1 }]}>{name}</Text>
-      <Text numberOfLines={1} style={[body(14, 'semibold'), { color: accessColor }]}>{access}</Text>
+      <Text style={[body(14, 'semibold'), { color: accessColor, maxWidth: '60%', textAlign: 'right' }]}>{access}</Text>
     </View>
   );
 }

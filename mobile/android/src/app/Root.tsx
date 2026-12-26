@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Pressable, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AdvancedScreen } from '../screens/Advanced'
-import { BrowserScreen } from '../screens/AgentPanels'
+import { ComputersScreen } from '../screens/Computers'
 import { ApprovalsScreen } from '../screens/Approvals'
 import { ServerPage } from '../screens/Artifacts'
 import { ChatScreen } from '../screens/Chat'
@@ -200,11 +200,6 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
 
   const openUrl = useCallback(
     (url: string) => {
-      const reach = store.reachable(url)
-      if (reach !== null) {
-        store.page = reach
-        return
-      }
       const to = TextLink.decide(url, store.server.origin)
       switch (to.kind) {
         case 'wiki': nav.open(Route.Wiki(to.title)); break
@@ -336,7 +331,7 @@ function Destination({ entry }: { entry: Entry }) {
     case 'wikiSources': return <WikiSourcesScreen />
     case 'wikiSchema': return <WikiSchemaScreen />
     case 'wikiHistory': return <WikiHistoryScreen title={route.title} />
-    case 'browser': return <BrowserScreen agentId={route.agentId} />
+    case 'computers': return <ComputersScreen />
   }
 }
 

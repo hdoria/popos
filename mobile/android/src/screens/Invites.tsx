@@ -239,7 +239,7 @@ function InviteForm({ opened, now, onDismiss }: { opened: InviteRights; now: Inv
   )
 }
 
-function LoadFailed({ retry }: { retry: () => void }) {
+export function LoadFailed({ retry }: { retry: () => void }) {
   const T = useTheme()
   return (
     <View style={{ paddingHorizontal: 4, gap: 2 }}>

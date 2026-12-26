@@ -38,7 +38,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
   const [editingMe, setEditingMe] = useState(false)
 
   const out = Icons.AutoMirrored.Rounded.OpenInNew
-  const approvals = store.pendingApprovals.length + store.proposedMemories().length
+  const approvals = store.pendingApprovals.length + store.proposals().length
 
   return (
     <>
@@ -80,6 +80,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
                 />
               ) : null}
               <Link title={t('Mudanças na wiki')} icon={Icons.Inbox} detail="" onClick={() => nav.open(Route.WikiChanges)} />
+              {store.managesComputers ? <Link title={t('Computador dos agentes')} icon={Icons.DesktopWindows} detail="" onClick={() => nav.open(Route.Computers)} /> : null}
               <Link title={t('Uso')} icon={Icons.BarChart} detail="" onClick={() => nav.open(Route.Usage)} />
               {advancedSections(store).any ? <Link title={t('Contas e integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}
             </Group>
