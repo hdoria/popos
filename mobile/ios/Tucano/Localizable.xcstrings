@@ -129,6 +129,22 @@
         }
       }
     },
+    "Pedido de %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request from %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pedido de %@"
+          }
+        }
+      }
+    },
     "Pelo menos um agente usa a skill.": {
       "localizations": {
         "en": {
@@ -4194,6 +4210,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Alto"
+          }
+        }
+      }
+    },
+    "Antes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antes"
           }
         }
       }
