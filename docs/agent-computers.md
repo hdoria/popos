@@ -85,7 +85,7 @@ To see what the link says, run `docker compose --file deploy/runner.yaml logs li
 | Not isolated | Run the check above on that machine. It says what each box reaches |
 | An environment didn't answer the check | Wait a minute, since the link checks it again. If it stays so, see whether the box is running with `docker compose --file deploy/runner.yaml ps` |
 
-When you update the server, build the images again from the same version and start the runner again. A server answers only a link that speaks as it does. To any other, the link's log says `The server doesn't answer. Trying again`.
+When you update the server, build the images again from the same version and start the runner again. A server refuses a link whose question it can't read, and that link's log says `The server doesn't answer. Trying again`.
 
 ## Who may use it
 
@@ -124,6 +124,10 @@ While a script runs, the person sees **Running code** beside the agent's name. T
 ## When the connection drops
 
 If the server or the link goes away for 60 seconds, each ends what was open. The server never repeats a step by itself.
+
+A step can also be lost on its way when the connection drops for a moment. Each time the link asks what to do, it says which steps came with the last answer. The server fails the ones that didn't come, and their environments end. A step that came goes on.
+
+A link from an earlier version doesn't say it. It works as it did, but a step lost on its way to it fails only when its time runs out: a bit over a minute to open an environment, two for a file, and the script's own time and 30 seconds more for a script. To change that, build the images again from the server's version and start the runner again.
 
 A [restored copy](postgres-restore.md#connecting-the-agents-computer-again) has no runner, and no agent has access.
 
