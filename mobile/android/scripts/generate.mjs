@@ -1,5 +1,5 @@
 // The app's words and the drawn characters, from the iPhone's files: `npm run strings` writes
-// src/generated/strings.json and src/generated/avatar.ts.
+// src/generated/strings.json, avatar.ts, ai-catalog.json and connector-catalog.json.
 //
 // strings.json: { en: { key: { one?, other } }, ptPlurals: { key: { one, other } } }: the English of
 // the catalog (Localizable.xcstrings), the Portuguese plurals (only those with a "one" form), then
@@ -76,5 +76,12 @@ writeFileSync(
     `/** The drawn characters an agent can take (avatars.json). */\n` +
     `export const avatars: Json[] = ${JSON.stringify(avatars)};\n`,
 );
+
+// The models of each AI provider: the list the server takes them from (src/shared/ai-providers.ts), as
+// src/core/__tests__/AiOptions.test.ts writes it for the iPhone's bundle and holds it.
+writeFileSync(join(out, 'ai-catalog.json'), readFileSync(join(resources, 'ai-catalog.json'), 'utf8'));
+
+// The services that can be connected, as the page offers them (test/mobile-connector-catalog.test.ts, at the root).
+writeFileSync(join(out, 'connector-catalog.json'), readFileSync(join(resources, 'connector-catalog.json'), 'utf8'));
 
 console.log(`strings: ${Object.keys(en).length} English, ${Object.keys(ptPlurals).length} Portuguese plurals; avatar.js ${script.length} chars, ${Array.isArray(avatars) ? avatars.length : 0} characters`);

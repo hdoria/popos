@@ -11,6 +11,8 @@ import { Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
 import { body, display, useTheme } from '../ui/Theme';
+import { advancedSections } from './Advanced';
+import { startsInvites } from './Invites';
 import { FirstAgentBack, FirstAgentFlow } from './StartFirstAgent';
 import { AnimatedVisibility, animate, pullUp } from './StartPieces';
 
@@ -87,7 +89,7 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
       case 'invite':
         return store.people.length > 1;
       case 'tool':
-        return store.connectors.some((it) => it.status === 'connected');
+        return (store.connections?.list.length ?? 0) > 0;
       case 'alerts':
         return alerts === true;
     }
@@ -106,7 +108,7 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
           const a = store.team[0];
           const c = a != null ? await store.dm(a) : null;
           if (c != null) store.go(Route.Chat(c));
-          else setMakingAgent(true);
+          else if (store.managesAgents) setMakingAgent(true);
         });
         return;
       // The invite maker lives in Pessoas (People.kt).
@@ -137,8 +139,24 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
     }
   };
 
-  // An older server has no one else to invite; a Tucano whose AI comes with it has nothing to connect.
-  const steps = allSteps.filter((it) => (it !== 'invite' || store.you != null) && (it !== 'ai' || needsAi));
+  // What this Tucano can do. An older server has no one else to invite; one whose AI comes with it has nothing to connect.
+  const offered = (s: FirstStep): boolean => {
+    switch (s) {
+      case 'ai':
+        return needsAi && advancedSections(store).ai;
+      case 'agent':
+        return store.managesAgents;
+      case 'task':
+        return store.team.length > 0 || store.managesAgents;
+      case 'invite':
+        return startsInvites(store);
+      case 'tool':
+        return store.managesConnections && store.serves('connectService');
+      case 'alerts':
+        return store.serves('setPush');
+    }
+  };
+  const steps = allSteps.filter(offered);
   const done = steps.filter(isDone).length;
   const next = steps.find((it) => !isDone(it)) ?? null;
 

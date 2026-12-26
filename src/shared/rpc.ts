@@ -26,7 +26,7 @@ export type MiniAppDataChange = { op: 'put'; id: string; value: unknown; by?: st
 import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
 import type { AgentLook, AgentReplyView, AgentServiceState, BoardReplyProgress } from './agents'
-import type { ThreadSummary, HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
+import type { ThreadSummary, HookCheck, HookService, RoutineCalls, RoutineSources, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
@@ -78,7 +78,7 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; arrival?: Arrival }
+  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; arrival?: Arrival; agentVoice?: true }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -307,6 +307,8 @@ export interface Api {
   folderAction(p: { agentId: string; name: string; action: 'read_only' | 'read_write' | 'return' }): void
   openExternal(p: { url: string }): void
   listRoutines(): Routine[]
+  // What one can look up by itself, asked when it opens.
+  routineSources: (p: { id: string }) => RoutineSources
   listSkills(): Skill[]
   saveRoutine(p: { routine: RoutineInput }): Routine // throws a message for the form
   setJevKey(p: { key: string | null }): Promise<void> // checks the key with TypeSafe; throws why it's refused
@@ -736,5 +738,6 @@ type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> 
 export const _allEventsListed: _AllListed = true
 
 export type Request = { id: number; method: Method; params: unknown }
-export type Response = { id: number; result?: unknown; error?: string; code?: string } // code: with some refusals, which one it is
+// code: with some refusals, which one it is. passing: with a snapshot the server failed to read, not one it refused, so asking again may work.
+export type Response = { id: number; result?: unknown; error?: string; code?: string; passing?: true }
 export type Wire = Response | { event: CoreEvent }

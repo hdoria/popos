@@ -21,7 +21,7 @@ struct ChatScreen: View {
     @State private var atBottom = true // the end of the conversation is on screen
     @State private var loadingOlder = false
 
-    /// The thread's first message as it is now (its run goes on while the thread is open).
+    /// The thread's first message as it is now.
     private var threadRoot: Message? { threadRootId.flatMap { store.messageById($0) } }
 
     var body: some View {
@@ -34,6 +34,10 @@ struct ChatScreen: View {
                     Button("Parar leitura", systemImage: "stop.circle.fill") { ReplyReader.shared.stop() }
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
+                if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) { AgentInTest(agent: a).padding(.horizontal, 12).padding(.bottom, 8) }
+                ChatProposal(conversationId: conversationId, thread: threadRootId)
+                PausedOver(conversationId: conversationId, thread: threadRootId)
+                ReplyAttempts(conversationId: conversationId, thread: threadRootId)
                 Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId))
             }
         }
@@ -53,13 +57,13 @@ struct ChatScreen: View {
                         Button(store.chatPins.contains(c.id) ? "Desafixar conversa" : "Fixar conversa", systemImage: "pin") { store.toggleChatPin(c.id) }
                         Button("Mídias e arquivos", systemImage: "photo.on.rectangle") { gallery = true }
                         Button("Mensagens favoritas", systemImage: "bookmark") { favorites = true }
-                        Button(store.muted.contains(c.id) ? "Ativar avisos da conversa" : "Silenciar conversa", systemImage: "bell.slash") { store.toggleMute(c.id) }
+                        if store.serves("setPush") { Button(store.muted.contains(c.id) ? "Ativar avisos da conversa" : "Silenciar conversa", systemImage: "bell.slash") { store.toggleMute(c.id) } }
                         Button("Resumo da conversa", systemImage: "text.alignleft") { summary = true }
                     } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("Mais opções")
                 }
             }
-            if threadRootId != nil {
+            if let threadRootId, !store.hidesSummary(threadRootId) {
                 ToolbarItem(placement: .primaryAction) { Button("Resumo", systemImage: "text.alignleft") { summary = true } }
             }
         }
@@ -75,9 +79,7 @@ struct ChatScreen: View {
         .onChange(of: all.count) { if store.openConversation == conversationId { store.markRead(conversationId) } }
     }
 
-    private func list(_ everything: [Message]) -> some View {
-        // An answer sent from a decisions card shows on the card, not again as a message (CardAnswers).
-        let (all, typed) = CardAnswers.shown(everything) { $0.author.isHuman }
+    private func list(_ all: [Message]) -> some View {
         let messages = Array(all.suffix(shown))
         let more = all.count > messages.count || (threadRootId == nil && !store.wholeHistory.contains(conversationId) && all.count >= 50)
         return ScrollViewReader { proxy in
@@ -104,7 +106,7 @@ struct ChatScreen: View {
                     ForEach(Array(messages.enumerated()), id: \.element.id) { i, m in
                         let grouped = i > 0 && Self.together(messages[i - 1], m)
                         let tail = i + 1 >= messages.count || !Self.together(m, messages[i + 1])
-                        MessageRow(message: m, shownText: typed[m.id], grouped: grouped, tail: tail, inThread: threadRootId != nil) { store.go(.thread(conversationId, m.id)) }
+                        MessageRow(message: m, grouped: grouped, tail: tail, inThread: threadRootId != nil) { store.go(.thread(conversationId, m.id)) }
                             .equatable()
                             .background(highlight == m.id ? Theme.accentSoft : .clear)
                             .id(m.id)
@@ -117,6 +119,7 @@ struct ChatScreen: View {
                             .padding(.horizontal, 20).padding(.vertical, 8)
                         }
                     }
+                    GoingReplies(conversationId: conversationId, thread: threadRootId)
                     Color.clear.frame(height: 8).id("end")
                 }
                 .padding(.vertical, 8)
@@ -135,11 +138,11 @@ struct ChatScreen: View {
             .defaultScrollAnchor(.bottom) // opens at the latest, as a chat does
             .modifier(FollowsEnd(atBottom: $atBottom, proxy: proxy))
             .onChange(of: all.last?.id) { if atBottom || all.last.map({ store.isMine($0.author) }) == true { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } } }
-            .background { if let last = all.last(where: { $0.run?.isWorking == true }) ?? all.last { FollowTail(live: store.live(last), atBottom: atBottom, proxy: proxy) } }
+            .background { ForEach(store.goingReplies(conversationId, thread: threadRootId)) { FollowTail(live: store.live($0), atBottom: atBottom, proxy: proxy) } }
             .refreshable { await store.reload() }
         }
-        .sensoryFeedback(.success, trigger: all.last?.run?.status, condition: Self.finished)
-        .sensoryFeedback(.impact(weight: .light), trigger: all.count, condition: Self.grew)
+        // A soft tap when a message arrives, a success one when it's an agent's answer.
+        .sensoryFeedback(trigger: all.count) { old, new in new > old ? (all.last?.isAnswer == true ? .success : .impact(weight: .light)) : nil }
     }
 
     /// Fifty more from what's here, or from the server once what's here is all shown.
@@ -160,12 +163,8 @@ struct ChatScreen: View {
 
     /// One after the other from the same author, close in time: one group, one name over it.
     private static func together(_ a: Message, _ b: Message) -> Bool {
-        a.author == b.author && b.at - a.at < 5 * 60_000 && a.run?.isWorking != true
+        a.author == b.author && b.at - a.at < 5 * 60_000
     }
-
-    // A soft tap when a message arrives, a success one when a reply is done.
-    private static func finished(_ old: String?, _ new: String?) -> Bool { old != nil && old != "done" && new == "done" }
-    private static func grew(_ old: Int, _ new: Int) -> Bool { new > old }
 
     private var title: String { store.conversation(conversationId).map(store.title) ?? "" }
 
@@ -180,11 +179,11 @@ struct ChatScreen: View {
 
     @ViewBuilder private func header(_ c: Conversation) -> some View {
         if c.isChannel {
+            let busy = store.workingIn(c.id).compactMap { store.agent($0) }
             HStack(spacing: 10) {
-                GroupFace(agents: members(c), size: 40, working: members(c).contains { store.isWorking($0.id) }, ring: Theme.panel)
+                GroupFace(agents: members(c), size: 40, working: !busy.isEmpty, ring: Theme.panel)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("# \(c.name)").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
-                    let busy = members(c).filter { store.isWorking($0.id) }
                     Text(busy.isEmpty ? (c.members.count == 1 ? String(localized: "1 agente") : String(localized: "\(c.members.count) agentes")) : busy.count == 1 ? "\(busy[0].name) está trabalhando…" : "\(busy.count) trabalhando…")
                         .font(.system(size: 13)).foregroundStyle(busy.isEmpty ? Theme.text3 : Theme.actionText).lineLimit(1)
                 }
@@ -197,12 +196,13 @@ struct ChatScreen: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Abre o canal")
         } else if let a = store.agent(c.name) {
-            let working = store.isWorking(a.id)
+            let work = store.working.first { $0.conversationId == c.id }
+            let working = work != nil
             HStack(spacing: 10) {
                 AgentFace(agent: a, size: 40, working: working)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(a.name).font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
-                    Text(working ? Activity.word(store.activeRun(of: a.id)) : a.role).font(.system(size: 13, weight: working ? .semibold : .regular))
+                    Text(work.map(Activity.word) ?? a.role).font(.system(size: 13, weight: working ? .semibold : .regular))
                         .foregroundStyle(working ? Theme.actionText : Theme.agentText(a.color, custom: a.customColor)).lineLimit(1)
                         .contentTransition(.opacity)
                 }
@@ -258,10 +258,28 @@ struct Hello: View {
     }
 }
 
-/// One message: who, when, what, and for an agent's reply, how it's going.
+/// Copies a message's text to the wiki, where the server takes it. A view of its own: only it follows the conversations,
+/// which change with every message, and not each row.
+private struct KeepInWiki: View {
+    let message: Message
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        if store.keepsInWiki(message) {
+            Button("Guardar na wiki", systemImage: "books.vertical") {
+                Task {
+                    do {
+                        if try await store.keepInWiki(message) { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                    } catch { store.problem = error.localizedDescription }
+                }
+            }
+        }
+    }
+}
+
+/// One message: who, when, what.
 struct MessageRow: View, Equatable {
     let message: Message
-    var shownText: String? = nil // what it shows instead of its text (a card's answers sent with more written)
     var grouped = false // not the first of its group: no name over it
     var tail = true // the last of its group: the tighter corner by the speaker
     var inThread = false
@@ -269,34 +287,13 @@ struct MessageRow: View, Equatable {
     @Environment(Store.self) private var store
     @Environment(\.openURL) private var openURL
     @State private var allSources = false
-    @State private var showSaid = false // what a reply that only handed work on wrote anyway, opened
 
-    /// A reply that only handed work on (Tucano 0.2.34): the chip under it says what's going on, and
-    /// whatever it wrote anyway waits behind a link; the agent speaks when the work comes back.
-    private var quiet: Bool {
-        guard let run = message.run else { return false }
-        return !run.asks.isEmpty && run.status == "done" && run.question == nil && run.questions.isEmpty
-    }
-
-    // Redrawn by its parent only when what it shows changed; its streaming text it follows itself.
+    // Redrawn by its parent only when what it shows changed.
     nonisolated static func == (a: MessageRow, b: MessageRow) -> Bool {
-        a.message == b.message && a.shownText == b.shownText && a.grouped == b.grouped && a.tail == b.tail && a.inThread == b.inThread
+        a.message == b.message && a.grouped == b.grouped && a.tail == b.tail && a.inThread == b.inThread
     }
 
-    /// The text as it streams in (Store.live): only this row redraws while an agent writes. A request
-    /// written before what counts as finished left the conversation still carries that line: not shown.
-    private var text: String {
-        let said = shownText ?? store.live(message).text
-        guard message.run?.ask?.rootId == message.id else { return said }
-        return said.replacingOccurrences(of: #"\n\n\*\*(Pronto quando|Done when):\*\* [^\n]*"#, with: "", options: .regularExpression)
-    }
-
-    /// What came back from handed work, where it was asked (an answer, a question): a line, not a voice.
-    /// Whoever did it speaks in its own channel; here only whoever was asked does.
-    private var cameBack: AskRef? {
-        guard let ref = message.run?.ask, case .agent(let id) = message.author, ref.to == id, ref.conversationId != message.conversationId else { return nil }
-        return ref
-    }
+    private var text: String { message.text }
 
     var body: some View {
         Group {
@@ -305,7 +302,6 @@ struct MessageRow: View, Equatable {
             case .person(let id): someone(id)
             case .me: mine
             case .system: system
-            case _ where cameBack != nil: ReturnedLine(message: message, ref: cameBack!, text: text)
             default: theirs
             }
         }
@@ -317,7 +313,7 @@ struct MessageRow: View, Equatable {
             if !text.isEmpty {
                 Button("Ouvir mensagem", systemImage: "speaker.wave.2") { ReplyReader.shared.read(text) }
                 Button("Copiar", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
-                Button("Guardar na wiki", systemImage: "books.vertical") { Self.keep(message, store) }
+                KeepInWiki(message: message)
             }
             // Something an agent or someone else said that shouldn't be there: an e-mail to us.
             if let author = reportable {
@@ -325,17 +321,6 @@ struct MessageRow: View, Equatable {
                     openURL(Help.report(message, by: author, server: store.server.name))
                 }
             }
-        }
-    }
-
-    /// Hands a message to the wiki's curator, and says what came of it.
-    static func keep(_ message: Message, _ store: Store) {
-        Task {
-            do {
-                let n = try await store.request("wikiKeepMessage", ["messageId": .string(message.id)])?.plain.flatMap(Int.init) ?? 0
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                store.notice = n == 0 ? String(localized: "O curador não achou nada novo pra guardar") : n == 1 ? String(localized: "1 mudança na wiki esperando você") : String(localized: "\(n) mudanças na wiki esperando você")
-            } catch { store.problem = error.localizedDescription }
         }
     }
 
@@ -404,7 +389,6 @@ struct MessageRow: View, Equatable {
     private var theirs: some View {
         let agent = store.agent(message.author.agentId)
         let routine = routineOfMessage
-        let working = message.run?.isWorking == true
         let color = routine == nil ? Theme.agentText(agent?.color ?? "graphite", custom: agent?.customColor) : Theme.actionText
         let named = inChannel || routine != nil
         return HStack(alignment: .bottom, spacing: 8) {
@@ -412,7 +396,7 @@ struct MessageRow: View, Equatable {
                 if !tail { Color.clear.frame(width: 34, height: 1) } else if routine != nil {
                     Image(systemName: "clock.arrow.circlepath").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.actionText).frame(width: 34, height: 34).background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else {
-                    AgentFace(agent: agent, size: 34, working: working)
+                    AgentFace(agent: agent, size: 34)
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -423,28 +407,18 @@ struct MessageRow: View, Equatable {
                     }
                     .padding(.leading, 4)
                 }
-                if text.isEmpty && working {
-                    TypingBubble(label: currentStep)
-                } else {
-                    if let run = message.run, run.isWorking || !run.steps.isEmpty { RunHeader(message: message, run: run) }
-                    if !text.isEmpty && quiet && !showSaid {
-                        Button("Ver o que escreveu") { showSaid = true }
-                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.actionText).padding(.leading, 4)
-                    } else if !text.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            MarkdownView(text: text, size: 16).foregroundStyle(Theme.text)
-                            if !working { sources }
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 13)
-                        .background(Theme.panel, in: Bubble(mine: false, tail: tail))
+                if !text.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        MarkdownView(text: text, size: 16).foregroundStyle(Theme.text)
+                        sources
                     }
+                    .padding(.horizontal, 16).padding(.vertical, 13)
+                    .background(Theme.panel, in: Bubble(mine: false, tail: tail))
                 }
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
-                if text.contains("`/") { CitedFiles(message: message) }
-                if let run = message.run { RunFooter(message: message, run: run) }
-                if let run = message.run, run.ask != nil || !run.asks.isEmpty { AskNotes(message: message, run: run) }
-                if let d = message.run?.agentDraft { DraftCard(message: message, draft: d) }
+                // Its run found nothing new, and no answer will come.
+                if message.noNews { Text("Sem novidade.").font(.footnote).foregroundStyle(Theme.text3).padding(.leading, 4) }
                 threadChip
             }
             Spacer(minLength: 28)
@@ -480,11 +454,6 @@ struct MessageRow: View, Equatable {
         }
     }
 
-    private var currentStep: String? {
-        guard let s = message.run?.steps.last(where: { $0.status == "running" }) ?? message.run?.steps.last else { return String(localized: "pensando…") }
-        return [s.label, s.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
     /// The routine that posted it, when one did.
     private var routineOfMessage: Routine? {
         guard case .routine(let id) = message.author else { return nil }
@@ -498,12 +467,13 @@ struct MessageRow: View, Equatable {
         let n = inThread || !inChannel ? 0 : store.replies(to: message.id)
         if n > 0, let last = store.lastReply(to: message.id) {
             let who = store.agent(last.author.agentId)
+            let work = store.working.first { $0.threadId == message.id }
             Button(action: openThread) {
                 HStack(spacing: 8) {
-                    if let id = last.author.personId, !store.isMine(last.author) { PersonFace(person: store.person(id), size: 18) } else if last.author.isHuman { Image(systemName: "person.fill").font(.caption2) } else { AgentFace(agent: who, size: 18, working: last.run?.isWorking == true) }
+                    if let work { AgentFace(agent: store.agent(work.agentId), size: 18, working: true) } else if let id = last.author.personId, !store.isMine(last.author) { PersonFace(person: store.person(id), size: 18) } else if last.author.isHuman { Image(systemName: "person.fill").font(.caption2) } else { AgentFace(agent: who, size: 18) }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(n == 1 ? "1 resposta · \(When.ago(last.at))" : "\(n) respostas · \(When.ago(last.at))").font(.caption2.weight(.semibold)).foregroundStyle(Theme.actionText)
-                        Text(last.run?.isWorking == true ? "\(who?.name ?? String(localized: "Agente")) está respondendo…" : "\(last.author.isHuman ? store.name(ofPerson: last.author.personId ?? store.you) : who?.name ?? String(localized: "Agente")): \(last.text.replacingOccurrences(of: #"[*_`#>]"#, with: "", options: .regularExpression))")
+                        Text(work != nil ? "\(store.agent(work?.agentId)?.name ?? String(localized: "Agente")) está respondendo…" : "\(last.author.isHuman ? store.name(ofPerson: last.author.personId ?? store.you) : who?.name ?? String(localized: "Agente")): \(last.text.replacingOccurrences(of: #"[*_`#>]"#, with: "", options: .regularExpression))")
                             .font(.caption).foregroundStyle(Theme.text2).lineLimit(1)
                     }
                     Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(Theme.text3)
@@ -513,7 +483,7 @@ struct MessageRow: View, Equatable {
                 .frame(maxWidth: 300, alignment: .leading)
             }
             .buttonStyle(.plain)
-        } else if !inThread, inChannel, message.author.agentId != nil || (message.author.personId != nil && !store.isMine(message.author)), message.run?.isWorking != true {
+        } else if !inThread, inChannel, message.author.agentId != nil || (message.author.personId != nil && !store.isMine(message.author)) {
             Button(action: openThread) { Text("Responder em thread").font(.caption).frame(minHeight: 28) }.foregroundStyle(Theme.text3)
         }
     }
@@ -534,115 +504,6 @@ private struct SourceChip: ViewModifier {
     }
 }
 
-/// While it works: what it's doing now. After: what it did, in a pill ("Leu 12 sites em 48 s");
-/// a tap opens the steps it took.
-struct RunHeader: View {
-    let message: Message
-    let run: Run
-    @State private var open = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if run.isWorking {
-                HStack(spacing: 8) {
-                    WorkingDots()
-                    Text(current).font(.subheadline).foregroundStyle(Theme.text2).contentTransition(.opacity).animation(.easeInOut, value: current).lineLimit(1)
-                }
-                .padding(.leading, 4)
-            }
-            if !run.steps.isEmpty {
-                Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(.spring(duration: 0.3)) { open.toggle() }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: run.isWorking ? "ellipsis" : run.steps.contains { $0.status == "error" } ? "exclamationmark" : "checkmark").font(.system(size: 12, weight: .heavy))
-                        Text(run.isWorking ? (run.steps.count == 1 ? String(localized: "1 passo") : String(localized: "\(run.steps.count) passos")) : Activity.summary(run))
-                            .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .heavy)).rotationEffect(.degrees(open ? 90 : 0))
-                    }
-                    .foregroundStyle(Theme.text2)
-                    .padding(.horizontal, 12).frame(minHeight: 34)
-                    .background(Theme.sunk, in: Capsule())
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(open ? String(localized: "Esconde os passos") : String(localized: "Mostra os passos"))
-                if open {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(run.steps) { s in
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: s.status == "error" ? "xmark.circle.fill" : s.status == "running" ? "circle.dotted" : "checkmark.circle.fill")
-                                    .foregroundStyle(s.status == "error" ? Theme.danger : s.status == "running" ? Theme.actionText : Theme.good)
-                                    .font(.footnote)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(s.label).font(.footnote.weight(.medium)).foregroundStyle(Theme.text)
-                                    if let d = s.detail, !d.isEmpty { Text(d).font(.caption).foregroundStyle(Theme.text3).lineLimit(2) }
-                                }
-                                Spacer()
-                                if let ms = s.ms { Text(When.duration(ms)).font(.caption2).foregroundStyle(Theme.text3).monospacedDigit() }
-                            }
-                        }
-                    }
-                    .padding(14)
-                    .frame(maxWidth: 330, alignment: .leading)
-                    .background(Theme.panel.opacity(0.7), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-        }
-    }
-
-    private var current: String {
-        guard let s = run.steps.last(where: { $0.status == "running" }) ?? run.steps.last else { return String(localized: "Pensando…") }
-        return [s.label, s.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-}
-
-/// How it ended, when it needs something: a question, a failure, a stop.
-struct RunFooter: View {
-    let message: Message
-    let run: Run
-    @Environment(Store.self) private var store
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if run.isWorking {
-                pill("Parar", "stop.fill", Theme.chip, Theme.text) { Task { await store.stop(message) } }
-            }
-            if run.question != nil || !run.questions.isEmpty { RunQuestion(message: message, run: run) }
-            if run.status == "waiting_approval", let id = run.approvalId, let a = store.approvals.first(where: { $0.id == id }), a.isPending {
-                ApprovalCard(approval: a)
-            }
-            if ["failed", "interrupted", "stopped", "limit_reached"].contains(run.status) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let e = run.error { Text(e).font(.callout).foregroundStyle(Theme.danger) }
-                    HStack(spacing: 8) {
-                        // A cut reply that got work done goes on from there first; Try again starts over.
-                        if run.canContinue {
-                            pill("Continuar", "play.fill", Theme.action, .white) { Task { await store.continueRun(message) } }
-                        }
-                        pill("Tentar de novo", "arrow.clockwise", Theme.accentSoft, Theme.actionText) { Task { await store.retry(message) } }
-                    }
-                }
-            }
-            if run.status == "paused" {
-                pill("Continuar", "play.fill", Theme.action, .white) { Task { await store.continueRun(message) } }
-            }
-        }
-    }
-
-    private func pill(_ title: LocalizedStringKey, _ icon: String, _ fill: Color, _ text: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(text)
-                .padding(.horizontal, 14).frame(minHeight: 34)
-                .background(fill, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 /// The field: what you type (or say), photos and files, and who you're calling with @.
 struct Composer: View {
     let conversationId: String
@@ -654,15 +515,17 @@ struct Composer: View {
     @FocusState private var focused: Bool
     @State private var pickPhotos = false
     @State private var pickFiles = false
-    @State private var kept: Set<String> = [] // replies handed to the wiki from here
 
     var body: some View {
+        let offer = store.fileOffer(draft, in: conversationId)
+        let attached = !draft.images.isEmpty || !draft.docs.isEmpty
         VStack(spacing: 10) {
             OutboxRows(conversation: conversationId, thread: thread, draft: draft)
             if let q = mentionQuery {
                 let options = store.team.filter { q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.handle.lowercased().hasPrefix(q) }.prefix(6)
                 // Someone of the team too, with a server shared by several people: @ana asks Ana.
                 let people = store.people.filter { $0.id != store.you && !$0.handle.isEmpty && (q.isEmpty || $0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }.prefix(4)
+                if !options.isEmpty { PausedMention(conversationId: conversationId, thread: thread) }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(options)) { a in
@@ -682,21 +545,6 @@ struct Composer: View {
                     }
                     .padding(.horizontal, 12)
                 }
-            } else if let reply = keepable {
-                // What to do with the reply that just came: hand it to the wiki.
-                HStack(spacing: 8) {
-                    Button {
-                        kept.insert(reply.id)
-                        MessageRow.keep(reply, store)
-                    } label: {
-                        Label("Guardar na wiki", systemImage: "books.vertical").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                            .padding(.horizontal, 12).frame(minHeight: 36).background(Theme.panel, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .transition(.opacity)
             }
             if let sending = draft.sending {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Enviando \(sending)…").font(.caption).foregroundStyle(Theme.text2); Spacer() }.padding(.horizontal, 16)
@@ -750,6 +598,7 @@ struct Composer: View {
                     .padding(.horizontal, 16).padding(.top, 6)
                 }
             }
+            if let offer { SendFiles(offer: offer, draft: draft) }
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
                     Button("Fotos", systemImage: "photo.on.rectangle") { pickPhotos = true }
@@ -812,19 +661,14 @@ struct Composer: View {
         .padding(.top, 10)
         .background(Theme.bg)
         .tint(Theme.accent)
-        .animation(.spring(duration: 0.3), value: keepable?.id)
         .disabled(draft.posting)
-        .onDisappear { dictation.stop() }
+        .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
+        // Whether the agents have a computer to open any file on.
+        .task(id: attached) { if attached { await store.computers.read() } }
+        .onDisappear { dictation.stop(); draft.leave = nil }
     }
 
     private var canSend: Bool { draft.hasContent }
-
-    /// The conversation's last word, when it's an agent's finished reply nobody kept yet.
-    private var keepable: Message? {
-        guard thread == nil, draft.text.isEmpty, draft.images.isEmpty, draft.docs.isEmpty, let m = store.last(in: conversationId), m.author.agentId != nil,
-              m.run?.status == "done", !m.text.isEmpty, !kept.contains(m.id) else { return nil }
-        return m
-    }
 
     private var placeholder: String {
         guard let c = store.conversation(conversationId) else { return String(localized: "Mensagem") }
@@ -898,11 +742,64 @@ struct Composer: View {
     private func send() {
         guard draft.beginSend() else { return }
         dictation.stop()
+        draft.offered(store.fileOffer(draft, in: conversationId)?.leave)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         draft.finishSend(accepted: store.queue(draft, to: conversationId, thread: thread))
     }
 }
 
+/// Above the field: the person lets the agents this message calls have its files, or reads why they can't go.
+private struct SendFiles: View {
+    let offer: FileOffer
+    let draft: ChatDraft
+
+    private var on: Bool { draft.leave != nil && draft.leave == offer.leave }
+    private var hint: String {
+        offer.any
+            ? String(localized: "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.")
+            : String(localized: "Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.")
+    }
+
+    var body: some View {
+        Group {
+            switch offer.over {
+            case .count: Text("Até \(FileOffer.count) imagens e PDFs por mensagem vão para o agente.").font(.caption)
+            case .size: Text("Cada imagem ou PDF enviado ao agente pode ter até \(FileOffer.sizeMB) MB.").font(.caption)
+            case .total: Text("As imagens e os PDFs enviados ao agente somam no máximo \(FileOffer.totalMB) MB.").font(.caption)
+            case nil: option
+            }
+        }
+        .foregroundStyle(Theme.text2)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+    }
+
+    private var title: Text {
+        let names = offer.agents.map(\.name).formatted(.list(type: .and))
+        return Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)")
+    }
+
+    private var option: some View {
+        Button { draft.leave = on ? nil : offer.leave } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 20)).foregroundStyle(on ? Theme.accent : Theme.text3)
+                VStack(alignment: .leading, spacing: 2) {
+                    title.font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                    if on { Text(hint).font(.caption) }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // A switch, which says that it is off too.
+        .accessibilityRepresentation {
+            Toggle(isOn: Binding(get: { on }, set: { draft.leave = $0 ? offer.leave : nil })) { title }.accessibilityHint(hint)
+        }
+    }
+}
 
 extension UIImage {
     func resized(maxSide: CGFloat) -> UIImage {
@@ -918,20 +815,21 @@ extension UIImage {
 
 
 /// Takes the view along while the reply being written grows, only when the person is at the end:
-/// someone reading further up isn't pulled down. Only this redraws as the words arrive.
+/// someone reading further up isn't pulled down. Only this redraws as the words arrive. iOS 17 can't
+/// tell where the person is reading, so there the view stays where it is.
 private struct FollowTail: View {
     let live: LiveText
     let atBottom: Bool
     let proxy: ScrollViewProxy
     var body: some View {
         Color.clear
-            .onChange(of: live.text) { if atBottom { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: live.text) { if #available(iOS 18.0, *), atBottom { proxy.scrollTo("end", anchor: .bottom) } }
     }
 }
 
 /// Whether the end of the conversation is on screen, from where the scroll is (iOS 18), and the
 /// view kept there while what's below grows (a reply, a picture that loads). iOS 17 can't read the
-/// scroll: there the view follows the end always.
+/// scroll: there only a new message takes the view to the end.
 private struct FollowsEnd: ViewModifier {
     @Binding var atBottom: Bool
     let proxy: ScrollViewProxy

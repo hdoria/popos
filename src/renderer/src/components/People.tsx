@@ -10,6 +10,7 @@ import type { PairingLink } from '../../../shared/servers'
 import { serves } from '../served'
 import { isRepeat } from '../repeat-click'
 import { useMyDevices } from '../use-my-devices'
+import { useRowFocus } from '../use-row-focus'
 import {
   accountEnabled,
   amAdmin,
@@ -441,11 +442,15 @@ export function PhoneCard(): ReactNode {
   )
 }
 
+// A device by the name it was given; the one an invite's link made has none of its own.
+const nameOf = (d: Pick<Device, 'label'>): string => (d.label === 'convite' ? L('ui.people.browserFromTheInvite') : d.label)
+
 // Each browser, desktop or phone has a device key the signed-in person can revoke.
 // One that never signed in was made by something that opened a pairing link before its person did
 // (a chat's preview, say). `lead`: the line above the list; `refresh`: fetch again when it changes.
 export function MyDevices({ count, lead, refresh }: { count: number; lead?: string; refresh?: unknown }): ReactNode {
   const { devices: list, retry, disconnect: signOut } = useMyDevices(refresh ?? count)
+  const { row, title } = useRowFocus<HTMLParagraphElement>()
   // One try at a time for each device: a second click asks nothing more, until the person says no or the try fails. One
   // that is out never comes back under the same id. The others stay free: whoever lost two is in a hurry for both.
   const leavingRef = useRef(new Set<string>())
@@ -475,20 +480,34 @@ export function MyDevices({ count, lead, refresh }: { count: number; lead?: stri
     } catch (error) {
       toast(message(error))
       free()
+      return
+    }
+    // Leaving the one I am on ends this page, which then says so itself.
+    if (d.current !== true) {
+      toast(L('ui.leve.team.sharedDevices.devicenameIsSignedOutOfYour', { deviceName: nameOf(d) }))
     }
   }
   return (
     <>
-      <p className="muted small">{lead ?? L('ui.people.youreSignedInOnCountDevices', { count })}</p>
+      <p ref={title} className="muted small my-devices__lead" tabIndex={-1}>
+        {lead ?? L('ui.people.youreSignedInOnCountDevices', { count })}
+      </p>
       {retry && <LoadFailed retry={retry} />}
       {!list && !retry && <p role="status" className="muted small">{L('ui.account.loading')}</p>}
       {list && list.length > 0 && (
         <div className="table">
           {list.map((d) => (
-            <div key={d.id} className="table__row">
+            <div
+              key={d.id}
+              ref={row}
+              className="table__row my-devices__row"
+              role="group"
+              aria-label={d.current === true ? `${nameOf(d)} ${L('ui.people.thisOne')}` : nameOf(d)}
+              tabIndex={-1}
+            >
               <div className="grow person-row__who">
                 <span>
-                  <strong>{d.label === 'convite' ? L('ui.people.browserFromTheInvite') : d.label}</strong>
+                  <strong>{nameOf(d)}</strong>
                   {d.current && <span className="muted"> {L('ui.people.thisOne')}</span>}
                 </span>
                 <span className="muted small">

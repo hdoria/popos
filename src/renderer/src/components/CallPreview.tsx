@@ -5,23 +5,26 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
-import type { Conversation } from "../../../shared/types";
+import type { Agent, Conversation } from "../../../shared/types";
 import {
   cameraOffered,
   devicesOf,
   keepWants,
   lastWants,
   listen,
+  onCameraOff,
   troubleOf,
 } from "../call-devices";
 import type { DeviceKind, Trouble } from "../call-devices";
 import { enterCall, useMine } from "../call-room";
 import { useCallIn } from "../calls";
 import { conversationTitle, initials, useStore, youPerson } from "../store";
+import { useAgentOf } from "./CallAgent";
 import { CallSwitch, CallTrouble } from "./CallSwitch";
 import { Modal } from "./Modal";
 import { PersonAvatar } from "./PersonPicture";
 import { Select } from "./Select";
+import { AgentAvatar } from "./ui";
 
 import "../calls.css";
 
@@ -144,6 +147,36 @@ const Devices = ({
     />
   );
 
+// What the preview shows: the agent being called, or how this person looks.
+const Face = ({
+  agent,
+  camera,
+}: {
+  agent: Agent | undefined;
+  camera: MediaStream | undefined;
+}): ReactNode => {
+  const you = useStore(youPerson);
+  if (agent) {
+    return (
+      <span aria-hidden="true">
+        <AgentAvatar agent={agent} size={72} still />
+      </span>
+    );
+  }
+  return camera ? (
+    <OwnPicture stream={camera} />
+  ) : (
+    <>
+      <PersonAvatar
+        id={you?.id}
+        initials={initials(you?.name ?? "")}
+        size={72}
+      />
+      <span className="small">{L("ui.calls.cameraIsOff")}</span>
+    </>
+  );
+};
+
 export const CallPreview = ({
   conversation,
   onClose,
@@ -152,10 +185,13 @@ export const CallPreview = ({
   onClose: () => void;
 }): ReactNode => {
   const { id: conversationId, pair } = conversation;
+  const agent = useAgentOf(conversationId);
+  // An agent hears, and sees nothing.
+  const seen = agent === undefined;
+  const toOne = pair === true || !seen;
   const call = useCallIn(conversationId);
   const mine = useMine();
   const title = useStore((s) => conversationTitle(s, conversation));
-  const you = useStore(youPerson);
   const [wants, setWants] = useState(lastWants);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string>();
@@ -167,12 +203,20 @@ export const CallPreview = ({
     },
     []
   );
+  useEffect(
+    () =>
+      // Nobody is in a call yet, and nobody sees that they are heard.
+      onCameraOff(() => {
+        setWants((now) => ({ ...now, camera: false, microphone: false }));
+      }),
+    []
+  );
   const microphone = useDevice(
     "microphone",
     wants.microphone,
     wants.microphoneId
   );
-  const camera = useDevice("camera", wants.camera, wants.cameraId);
+  const camera = useDevice("camera", seen && wants.camera, wants.cameraId);
   const enter = async (): Promise<void> => {
     setBusy(true);
     setRefusal(undefined);
@@ -184,7 +228,7 @@ export const CallPreview = ({
         call ? { callId: call.id } : { conversationId },
         {
           ...wants,
-          camera: wants.camera && camera.trouble === undefined,
+          camera: seen && wants.camera && camera.trouble === undefined,
           microphone: wants.microphone && microphone.trouble === undefined,
         },
         given.signal
@@ -203,7 +247,7 @@ export const CallPreview = ({
   let go = L("ui.calls.start");
   if (call) {
     go = L("ui.calls.enter");
-  } else if (pair === true) {
+  } else if (toOne) {
     go = L("ui.calls.call");
   }
   return (
@@ -211,24 +255,13 @@ export const CallPreview = ({
       className="call-preview"
       onClose={onClose}
       title={
-        pair === true
+        toOne
           ? L("ui.calls.withName", { name: title })
           : L("ui.calls.inChannel", { name: title })
       }
     >
       <div className="call-preview__picture">
-        {camera.stream ? (
-          <OwnPicture stream={camera.stream} />
-        ) : (
-          <>
-            <PersonAvatar
-              id={you?.id}
-              initials={initials(you?.name ?? "")}
-              size={72}
-            />
-            <span className="small">{L("ui.calls.cameraIsOff")}</span>
-          </>
-        )}
+        <Face agent={agent} camera={camera.stream} />
         <div className="call-preview__switches">
           <CallSwitch
             kind="microphone"
@@ -237,14 +270,16 @@ export const CallPreview = ({
               setWants({ ...wants, microphone: on });
             }}
           />
-          <CallSwitch
-            disabled={!cameraOffered()}
-            kind="camera"
-            on={wants.camera}
-            onChange={(on) => {
-              setWants({ ...wants, camera: on });
-            }}
-          />
+          {seen && (
+            <CallSwitch
+              disabled={!cameraOffered()}
+              kind="camera"
+              on={wants.camera}
+              onChange={(on) => {
+                setWants({ ...wants, camera: on });
+              }}
+            />
+          )}
         </div>
       </div>
       {microphone.stream && <Level stream={microphone.stream} />}
@@ -266,7 +301,8 @@ export const CallPreview = ({
       />
       <CallTrouble kind="microphone" trouble={microphone.trouble} />
       <CallTrouble kind="camera" trouble={camera.trouble} />
-      {!cameraOffered() && (
+      {!seen && <p className="small">{L("ui.calls.agentPrivacy")}</p>}
+      {seen && !cameraOffered() && (
         <p className="muted small">{L("ui.calls.noCameraInTheApp")}</p>
       )}
       {pair === true && !call && (

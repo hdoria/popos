@@ -31,6 +31,8 @@ import {
   toast,
   useStore,
 } from "../store";
+import { AgentSeat, useAgentOf } from "./CallAgent";
+import { Missing, useArrived } from "./CallMissing";
 import { CallSwitch, CallTrouble } from "./CallSwitch";
 import { PersonAvatar } from "./PersonPicture";
 import { Icon } from "./ui";
@@ -67,33 +69,6 @@ const Picture = ({
       ref={video}
     />
   );
-};
-
-// In the call, and not in its media: coming in, until it takes too long. Since
-// when, for each time someone came in: drawn again, it counts on. By this page's
-// own clock, which may not agree with the server's.
-const COMING_MS = 10_000;
-const missedSince = new Map<string, number>();
-const missedFor = (entry: string): number => {
-  const now = performance.now();
-  const since = missedSince.get(entry) ?? now;
-  missedSince.set(entry, since);
-  return now - since;
-};
-const Missing = ({ entry }: { entry: string }): ReactNode => {
-  const [late, setLate] = useState(() => missedFor(entry) >= COMING_MS);
-  useEffect(() => {
-    const timer = setTimeout(
-      () => {
-        setLate(true);
-      },
-      Math.max(0, COMING_MS - missedFor(entry))
-    );
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [entry]);
-  return late ? L("ui.calls.noLine") : L("ui.calls.connecting");
 };
 
 const Marks = ({
@@ -135,11 +110,7 @@ const Person = ({
   const entry =
     "joinedAt" in person ? `${callId}/${id}/${person.joinedAt}` : undefined;
   const here = seat !== undefined;
-  useEffect(() => {
-    if (here && entry !== undefined) {
-      missedSince.delete(entry);
-    }
-  }, [entry, here]);
+  useArrived(entry, here);
   // While this page has no line of its own, it knows nothing of theirs.
   const missing = line === "on" && !here ? entry : undefined;
   return (
@@ -167,7 +138,11 @@ const Person = ({
             {missing === undefined ? (
               L("ui.calls.unheard")
             ) : (
-              <Missing entry={missing} key={missing} />
+              <Missing
+                entry={missing}
+                key={missing}
+                never={L("ui.calls.noLine")}
+              />
             )}
           </span>
         )}
@@ -206,21 +181,22 @@ const shownScreen = ({
     : { id: shown, picture };
 };
 
-const YourShare = (): ReactNode => (
-  <p className="call-sharing small">
-    <Icon name="screen" size={14} />
-    <span role="status">{L("ui.calls.youShare")}</span>
-    <button
-      className="btn btn--sm"
-      onClick={() => {
-        void share(false);
-      }}
-      type="button"
-    >
-      {L("ui.calls.stop")}
-    </button>
-  </p>
-);
+const YourShare = ({ own }: { own: Seat | undefined }): ReactNode =>
+  own?.screen && (
+    <p className="call-sharing small">
+      <Icon name="screen" size={14} />
+      <span role="status">{L("ui.calls.youShare")}</span>
+      <button
+        className="btn btn--sm"
+        onClick={() => {
+          void share(false);
+        }}
+        type="button"
+      >
+        {L("ui.calls.stop")}
+      </button>
+    </p>
+  );
 
 // Who came in and who left, for whoever doesn't see the faces change.
 const Comings = ({ people }: { people: readonly CallPerson[] }): ReactNode => {
@@ -262,6 +238,13 @@ const lineWords = (line: Mine["line"], alone: boolean): string | undefined =>
     retrying: L("ui.calls.retrying"),
   })[line];
 
+const awayWords = (line: Mine["line"], toAgent: boolean): string => {
+  if (line === "elsewhere") {
+    return L("ui.modal.close");
+  }
+  return toAgent ? L("ui.calls.hangUp") : L("ui.calls.leave");
+};
+
 // What the server refuses is said, in its own words.
 const run = async (work: () => Promise<void>): Promise<void> => {
   try {
@@ -282,7 +265,13 @@ const tellStillOpen = (callId: string): void => {
   }
 };
 
-const Controls = ({ mine }: { mine: Mine }): ReactNode => {
+const Controls = ({
+  mine,
+  toAgent,
+}: {
+  mine: Mine;
+  toAgent: boolean;
+}): ReactNode => {
   const { callId, line, seats, silent } = mine;
   const you = useStore((s) => s.you);
   const own = seats.get(you);
@@ -317,17 +306,20 @@ const Controls = ({ mine }: { mine: Mine }): ReactNode => {
           void flip("microphone", on);
         }}
       />
-      <CallSwitch
-        disabled={
-          turning.has("camera") || line === "connecting" || !cameraOffered()
-        }
-        kind="camera"
-        on={own?.picture !== undefined}
-        onChange={(on) => {
-          void flip("camera", on);
-        }}
-      />
-      {screenOffered() && (
+      {/* An agent hears, and sees nothing. */}
+      {!toAgent && (
+        <CallSwitch
+          disabled={
+            turning.has("camera") || line === "connecting" || !cameraOffered()
+          }
+          kind="camera"
+          on={own?.picture !== undefined}
+          onChange={(on) => {
+            void flip("camera", on);
+          }}
+        />
+      )}
+      {!toAgent && screenOffered() && (
         <CallSwitch
           disabled={turning.has("screen") || line !== "on"}
           kind="screen"
@@ -419,7 +411,8 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   }, [wide]);
   const [busy, setBusy] = useState(false);
   const people = call?.people ?? [];
-  const words = lineWords(line, people.length === 1);
+  const agent = useAgentOf(conversationId);
+  const words = lineWords(line, people.length === 1 && agent === undefined);
   const out = line === "lost" || line === "elsewhere";
   useEffect(() => (out ? undefined : stayAwake()), [out]);
   const you = useStore((s) => s.you);
@@ -429,7 +422,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
     out
   );
   // In it from another page, there is nothing to leave here.
-  const away = line === "elsewhere" ? L("ui.modal.close") : L("ui.calls.leave");
+  const away = awayWords(line, agent !== undefined);
   const comeBack = async (): Promise<void> => {
     setBusy(true);
     await run(async () => {
@@ -439,7 +432,9 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   };
   return (
     <section
-      aria-label={L("ui.calls.yourCall")}
+      aria-label={
+        agent ? L("ui.calls.withName", { name: title }) : L("ui.calls.yourCall")
+      }
       className={stageLook(wide, screen !== undefined)}
       ref={stage}
       tabIndex={-1}
@@ -481,7 +476,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
           </button>
         ) : (
           <>
-            <Controls mine={mine} />
+            <Controls mine={mine} toAgent={agent !== undefined} />
             <button
               aria-label={wide ? L("ui.calls.shrink") : L("ui.calls.expand")}
               className="call-switch is-plain"
@@ -510,7 +505,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
       <CallTrouble kind="microphone" trouble={trouble.microphone} />
       <CallTrouble kind="camera" trouble={trouble.camera} />
       <CallTrouble kind="screen" trouble={trouble.screen} />
-      {seats.get(you)?.screen && <YourShare />}
+      <YourShare own={seats.get(you)} />
       {screen && <Screen key={screen.id} {...screen} />}
       {!out && (
         <ul
@@ -525,6 +520,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
               seat={seats.get(person.id)}
             />
           ))}
+          {agent && <AgentSeat agent={agent} mine={mine} />}
         </ul>
       )}
     </section>

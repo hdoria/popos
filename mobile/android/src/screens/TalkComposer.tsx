@@ -6,15 +6,17 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { stopReading } from '../app/ReadAloud';
+import { type FileLeave, type GivenLeave, stands } from '../core/AgentFiles';
 import { Attach } from '../core/Attach';
-import { Author } from '../core/Models';
 import { useTabShown } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
 import { AgentFace, PersonFace } from '../ui/Components';
 import { Field, Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { alpha, body, useTheme } from '../ui/Theme';
-import { AnimatedVisibility, DropdownMenu, MenuItem, Spinner, keepInWiki, useHapticFeedback } from './Chat';
+import { AnimatedVisibility, DropdownMenu, MenuItem, Spinner, useHapticFeedback } from './Chat';
+import { PausedMention } from './Paused';
+import { SendFiles } from './SendFiles';
 import { rememberDictation, type Dictation } from './TalkDictation';
 
 /** A photo ready to go with a message: as the agents get it (a JPEG, base64), and its thumbnail. A file that isn't a photo too, as it is. */
@@ -63,25 +65,37 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
   const [images, setImages] = useState<Picked[]>(() => store.offline.draft(conversationId,thread).images);
   const [docs, setDocs] = useState<Picked[]>(() => store.offline.draft(conversationId,thread).docs);
   useEffect(()=>{
-    if (store.phase === 'signedOut') return;
-    try {store.offline.saveDraft(conversationId,thread,{images,docs})}
-    catch {store.problem=t('Não consegui guardar os anexos neste aparelho.')}
+    store.keepMedia(conversationId,thread,{images,docs});
   },[store,conversationId,thread,images,docs]); // files that aren't photos, going with the message
   const dictation = rememberDictation();
   const [attach, setAttach] = useState(false);
   const attachAnchor = useRef<ComponentRef<typeof View>>(null);
   const [sending, setSending] = useState<string | null>(null); // a file going up, by name
-  const [kept, setKept] = useState<ReadonlySet<string>>(new Set()); // replies handed to the wiki from here
   const [loadingPhotos, setLoadingPhotos] = useState(0); // photos still being read
   const [readingFiles, setReadingFiles] = useState(false);
+
+  // The leave for the agents to have the files is for one message, exactly as the person saw it: these files, in this
+  // conversation, to these agents. Anything else takes it back for good.
+  const [given, setGiven] = useState<GivenLeave | null>(null);
+  const attached = images.length > 0 || docs.length > 0;
+  const held = [images, docs, conversationId, thread, store];
+  const offerNow = () => store.fileOffer(text, conversationId, [...images, ...docs]);
+  const offer = offerNow();
+  const allowed = stands(given, offer?.leave ?? null, held);
+  useEffect(() => { if (given !== null && !allowed) setGiven(null); }, [given, allowed]);
+  // Whether the agents have a computer to open any file on.
+  useEffect(() => { if (attached) void store.computers.read(); }, [attached, store]);
+  const sentOnce = useRef<Picked[] | null>(null);
 
   // The latest of each, for what finishes later (a send, a file read).
   const latest = useRef({ text, images, docs });
   latest.current = { text, images, docs };
 
-  // Away from the screen (another one over it, another tab), the dictation stops, as leaving it does.
+  // Away from the screen (another one over it, another tab), the dictation stops and the leave is taken back, as leaving it does.
   useEffect(() => {
-    if (!shownNow) dictation.stop();
+    if (shownNow) return;
+    dictation.stop();
+    setGiven(null);
   }, [shownNow, dictation]);
 
   const canSend = text.trim().length > 0 || images.length > 0 || docs.length > 0;
@@ -165,20 +179,16 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
   };
 
   const send = () => {
-    if (busy || !canSend) return;
+    // A second tap before the next drawing finds the photos of the message that went: each message has a list of its own.
+    if (busy || !canSend || sentOnce.current === images) return;
     dictation.stop();
-    if (!store.enqueue(conversationId, thread, text.trim(), { images, docs })) return;
+    const now: FileLeave | null = offerNow()?.leave ?? null;
+    if (!store.enqueue(conversationId, thread, text.trim(), { images, docs }, allowed && stands(given, now, held) ? now : null)) return;
+    sentOnce.current = images;
     haptic.performHapticFeedback('contextClick');
     setText(''); setImages([]); setDocs([]);
     store.keepDraft('',conversationId,thread);
   };
-
-  // The conversation's last word, when it's an agent's finished reply nobody kept yet.
-  let keepable = null;
-  if (thread == null && text.length === 0 && images.length === 0 && docs.length === 0) {
-    const m = store.last(conversationId);
-    if (m != null && Author.agentId(m.author) != null && m.run?.status === 'done' && m.text.length > 0 && !kept.has(m.id)) keepable = m;
-  }
 
   // What's typed after the last @, while it's being typed.
   let mentionQuery: string | null = null;
@@ -219,25 +229,13 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
     // Someone of the team too, with a server shared by several people: @ana asks Ana.
     const people = store.people.filter((p) => p.id !== store.you && p.handle.length > 0 && (q.length === 0 || p.handle.startsWith(q) || p.name.toLowerCase().startsWith(q))).slice(0, 4);
     suggestions = (
+      <>
+      {options.length > 0 ? <PausedMention conversationId={conversationId} threadRootId={thread} /> : null}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 12, gap: 8 }}>
         {options.map((a) => <MentionChip key={`agent-${a.id}`} name={a.name} face={<AgentFace agent={a} size={24} />} onClick={() => mention(a.handle)} />)}
         {people.map((p) => <MentionChip key={`person-${p.id}`} name={p.name} face={<PersonFace person={p} size={24} />} onClick={() => mention(p.handle)} />)}
       </ScrollView>
-    );
-  } else if (keepable != null) {
-    const m = keepable;
-    // What to do with the reply that just came: hand it to the wiki.
-    suggestions = (
-      <View style={{ alignSelf: 'stretch', paddingHorizontal: 12, flexDirection: 'row' }}>
-        <Pressable
-          onPress={() => { setKept(new Set([...kept, m.id])); keepInWiki(m, store, haptic); }}
-          accessibilityRole="button"
-          style={{ minHeight: 36, borderRadius: 18, overflow: 'hidden', backgroundColor: T.panel, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}
-        >
-          <Icon name={Icons.AutoMirrored.Rounded.LibraryBooks} size={16} color={T.text} />
-          <Text style={[body(13, 'semibold'), { color: T.text }]}>{t('Guardar na wiki')}</Text>
-        </Pressable>
-      </View>
+      </>
     );
   }
 
@@ -252,7 +250,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
               <Text style={[body(13),{color:T.text2}]}>{p.state==='sending'?t('Enviando…'):p.state==='queued'?t('Na fila'):t('Não enviado')}</Text>
               {p.state==='failed'&&<Pressable accessibilityRole="button" onPress={()=>store.retryPending(p)}><Text style={{color:T.accent}}>{t('Tentar novamente')}</Text></Pressable>}
               {p.state!=='sending'&&<Pressable accessibilityRole="button" onPress={()=>Alert.alert(t('Descartar mensagem?'),undefined,[{text:t('Cancelar')},{text:t('Descartar'),onPress:()=>store.removePending(p)}])}><Text style={{color:T.danger}}>{t('Descartar')}</Text></Pressable>}
-              {p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>{setText(p.text);setImages(p.images);setDocs(p.docs);store.removePending(p)}}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
+              {p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>{setText(p.text);setImages([...p.images]);setDocs([...p.docs]);store.removePending(p)}}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
             </View>
           </View>)}</ScrollView>}
       {suggestions}
@@ -305,6 +303,7 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
           ))}
         </ScrollView>
       ) : null}
+      {offer !== null ? <SendFiles offer={offer} on={allowed} onChange={(on) => setGiven(on && offer.leave !== null ? { leave: offer.leave, files: held } : null)} /> : null}
       <View style={{ alignSelf: 'stretch', paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
         <View ref={attachAnchor} collapsable={false} style={{ paddingBottom: 2 }}>
           <Pressable

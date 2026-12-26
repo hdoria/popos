@@ -1,6 +1,8 @@
 import { type Http, type HttpBody, type HttpStream, Http as HttpDefault, queryComponent } from './Http'
 import { CancellationError, delay, L } from './L'
+import { type SignInEnd, SignInReturn } from './Connections'
 import { type DecodableLike, type JSON, at, decoder, encodeJSON, obj, parseJSON, plain } from './Models'
+import { Pairing } from './Pairing'
 import { Pin } from './Pin'
 import { Incoming, Request, SSEParser } from './Wire'
 
@@ -28,6 +30,11 @@ export class Link {
   static readonly OPENING = 15_000
   /** How long a call waits for its answer, in milliseconds, while nothing says it is on its way. */
   static readonly ANSWER = 60_000
+  /**
+   * The same for a call that takes the server longer. A draft may wait for its turn behind every
+   * other answer of a subscription (waitLimit in src/core/ai/call-time.ts), then for its own time.
+   */
+  private static readonly LONGER: Readonly<Record<string, number>> = { draftAgent: 600_000 }
 
   /**
    * Coming back to the app: whether the line it had is taken for dead without asking. Away for
@@ -336,7 +343,9 @@ export class Link {
     try {
       return await this.post(method, params)
     } catch (e) {
-      if (!(e instanceof Link.Failure.Gone)) throw e
+      // Files a person let some agents have wait for the new line's state, which says who the message calls now: whoever
+      // sent it checks it again.
+      if (!(e instanceof Link.Failure.Gone) || params.shareFiles === true) throw e
       // The line it named was gone (the app slept): it never reached the core, so once more
       // on the new line is safe.
       try {
@@ -351,6 +360,8 @@ export class Link {
   private async post(method: string, params: Record<string, JSON>): Promise<JSON | null> {
     for (let i = 0; i < 50; i++) {
       if (this.client !== null) break
+      // Files a person let some agents have go only on the line whose state said who the message calls.
+      if (params.shareFiles === true) throw new Link.Failure.Gone()
       await delay(100)
     }
     const answer = new Deferred<JSON | null>()
@@ -386,10 +397,11 @@ export class Link {
       }
     })()
     const asked = now()
+    const patience = Link.LONGER[method] ?? this.patience
     const giveUp = () => {
       if (!this.waiting.has(id)) return // answered, or its line ended
       const last = Math.max(asked, this.movedAt, method === 'snapshot' ? this.waitedAt : asked)
-      const left = last + this.patience - now()
+      const left = last + patience - now()
       if (left > 0) {
         unref(setTimeout(giveUp, left))
         return
@@ -398,7 +410,7 @@ export class Link {
       this.snapshots.delete(id)
       this.answer(id, new Link.Failure.Timeout())
     }
-    unref(setTimeout(giveUp, this.patience))
+    unref(setTimeout(giveUp, patience))
     return answer.promise
   }
 
@@ -443,6 +455,25 @@ export class Link {
     }
     if (path === null) throw new Link.Failure.Refused(L.t('Não consegui enviar o arquivo.'))
     return path
+  }
+
+  /**
+   * Finishes a service's sign-in that came back by the browser, with this phone's key. Only on the server it was
+   * started on; the server trades the code with the service meanwhile, and the code goes in no error of ours.
+   */
+  async finishSignIn(back: SignInReturn, language: string): Promise<SignInEnd> {
+    if (Pairing.origin(this.origin) !== back.origin) return { kind: 'inDoubt' }
+    try {
+      const r = await this.http.request({
+        method: 'GET',
+        url: this.base + SignInReturn.path(back),
+        headers: { ...this.signed(), Accept: 'application/json', 'Accept-Language': language },
+        timeout: 60_000,
+      })
+      return SignInReturn.finished(r.status, r.text)
+    } catch {
+      return { kind: 'inDoubt' }
+    }
   }
 
   private answer(id: number, failure: Link.Failure): void {

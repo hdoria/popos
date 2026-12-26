@@ -11,21 +11,27 @@ import type { LinkRead } from '../core/postgres/wiki-sources'
 import type { DestinationRules } from '../shared/destinations'
 import { L } from '../shared/lang'
 import type { Give, Turns } from './opening-turns'
-import { READER_LIMITS } from './reader-process'
+import { FETCHED, OPEN, READER_LIMITS } from './reader-process'
 
-// Of all the readers here, links and files alike: what these may hold together, the server's container can spare.
+// Of all the readers here, links and files alike, where no server says otherwise.
 const AT_ONCE = 2
 // Characters kept of an answer. The reader already cuts the text shorter than this (wiki-extract.ts), but what it read
 // may have been made to take it over.
 const MOST = { title: 1000, text: 500_000 }
 let reading = 0
 const waiting: (() => void)[] = []
+// Processes a server's readers have, or are about to: a page being downloaded, and what is read in its turn. For a
+// moment a page counts as both, when its turn came.
+let processes = 0
 
 // What a reading waits on besides the other readers: a turn of the server's heavy work, which is the same turn an
-// opening takes, and room in the server's memory (opening-room.ts). `waitMs`: how long it waits for both before
-// its person is told that the readers are busy.
+// opening takes, and room in the server's memory (opening-room.ts). A page is downloaded before its turn, in a place
+// of its own (`download`), so a slow site keeps nobody else waiting. `waitMs`: how long it waits for all of them
+// before its person is told that the readers are busy.
 export interface ReaderLeave {
-  room: () => boolean
+  download: () => Promise<Give>
+  // `alone`: whether no other reader has a process now.
+  room: (alone: boolean) => boolean
   turn: () => Promise<Give>
   waitMs: number
 }
@@ -45,12 +51,21 @@ export const readersWaitOn = (asked: ReaderLeave): (() => void) => {
 // reading at a time for the whole server. No person's id has this form.
 const READING = '(reading)'
 
-// What a server's readers wait on: `room`, and one of the turns its openings take.
-export const serverReadings = (openings: Turns, o: { room: () => boolean; turnMs: number; waitMs: number }): ReaderLeave => ({
-  room: o.room,
-  turn: async () => await openings.take(READING, o.turnMs),
-  waitMs: o.waitMs
-})
+// What a server's readers wait on: `room`, one of the turns its openings take, and for a page first one of the places
+// of `downloads`.
+export const serverReadings = (openings: Turns, o: { downloads: Turns; room: ReaderLeave['room']; turnMs: number; waitMs: number }): ReaderLeave => {
+  let pages = 0
+  return {
+    // Each under a name of its own, since the places go one at a time for each name.
+    download: async () => {
+      pages += 1
+      return await o.downloads.take(String(pages), o.turnMs)
+    },
+    room: o.room,
+    turn: async () => await openings.take(READING, o.turnMs),
+    waitMs: o.waitMs
+  }
+}
 
 const LOOK_MS = 250
 const pause = async (ms: number): Promise<void> => {
@@ -70,8 +85,8 @@ const givenBack = async (turn: Promise<Give>): Promise<void> => {
 const leftBy = (signal?: AbortSignal): boolean => signal?.aborted === true
 
 // A turn, unless it takes longer than until `end`: then it is given back as soon as it comes.
-async function turnBy(asked: ReaderLeave, end: number, signal?: AbortSignal): Promise<Give | undefined> {
-  const turn = asked.turn()
+async function turnBy(take: () => Promise<Give>, end: number, signal?: AbortSignal): Promise<Give | undefined> {
+  const turn = take()
   const late = Symbol('late')
   let left: (() => void) | undefined
   // oxlint-disable-next-line promise/avoid-new -- settled by an event: whoever asked for the reading left
@@ -95,22 +110,28 @@ async function turnBy(asked: ReaderLeave, end: number, signal?: AbortSignal): Pr
   return undefined
 }
 
-// The server's leave to read now: what gives its turn back. Undefined: nobody waits any more. Refused with `busy`
-// when there was no turn or no room until `end`.
-async function admitted(busy: () => Refusal, end: number, signal?: AbortSignal): Promise<Give | undefined> {
-  const asked = leave
-  if (asked === undefined) {
-    return () => {
-      // No server here: no turn to give back.
-    }
+// Counts one more process until its turn is given back.
+const withProcess = (give: Give): Give => {
+  processes += 1
+  let given = false
+  return (unused) => {
+    processes -= given ? 0 : 1
+    given = true
+    give(unused)
   }
+}
+
+// The server's leave to go on now, with a turn of `take`: what gives it back. Undefined: nobody waits any more.
+// Refused with `busy` when there was no turn or no room until `end`. `own`: how many of the processes are its own.
+async function admitted({ room: roomFor }: ReaderLeave, own: number, take: () => Promise<Give>, busy: () => Refusal, end: number, signal?: AbortSignal): Promise<Give | undefined> {
+  const room = (): boolean => roomFor(processes === own)
   for (;;) {
     if (signal?.aborted === true) {
       return undefined
     }
-    if (asked.room()) {
+    if (room()) {
       // oxlint-disable-next-line no-await-in-loop -- one try after another, until there is room when its turn comes
-      const give = await turnBy(asked, end, signal)
+      const give = await turnBy(take, end, signal)
       if (give === undefined) {
         // Whoever left is told nothing: busy is for someone who still waits.
         if (leftBy(signal)) {
@@ -119,8 +140,9 @@ async function admitted(busy: () => Refusal, end: number, signal?: AbortSignal):
         throw busy()
       }
       // Its turn may have come after the room went.
-      if (asked.room()) {
-        return give
+      if (room()) {
+        // Counted in the same step as it was looked at, so no two are let in as the only one.
+        return withProcess(give)
       }
       give()
     }
@@ -173,6 +195,185 @@ async function inTurn<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<
 
 export type ReadRequest = { name: string; data: Uint8Array } | { url: string; destinations: DestinationRules }
 
+// One reading, as the reader it is given to has it.
+interface Reading {
+  entry: string | URL
+  request: ReadRequest
+  signal?: AbortSignal | undefined
+  // Whether it may still be read, asked when its turn comes, and for a page also when its place to be downloaded does.
+  stands?: (() => Promise<boolean>) | undefined
+  timeout: number
+  // What its person is told when the readers are busy.
+  words: string
+}
+
+// Its language, and the certificates the operator told Node to trust: a thread had the server's.
+const HANDED = ['NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA']
+const readerEnv = (): NodeJS.ProcessEnv => ({
+  TUCANO_LOCALE: process.env['TUCANO_LOCALE'] ?? 'pt',
+  ...Object.fromEntries(HANDED.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])))
+})
+
+interface Reader {
+  // Tells it something, and what it says next. Null or undefined: it ended, took longer than `ms`, or nobody waits any more.
+  ask: (message: ReadRequest | typeof OPEN, ms: number) => Promise<unknown>
+  end: () => Promise<void>
+  // Aborted once it ended by itself, or never started.
+  gone: AbortSignal
+}
+
+function startReader({ entry, signal }: Pick<Reading, 'entry' | 'signal'>): Reader {
+  const { heapMb, youngMb } = READER_LIMITS
+  const reader = spawn(process.execPath, [`--max-old-space-size=${heapMb}`, `--max-semi-space-size=${youngMb}`, entry instanceof URL ? fileURLToPath(entry) : entry], {
+    env: readerEnv(),
+    serialization: 'advanced',
+    // Library warnings can contain document text or a private URL.
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    windowsHide: true
+  })
+  const gone = new AbortController()
+  const left = (): void => {
+    gone.abort()
+  }
+  // Any time, also between two questions and after the answer: one nobody listens to would end the server.
+  reader.on('error', left)
+  reader.once('exit', left)
+  const ended = once(reader, 'exit').catch(() => null)
+  return {
+    ask: async (message, ms) => {
+      if (leftBy(signal) || leftBy(gone.signal)) {
+        return null
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let stop: (() => void) | undefined
+      try {
+        return await new Promise<unknown>((resolve) => {
+          // What the reader says when nothing came of it.
+          const failed = (): void => resolve(null)
+          timer = setTimeout(failed, ms)
+          stop = failed
+          signal?.addEventListener('abort', failed, { once: true })
+          reader.once('error', failed)
+          reader.once('exit', failed)
+          reader.once('message', resolve)
+          reader.send(message, (error) => {
+            if (error) {
+              failed()
+            }
+          })
+        })
+      } finally {
+        clearTimeout(timer)
+        if (stop) {
+          signal?.removeEventListener('abort', stop)
+        }
+      }
+    },
+    end: async () => {
+      // One that never started has nothing to wait for, and may not be killed: with no more files to open, Node would
+      // send the signal to process 0, which is the server and all it started.
+      if (reader.pid !== undefined) {
+        reader.kill('SIGKILL')
+        await ended
+      }
+    },
+    gone: gone.signal
+  }
+}
+
+const mayGoOn = async ({ stands }: Reading): Promise<boolean> => stands === undefined || (await stands())
+
+// From beginning to end, for a reading that has its turn.
+async function readWhole(r: Reading): Promise<unknown> {
+  if (!(await mayGoOn(r))) {
+    return undefined
+  }
+  const end = Date.now() + r.timeout
+  const reader = startReader(r)
+  try {
+    const said = await reader.ask(r.request, r.timeout)
+    return 'url' in r.request && said === FETCHED ? await reader.ask(OPEN, end - Date.now()) : said
+  } finally {
+    await reader.end()
+  }
+}
+
+async function fileOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
+  const turn = await admitted(asked, 0, asked.turn, () => new ReadersBusy(r.words), Date.now() + asked.waitMs, r.signal)
+  try {
+    return turn === undefined ? undefined : await readWhole(r)
+  } finally {
+    turn?.()
+  }
+}
+
+// A page takes its turn only to be opened, the part that takes memory. Until then its reader has a place among the
+// downloads, which are few: each is a process that holds up to the largest page. Downloading and opening have
+// `timeout` each, and the waits for the place and for the turn `waitMs` together. All of it takes no longer than one
+// wait and one `timeout`.
+async function pageOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
+  const began = Date.now()
+  const last = began + asked.waitMs + r.timeout
+  const place = await admitted(asked, 0, asked.download, () => new ReadersBusy(r.words), began + asked.waitMs, r.signal)
+  if (place === undefined) {
+    return undefined
+  }
+  const waited = Date.now() - began
+  let reader: Reader | undefined
+  let turn: Give | undefined
+  try {
+    if (!(await mayGoOn(r))) {
+      return undefined
+    }
+    reader = startReader(r)
+    const said = await reader.ask(r.request, r.timeout)
+    if (said !== FETCHED) {
+      return said
+    }
+    // Not ReadersBusy: the site was already asked for the page, and an agent may not ask it twice (web-use.ts). A reader
+    // that ended meanwhile, as when the memory did, has no page any more and leaves the line and its place.
+    const nobody = AbortSignal.any(r.signal === undefined ? [reader.gone] : [reader.gone, r.signal])
+    turn = await admitted(asked, 1, asked.turn, () => new Refusal(r.words), Date.now() + asked.waitMs - waited, nobody)
+    if (turn === undefined) {
+      return undefined
+    }
+    // From here on it counts as a reading, and the next page may be downloaded.
+    place()
+    // Access may have gone while it was downloaded or waited.
+    return (await mayGoOn(r)) ? await reader.ask(OPEN, Math.min(r.timeout, last - Date.now())) : undefined
+  } finally {
+    // Its memory is free before anyone takes its turn or its place.
+    await reader?.end()
+    turn?.()
+    place()
+  }
+}
+
+function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-document.js'), timeout = 20_000) {
+  let active = 0
+  return async (request: ReadRequest, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<unknown> => {
+    const asked = { entry, request, signal, stands, timeout, words: L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy') }
+    if (active >= 2) throw new ReadersBusy(asked.words)
+    active++
+    try {
+      if (leave === undefined) {
+        return await inTurn(async () => await readWhole(asked), signal)
+      }
+      // The server's turns are the line here, one reading at a time.
+      return await ('url' in request ? pageOnServer(leave, asked) : fileOnServer(leave, asked))
+    } catch (error) {
+      // Busy is said to whoever asked, like the other time it is.
+      if (error instanceof Refusal) {
+        throw error
+      }
+      // Starting or stopping the reader can also fail. Keep those details inside the server.
+      return undefined
+    } finally {
+      active--
+    }
+  }
+}
+
 export function documentReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
   return async (name: string, data: Buffer): Promise<string> => {
@@ -191,89 +392,5 @@ export function linkReader(entry?: string | URL, timeout?: number) {
     if (!page || typeof page !== 'object' || !('title' in page) || !('text' in page)) return undefined
     const { title, text } = page
     return typeof title === 'string' && typeof text === 'string' ? { title: title.slice(0, MOST.title), text: text.slice(0, MOST.text) } : undefined
-  }
-}
-
-function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-document.js'), timeout = 20_000) {
-  let active = 0
-  // `stands`: whether it may still be read, asked when its turn comes.
-  return async (request: ReadRequest, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<unknown> => {
-    const busy = (): Refusal => new ReadersBusy(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
-    if (active >= 2) throw busy()
-    active++
-    // Counted from when it was asked for, so the wait for the other readers is in it.
-    const end = Date.now() + (leave?.waitMs ?? 0)
-    try {
-      return await inTurn(async () => {
-        const give = await admitted(busy, end, signal)
-        try {
-          return give !== undefined && (stands === undefined || (await stands())) ? await readOnce(entry, request, timeout, signal) : undefined
-        } finally {
-          give?.()
-        }
-      }, signal)
-    } catch (error) {
-      // Busy is said to whoever asked, like the other time it is.
-      if (error instanceof Refusal) {
-        throw error
-      }
-      // Starting or stopping the reader can also fail. Keep those details inside the server.
-      return undefined
-    } finally {
-      active--
-    }
-  }
-}
-
-// Its language, and the certificates the operator told Node to trust: a thread had the server's.
-const HANDED = ['NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA']
-const readerEnv = (): NodeJS.ProcessEnv => ({
-  TUCANO_LOCALE: process.env['TUCANO_LOCALE'] ?? 'pt',
-  ...Object.fromEntries(HANDED.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])))
-})
-
-// `signal`: nobody waits for it any more, so its process ends there.
-async function readOnce(entry: string | URL, request: ReadRequest, timeout: number, signal?: AbortSignal): Promise<unknown> {
-  if (signal?.aborted === true) {
-    return undefined
-  }
-  const { heapMb, youngMb } = READER_LIMITS
-  const reader = spawn(process.execPath, [`--max-old-space-size=${heapMb}`, `--max-semi-space-size=${youngMb}`, entry instanceof URL ? fileURLToPath(entry) : entry], {
-    env: readerEnv(),
-    serialization: 'advanced',
-    // Library warnings can contain document text or a private URL.
-    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-    windowsHide: true
-  })
-  const ended = once(reader, 'exit').catch(() => null)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let stop: (() => void) | undefined
-  try {
-    return await new Promise<unknown>((resolve) => {
-      const failed = (): void => resolve(undefined)
-      timer = setTimeout(failed, timeout)
-      stop = failed
-      signal?.addEventListener('abort', failed, { once: true })
-      // Any time, also after the answer: one nobody listens to would end the server.
-      reader.on('error', failed)
-      reader.once('exit', failed)
-      reader.once('message', resolve)
-      reader.send(request, (error) => {
-        if (error) {
-          failed()
-        }
-      })
-    })
-  } finally {
-    clearTimeout(timer)
-    if (stop) {
-      signal?.removeEventListener('abort', stop)
-    }
-    // One that never started has nothing to wait for, and may not be killed: with no more files to open, Node would send
-    // the signal to process 0, which is the server and all it started.
-    if (reader.pid !== undefined) {
-      reader.kill('SIGKILL')
-      await ended
-    }
   }
 }

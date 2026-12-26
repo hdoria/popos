@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { Question } from '../core/Models';
+import { askedState } from '../core/Questions';
 import { Refusal, useStore } from '../app/Store';
 import { AgentFace, MarkdownView } from '../ui/Components';
 import { BigButton, Field, Icon, Icons, SoftButton } from '../ui/Design';
@@ -17,13 +18,11 @@ export function AskedRow({ question }: { question: Question }) {
   const T = useTheme();
   const agent = store.agent(question.agentId);
   const late = question.deadlineAt > 0 && question.deadlineAt < Date.now();
-  const headline = question.needsConfirm
-    ? t('quer perguntar a %@', store.name(question.askedTo))
-    : question.askedTo === store.you
-      ? question.requestedBy === store.you || question.requestedBy.length === 0
-        ? t('perguntou')
-        : t('perguntou a você')
-      : t('perguntou a %@', store.name(question.askedTo)); // someone I cover for, or late
+  const headline = question.askedTo === store.you
+    ? question.requestedBy === store.you || question.requestedBy.length === 0
+      ? t('perguntou')
+      : t('perguntou a você')
+    : t('perguntou a %@', store.name(question.askedTo)); // someone I cover for, or late
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <AgentFace agent={agent} size={40} />
@@ -40,7 +39,7 @@ export function AskedRow({ question }: { question: Question }) {
   );
 }
 
-/** Answering a question (or saying whether the agent may ask someone else), right here. */
+/** Answering a question, or closing it without an answer, right here. */
 export function AnswerSheet({ question, openConversation, onDismiss }: { question: Question; openConversation: (id: string) => void; onDismiss: () => void }) {
   const store = useStore();
   const T = useTheme();
@@ -50,11 +49,13 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  // Answered elsewhere (another phone, the page, someone covering): nothing left to do here.
-  const open = store.asked.some((q) => q.id === question.id);
+  // Answered elsewhere (another phone, the page, someone covering): nothing left to do here. After an access
+  // that changed, only what was typed stays until the inbox is read again and says whether the question does.
+  const now = askedState(store.asked, question.id, store.inboxKnown);
+  const open = now === 'open';
   useEffect(() => {
-    if (!open) onDismiss();
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (now === 'over') onDismiss();
+  }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
 
   let context: string;
   {
@@ -80,11 +81,11 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
     });
   };
 
-  const decide = (ok: boolean) => {
+  const dismissQuestion = () => {
     setBusy(true);
     store.launch(async () => {
       try {
-        await store.confirm(question, ok);
+        await store.dismissQuestion(question);
         onDismiss();
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
@@ -98,48 +99,37 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
   return (
     <Sheet onDismiss={onDismiss} cancel={t('Fechar')}>
       <ScrollView style={{ flex: 1, alignSelf: 'stretch' }} contentContainerStyle={{ padding: 20, gap: 16 }} keyboardShouldPersistTaps="handled">
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <AgentFace agent={agent} size={36} />
-          <View style={{ gap: 1, flexShrink: 1 }}>
-            <Text style={[body(17, 'semibold'), { color: T.text }]}>{agent?.name ?? t('Um agente')}</Text>
-            <Text style={[body(12), { color: T.text3 }]}>{context}</Text>
+        {open ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <AgentFace agent={agent} size={36} />
+            <View style={{ gap: 1, flexShrink: 1 }}>
+              <Text style={[body(17, 'semibold'), { color: T.text }]}>{agent?.name ?? t('Um agente')}</Text>
+              <Text style={[body(12), { color: T.text3 }]}>{context}</Text>
+            </View>
           </View>
-        </View>
-        <MarkdownView text={question.text} style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 16, padding: 14 }} />
-        {question.needsConfirm ? (
-          <>
-            <Text style={[body(13), { color: T.text2 }]}>
-              {t(
-                '%@ quer levar essa pergunta a %@. Ela vai ver só a pergunta, não esta conversa.',
-                agent?.name ?? t('O agente'),
-                store.person(question.askedTo)?.name ?? t('outra pessoa'),
-              )}
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <SoftButton title={t('Não')} style={{ flex: 1 }} enabled={!busy} onClick={() => decide(false)} />
-              <BigButton title={t('Pode perguntar')} style={{ flex: 1 }} enabled={!busy} onClick={() => decide(true)} />
-            </View>
-          </>
+        ) : null}
+        {open ? (
+          <MarkdownView text={question.text} style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 16, padding: 14 }} />
         ) : (
-          <>
-            <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 14, borderWidth: 1, borderColor: T.border, padding: 11 /* 12 less the border */ }}>
-              <Field
-                value={text}
-                onValueChange={setText}
-                placeholder={t('Sua resposta')}
-                textStyle={body(16)}
-                minLines={3}
-                maxLines={10}
-                capitalization="sentences"
-                autoFocus
-                style={{ alignSelf: 'stretch' }}
-              />
-            </View>
-            <BigButton title={t('Responder')} enabled={!busy && text.trim().length > 0} busy={busy} onClick={send} />
-          </>
+          <Text style={[body(15), { color: T.text3 }]}>{t('Carregando…')}</Text>
         )}
+        <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 14, borderWidth: 1, borderColor: T.border, padding: 11 /* 12 less the border */ }}>
+          <Field
+            value={text}
+            onValueChange={setText}
+            placeholder={t('Sua resposta')}
+            textStyle={body(16)}
+            minLines={3}
+            maxLines={10}
+            capitalization="sentences"
+            autoFocus
+            style={{ alignSelf: 'stretch' }}
+          />
+        </View>
+        <BigButton title={t('Responder')} enabled={open && !busy && text.trim().length > 0} busy={busy} onClick={send} />
+        <SoftButton title={t('Dispensar')} enabled={open && !busy} onClick={dismissQuestion} />
         {problem != null ? <Text style={[body(13), { color: T.danger }]}>{problem}</Text> : null}
-        {c != null && store.conversation(c) != null ? (
+        {open && c != null && store.conversation(c) != null ? (
           <Pressable
             onPress={() => { onDismiss(); openConversation(c); }}
             accessibilityRole="button"

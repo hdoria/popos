@@ -1,16 +1,15 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { Animated, BackHandler, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { randomUUID } from 'expo-crypto';
 import Svg, { Rect } from 'react-native-svg';
-import { delay } from '../core/L';
-import type { Agent, JSON } from '../core/Models';
-import { Route } from '../app/Nav';
-import { Refusal, useStore } from '../app/Store';
+import { AgentLimits, clip, firstAsked, freeHandle, formProblem, handleFrom, newAgent } from '../core/AgentForm';
+import type { Agent } from '../core/Models';
+import { useStore } from '../app/Store';
 import { BigButton, Field, Icon, Icons, QuietButton, type IconName } from '../ui/Design';
-import { L10n, t } from '../ui/L10n';
+import { t } from '../ui/L10n';
 import { alpha, body, display, lerp, useTheme, type Color, type Palette } from '../ui/Theme';
 import { AgentEditor } from './AgentEditor';
+import { TestFirst } from './AgentTest';
 import { AnimatedContent, ToucanTile, animate, shadow, type ContentTransform, type Motion } from './StartPieces';
 import { rememberDictation, type Dictation } from './TalkDictation';
 
@@ -64,19 +63,19 @@ export const FirstAgentBack = createContext<((back: (() => void) | null) => void
 /**
  * An owner with an empty team (or anyone making one more agent): the first agent, chosen with the
  * Tuca by picking what it should take off their hands, not by filling a form. Calls `done` once the
- * agent exists (or the owner chose to do it later). (FirstAgent.swift)
+ * agent exists, `later` when they chose to do it later, and `gone` when this person may no longer make one (without
+ * them, `done` too). (FirstAgent.swift)
  */
-export function FirstAgentFlow({ done }: { done: () => void }) {
+export function FirstAgentFlow({ done, later = done, gone = done }: { done: () => void; later?: () => void; gone?: () => void }) {
   const store = useStore();
+  // Asked again as the first, the server answers the one it made. Decided once: making it changes what the server says.
+  const [first] = useState(() => store.lacksFirstAgent);
   const T = useTheme();
   const [born, setBorn] = useState<AgentPlan | null>(null); // a template, ready: the agent being born
   const [picked, setPicked] = useState<AgentTemplateKind | null>(null);
   const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [fromScratch, setFromScratch] = useState(false);
-  const [scratchFrom, setScratchFrom] = useState<ReadonlySet<string> | null>(null); // the agents before the editor, while it may still have made one
-  const before = useRef<ReadonlySet<string>>(new Set());
+  const [editing, setEditing] = useState<{ job: string } | null>(null); // the form, from what was said, or blank
   const dictation: Dictation = rememberDictation();
   const doneRef = useRef(done);
   doneRef.current = done;
@@ -88,43 +87,20 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
       dictation.problem = null;
     }
   }, [dictation.problem]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The editor closed: an agent it made counts as done (it may reach here a moment after).
-  useEffect(() => {
-    const was = scratchFrom;
-    if (was == null) return;
-    if (store.agents.some((it) => it.isTeam && !was.has(it.id))) {
-      setScratchFrom(null);
-      doneRef.current();
-      return;
-    }
-    const timer = setTimeout(() => setScratchFrom(null), 3000);
-    return () => clearTimeout(timer);
-  }, [scratchFrom, store.agents]);
 
-  /** What doesn't fit a template goes to the Tuca: it asks what it needs and proposes the agent there. */
-  const tellTuca = (said: string) => {
-    if (busy) return;
-    setBusy(true);
+  // Who may no longer make agents, or was signed out, stops seeing this.
+  const allowed = store.managesAgents;
+  useEffect(() => {
+    if (!allowed) gone();
+  }, [allowed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** What doesn't fit a template goes to the form, where a draft is made of what was said. */
+  const openForm = (job: string) => {
     dictation.stop();
-    // On the store's scope: the rest runs after this flow is gone (a sheet closing, or the tabs taking its place).
-    store.launch(async () => {
-      try {
-        const c = await store.tuca();
-        if (c == null) throw new Refusal(t('Não consegui falar com a Tuca.'));
-        await store.send(said, c);
-        setText('');
-        setBusy(false);
-        doneRef.current();
-        await delay(450);
-        store.go(Route.Chat(c));
-      } catch (e) {
-        setProblem(e instanceof Error ? e.message : null);
-        setBusy(false);
-      }
-    });
+    setEditing({ job });
   };
 
-  // Android's back on the agent being born: back to the choices ("Ajustar com a Tuca"). Inside a
+  // Android's back on the agent being born: back to the choices. Inside a
   // Modal, through its owner (FirstAgentBack); elsewhere, the phone's back, ahead of the screen's.
   const hand = useContext(FirstAgentBack);
   const birth = born != null;
@@ -146,45 +122,40 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
   const transition = (_initial: AgentPlan | null, target: AgentPlan | null): ContentTransform =>
     target != null ? { enter: { slide: { by: 1, motion: birthSpring }, fade }, exit: { fade } } : { enter: { fade }, exit: { fade } };
 
+  if (!allowed) return null;
   return (
     <>
       <AnimatedContent targetState={born} contentKey={(b) => (b != null ? 'birth' : 'choosing')} transitionSpec={transition} style={{ backgroundColor: T.bg }}>
         {(plan) =>
           plan != null ? (
-            <AgentBirth plan={plan} change={setBorn} back={() => setBorn(null)} done={() => doneRef.current()} />
+            <AgentBirth plan={plan} first={first} change={setBorn} back={() => setBorn(null)} done={() => doneRef.current()} />
           ) : (
             <Choosing
               picked={picked}
               text={text}
               onText={setText}
-              busy={busy}
               problem={problem}
               dictation={dictation}
               pick={(tpl) => {
                 setPicked(tpl.kind);
                 setBorn(AgentPlan.make(tpl, store.agents));
               }}
-              tell={tellTuca}
+              tell={openForm}
               later={() => {
                 dictation.stop();
-                doneRef.current();
-              }}
-              scratch={() => {
-                dictation.stop();
-                before.current = new Set(store.agents.map((it) => it.id));
-                setFromScratch(true);
+                later();
               }}
             />
           )
         }
       </AnimatedContent>
-      {fromScratch ? (
+      {editing != null ? (
         <AgentEditor
           existing={null}
-          onDismiss={() => {
-            setFromScratch(false);
-            setScratchFrom(before.current);
-          }}
+          first={first}
+          job={editing.job}
+          onDismiss={() => setEditing(null)}
+          created={() => doneRef.current()}
         />
       ) : null}
     </>
@@ -197,24 +168,21 @@ function Choosing({
   picked,
   text,
   onText,
-  busy,
   problem,
   dictation,
   pick,
   tell,
   later,
-  scratch,
 }: {
   picked: AgentTemplateKind | null;
   text: string;
   onText: (s: string) => void;
-  busy: boolean;
   problem: string | null;
   dictation: Dictation;
   pick: (t: AgentTemplate) => void;
+  /** The form, with what was said (empty: blank). */
   tell: (s: string) => void;
   later: () => void;
-  scratch: () => void;
 }) {
   const store = useStore();
   const T = useTheme();
@@ -287,8 +255,7 @@ function Choosing({
                     ring={null}
                     selected={false}
                     style={{ flex: 1 }}
-                    enabled={!busy}
-                    onClick={() => tell(t('Quero montar um agente pra outra coisa.'))}
+                    onClick={() => tell('')}
                   />
                 );
               })}
@@ -298,7 +265,7 @@ function Choosing({
         </View>
         {problem != null ? <Text style={[body(13), { color: T.danger, marginTop: 12 }]}>{problem}</Text> : null}
       </ScrollView>
-      <Composer text={text} onText={onText} busy={busy} dictation={dictation} tell={tell} scratch={scratch} />
+      <Composer text={text} onText={onText} drafts={store.draftsAgents} dictation={dictation} tell={tell} />
     </View>
   );
 }
@@ -365,32 +332,30 @@ function Tile({
   );
 }
 
-/** Or say it: a field (typed or dictated) that goes to the Tuca, and the form for who'd rather. */
+/** Or say it: a field (typed or dictated) a draft is made of, where an AI service writes one, and the form for who'd rather. */
 function Composer({
   text,
   onText,
-  busy,
+  drafts,
   dictation,
   tell,
-  scratch,
 }: {
   text: string;
   onText: (s: string) => void;
-  busy: boolean;
+  drafts: boolean;
   dictation: Dictation;
   tell: (s: string) => void;
-  scratch: () => void;
 }) {
   const T = useTheme();
   const said = text.trim();
   const send = () => {
     if (said.length > 0) tell(said);
   };
-  const label = t('Conte pra Tuca');
+  const label = t('Conte o que ele vai fazer');
   const listening = dictation.listening;
   return (
     <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 6, alignItems: 'center' }}>
-      <View
+      {drafts ? <View
         style={[
           {
             alignSelf: 'stretch',
@@ -432,18 +397,16 @@ function Composer({
         ) : (
           <Pressable
             onPress={send}
-            disabled={busy}
             accessibilityRole="button"
-            accessibilityLabel={t('Mandar pra Tuca')}
-            accessibilityState={{ disabled: busy }}
+            accessibilityLabel={t('Escrever um rascunho')}
             style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: T.action, alignItems: 'center', justifyContent: 'center' }}
           >
             <Icon name={Icons.ArrowUpward} size={22} color="#ffffff" />
           </Pressable>
         )}
-      </View>
+      </View> : null}
       <Pressable
-        onPress={scratch}
+        onPress={() => tell('')}
         accessibilityRole="button"
         android_ripple={{ color: alpha(T.actionText, 0.12) }}
         style={{ minHeight: 44, marginTop: 4, borderRadius: 12, overflow: 'hidden', paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' }}
@@ -496,7 +459,7 @@ export class AgentPlan {
 
   static make(t: AgentTemplate, taken: readonly Agent[]): AgentPlan {
     const used = new Set(taken.flatMap((it) => [it.name.toLowerCase(), it.handle.toLowerCase()]));
-    let name = t.names.find((it) => !used.has(it.toLowerCase()) && !used.has(slug(it))) ?? null;
+    let name = t.names.find((it) => !used.has(it.toLowerCase()) && !used.has(handleFrom(it))) ?? null;
     if (name == null) {
       for (let n = 2; n <= 99; n++) {
         const candidate = `${t.names[0]} ${n}`;
@@ -510,36 +473,13 @@ export class AgentPlan {
   }
 }
 
-// Kotlin's Char.isLetterOrDigit (a letter of any script, a decimal digit), one UTF-16 unit at a time.
-let letterOrDigit: (c: string) => boolean;
-try {
-  const re = new RegExp('^[\\p{L}\\p{Nd}]$', 'u');
-  letterOrDigit = (c) => re.test(c);
-} catch {
-  letterOrDigit = (c) => (c >= '0' && c <= '9') || c.toLowerCase() !== c.toUpperCase();
-}
-let marks: RegExp;
-try {
-  marks = new RegExp('\\p{M}', 'gu');
-} catch {
-  marks = /[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯]/g;
-}
-
-/** A handle from a name: plain letters and numbers, dashes between (AgentEditor.slug). */
-export function slug(s: string): string {
-  const plain = s.normalize('NFD').replace(marks, '').toLowerCase();
-  let kept = '';
-  for (let i = 0; i < plain.length; i++) {
-    const c = plain[i];
-    kept += letterOrDigit(c) ? c : '-';
-  }
-  return kept.replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
-}
-
-function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p: AgentPlan) => void; back: () => void; done: () => void }) {
+function AgentBirth({ plan, first, change, back, done }: { plan: AgentPlan; first: boolean; change: (p: AgentPlan) => void; back: () => void; done: () => void }) {
   const store = useStore();
   const T = useTheme();
   const [naming, setNaming] = useState(false);
+  const tests = store.testsAgents(first);
+  const [testing, setTesting] = useState(firstAsked.testing);
+  const calling = useRef(false); // at once, before the next drawing: two quick taps make one agent
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const nameFocus = useRef<ComponentRef<typeof TextInput>>(null);
@@ -553,46 +493,20 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
   const tpl = plan.template;
   const name = plan.name.trim();
 
-  // The handle from the name, free among the agents (lia, lia-2…).
-  const handle = (() => {
-    const base = slug(name);
-    if (base.length < 2) return base.length === 0 ? '' : `${base}-1`;
-    const used = new Set(store.agents.map((it) => it.handle));
-    if (!used.has(base)) return base;
-    for (let n = 2; n <= 99; n++) {
-      const h = `${base.slice(0, 29)}-${n}`;
-      if (!used.has(h)) return h;
-    }
-    return base;
-  })();
+  // One made by a call whose answer never came is this same agent: calling again goes on with it.
+  const made = store.madeBefore(name);
+  const others = store.agents.filter((it) => it !== made);
+  const handle = freeHandle(name, others);
+  const wrong = formProblem({ ...newAgent, name, handle }, newAgent, null, others);
 
-  /** The agent, as AgentEditor makes a new one, with the template's job and the server's monthly limit. */
+  /** The agent, with the template's job. What isn't said here is the server's to fill in. */
   const call = () => {
+    if (calling.current) return;
+    calling.current = true;
     setBusy(true);
     void (async () => {
       try {
-        const model = await store.everydayModel();
-        if (!alive.current) return;
-        const r: Record<string, JSON> = {
-          id: randomUUID().toLowerCase(),
-          used: 0,
-          grants: {},
-          memory: 'auto',
-          maxRoutines: 10,
-          archived: false,
-          name,
-          handle,
-          role: tpl.role,
-          color: plan.color,
-          instructions: tpl.instructions,
-          modelId: model,
-          effort: 'medium',
-          limit: Math.round(store.settings.defaultLimit),
-          computer: false,
-          web: true,
-          browser: false,
-        };
-        await store.saveAgent(r, []);
+        await store.createAgent({ ...newAgent, name, handle, role: tpl.role, look: { color: plan.color }, instructions: tpl.instructions, testing }, true, first);
         if (!alive.current) return;
         haptic('confirm');
         done();
@@ -600,6 +514,8 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
         if (!alive.current) return;
         setProblem(e instanceof Error ? e.message : null);
         haptic('reject');
+      } finally {
+        calling.current = false;
       }
       setBusy(false);
     })();
@@ -614,6 +530,8 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
   }, [naming]);
 
   const shown = name.length === 0 ? '…' : name;
+  // The handle comes from the name here, so a name that gives none is what has to change.
+  const told = wrong === null || busy ? problem : wrong === 'name-taken' ? t('Já existe um agente com esse nome.') : t('Escolha um nome com pelo menos duas letras de A a Z ou números.');
   return (
     <View style={{ flex: 1 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 16 }} keyboardShouldPersistTaps="handled">
@@ -625,17 +543,21 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
           />
         </View>
         <BirthCard plan={plan} change={change} naming={naming} setNaming={setNaming} nameFocus={nameFocus} style={{ marginTop: 20 }} />
-        <Limit feminine={tpl.feminine} style={{ marginTop: 14 }} />
-        {problem != null ? <Text style={[body(13), { color: T.danger, marginTop: 12, alignSelf: 'stretch' }]}>{problem}</Text> : null}
+        {tests ? (
+          <View style={{ alignSelf: 'stretch', marginTop: 14, marginHorizontal: -16 }}>
+            <TestFirst testing={testing} onChange={setTesting} />
+          </View>
+        ) : null}
+        {told != null ? <Text style={[body(13), { color: T.danger, marginTop: 12, alignSelf: 'stretch' }]}>{told}</Text> : null}
       </ScrollView>
       <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 6, gap: 4 }}>
         <BigButton
-          title={tpl.feminine ? t('Chamar a %@ pro time', name) : t('Chamar o %@ pro time', name)}
-          enabled={!busy && name.length > 0 && handle.length > 0}
+          title={tests && testing ? t('Criar') : tpl.feminine ? t('Chamar a %@ pro time', name) : t('Chamar o %@ pro time', name)}
+          enabled={!busy && name.length > 0 && wrong === null}
           busy={busy}
           onClick={call}
         />
-        <QuietButton title={t('Ajustar com a Tuca')} enabled={!busy} onClick={back} />
+        <QuietButton title={t('Escolher outro')} enabled={!busy} onClick={back} />
       </View>
     </View>
   );
@@ -675,7 +597,7 @@ function BirthCard({
         {naming ? (
           <Field
             value={plan.name}
-            onValueChange={(it) => change(plan.copy({ name: it }))}
+            onValueChange={(it) => change(plan.copy({ name: clip(it, AgentLimits.name) }))}
             singleLine
             textStyle={[display(32, 'black'), { textAlign: 'center' }]}
             capitalization="words"
@@ -738,38 +660,6 @@ function BirthCard({
         ))}
       </View>
     </Animated.View>
-  );
-}
-
-/** Java's NumberFormat with at most one decimal, in the app's language ("1,5" / "1.5"). */
-function oneDecimal(n: number): string {
-  const tag = L10n.isEnglish ? 'en' : 'pt-BR';
-  try {
-    return new Intl.NumberFormat(tag, { maximumFractionDigits: 1, minimumFractionDigits: 0 }).format(n);
-  } catch {
-    const r = Math.round(n * 10) / 10;
-    const [whole, frac] = String(r).split('.');
-    const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, L10n.isEnglish ? ',' : '.');
-    return frac != null ? `${grouped}${L10n.isEnglish ? '.' : ','}${frac}` : grouped;
-  }
-}
-
-/** The monthly limit the agent gets, the server's default. */
-function Limit({ feminine, style }: { feminine: boolean; style?: StyleProp<ViewStyle> }) {
-  const store = useStore();
-  const T = useTheme();
-  const mi = oneDecimal(store.settings.defaultLimit / 1_000_000);
-  return (
-    <View
-      accessible
-      style={[{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }, style]}
-    >
-      <Icon name={Icons.MonitorHeart} size={22} color={T.text2} />
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={[body(15, 'semibold'), { color: T.text }]}>{t('Até %@ mi de tokens por mês', mi)}</Text>
-        <Text style={[body(13), { color: T.text2 }]}>{feminine ? t('Dá pra mudar depois, no perfil dela') : t('Dá pra mudar depois, no perfil dele')}</Text>
-      </View>
-    </View>
   );
 }
 
@@ -846,15 +736,15 @@ export class AgentTemplate {
   static get all(): AgentTemplate[] {
     return [
       new AgentTemplate(
-        'research', t('Pesquisar e resumir'), Icons.Search, 'violet',
-        ['Lia', 'Ana', 'Clara', 'Iris'], true, t('Pesquisadora'), 'violet',
-        [t('Pesquisa na web, em sites confiáveis'), t('Responde em tópicos, com as fontes'), t('Te pergunta quando tiver dúvida')],
-        t('Você pesquisa na web, em sites confiáveis, e responde com um resumo curto, em tópicos, sempre com as fontes. Quando o pedido não estiver claro, pergunte antes de começar. Diga quando não encontrar algo, em vez de inventar. Em português.'),
+        'research', t('Resumir textos'), Icons.Notes, 'violet',
+        ['Lia', 'Ana', 'Clara', 'Iris'], true, t('Resumos'), 'violet',
+        [t('Resume o texto que você colar na conversa'), t('Responde em tópicos curtos'), t('Te pergunta quando tiver dúvida')],
+        t('Você resume o que a pessoa manda na conversa: um resumo curto, em tópicos, só com o que está no material. Quando o pedido não estiver claro ou faltar o texto, pergunte antes de começar. Diga quando algo não estiver no material, em vez de inventar. Em português.'),
       ),
       new AgentTemplate(
         'writing', t('Escrever e-mails e posts'), Icons.Edit, 'amber',
         ['Theo', 'Davi', 'Leo', 'Gael'], false, t('Redator'), 'amber',
-        [t('Escreve e-mails, posts e anúncios'), t('Pergunta o tom quando não estiver claro'), t('Te mostra o texto antes de mandar')],
+        [t('Escreve e-mails, posts e anúncios'), t('Pergunta o tom quando não estiver claro'), t('Deixa o texto pronto pra você mandar')],
         t('Você escreve textos claros e curtos: e-mails, posts, anúncios e respostas a clientes. Pergunte o tom e o público quando não estiverem claros. Mostre o texto antes; nunca envie nem publique nada sem a pessoa aprovar. Em português.'),
       ),
       new AgentTemplate(
@@ -870,10 +760,10 @@ export class AgentTemplate {
         t('Você ajuda a responder clientes: mensagens gentis, diretas e que resolvem, no tom da empresa. Quando faltar uma informação (prazo, preço, política), pergunte antes de responder. Nunca prometa nada que não foi combinado e não envie nada sem a pessoa aprovar. Em português.'),
       ),
       new AgentTemplate(
-        'sheets', t('Cuidar de planilhas'), Icons.TableChart, 'sky',
+        'sheets', t('Montar tabelas e planilhas'), Icons.TableChart, 'sky',
         ['Caio', 'Rafa', 'Enzo', 'Igor'], false, t('Planilhas e dados'), 'sky',
-        [t('Organiza e limpa planilhas'), t('Faz contas, tabelas e resumos'), t('Explica os números em palavras simples')],
-        t('Você cuida de planilhas e dados: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português.'),
+        [t('Organiza os dados que você colar na conversa'), t('Faz contas, tabelas e resumos'), t('Explica os números em palavras simples')],
+        t('Você cuida dos dados que a pessoa manda na conversa: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português.'),
       ),
     ];
   }

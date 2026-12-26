@@ -10,7 +10,7 @@ public actor Link {
     public nonisolated let origin: URL
     private let token: String
     private let home: Bool // a computer at home (pinned): reached on its Wi-Fi only, or not at all
-    private let session: URLSession
+    let session: URLSession
     private var client: String?
     private var seq = 0
     private var waiting: [Int: CheckedContinuation<JSON?, Error>] = [:]
@@ -202,6 +202,9 @@ public actor Link {
     /// How long a call waits for its answer while nothing says it is on its way.
     public static let ANSWER: TimeInterval = 60
     private let patience: TimeInterval
+    /// The same for a call that takes the server longer. A draft may wait for its turn behind every
+    /// other answer of a subscription (waitLimit in src/core/ai/call-time.ts), then for its own time.
+    private static let LONGER: [String: TimeInterval] = ["draftAgent": 600]
     private static let LARGE = 16 * 1024
 
     /// Coming back to the app: whether the line it had is taken for dead without asking. Away for
@@ -222,6 +225,9 @@ public actor Link {
     @discardableResult
     public func call(_ method: String, _ params: [String: JSON] = [:]) async throws -> JSON? {
         do { return try await post(method, params) } catch Failure.gone {
+            // Files a person let some agents have wait for the new line's state, which says who the message calls now:
+            // whoever sent it checks it again.
+            if params["shareFiles"] == .bool(true) { throw Failure.gone }
             // The line it named was gone (the app slept): it never reached the core, so once more
             // on the new line is safe.
             do { return try await post(method, params) } catch Failure.gone { throw Failure.offline }
@@ -229,6 +235,8 @@ public actor Link {
     }
 
     private func post(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
+        // Files a person let some agents have go only on the line whose state said who the message calls.
+        if client == nil, params["shareFiles"] == .bool(true) { throw Failure.gone }
         for _ in 0..<50 where client == nil { try await Task.sleep(nanoseconds: 100_000_000) }
         guard let client else { throw Failure.offline }
         seq += 1
@@ -251,12 +259,12 @@ public actor Link {
                     if status != 204 && status != 200 { self.answer(id, .failure(status == 401 ? Failure.signedOut : Failure.offline)) }
                 } catch { self.answer(id, .failure(Failure.offline)) }
             }
-            let asked = Date()
+            let asked = Date(), patience = Self.LONGER[method] ?? self.patience
             Task {
                 while true {
                     guard self.waiting[id] != nil else { return } // answered, or its line ended
                     let last = max(asked, self.movedAt, method == "snapshot" ? self.waitedAt : asked)
-                    let left = self.patience - Date().timeIntervalSince(last)
+                    let left = patience - Date().timeIntervalSince(last)
                     if left <= 0 { break }
                     try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
                 }
@@ -268,7 +276,7 @@ public actor Link {
     }
 
     public func call<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type) async throws -> T {
-        guard let json = try await call(method, params) else { throw Failure.refused(String(localized: "vazio", bundle: .main, comment: "the server answered nothing")) }
+        guard let json = try await call(method, params) else { throw Failure.refused(String(localized: "vazio", bundle: Words.bundle, comment: "the server answered nothing")) }
         return try json.decode(T.self)
     }
 
@@ -282,6 +290,8 @@ public actor Link {
         guard status == 200 else { throw status == 401 ? Failure.signedOut : Failure.refused("HTTP \(status)") }
         return data
     }
+
+    func finishing(_ back: SignInReturn, language: String) -> URLRequest? { Self.finishing(back, at: origin, token: token, language: language) }
 
     /// A file up to the server (POST /upload): for a message it lands in ~/Enviados, where the
     /// agents find it. Returns where it landed.
@@ -309,8 +319,8 @@ public actor Link {
         case .file(let url): (body, response) = try await session.upload(for: req, fromFile: url)
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 413 { throw Failure.refused(String(localized: "O arquivo passa de 1 GB.", bundle: .main)) }
-        guard status == 200, case .object(let o)? = try? JSONDecoder().decode(JSON.self, from: body), let path = o["path"]?.plain else { throw Failure.refused(String(localized: "Não consegui enviar o arquivo.", bundle: .main)) }
+        if status == 413 { throw Failure.refused(String(localized: "O arquivo passa de 1 GB.", bundle: Words.bundle)) }
+        guard status == 200, case .object(let o)? = try? JSONDecoder().decode(JSON.self, from: body), let path = o["path"]?.plain else { throw Failure.refused(String(localized: "Não consegui enviar o arquivo.", bundle: Words.bundle)) }
         return path
     }
 

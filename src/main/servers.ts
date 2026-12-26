@@ -15,9 +15,10 @@ import { isOutsideLink } from '../shared/links'
 import { frameMayLeave } from '../shared/mini-app-kit'
 import { CALM_MS, isPreviewOf, isServerFile, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage } from '../shared/servers'
 import type { ServerFace, ServerNote } from '../shared/servers'
-import { mayAskForScreen, mediaGiven } from '../shared/server-media'
+import { isOwnPage, mayAskForScreen, mediaGiven } from '../shared/server-media'
 import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
+import { CameraOff } from './camera-off'
 import { finishSignIn } from './finish-sign-in'
 import { askForCamera, giveMedia, Refusals } from './server-media'
 import { ScreenShare } from './screen-share'
@@ -80,6 +81,7 @@ export interface ServersDeps {
 // screen, and for calls, which only its own page has, the camera, if the person lets this server
 // (server-media.ts), and the screen they pick (server-screen.ts). Never files, devices or the location.
 interface Page {
+  gotCamera: () => void
   is: (sender: WebContents) => boolean
   mayUseCamera: () => Promise<boolean>
   chooseScreen: () => Promise<SharedFrame | undefined>
@@ -96,7 +98,7 @@ function guard(ses: Session, origin: string, page: Page): void {
       if (mayAskForScreen(ask, where)) {
         askForScreen(sender, done)
       } else {
-        void giveMedia(mediaGiven(ask, where), { mayUseCamera: page.mayUseCamera, seen: page.seen }, done)
+        void giveMedia(mediaGiven(ask, where), { gotCamera: page.gotCamera, mayUseCamera: page.mayUseCamera, seen: page.seen }, done)
       }
       return
     }
@@ -112,6 +114,8 @@ const notFinished = async (detail: string): Promise<void> => {
 
 export class Servers {
   private views = new Map<string, WebContentsView>() // kept while the app runs: going back and forth is instant
+  // What the server answered each view with last, by its address then.
+  private readonly loaded = new WeakMap<WebContents, string>()
   private owned = new Set<string>() // the servers whose page draws the way back itself, as it is now
   // How each server's page last said it shows.
   private readonly faces = new Map<string, ServerFace>()
@@ -124,6 +128,9 @@ export class Servers {
   private screenAsked = false
   private readonly share = new ScreenShare()
   private readonly refusals = new Refusals()
+  private readonly cameraOff = new CameraOff()
+  // The servers that got no camera since the app's window closed.
+  private readonly closedSince = new Set<string>()
   // A server's page that didn't load: the address it was at, since when, how many tries so far, the next one.
   private retries = new Map<string, { url: string; since: number; n: number; timer?: ReturnType<typeof setTimeout> }>()
   private hangs = new Map<string, ReturnType<typeof setTimeout>>() // a load still waiting for the server's first answer
@@ -379,7 +386,11 @@ export class Servers {
     const ses = session.fromPartition(`persist:server-${s.id}`)
     if (!this.guarded.has(ses)) {
       guard(ses, s.origin, {
-        is: (sender) => this.views.get(s.id)?.webContents === sender,
+        gotCamera: () => {
+          this.cameraOff.gave()
+          this.closedSince.delete(s.id)
+        },
+        is: (sender) => this.views.get(s.id)?.webContents === sender && isOwnPage(this.loaded.get(sender) ?? '', s.origin),
         mayUseCamera: async () => await this.mayUseCamera(s.id),
         chooseScreen: async () => await this.chooseScreen(s),
         seen: () => this.seen(s.id)
@@ -412,7 +423,7 @@ export class Servers {
         return { action: 'deny' }
       })
     }
-    // One of the server's files (a PDF, say): in this view it would replace the page, with no way back,
+    // One of the server's files (a PDF, say) or an agent's page: in this view it would replace the page, with no way back,
     // so it gets a window of its own, on screen once there's something to show. One that isn't shown but
     // saved (a .docx) is downloaded from this view, as before, and leaves no empty window behind.
     const openFile = (url: string): void => {
@@ -442,7 +453,7 @@ export class Servers {
     })
     wc.on('did-create-window', fence)
     const stay = (event: { preventDefault: () => void }, url: string): void => {
-      const file = isServerFile(url, s.origin)
+      const file = isServerFile(url, s.origin) || (onServer(url, s.origin) && new URL(url).pathname.startsWith('/preview/'))
       if (onServer(url, s.origin) && !file) return
       event.preventDefault()
       if (file) openFile(url)
@@ -488,6 +499,7 @@ export class Servers {
     // the server's address too, but never gets here). Unless what answered is the proxy in front of
     // a server that isn't up yet (502, 503): a blank page otherwise, so taken as not loading.
     wc.on('did-navigate', (_e, url, code) => {
+      this.loaded.set(wc, url)
       this.unhang(s.id)
       this.own(s.id, false)
       if (!onServer(url, s.origin)) return
@@ -546,8 +558,9 @@ export class Servers {
     if (saved === undefined || window === null || !this.seen(id)) {
       return false
     }
+    // The window closed with it on: only the person turns it on again.
     if (saved.camera === true) {
-      return true
+      return !this.refusals.holds(id)
     }
     // About this access: paired again meanwhile, the yes isn't the new one's. And one question at a time: a server
     // can change its own access, and would have another each time.
@@ -731,6 +744,7 @@ export class Servers {
       const ended = await this.endKey(id)
       await session.fromPartition(`persist:server-${id}`).clearStorageData()
       this.save(this.list().filter((x) => x.id !== id))
+      this.closedSince.delete(id)
       return ended
     } finally {
       this.forgetting.delete(id)
@@ -758,6 +772,28 @@ export class Servers {
 
   quit(): void {
     this.quitting = true
+  }
+
+  // The app's window closed: the calls go on, and no screen or camera does. The pages are told, so that they show it off.
+  windowClosed(): void {
+    this.share.stop()
+    for (const { id } of this.list()) {
+      this.refusals.hold(id)
+      this.closedSince.add(id)
+    }
+    this.tell('server:window-closed', null)
+    this.cameraOff.start()
+  }
+
+  // Whether the window closed since this page's server last got the camera, whatever the person did in it meanwhile:
+  // coming back to its call, the page leaves the camera off then.
+  closedSinceCamera(sender: WebContents): boolean {
+    return [...this.views].some(([id, view]) => view.webContents === sender && this.closedSince.has(id))
+  }
+
+  // Before the app's window opens again: no camera is on in it that the person didn't turn on there.
+  windowOpening(): void {
+    this.cameraOff.finish()
   }
 
   // For the tray: each server, to show.

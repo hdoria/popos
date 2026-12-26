@@ -248,6 +248,8 @@ export const messages = pgTable(
     conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
     authorKind: text('author_kind').notNull(),
     routineRun: jsonb('routine_run').$type<import('../../shared/types').RoutineRun>(),
+    // 0099: the revision of the routine it asks for, which no page gets.
+    routineRevision: integer('routine_revision'),
     authorId: text('author_id'),
     text: text('text').notNull(),
     at: int8('at').notNull(),
@@ -339,7 +341,9 @@ export const routines = pgTable(
     enabled: boolean('enabled').notNull(),
     nextAt: int8('next_at'),
     lastAt: int8('last_at'),
-    createdAt: int8('created_at').notNull()
+    createdAt: int8('created_at').notNull(),
+    // 0099: how many saves outdated its runs (outdatesRuns). A run goes on only while it is the one it began with.
+    revision: integer('revision').notNull().default(0)
   },
   (t) => [
     check('routines_scope_check', sql.raw(`(scope = ANY (ARRAY['me'::text, 'channel'::text]))`)),
@@ -523,7 +527,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read'] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read'] as const
 // One tool a round asked for, by its name alone, and whether its arguments made sense.
 export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]
@@ -625,9 +629,9 @@ export const messageReactions = pgTable(
   ]
 )
 
-const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'remember', 'service_propose'] as const
+const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'service_propose'] as const
 
-// 0009, 0057, 0077, 0080, 0086, 0093: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080, 0086, 0093, 0097: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {
@@ -1063,6 +1067,30 @@ export const callPeople = pgTable(
     check('call_people_device', sql.raw('((device IS NULL) OR (joined_at IS NOT NULL))')),
     check('call_people_entry', sql.raw('((entry IS NULL) = (joined_at IS NULL))')),
   ]
+)
+
+// 0098: what was said in a call with an agent, and what was asked for there (agent-voice.ts).
+export const spokenLines = pgTable(
+  'spoken_lines',
+  {
+    byAgent: boolean('by_agent').notNull(),
+    callId: text('call_id').notNull(),
+    messageId: text('message_id').primaryKey().references(() => messages.id, { onDelete: 'cascade' }),
+    startMs: integer('start_ms'),
+  },
+  (t) => [
+    unique('spoken_lines_call_id_by_agent_start_ms_key').on(t.callId, t.byAgent, t.startMs),
+    check('spoken_lines_start_ms_check', sql.raw('(start_ms >= 0)')),
+  ]
+)
+
+export const callAsks = pgTable(
+  'call_asks',
+  {
+    callId: text('call_id').notNull().references(() => calls.id, { onDelete: 'cascade' }),
+    replyId: text('reply_id').primaryKey().references(() => agentReplies.id, { onDelete: 'cascade' }),
+  },
+  (t) => [index('call_asks_by_call').on(t.callId)]
 )
 
 export { channelSummaries } from './channel-summaries-schema'

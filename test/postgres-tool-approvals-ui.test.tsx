@@ -43,6 +43,13 @@ const serviceCard = (): Element | null => document.querySelector('[data-proposal
 const taskCard = (): Element | null => document.querySelector('[data-proposal="p3"]')
 const routineCard = (): Element | null => document.querySelector('[data-proposal="p4"]')
 const pageCard = (): Element | null => document.querySelector('[data-proposal="p5"]')
+const paperCard = (): Element | null => document.querySelector('[data-proposal="p6"]')
+// The server's news of a conversation.
+const hear = (conversationId: string, ...replies: AgentReplyView[]): void => {
+  act(() => {
+    agentNews({ conversationId, replies, type: 'agent_replies' })
+  })
+}
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 
 describe('a proposal over the field on PostgreSQL', () => {
@@ -126,12 +133,36 @@ describe('a proposal over the field on PostgreSQL', () => {
     expect(serviceCard()?.textContent).toContain('create_issue')
     expect(serviceCard()?.textContent).toContain('Tracker')
     expect(serviceCard()?.querySelectorAll('button')).toHaveLength(2)
-    const afterCode = L('ui.toolApprovals.serviceAfterCode')
-    expect(serviceCard()?.textContent).not.toContain(afterCode)
+    // What came before it that may have shaped it, in one sentence, whatever it was.
+    const said = (): (string | null)[] => [...(serviceCard()?.querySelectorAll('.approval__why') ?? [])].map((p) => p.textContent)
+    const exactly = L('ui.toolApprovals.serviceExactly')
+    expect(said()).toStrictEqual([exactly])
+    const warnings = [
+      [{ ranCode: true }, L('ui.toolApprovals.serviceAfterCode'), L('ui.toolApprovals.serviceCameAfterCode')],
+      [{ readOutside: true }, L('ui.toolApprovals.serviceAfterReading'), L('ui.toolApprovals.serviceCameAfterReading')],
+      [{ ranCode: true, readOutside: true }, L('ui.toolApprovals.serviceAfterBoth'), L('ui.toolApprovals.serviceCameAfterBoth')]
+    ] as const
+    for (const [before, words, since] of warnings) {
+      act(() => {
+        agentNews({ conversationId: 'dm', replies: [reply({ ...call, ...before })], type: 'agent_replies' })
+      })
+      expect(said()).toStrictEqual([exactly, words])
+      // Decided, it still says so, and no longer asks to check anything.
+      for (const [state, status] of [['approved', 'running'], ['approved', 'done'], ['refused', 'refused'], ['expired', 'expired']] as const) {
+        act(() => {
+          agentNews({ conversationId: 'dm', replies: [reply({ ...call, ...before, state, status })], type: 'agent_replies' })
+        })
+        expect(said()).toStrictEqual([since])
+      }
+    }
+    // One from before the server kept it says nothing.
     act(() => {
-      agentNews({ conversationId: 'dm', replies: [reply({ ...call, ranCode: true })], type: 'agent_replies' })
+      agentNews({ conversationId: 'dm', replies: [reply({ ...call, state: 'approved', status: 'done' })], type: 'agent_replies' })
     })
-    expect(serviceCard()?.textContent).toContain(afterCode)
+    expect(said()).toStrictEqual([])
+    act(() => {
+      agentNews({ conversationId: 'dm', replies: [reply(call)], type: 'agent_replies' })
+    })
     // Read out by a screen reader only if it was there, empty, before the words came.
     const region = serviceCard()?.querySelector('[role="status"]')
     expect(region?.textContent).toBe('')
@@ -283,6 +314,79 @@ describe('a proposal over the field on PostgreSQL', () => {
     }
   })
 
+  it('shows a document whole, with its folder while they see it, and the folder to open once it is there', async () => {
+    const paper: ToolProposalView = { content: '# Monday\n- <b>pears</b>', createdAt: 1, expiresAt: 2, folder: 'Team › Minutes', folderId: 'f1', id: 'p6', name: 'Monday.md', state: 'pending', status: 'pending', tool: 'create_document' }
+    const show = (more: Partial<typeof paper>): void => {
+      act(() => {
+        agentNews({ conversationId: 'dm', replies: [reply({ ...paper, ...more })], type: 'agent_replies' })
+      })
+    }
+    stored = [reply(paper)]
+    setAgentAccess({ manage: false, service: 'available' })
+    setServed({ postgres: { methods: ['snapshot', 'agentReplies', 'decideApproval', 'docs'] } })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const folder = L('ui.toolApprovals.documentFolder', { folder: 'Team › Minutes' })
+    const gone = L('ui.toolApprovals.documentNoFolder')
+    expect(paperCard()?.querySelector('h3')?.textContent).toBe(`${L('ui.toolApprovals.addDocument')} Monday.md`)
+    expect(paperCard()?.querySelector('[role="region"]')?.textContent).toBe(paper.content)
+    expect(paperCard()?.textContent).toContain(folder)
+    expect(paperCard()?.textContent).toContain(L('ui.toolApprovals.documentReaders'))
+    expect(paperCard()?.textContent).not.toContain(L('ui.toolApprovals.documentWaits'))
+    expect(paperCard()?.querySelectorAll('button')).toHaveLength(2)
+
+    show({ folder: undefined, folderId: undefined })
+    expect(paperCard()?.textContent).toContain(gone)
+    expect(paperCard()?.textContent).not.toContain('Minutes')
+
+    const ends = [
+      ['done', 'documentDone'],
+      ['refused', 'pageRefused'],
+      ['expired', 'pageExpired'],
+      ['revoked', 'pageRevoked'],
+      ['changed', 'documentChanged'],
+      ['failed', 'documentFailed']
+    ] as const
+    for (const [status, key] of ends) {
+      show({ state: 'approved', status })
+      const link = status === 'done' ? ` ${L('ui.toolApprovals.openFolder')}` : ''
+      expect(paperCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`) + link)
+      expect(paperCard()?.querySelector('.approval__actions')).toBeNull()
+      expect(paperCard()?.querySelector('[role="region"]')?.textContent).toBe(paper.content)
+    }
+    // Saved in a folder they no longer see: there is nothing to open.
+    show({ folder: undefined, folderId: undefined, state: 'approved', status: 'done' })
+    expect(paperCard()?.querySelector('.approval__decided')?.textContent).toBe(L('ui.toolApprovals.documentDone'))
+  })
+
+  it('says of a document that its folder asks for approval, before they decide and once it is there', async () => {
+    const paper: ToolProposalView = { content: 'Pears', createdAt: 1, expiresAt: 2, folder: 'Rules', folderId: 'f1', id: 'p6', name: 'Monday.md', state: 'pending', status: 'pending', tool: 'create_document', waits: true }
+    const show = (more: Partial<typeof paper>): void => {
+      act(() => {
+        agentNews({ conversationId: 'dm', replies: [reply({ ...paper, ...more })], type: 'agent_replies' })
+      })
+    }
+    const ended = (): string | null | undefined => paperCard()?.querySelector('.approval__decided')?.textContent
+    stored = [reply(paper)]
+    setAgentAccess({ manage: false, service: 'available' })
+    setServed({ postgres: { methods: ['snapshot', 'agentReplies', 'decideApproval', 'docs'] } })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const waits = L('ui.toolApprovals.documentWaits')
+    expect(paperCard()?.textContent).toContain(waits)
+    show({ state: 'approved', status: 'done' })
+    expect(ended()).toBe(`${L('ui.toolApprovals.documentDoneWaits')} ${L('ui.toolApprovals.openFolder')}`)
+    show({ state: 'approved', status: 'refused' })
+    expect(ended()).toBe(L('ui.toolApprovals.pageRefused'))
+    expect(paperCard()?.textContent).not.toContain(waits)
+  })
+
   it('shows what a change takes out of a page and what it puts there, and that a page changed since stays', async () => {
     const change: ToolProposalView = { after: '- We buy on Friday', before: '- We buy on Monday', createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', title: 'Buying', tool: 'edit_wiki_page' }
     const show = (more: Partial<typeof change>): void => {
@@ -348,5 +452,170 @@ describe('a proposal over the field on PostgreSQL', () => {
     tall(260)
     expect(box?.getAttribute('tabindex')).toBeNull()
     vi.unstubAllGlobals()
+  })
+
+  // Proposals asked one after the other. What the page remembers of them lasts while it is open, so each test has its own.
+  let page = 0
+  const asked = (name: string, status: ToolProposalView['status'], createdAt: number, conversationId = 'dm'): AgentReplyView => {
+    const id = `${name}-${page}`
+    return { ...reply(proposal({ createdAt, id, state: status === 'pending' ? 'pending' : 'approved', status })), conversationId, createdAt, id: `r-${id}`, requestId: `m-${id}` }
+  }
+  const cards = (): (string | undefined)[] => [...document.querySelectorAll<HTMLElement>('[data-proposal]')].map((card) => card.dataset.proposal?.replace(`-${page}`, ''))
+  const open = async (conversationId: string, ...replies: AgentReplyView[]): Promise<void> => {
+    stored = replies
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId={conversationId} key={conversationId} />)
+      await Promise.resolve()
+    })
+  }
+  const close = (name: string): void => {
+    expect(cards()).toContain(name)
+    act(() => {
+      document.querySelector(`[data-proposal="${name}-${page}"] + .tool-proposals__close`)?.dispatchEvent(new window.Event('click', { bubbles: true }))
+    })
+    expect(cards()).not.toContain(name)
+  }
+  // The message that asked for it was deleted, or its file was, for good: the reply stays with no proposal. Or the reply
+  // itself is no longer theirs to see.
+  const gone: [string, (last: AgentReplyView) => AgentReplyView[]][] = [
+    ['loses its words', ({ proposal: _words, ...rest }) => [rest]],
+    ['goes from the list', () => []]
+  ]
+  const opened = async (): Promise<void> => {
+    page += 1
+    setAgentAccess({ manage: false, service: 'available' })
+    await open('dm')
+  }
+
+  it.each(gone)('keeps every card they closed closed when the newest one %s', async (_how, without) => {
+    await opened()
+    const [first, second, third] = [asked('p1', 'refused', 1), asked('p2', 'done', 2), asked('p3', 'expired', 3)]
+    hear('dm', first)
+    close('p1')
+    hear('dm', second, first)
+    close('p2')
+    hear('dm', third, second, first)
+    close('p3')
+    hear('dm', ...without(third), second, first)
+    expect(cards()).toStrictEqual([])
+    hear('dm', ...without(third), ...without(second), first)
+    expect(cards()).toStrictEqual([])
+    // Another one is news, as ever.
+    hear('dm', asked('p4', 'failed', 4), first)
+    expect(cards()).toStrictEqual(['p4'])
+  })
+
+  it.each(gone)('leaves behind what ended before another was asked for, also when that one %s', async (_how, without) => {
+    await opened()
+    const [first, second] = [asked('p1', 'refused', 1), asked('p2', 'pending', 2)]
+    hear('dm', first)
+    expect(cards()).toStrictEqual(['p1'])
+    hear('dm', second, first)
+    expect(cards()).toStrictEqual(['p2'])
+    hear('dm', ...without(second), first)
+    expect(cards()).toStrictEqual([])
+  })
+
+  it.each(gone)('leaves behind what ended with a newer one waiting, also when that one %s', async (_how, without) => {
+    await opened()
+    const newest = asked('p2', 'pending', 2)
+    hear('dm', newest, asked('p1', 'pending', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2'])
+    hear('dm', newest, asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual(['p2'])
+    hear('dm', ...without(newest), asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual([])
+  })
+
+  it('goes on saying how the last one ended while they talk of something else', async () => {
+    await opened()
+    const talk = { ...reply(), createdAt: 2, id: 'r-talk', requestId: 'm-talk' }
+    hear('dm', asked('p1', 'refused', 1))
+    hear('dm', talk, asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual(['p1'])
+    hear('dm', talk, asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual(['p1'])
+  })
+
+  it.each(gone)('still says how one ended that was not over when the newest one %s', async (_how, without) => {
+    await opened()
+    const newest = asked('p3', 'refused', 3)
+    hear('dm', newest, asked('p2', 'running', 2), asked('p1', 'pending', 1))
+    expect(cards()).toStrictEqual(['p1', 'p3'])
+    close('p3')
+    expect(cards()).toStrictEqual(['p1'])
+    hear('dm', ...without(newest), asked('p2', 'running', 2), asked('p1', 'pending', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2'])
+    hear('dm', ...without(newest), asked('p2', 'unknown', 2), asked('p1', 'pending', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2'])
+    hear('dm', ...without(newest), ...without(asked('p2', 'unknown', 2)), asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual(['p1'])
+  })
+
+  it('lets them close one only once it has ended, so its result is always told', async () => {
+    await opened()
+    const cross = (): Element | null => document.querySelector('.tool-proposals__close')
+    hear('dm', asked('p1', 'running', 1))
+    expect(cards()).toStrictEqual(['p1'])
+    expect(cross()).toBeNull()
+    hear('dm', asked('p1', 'unknown', 1))
+    expect(cards()).toStrictEqual(['p1'])
+    expect(document.querySelector('.approval__decided')?.textContent).toBe(L('ui.toolApprovals.badgeUnknown'))
+    expect(cross()).not.toBeNull()
+    close('p1')
+  })
+
+  it('remembers only what is still on the list', async () => {
+    await opened()
+    const talk = { ...reply(), createdAt: 2, id: 'r-talk', requestId: 'm-talk' }
+    const ended = asked('p1', 'refused', 1)
+    hear('dm', ended)
+    close('p1')
+    hear('dm', talk, ended)
+    expect(cards()).toStrictEqual([])
+    // Off the list, it is forgotten: back on it, it is news.
+    hear('dm', talk)
+    hear('dm', talk, ended)
+    expect(cards()).toStrictEqual(['p1'])
+  })
+
+  it('keeps it closed when the page reads everything again, and shows the one they did not close', async () => {
+    const again = (): void => {
+      act(() => {
+        setAgentAccess({ manage: false, service: 'available' })
+      })
+      expect(cards()).toStrictEqual([])
+    }
+    await opened()
+    hear('dm', asked('p1', 'refused', 1))
+    again()
+    hear('dm', asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual(['p1'])
+    hear('dm', asked('p2', 'refused', 2), asked('p1', 'refused', 1))
+    close('p2')
+    again()
+    hear('dm', asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual([])
+  })
+
+  it('knows what they closed in each conversation when they go to another and come back', async () => {
+    await opened()
+    const dm = [asked('p2', 'refused', 2), asked('p1', 'pending', 1)]
+    const ops = asked('o1', 'refused', 1, 'ops')
+    const hr = asked('h1', 'refused', 1, 'hr')
+    hear('dm', ...dm)
+    close('p2')
+    await open('ops', ops)
+    expect(cards()).toStrictEqual(['o1'])
+    close('o1')
+    await open('hr', hr)
+    expect(cards()).toStrictEqual(['h1'])
+    await open('dm', ...dm)
+    expect(cards()).toStrictEqual(['p1'])
+    await open('ops', ops)
+    expect(cards()).toStrictEqual([])
+    // Not closed, it waits for them there.
+    await open('hr', hr)
+    expect(cards()).toStrictEqual(['h1'])
   })
 })

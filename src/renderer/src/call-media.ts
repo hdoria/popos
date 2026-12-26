@@ -38,7 +38,12 @@ export interface Seat {
   unheard: boolean;
 }
 
+// What an agent in the room is doing, as it says itself.
+export type AgentDoing = "listening" | "speaking" | "thinking" | "working";
+
 export interface MediaNews {
+  // By the agent's id.
+  agents: ReadonlyMap<string, AgentDoing>;
   // `lost`: it gave up coming back.
   line: "lost" | "on" | "retrying";
   // By the person's id.
@@ -62,6 +67,7 @@ const SEATS = [
   RoomEvent.AudioPlaybackStatusChanged,
   RoomEvent.LocalTrackPublished,
   RoomEvent.LocalTrackUnpublished,
+  RoomEvent.ParticipantAttributesChanged,
   RoomEvent.ParticipantConnected,
   RoomEvent.ParticipantDisconnected,
   RoomEvent.TrackMuted,
@@ -138,6 +144,17 @@ const seatOf = (one: Participant): Omit<Seat, "unheard"> => {
   };
 };
 
+const doingOf = ({ attributes }: Participant): AgentDoing => {
+  const { state } = attributes;
+  // It heard its turn, and is about to think of an answer.
+  if (state === "addressed") {
+    return "thinking";
+  }
+  return state === "speaking" || state === "thinking" || state === "working"
+    ? state
+    : "listening";
+};
+
 const chosen = (id: string | undefined): { deviceId?: string } =>
   id === undefined ? {} : { deviceId: id };
 
@@ -185,7 +202,13 @@ export async function openMedia(
     line === "on" && one.isMicrophoneEnabled;
   // Of the others, in the order they started.
   let sharing: string[] = [];
+  // It ended, and the page was told: what comes after, as a device that only
+  // then opened, would tell it again, and draw anew the button to come back.
+  let over = false;
   const tell = (): void => {
+    if (over) {
+      return;
+    }
     // Muted, gone or out of reach: it starts over when they are back.
     const now = new Set(
       [...room.remoteParticipants.values()]
@@ -216,7 +239,13 @@ export async function openMedia(
       ...sharing.filter((id) => share.includes(id)),
       ...share.filter((id) => !sharing.includes(id)),
     ];
+    const agents = new Map(
+      [...room.remoteParticipants.values()]
+        .filter(({ identity }) => identity.startsWith("a:"))
+        .map((one) => [one.identity.slice(2), doingOf(one)])
+    );
     hear({
+      agents,
       line,
       seats,
       shown: sharing.at(-1),
@@ -323,6 +352,7 @@ export async function openMedia(
   room.on(RoomEvent.Disconnected, () => {
     stopAll();
     now("lost")();
+    over = true;
   });
   // One at a time for each device, so what was asked last is how it stays.
   const turning: Record<SharedKind, Promise<void>> = {

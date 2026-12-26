@@ -124,6 +124,10 @@ async function standIn(
     const who = { name: body.name, sub: body.identity };
     return [200, { token: livekit.token(grant, who, Number(body.ttlSeconds)) }];
   }
+  // The real one sends an agent in and has it speak. Here a proof plays the agent.
+  if (what === "agents") {
+    return [200, {}];
+  }
   if (req.method === "GET") {
     return [200, { identities: people }];
   }

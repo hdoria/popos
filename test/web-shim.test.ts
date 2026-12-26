@@ -243,7 +243,7 @@ describe('the bridge script the server sends', () => {
     }
   })
 
-  it('bounds initial event stream retries without ever reloading a blocked page', async () => {
+  it('spaces out initial event stream retries without ever reloading a blocked page', async () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('    es.onerror =')
     const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
@@ -251,15 +251,15 @@ describe('the bridge script the server sends', () => {
     const delays: number[] = []
     const reload = vi.fn()
     const schedule = (_fn: () => void, delay: number) => delays.push(delay)
-    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'const loaded = false, opened = false, restarting = false; let earlyRetries = 0;' + handler)(
-      es, { check: async () => false }, reload, reload, schedule
+    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, retry = () => {}; let refusals = 0, waitingRetry = null;' + handler)(
+      es, { check: async () => false }, reload, reload, schedule, { min: Math.min, random: () => 1 }
     )
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (let attempt = 0; attempt < 8; attempt++) {
       es.onerror()
       await Promise.resolve()
     }
     expect(reload).not.toHaveBeenCalled()
-    expect(delays).toEqual([1000, 2000, 4000])
+    expect(delays).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000])
   })
 
   it('answers the right RPC on 413 or network failure, without retry', async () => {
@@ -302,7 +302,8 @@ describe('the bridge script the server sends', () => {
       await new Promise((r) => setTimeout(r, 0))
       expect(page.startOver).toHaveBeenCalledTimes(1)
       expect(page.restart).not.toHaveBeenCalled() // never at once: startOver waits, longer each time
-      expect(page.postMessage).toHaveBeenCalledWith(expect.objectContaining({ id: 1, transport: expect.any(Number) }))
+      // The state may still come (test/first-state.test.ts), so the app isn't told.
+      expect(page.postMessage).not.toHaveBeenCalled()
     }
   })
 

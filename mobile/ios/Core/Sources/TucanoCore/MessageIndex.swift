@@ -1,5 +1,5 @@
-/// Keep ids, not copies of the text: streaming updates replace a message in one place.
-public struct MessageIndex {
+/// Keep ids, not copies of the text: a change replaces a message in one place.
+public struct MessageIndex: Sendable {
     private struct Group {
         var ids: [String] = []
         var latest: String?
@@ -14,7 +14,6 @@ public struct MessageIndex {
     public private(set) var messages: [String: Message]
     private var conversations: [String: Group] = [:]
     private var threads: [String: Group] = [:]
-    private var active: Set<String> = []
 
     public init(_ messages: [String: Message] = [:]) {
         self.messages = messages
@@ -24,7 +23,6 @@ public struct MessageIndex {
     private mutating func append(_ m: Message) {
         conversations[m.conversationId, default: Group()].append(m)
         if let root = m.threadId { threads[root, default: Group()].append(m) }
-        if m.run?.isWorking == true { active.insert(m.id) }
     }
 
     public mutating func put(_ m: Message) {
@@ -32,10 +30,6 @@ public struct MessageIndex {
         // A correction can move a reply or change which message is newest.
         if old.conversationId != m.conversationId || old.threadId != m.threadId || old.at != m.at {
             self = MessageIndex(messages)
-        } else if m.run?.isWorking == true {
-            active.insert(m.id)
-        } else {
-            active.remove(m.id)
         }
     }
 
@@ -61,7 +55,4 @@ public struct MessageIndex {
     public func thread(_ root: String) -> [Message] {
         (threads[root]?.ids ?? []).compactMap { messages[$0] }.sorted { $0.at < $1.at }
     }
-
-    public var working: [Message] { active.compactMap { messages[$0] }.sorted { $0.at > $1.at } }
-    public func isWorking(_ agent: String) -> Bool { active.contains { messages[$0]?.author.agentId == agent } }
 }

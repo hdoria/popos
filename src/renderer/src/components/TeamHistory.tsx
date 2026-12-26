@@ -32,13 +32,14 @@ function Status({ busy }: { busy: boolean }): ReactNode {
 
 // What someone approved of an agent, by the tool it proposed.
 const APPROVED: Record<string, string> = {
+  create_document: 'ui.teamHistory.approvedDocument',
   create_wiki_page: 'ui.teamHistory.approvedPage',
   edit_wiki_page: 'ui.teamHistory.approvedPageEdit',
   remember: 'ui.teamHistory.approvedMemory'
 }
 
 // Its name and the agent's are kept with the entry: either may be gone since.
-function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; edited: string; level: string; name: string; outcome: string; routine: string; tool: string; was: string }): string {
+function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; before: string; edited: string; level: string; name: string; outcome: string; routine: string; tool: string; was: string }): string {
   switch (kind) {
     case 'connector.connected': {
       return L('ui.teamHistory.connectedService', { name })
@@ -60,7 +61,8 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
     }
     case 'connector.action': {
       const what = L('ui.teamHistory.serviceAction', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
-      return d.edited === '' ? what : L('ui.teamHistory.withOwnWords', { what })
+      const how = d.edited === '' ? what : L('ui.teamHistory.withOwnWords', { what })
+      return d.before === '' ? how : L('ui.teamHistory.cameBefore', { before: d.before, what: how })
     }
     default: {
       return L('ui.teamHistory.serviceAccess', { agent: d.agent, level: d.level, name })
@@ -261,7 +263,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'connector.access':
     case 'connector.used':
     case 'connector.action': {
-      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', edited: text('edited') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', routine: text('routine') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
+      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', before: text('before') ?? '', edited: text('edited') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', routine: text('routine') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
     }
     case 'computer.connected':
     case 'computer.removed':

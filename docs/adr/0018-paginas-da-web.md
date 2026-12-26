@@ -47,7 +47,7 @@ Vale tudo o que já protege os links da wiki, também em cada redirecionamento: 
 
 Para onde um redirecionamento levou é a palavra do site. O modelo só ouve que foi barrado. O domínio fica no histórico, para o administrador.
 
-Os agentes abrem duas páginas por vez, com fila, e isso não conta para o limite da wiki. O servidor inteiro lê [dois links ou arquivos ao mesmo tempo](../postgres-wiki-sources.md#o-processo-que-lê), e os outros esperam a vez, dentro do prazo da resposta. A página é lida fora de transação, sem segurar conexão com o banco.
+Os agentes abrem duas páginas por vez, com fila, e isso não conta para o limite da wiki. O servidor inteiro [baixa uma página e abre uma página ou um arquivo por vez](../postgres-wiki-sources.md#o-processo-que-lê), e os outros esperam, dentro do prazo da resposta. A página é lida fora de transação, sem segurar conexão com o banco.
 
 ## O texto é dado, nunca ordem
 
@@ -57,8 +57,8 @@ A web conta como **uma fonte**, ao lado das que já existem ([conectores](0011-c
 
 - Depois de ler uma página, a resposta só lê outras páginas da mesma mensagem. Serviços, wiki, documentos, receitas, notas, conversas antigas e o [computador dos agentes](0016-computador-dos-agentes.md#numa-resposta) ficam fora. Assim o texto de uma página não escolhe o que roda.
 - Depois de usar qualquer um desses, a resposta não abre página.
-- As anotações do agente e o resumo da conversa ficam fora desde a rodada que pode abrir a primeira página ([por quê](#o-que-a-escolha-ainda-diz)).
-- Ela não propõe nada: canal, tarefa, rotina, memória, página da wiki ou ação num serviço. Pode fazer um arquivo com a própria resposta, para as mesmas pessoas.
+- As anotações do agente, o resumo da conversa e os caminhos das pastas em que [um documento pode entrar](../postgres-agents.md#a-document) ficam fora desde a rodada que pode abrir a primeira página ([por quê](#o-que-a-escolha-ainda-diz)).
+- Ela não propõe nada: canal, tarefa, rotina, memória, página da wiki, documento ou ação num serviço. Pode fazer um arquivo com a própria resposta, para as mesmas pessoas. Na mensagem seguinte o agente volta a poder pedir uma ação num serviço, e o cartão [avisa que uma página pode ter sido lida](0011-conectores-remotos.md#texto-do-serviço-e-vazamento). O aviso sai do recibo, que guarda o pedido de abrir e não se ela abriu, então aparece também quando a página falhou.
 
 A wiki e os documentos ficam fora porque uma página poderia pedir ao agente que os procurasse e repetisse na conversa, onde alguém os levaria adiante. Comparar uma página com a wiki pede duas mensagens. Se o uso mostrar que isso pesa, abre-se só para a wiki, com esta tabela na mão.
 

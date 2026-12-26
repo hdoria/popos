@@ -2992,19 +2992,15 @@ p.group-start__title {
 /* What the person lets this message share, in words that need the room. */
 .composer__consent {
   flex: 0 1 auto;
-  flex-wrap: wrap;
 }
-.composer__consent > .composer__hint {
-  flex: 1 1 0;
-}
-.composer__consent > .composer__hint[data-hint] {
-  flex-basis: 100%;
+.composer__consent > [data-hint] {
+  margin: 8px 0 0;
 }
 .composer__bar:has(.composer__consent) {
   flex-wrap: wrap;
 }
 /* With its explanation, a line of its own over the buttons. */
-.composer__consent:has([data-hint]) {
+.composer__consent:has([data-hint]:not([hidden])) {
   order: -1;
   flex-basis: 100%;
 }
@@ -3497,6 +3493,17 @@ p.group-start__title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Where the focus goes when a device leaves my devices. The table cuts what is drawn outside it. */
+.my-devices__lead:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.my-devices__row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-lg);
 }
 .table > .table__row {
   animation: rise var(--dur-enter) var(--ease-out) backwards;
@@ -10083,6 +10090,22 @@ div.usage-receipt {
 }
 .rt-prompt__more {
   font-size: 12.5px;
+}
+/* what a routine can look up by itself (RoutineSources) */
+.rt-sources {
+  overflow-wrap: anywhere;
+}
+.rt-sources p {
+  margin: 0;
+}
+.rt-sources p + p {
+  margin-top: 2px;
+}
+.cal-pop .rt-sources {
+  margin-bottom: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
 }
 .cal-pop__error {
   margin: 0 0 12px;
@@ -19088,6 +19111,35 @@ button.agent-card__now:hover {
   }
   .phead__actions {
     flex-wrap: wrap;
+  }
+  /* The menu's button stays over the page's top, so the tabs stop below it, and a band of the page's
+     own color hides what scrolls by beside it. In a hub and in Leve, a page starts below the button. */
+  .main > .page > .page__scroll:has(> .page-body > .tabs) {
+    --under-menu: calc(env(safe-area-inset-top) + 48px);
+    scroll-padding-top: var(--under-menu);
+  }
+  .main > .page > .page__scroll:has(> .page-body > .tabs)::before {
+    content: '';
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    height: var(--under-menu);
+    margin-bottom: calc(-1 * var(--under-menu));
+    background: var(--panel);
+  }
+  .main > .page > .page__scroll > .page-body > .tabs {
+    top: var(--under-menu);
+  }
+  /* With a call or a notice above the page, the button is over that. */
+  .main > :is(.call-stage, .email-banner, .server-wait:has(> p)) ~ .page > .page__scroll:has(> .page-body > .tabs) {
+    --under-menu: 0px;
+  }
+}
+/* Four tabs side by side on the narrowest phones. */
+@media (max-width: 360px) {
+  .page-body > .tabs button {
+    padding-inline: 7px;
   }
 }
 

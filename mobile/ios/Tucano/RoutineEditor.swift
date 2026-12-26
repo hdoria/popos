@@ -29,6 +29,7 @@ struct RoutineEditor: View {
     @State private var busy = false
     @State private var deleting = false
     @State private var start: Fields? // as it opened, to know what changed
+    @State private var sources: SourcesShelf?
 
     /// Everything the form changes, to compare with how it opened.
     private struct Fields: Equatable {
@@ -119,13 +120,16 @@ struct RoutineEditor: View {
                                 TextField("{\"label\": \"agente\"}", text: $args, axis: .vertical).font(.system(.callout, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
                                 if argsJSON == nil { Text("JSON inválido: use um objeto, ex.: {\"state\": \"Todo\"}").font(.caption).foregroundStyle(Theme.danger) }
                             }
-                            Button("Testar agora", systemImage: "magnifyingglass") { Task { await test() } }.disabled(trigger == nil)
-                            if let check { Text(check).font(.caption).foregroundStyle(Theme.text2) }
+                            if store.serves("checkTrigger") {
+                                Button("Testar agora", systemImage: "magnifyingglass") { Task { await test() } }.disabled(trigger == nil)
+                                if let check { Text(check).font(.caption).foregroundStyle(Theme.text2) }
+                            }
                         }
                     } header: { Text("Quando") } footer: {
                         if when == "poll" { Text("O Tucano olha o conector de tempos em tempos; cada item novo vira um pedido pro agente.") }
                     }
                 }
+                RoutineSourcesSection(shelf: sources)
                 Section { Toggle("Ligada", isOn: $enabled) }
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
                 if existing != nil {
@@ -134,6 +138,7 @@ struct RoutineEditor: View {
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
             .navigationTitle(existing == nil ? "Nova rotina" : "Rotina").navigationBarTitleDisplayMode(.inline)
+            .routineSources($sources, of: existing)
             .discardGuard(dirty: start != nil && fields != start, busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !canSave) { Task { await save() } } }

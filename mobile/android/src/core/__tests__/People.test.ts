@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { Link } from '../Link'
-import { Author, type DecodableLike, Memory, Message, Person, Question, Snapshot, decodeWith, parseJSON } from '../Models'
+import { Author, type DecodableLike, Memory, Message, Person, Snapshot, decodeWith, parseJSON } from '../Models'
 import { Pairing } from '../Pairing'
 import { Incoming } from '../Wire'
 import { assertNotNullOf, env, receiveWithin } from './live'
@@ -37,18 +37,13 @@ describe('PeopleTests', () => {
     expect(older.you === null && older.people.length === 0 && older.inbox === null).toBe(true)
   })
 
-  test("a question in someone's DM waits for their yes before it reaches another person", () => {
-    const q = decode('{"id":"q","agentId":"a","text":"?","askedTo":"p2","requestedBy":"p1","confirm":"pending","state":"open","deadlineAt":1,"createdAt":1}', Question)
-    expect(q.needsConfirm && q.conversationId === null).toBe(true)
-  })
-
   test('people and the inbox come down the stream', () => {
     const people = Incoming.parse('message', '{"event":{"type":"people","people":[{"id":"p1","name":"Ana","role":"admin","about":""}],"former":[]}}')
     if (people?.kind !== 'event' || people.event.kind !== 'people') throw new Error('people')
     expect(people.event.people[0]?.role === 'admin' && people.event.former.length === 0).toBe(true)
     const inbox = Incoming.parse('message', '{"event":{"type":"inbox","inbox":{"approvals":[],"questions":[]}}}')
     if (inbox?.kind !== 'event' || inbox.event.kind !== 'inbox') throw new Error('inbox')
-    expect(inbox.event.inbox.questions.length).toBe(0)
+    expect(inbox.event.inbox?.questions.length).toBe(0)
   })
 
   test("a memory is someone's own, or an agent's", () => {

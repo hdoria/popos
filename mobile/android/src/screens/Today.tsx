@@ -31,18 +31,21 @@ import { Route, useNav } from '../app/Nav'
 import { Notifications } from '../app/Notifications'
 import { Refusal, useStore, type Store } from '../app/Store'
 import { emphasized, markdownSafe } from '../app/TabBar'
-import { Agent, Approval, Author, Message, Question, Routine, WaitingDocument } from '../core/Models'
+import { Agent, Approval, Question, Routine, WaitingDocument } from '../core/Models'
+import type { AgentReply } from '../core/Replies'
 import { DocumentReview } from './Documents'
 import { AgentFace } from '../ui/Components'
 import { card, Field, Icon, IconTile, Icons, Pill } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
-import { Activity, activeRun } from '../ui/Presence'
 import { Screen } from '../ui/Scaffolds'
+import { useStanding } from '../ui/Standing'
 import { alpha, body, display, softShadow, useTheme, type Color } from '../ui/Theme'
 import { When } from '../ui/When'
 import { ApprovalCard, ApprovalSheet } from './Approvals'
 import { AnswerSheet, AskedRow } from './Asked'
 import { StoreAskCard } from './Decisions'
+import { AgentsPaused } from './Paused'
+import { Proposal } from './Proposals'
 import { FirstSteps } from './StartFirstSteps'
 import { rememberDictation, type Dictation } from './TalkDictation'
 
@@ -54,24 +57,23 @@ import { rememberDictation, type Dictation } from './TalkDictation'
 type Need =
   | { readonly kind: 'ask'; readonly q: Question }
   | { readonly kind: 'approve'; readonly a: Approval }
-  | { readonly kind: 'legacy'; readonly m: Message }
   | { readonly kind: 'document'; readonly d: WaitingDocument }
+  | { readonly kind: 'proposal'; readonly r: AgentReply }
 
 function needId(n: Need): string {
   switch (n.kind) {
     case 'approve':
       return 'a' + n.a.id
-    case 'legacy':
-      return 'q' + n.m.id
     case 'ask':
       return 'k' + n.q.id
     case 'document':
       return 'd' + n.d.id
+    case 'proposal':
+      return 'm' + n.r.id
   }
 }
 
 const WHITE = '#ffffff'
-const BLACK = '#000000'
 
 export function TodayScreen({ openConversation }: { openConversation: (id: string) => void }) {
   const store = useStore()
@@ -97,7 +99,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
   const needs: Need[] = [
     ...store.asked.map((q): Need => ({ kind: 'ask', q })),
     ...store.pendingApprovals.map((a): Need => ({ kind: 'approve', a })),
-    ...store.questions.map((m): Need => ({ kind: 'legacy', m })),
+    ...store.proposals().map((r): Need => ({ kind: 'proposal', r })),
     ...store.waitingDocuments.map((d): Need => ({ kind: 'document', d })),
   ]
   const anyoneWorking = store.team.some((a) => store.isWorking(a.id))
@@ -131,6 +133,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
         <View style={{ paddingHorizontal: 20, gap: 22 }}>
           <Hello />
           {store.phase === 'live' && store.team.length > 0 ? <TeamLine openConversation={openConversation} /> : null}
+          <AgentsPaused />
         </View>
         {store.phase === 'live' ? <WorkSummary /> : store.phase !== 'signedOut' && store.conversations.length > 0 ?
           <View style={[card(T), {marginHorizontal:20, gap:12}]}>
@@ -153,12 +156,12 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
             }}
             answer={setAnswering}
           />
-        ) : !anyoneWorking && store.phase === 'live' ? (
+        ) : !anyoneWorking && store.phase === 'live' && store.inboxKnown ? (
           <AllClear style={{ marginHorizontal: 20 }} />
         ) : null}
         {store.phase === 'live' && <ActivityFeed />}
         {store.phase === 'live' && <View style={{ paddingHorizontal: 20 }}><FirstSteps /></View>}
-        {store.phase === 'live' && !store.isAdmin ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
+        {store.phase === 'live' && !store.isAdmin && store.serves('setPush') ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
       </ScrollView>
       <AskBar dictation={dictation} openConversation={openConversation} />
       {deciding != null ? (
@@ -231,9 +234,9 @@ function TeamLine({ openConversation }: { openConversation: (id: string) => void
   // Into whoever's working (where they're working), or the first one's conversation.
   const open = () => {
     const a = busy[0] ?? null
-    const m = a != null ? store.working.find((x) => Author.agentId(x.author) === a.id) : undefined
-    if (m != null) {
-      openConversation(m.conversationId)
+    const work = a != null ? store.working.find((w) => w.agentId === a.id) : undefined
+    if (work !== undefined) {
+      openConversation(work.conversationId)
       return
     }
     const first = team[0]
@@ -286,30 +289,14 @@ function teamSentence(store: Store, busy: Agent[]): string {
   switch (busy.length) {
     case 0:
       return t('Seu time está livre')
-    case 1: {
-      if (Activity.searching(activeRun(store, busy[0].id))) return t('**%@** está pesquisando na web', names[0])
-      const step = currentStep(store, busy[0])
-      if (step != null) return t('**%@** está trabalhando · %@', names[0], step)
+    case 1:
+      if (store.working.some((w) => w.agentId === busy[0].id && w.searching)) return t('**%@** está pesquisando na web', names[0])
       return t('**%@** está trabalhando', names[0])
-    }
     case 2:
       return t('**%@** e **%@** estão trabalhando', names[0], names[1])
     default:
       return t('**%@**, **%@** e mais %lld estão trabalhando', names[0], names[1], busy.length - 2)
   }
-}
-
-/** What it's doing now, as its reply's steps say it ("leu relatorio.md"), when it says something. */
-function currentStep(store: Store, agent: Agent): string | null {
-  const run = store.working.find((m) => Author.agentId(m.author) === agent.id)?.run
-  if (run == null) return null
-  const s = [...run.steps].reverse().find((x) => x.status === 'running') ?? run.steps[run.steps.length - 1]
-  if (s == null) return null
-  if (s.label.length === 0 || s.label.includes('_') || s.label === 'Pensando' || s.label === 'Thinking') return null
-  const label = s.label.slice(0, 1).toLowerCase() + s.label.slice(1)
-  const detail = s.detail?.split('\n').join(' ') ?? null
-  if (detail == null || detail.length === 0 || detail.length > 40) return markdownSafe(label)
-  return markdownSafe(`${label} ${detail}`)
 }
 
 // MARK: notifications
@@ -420,7 +407,7 @@ function AlertsCard({ style }: { style?: StyleProp<ViewStyle> }) {
 
 // MARK: what needs you, one card at a time
 
-function NeedsYou({
+export function NeedsYou({
   all,
   style,
   openConversation,
@@ -519,11 +506,16 @@ function NeedsYou({
               }}
             >
               {n.kind === 'ask' ? (
-                <QuestionCard q={n.q} openConversation={openConversation} answer={answer} />
-              ) : n.kind === 'legacy' ? (
-                <LegacyQuestionCard m={n.m} openConversation={openConversation} />
+                <QuestionCard q={n.q} among={idsKey} openConversation={openConversation} answer={answer} />
               ) : n.kind === 'document' ? (
-                <DocumentReview document={n.d} big />
+                <DocumentReview document={n.d} among={idsKey} big />
+              ) : n.kind === 'proposal' ? (
+                <>
+                  <Proposal reply={n.r} among={idsKey} />
+                  <View style={{ paddingTop: 8 }}>
+                    <SoftChoice title={t('Abrir a conversa')} onClick={() => openConversation(n.r.conversationId)} />
+                  </View>
+                </>
               ) : (
                 <ApprovalNeedCard a={n.a} decide={decide} />
               )}
@@ -604,13 +596,15 @@ function confirmHaptic(): void {
   else void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
 }
 
-function QuestionCard({ q, openConversation, answer }: { q: Question; openConversation: (id: string) => void; answer: (q: Question) => void }) {
+function QuestionCard({ q, among, openConversation, answer }: { q: Question; among: string; openConversation: (id: string) => void; answer: (q: Question) => void }) {
   const store = useStore()
   const [busy, setBusy] = useState(false) // answered with one tap, on its way
+  const takes = useStanding(among)
   const name = agentName(store, q.agentId)
   const parts = QuickAnswers.split(q.text)
 
   const reply = (text: string) => {
+    if (!takes()) return
     setBusy(true)
     store.launch(async () => {
       try {
@@ -625,11 +619,12 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
     })
   }
 
-  const confirm = (ok: boolean) => {
+  const dismiss = () => {
+    if (!takes()) return
     setBusy(true)
     store.launch(async () => {
       try {
-        await store.confirm(q, ok)
+        await store.dismissQuestion(q)
       } catch (e) {
         if (e instanceof Refusal) store.problem = e.why
         else throw e
@@ -639,14 +634,17 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
     })
   }
 
-  const who = <Who agentId={q.agentId} sentence={q.needsConfirm ? t('**%@** quer perguntar a %@', name, store.name(q.askedTo)) : t('**%@** pergunta', name)} />
+  const who = <Who agentId={q.agentId} sentence={t('**%@** pergunta', name)} />
   // With decisions (ask_user's options): the conversation's card, answered right here.
-  if (q.decisions.length > 0 && !q.needsConfirm) {
+  if (q.decisions.length > 0) {
     return (
       <>
         {who}
         <View style={{ paddingTop: 14 }}>
-          <StoreAskCard id={q.id} questions={q.decisions} saved={q.answers} mode="answer" badge={null} fill="transparent" padding={0} />
+          <StoreAskCard id={q.id} questions={q.decisions} saved={q.answers} takes={takes} />
+          <View style={{ paddingTop: 8 }}>
+            <SoftChoice title={t('Dispensar')} disabled={busy} onClick={dismiss} />
+          </View>
         </View>
       </>
     )
@@ -657,12 +655,7 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
       {who}
       <Big text={plain(parts[0])} />
       <View style={{ paddingTop: 18, gap: 8 }}>
-        {q.needsConfirm ? (
-          <>
-            <InkButton title={t('Pode perguntar')} disabled={busy} onClick={() => confirm(true)} />
-            <SoftChoice title={t('Não')} disabled={busy} onClick={() => confirm(false)} />
-          </>
-        ) : parts[1].length > 0 ? (
+        {parts[1].length > 0 ? (
           <>
             {parts[1].map((o, i) => (
               <InkButton key={i} title={o} disabled={busy} onClick={() => reply(o)} />
@@ -675,20 +668,7 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
             {c != null && store.conversation(c) != null ? <SoftChoice title={t('Abrir a conversa')} onClick={() => openConversation(c)} /> : null}
           </>
         )}
-      </View>
-    </>
-  )
-}
-
-function LegacyQuestionCard({ m, openConversation }: { m: Message; openConversation: (id: string) => void }) {
-  const store = useStore()
-  const agentId = Author.agentId(m.author)
-  return (
-    <>
-      <Who agentId={agentId} sentence={t('**%@** pergunta', agentName(store, agentId))} />
-      <Big text={plain(m.run?.question ?? m.text)} />
-      <View style={{ paddingTop: 18 }}>
-        <InkButton title={t('Responder')} onClick={() => openConversation(m.conversationId)} />
+        <SoftChoice title={t('Dispensar')} disabled={busy} onClick={dismiss} />
       </View>
     </>
   )
@@ -790,7 +770,7 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
   const channels = store.conversations.filter(c => c.isChannel && c.members.some(id => store.team.some(a => a.id === id)))
   const target = resolveTarget(ask, selected, store.team, channels)
   const label = target.kind === 'invalid' ? t('Menção inválida. Escolha o destino') :
-    t('Enviar para %@', target.kind === 'agent' ? target.agent.name : target.kind === 'channel' ? '#' + target.channel.name : 'Tuca')
+    t('Enviar para %@', target.kind === 'agent' ? target.agent.name : '#' + target.channel.name)
   const choose = (key: string) => {
     setSelected(key)
     setAsk(ask.trimStart().replace(/^@[^\s,:;!?]*[,:;!?]?\s*/, ''))
@@ -823,6 +803,9 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
       }
     })
   }
+
+  // With no agent and no channel there is no one to ask.
+  if (store.team.length === 0 && channels.length === 0) return null
 
   return (
     <View
@@ -901,17 +884,11 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
 
 /**
  * Where a request goes: @someone's conversation; the one agent's; the team's channel (#geral
- * first); the first agent's; with no team yet, the Tuca's (who makes agents).
+ * first); the first agent's.
  */
 async function destination(store: Store, target: RequestTarget): Promise<string | null> {
   if (target.kind === 'agent') return store.dm(target.agent)
-  if (target.kind === 'channel') return target.channel.id
-  if (target.kind === 'invalid') return null
-  try {
-    return await store.tuca()
-  } catch {
-    return null
-  }
+  return target.kind === 'channel' ? target.channel.id : null
 }
 
 /**
@@ -952,6 +929,7 @@ export function InboxScreen() {
   const nav = useNav()
   const T = useTheme()
   const [answering, setAnswering] = useState<Question | null>(null)
+  const among = [...store.asked, ...store.pendingApprovals, ...store.proposals(), ...store.waitingDocuments].map((x) => x.id).join()
   return (
     <Screen title={t('Precisa de você')} onBack={() => nav.back()}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, gap: 14 }}>
@@ -963,31 +941,16 @@ export function InboxScreen() {
         {store.pendingApprovals.map((a) => (
           <ApprovalCard key={'a' + a.id} approval={a} />
         ))}
-        {store.waitingDocuments.map((d) => (
-          <View key={'d' + d.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
-            <DocumentReview document={d} />
+        {store.proposals().map((r) => (
+          <View key={'m' + r.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
+            <Proposal reply={r} among={among} />
           </View>
         ))}
-        {store.questions.map((m) => {
-          const a = store.agent(Author.agentId(m.author))
-          return (
-            <Pressable
-              key={'q' + m.id}
-              onPress={() => nav.open(Route.Chat(m.conversationId))}
-              accessibilityRole="button"
-              style={[{ alignSelf: 'stretch', overflow: 'hidden', flexDirection: 'row', alignItems: 'flex-start', gap: 12 }, card(T)]}
-            >
-              <AgentFace agent={a} size={32} />
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={[body(15, 'semibold'), { color: T.text }]}>{t('%@ perguntou', a?.name ?? t('Um agente'))}</Text>
-                <Text numberOfLines={5} ellipsizeMode="tail" style={[body(16), { color: T.text }]}>
-                  {m.run?.question ?? m.text}
-                </Text>
-                <Text style={[body(12, 'semibold'), { color: T.accent }]}>{t('Responder')}</Text>
-              </View>
-            </Pressable>
-          )
-        })}
+        {store.waitingDocuments.map((d) => (
+          <View key={'d' + d.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
+            <DocumentReview document={d} among={among} />
+          </View>
+        ))}
         <View style={{ height: 12 }} />
       </ScrollView>
       {answering != null ? <AnswerSheet question={answering} openConversation={(id: string) => store.go(Route.Chat(id))} onDismiss={() => setAnswering(null)} /> : null}

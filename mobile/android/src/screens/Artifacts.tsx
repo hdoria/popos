@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Modal, PanResponder, PixelRatio, Pressable, ScrollView, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Animated, Modal, PanResponder, PixelRatio, Pressable, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import { Image, type ImageContentFit } from 'expo-image';
 import { Directory, File, Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Secrets } from '../app/Secrets';
-import { useStore, useStoreRef, type Store } from '../app/Store';
-import { type Artifact, type Message, obj, plain } from '../core/Models';
+import { useStoreRef, type Store } from '../app/Store';
+import { type Artifact } from '../core/Models';
 import { parseURI } from '../core/URI';
 import { Icon, IconTile, Icons, type IconName } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
@@ -557,75 +557,3 @@ function pathDecode(s: string): string {
   });
 }
 
-/**
- * Files a message cites by path (`/home/…/relatorio.pdf`): the server says what each can do (show,
- * download), and a tap opens it.
- */
-export function CitedFiles({ message }: { message: Message }) {
-  const store = useStore();
-  const T = useTheme();
-  const [found, setFound] = useState<{ id: string; files: Cited[] }>({ id: message.id, files: [] });
-  const files = found.id === message.id ? found.files : [];
-  const working = message.run?.isWorking;
-  useEffect(() => {
-    if (found.id !== message.id) setFound({ id: message.id, files: [] });
-    if (working === true) return;
-    const paths = citedPaths(message.text);
-    if (paths.length === 0) return;
-    let live = true;
-    void (async () => {
-      const list: Cited[] = [];
-      for (const p of paths.slice(0, 6)) {
-        let o: ReturnType<typeof obj>;
-        try {
-          o = obj(await store.request('localPath', { messageId: message.id, path: p }));
-        } catch {
-          continue;
-        }
-        if (o == null) continue;
-        const link = plain(o.url) ?? plain(o.download);
-        if (link == null) continue;
-        list.push(new Cited(p, absolute(store, link), plain(o.kind) ?? 'file'));
-      }
-      if (live) setFound({ id: message.id, files: list });
-    })();
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [message.id, message.text.length, working]);
-  if (files.length === 0) return null;
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-      {files.map((f, i) => (
-        <Pressable
-          key={`${i}:${f.path}`}
-          onPress={() => (store.page = f.url)}
-          accessibilityRole="button"
-          android_ripple={{ color: alpha(T.text, 0.12) }}
-          style={{ minHeight: 30, borderRadius: 15, overflow: 'hidden', backgroundColor: T.panel, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}
-        >
-          <Icon name={ArtifactKinds.icon(f.kind === 'image' ? 'image' : f.kind === 'folder' ? 'file' : f.kind)} size={14} color={T.text2} />
-          <Text numberOfLines={1} style={[body(12, 'semibold'), { color: T.text2 }]}>
-            {f.path.slice(f.path.lastIndexOf('/') + 1)}
-          </Text>
-        </Pressable>
-      ))}
-    </ScrollView>
-  );
-}
-
-export class Cited {
-  constructor(
-    readonly path: string,
-    readonly url: string,
-    readonly kind: string,
-  ) {}
-}
-
-const citedPath = /`(\/[^`\n]+\.[A-Za-z0-9]{1,6})`/g;
-
-/** Absolute paths in code spans: how agents cite a file. */
-export function citedPaths(text: string): string[] {
-  return [...new Set([...text.matchAll(citedPath)].map((m) => m[1]))];
-}

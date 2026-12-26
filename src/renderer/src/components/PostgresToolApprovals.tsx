@@ -1,14 +1,14 @@
 // What an agent's answer proposed on PostgreSQL (src/core/postgres/tool-approvals.ts), over the field of the
 // conversation it was asked in: only to whoever asked, since only their own replies reach their pages. Each pending
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
-// again, and the card says what it heard: done (with the new channel, or where a to-do, a routine or a wiki page went),
-// refused, expired, not run or failed; a memory and a wiki page show whole, as they would be kept, and a change to a page
+// again, and the card says what it heard: done (with the new channel, or where a to-do, a routine, a wiki page or a document went),
+// refused, expired, not run or failed; a memory, a wiki page and a document show whole, as they would be kept, and a change to a page
 // as the lines that go and those that come in; a call to a connected service also running, or with a result nobody knows. Read from the replies
 // the server keeps, so a reload or a restart shows the same.
 //
 // They may change its words first (ProposalEditor.tsx): the card then reads as it would run, and only from there can it
 // be approved, with those words.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { previewOf, typedIn, typedOver, withWords } from '../../../shared/proposal-edits'
 import type { EditableProposal, ProposalTexts } from '../../../shared/proposal-edits'
@@ -20,6 +20,7 @@ import type { ProposalDraft } from '../proposal-drafts'
 import { serves, serverTimeZone } from '../served'
 import { agentById, decideApproval, navigate, useStore } from '../store'
 import { ProposalEditor } from './ProposalEditor'
+import { ProposedDocument } from './ProposedDocument'
 import { ProposedPage } from './ProposedPage'
 import type { OwnWords, ProposalEditorProps } from './ProposalEditor'
 import { ScrolledText } from './ScrolledText'
@@ -76,6 +77,12 @@ const PAGE_EDIT_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   changed: 'ui.toolApprovals.pageChanged',
   failed: 'ui.toolApprovals.pageEditFailed'
 }
+const DOCUMENT_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  ...PAGE_KEYS,
+  changed: 'ui.toolApprovals.documentChanged',
+  done: 'ui.toolApprovals.documentDone',
+  failed: 'ui.toolApprovals.documentFailed'
+}
 const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.serviceDone',
   refused: 'ui.toolApprovals.serviceRefused',
@@ -89,7 +96,11 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   blocked: 'ui.toolApprovals.serviceBlocked'
 }
 
-const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, create_wiki_page: PAGE_KEYS, edit_wiki_page: PAGE_EDIT_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
+const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_document: DOCUMENT_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, create_wiki_page: PAGE_KEYS, edit_wiki_page: PAGE_EDIT_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
+
+// How it ended, in words. A document in a folder that asks for approval is there, but isn't official yet.
+const endKey = (proposal: ToolProposalView, ended: ToolProposalView['status']): string | undefined =>
+  proposal.tool === 'create_document' && proposal.waits === true && ended === 'done' ? 'ui.toolApprovals.documentDoneWaits' : KEYS[proposal.tool][ended]
 
 // A to-do whole, as the board would keep it.
 function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
@@ -125,6 +136,22 @@ function ProposedRoutine({ agent, proposal }: { agent?: string; proposal: Extrac
   )
 }
 
+// What was read before a service's call that may have shaped it, in one sentence, whatever it was: while it waits, with
+// what to check, and once decided, as what happened.
+function cameBefore({ ranCode, readOutside, status }: { ranCode?: true; readOutside?: true; status: ToolProposalView['status'] }): string | undefined {
+  const waits = status === 'pending'
+  if (ranCode && readOutside) {
+    return waits ? 'ui.toolApprovals.serviceAfterBoth' : 'ui.toolApprovals.serviceCameAfterBoth'
+  }
+  if (ranCode) {
+    return waits ? 'ui.toolApprovals.serviceAfterCode' : 'ui.toolApprovals.serviceCameAfterCode'
+  }
+  if (readOutside) {
+    return waits ? 'ui.toolApprovals.serviceAfterReading' : 'ui.toolApprovals.serviceCameAfterReading'
+  }
+  return undefined
+}
+
 // What it would do. A service's call shows whole, exactly as it goes: the person approves these words and no others.
 function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalView }): ReactNode {
   if (proposal.tool === 'create_task') {
@@ -149,14 +176,18 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
   if (proposal.tool === 'create_wiki_page' || proposal.tool === 'edit_wiki_page') {
     return <ProposedPage proposal={proposal} />
   }
+  if (proposal.tool === 'create_document') {
+    return <ProposedDocument proposal={proposal} />
+  }
   if (proposal.tool === 'service_propose') {
+    const before = cameBefore(proposal)
     return (
       <>
         <h3 className="approval__title" tabIndex={-1}>
           {L('ui.toolApprovals.runInService', { service: proposal.service })}
         </h3>
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.serviceExactly')}</p>}
-        {proposal.status === 'pending' && proposal.ranCode === true && <p className="approval__why">{L('ui.toolApprovals.serviceAfterCode')}</p>}
+        {before !== undefined && <p className="approval__why">{L(before)}</p>}
         <div className="approval__call">
           <code>{proposal.call}</code>
           <pre className="approval__sent" role="region" aria-label={L('ui.toolApprovals.serviceArguments')}>{proposal.arguments}</pre>
@@ -315,6 +346,20 @@ function WhereItWent({ proposal }: { proposal: ToolProposalView }): ReactNode {
           </button>
         </>
       )}
+      {proposal.tool === 'create_document' && proposal.folderId !== undefined && serves('docs') && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              navigate({ folder: proposal.folderId, kind: 'documents' })
+            }}
+          >
+            {L('ui.toolApprovals.openFolder')}
+          </button>
+        </>
+      )}
       {proposal.tool === 'remember' && serves('agentMemories') && (
         <>
           {' '}
@@ -421,16 +466,46 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
       )}
       {/* Here from the start: a screen reader says what changes in it. */}
       <div className="approval__decided" role="status">
-        {ended && L(KEYS[proposal.tool][ended] ?? status.key)}
+        {ended && L(endKey(proposal, ended) ?? status.key)}
         {ended === 'done' && <WhereItWent proposal={proposal} />}
       </div>
     </div>
   )
 }
 
+// The proposals whose cards don't come back while the page is open, by conversation: those this person closed, and those
+// that had ended, before or after, with a newer one on the list. That one may leave it, with the message that asked for
+// it or with its file, and the one before is the first again.
+const pastCards = new Map<string, ReadonlySet<string>>()
+
+const isPast = ({ conversationId, proposal }: AgentReplyView): boolean => proposal !== undefined && pastCards.get(conversationId)?.has(proposal.id) === true
+
+// A call still running has yet to say how it went.
+const hasEnded = ({ proposal }: AgentReplyView): boolean => proposal !== undefined && proposal.status !== 'pending' && proposal.status !== 'running'
+
+const closeCard = ({ conversationId, proposal }: AgentReplyView): void => {
+  if (proposal) {
+    pastCards.set(conversationId, new Set([...(pastCards.get(conversationId) ?? []), proposal.id]))
+  }
+}
+
+// With each list, newest first. Only what is still on it is remembered.
+function leaveBehind(replies: AgentReplyView[]): void {
+  const [latest] = replies
+  // Not read yet, or being read again.
+  if (!latest) {
+    return
+  }
+  const past = replies.filter((r) => r.proposal).filter((r, at) => isPast(r) || (at > 0 && hasEnded(r)))
+  pastCards.set(latest.conversationId, new Set(past.flatMap((r) => r.proposal?.id ?? [])))
+}
+
 // Over the field: this person's pending proposals here, oldest first, and the last one that ended until they close it.
 export function ToolProposals({ replies }: { replies: AgentReplyView[] }): ReactNode {
-  const [closed, setClosed] = useState<string | null>(null)
+  const [, drawAgain] = useReducer((times: number) => times + 1, 0)
+  useEffect(() => {
+    leaveBehind(replies)
+  }, [replies])
   // Decided, here or on another device, or out of time: what was written there and not used goes.
   useEffect(() => {
     for (const { proposal } of replies) {
@@ -442,16 +517,24 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
   if (!serves('decideApproval')) return null
   const withProposal = replies.filter((r) => r.proposal)
   const pending = withProposal.filter((r) => r.proposal!.status === 'pending').reverse()
-  const last = withProposal.find((r) => r.proposal!.status !== 'pending' && r.proposal!.id !== closed)
-  const shown = [...pending, ...(last && last === withProposal[0] ? [last] : [])]
+  const last = withProposal.slice(0, 1).filter((r) => r.proposal!.status !== 'pending' && !isPast(r))
+  const shown = [...pending, ...last]
   if (!shown.length) return null
   return (
     <div className="tool-proposals" role="region" aria-label={L('ui.toolApprovals.region')}>
       {shown.map((r) => (
         <div key={r.proposal!.id} className="tool-proposals__item">
           <ToolProposalCard proposal={r.proposal!} agentId={r.agentId} />
-          {r.proposal!.status !== 'pending' && (
-            <button className="icon-btn icon-btn--sm tool-proposals__close" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => setClosed(r.proposal!.id)}>
+          {hasEnded(r) && (
+            <button
+              className="icon-btn icon-btn--sm tool-proposals__close"
+              aria-label={L('ui.postgresAgents.dismiss')}
+              title={L('ui.postgresAgents.dismiss')}
+              onClick={() => {
+                closeCard(r)
+                drawAgain()
+              }}
+            >
               <Icon name="x" size={12} />
             </button>
           )}

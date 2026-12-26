@@ -43,6 +43,9 @@ private final class Talking: @unchecked Sendable {
     private var line: NWConnection?
     private var taken = 0
     var asked: Int { lock.withLock { taken } }
+    private var refusing = 0
+    /// The next requests find their line gone (410).
+    func gone(_ times: Int) { lock.withLock { refusing = times } }
 
     init() throws {
         listener = try NWListener(using: .tcp, on: .any)
@@ -65,8 +68,12 @@ private final class Talking: @unchecked Sendable {
             }
             let length = text.lowercased().range(of: #"content-length: \d+"#, options: .regularExpression).flatMap { Int(text.lowercased()[$0].dropFirst(16)) } ?? 0
             guard text[end.upperBound...].utf8.count >= length else { return self.read(c, all) }
-            self.lock.withLock { self.taken += 1 }
-            c.send(content: Data("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
+            let gone = self.lock.withLock {
+                self.taken += 1
+                self.refusing -= 1
+                return self.refusing >= 0
+            }
+            c.send(content: Data("HTTP/1.1 \(gone ? "410 Gone" : "204 No Content")\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
         }
     }
 
@@ -173,6 +180,20 @@ struct LinkTests {
         await link.stop()
     }
 
+    @Test("a draft is waited for as long as the server may take to write it")
+    func waitsForADraft() async throws {
+        let server = try Talking()
+        defer { server.stop() }
+        let (link, reader) = try await opened(server)
+        let draft = Task { try await link.call("draftAgent", ["job": .string("x")]) }
+        while server.asked < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(await failure(Task { try await link.call("x") }) == .timeout)
+        server.push("data: {\"id\":1,\"result\":true}\n\n")
+        #expect(try await draft.value == .bool(true))
+        reader.cancel()
+        await link.stop()
+    }
+
     @Test("an answer nothing says is on its way is given up, though the line is alive")
     func noAnswer() async throws {
         let server = try Talking()
@@ -185,6 +206,43 @@ struct LinkTests {
         #expect(Date().timeIntervalSince(started) < 5)
         beat.cancel()
         reader.cancel()
+        await link.stop()
+    }
+
+    @Test("files a person let an agent have go only on the line they were checked on, and anything else goes once more")
+    func gone() async throws {
+        let server = try Talking()
+        let (link, reading) = try await opened(server)
+        defer { reading.cancel(); server.stop() }
+        for _ in 0..<500 where await link.quiet() == .infinity { try await Task.sleep(nanoseconds: 10_000_000) }
+        server.gone(1)
+        let files = Task { try await link.call("sendMessage", ["text": .string("read"), "shareFiles": .bool(true)]) }
+        #expect(await failure(files) == .gone)
+        #expect(server.asked == 1)
+        server.gone(1)
+        let words = Task { try await link.call("sendMessage", ["text": .string("hi")]) }
+        for _ in 0..<500 where server.asked < 3 { try await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(server.asked == 3)
+        words.cancel()
+        await link.stop()
+    }
+
+    @Test("with no line, files a person let an agent have don't wait for the next one, and anything else does")
+    func filesWithoutALine() async throws {
+        let server = try Talking()
+        let link = Link(origin: try await server.start(), token: "k", answer: 0.4)
+        defer { server.stop() }
+        let words = Task { try await link.call("sendMessage", ["text": .string("hi")]) }
+        let asked = Date()
+        let files = Task { try await link.call("sendMessage", ["text": .string("read"), "shareFiles": .bool(true)]) }
+        #expect(await failure(files) == .gone)
+        #expect(Date().timeIntervalSince(asked) < 1)
+        let incoming = await link.incoming()
+        let reading = Task { for await _ in incoming {} }
+        defer { reading.cancel() }
+        for _ in 0..<500 where server.asked < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(server.asked == 1)
+        words.cancel()
         await link.stop()
     }
 

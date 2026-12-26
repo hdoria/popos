@@ -142,8 +142,24 @@ test('says that the words of a proposal were changed before it was approved', as
   }
 })
 
+test('says what may have run or been read before what an agent asked of a service', async () => {
+  const call = { ...entry, detail: { agent: 'Desk', name: 'Tracker', outcome: 'refused', tool: 'create_issue' }, id: 'call', kind: 'connector.action', target: 'c1' }
+  const after = (before: string, more: object = {}): ActivityEntry => ({ ...call, detail: { ...call.detail, ...more, before }, id: `${before}-${Object.keys(more).length}` })
+  activity.mockResolvedValueOnce([call, after('code'), after('reading'), after('both'), after('both', { edited: 'yes' })])
+  await open()
+  const what = L('ui.teamHistory.serviceAction', { agent: 'Desk', name: 'Tracker', outcome: 'refused', tool: 'create_issue' })
+  const said = rows().map((r) => r.textContent ?? '')
+  expect(said[0]).toContain(what)
+  expect(said[0]).not.toContain(`${what} (`)
+  expect(said[1]).toContain(`${what} (um agente pode ter rodado código antes do pedido)`)
+  expect(said[2]).toContain(`${what} (um agente pode ter lido uma imagem, um PDF ou uma página da web antes do pedido)`)
+  const both = '(um agente pode ter rodado código e lido arquivos ou páginas da web antes do pedido)'
+  expect(said[3]).toContain(`${what} ${both}`)
+  expect(said[4]).toContain(`${L('ui.teamHistory.withOwnWords', { what })} ${both}`)
+})
+
 test('says which agent proposed what somebody approved, by what it was', async () => {
-  const kinds = [['create_task', 'approvedTask'], ['remember', 'approvedMemory'], ['create_wiki_page', 'approvedPage'], ['edit_wiki_page', 'approvedPageEdit']] as const
+  const kinds = [['create_task', 'approvedTask'], ['remember', 'approvedMemory'], ['create_wiki_page', 'approvedPage'], ['edit_wiki_page', 'approvedPageEdit'], ['create_document', 'approvedDocument']] as const
   activity.mockResolvedValueOnce(kinds.map(([tool]) => ({ ...entry, detail: { agent: 'Desk', tool }, id: tool, kind: 'agent.proposal', target: 'a1' })))
   await open()
   const said = rows().map((r) => r.textContent ?? '')

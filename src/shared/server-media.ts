@@ -25,16 +25,20 @@ const KINDS: Record<string, MediaKind> = {
   video: "camera",
 };
 
+// Where a server has its own page (src/server/index.ts, isIndex).
+export function isOwnPage(url: string, origin: string): boolean {
+  return (
+    onServer(url, origin) &&
+    ["/", "/index.html"].includes(new URL(url).pathname)
+  );
+}
+
 // The server's own page, in the window's main frame: not an agent's page nor a
 // frame inside it.
 const isItsPage = (
   { frameUrl, mainFrame }: MediaAsk,
   { origin, own }: Where
-): boolean =>
-  own &&
-  mainFrame &&
-  onServer(frameUrl, origin) &&
-  !new URL(frameUrl).pathname.startsWith("/preview/");
+): boolean => own && mainFrame && isOwnPage(frameUrl, origin);
 
 // Whether it asks for the screen, and may: which one is the person's to pick.
 export const mayAskForScreen = (ask: MediaAsk, where: Where): boolean =>

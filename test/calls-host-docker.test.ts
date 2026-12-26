@@ -24,12 +24,19 @@ import { chromium } from "playwright";
 import type { Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { filesOf, projectOf } from "../ops/calls-host";
+import {
+  callsHost as makeCalls,
+  filesOf,
+  parseOptions,
+  projectOf,
+} from "../ops/calls-host";
 import { parseEnv } from "../ops/installation";
+import { dockerUntil } from "../ops/new-client";
 import { FAKE_DEVICES } from "./helpers/call-media";
 import {
   container,
   docker,
+  logs,
   operator,
   quiet,
   voiceImage,
@@ -219,7 +226,9 @@ describe.skipIf(process.env.CALLS_HOST_PROOF !== "1")(
 
     afterAll(async () => {
       for (const slug of [alpha, beta]) {
-        const names = [container(slug, "livekit"), container(slug, "voice")];
+        const names = ["agents", "livekit", "voice"].map((service) =>
+          container(slug, service)
+        );
         // oxlint-disable-next-line no-await-in-loop -- a network goes after what is on it
         await quiet("rm", "--force", ...names);
         // oxlint-disable-next-line no-await-in-loop -- one after the other
@@ -424,6 +433,95 @@ describe.skipIf(process.env.CALLS_HOST_PROOF !== "1")(
       expect(code).toBe(0);
       await expect(ids()).resolves.toBe(before);
     }, 120_000);
+
+    // The stand-in has no such program. The keys are made up, so nobody is
+    // asked about them, and nothing here calls an agent.
+    it.skipIf((process.env.CALLS_VOICE_IMAGE ?? "") === "")(
+      "gives agents a program with no rights that LiveKit takes, and takes it away without touching LiveKit",
+      async () => {
+        const livekit = async (): Promise<string> =>
+          await docker(
+            "inspect",
+            "--format",
+            "{{.Id}} {{.State.StartedAt}}",
+            container(alpha, "livekit")
+          );
+        const names = async (): Promise<string[]> => {
+          const project = `label=com.docker.compose.project=${projectOf(alpha)}`;
+          const format = ["--format", "{{.Names}}"];
+          const all = await docker(
+            "ps",
+            "--all",
+            "--filter",
+            project,
+            ...format
+          );
+          return all.split("\n").toSorted();
+        };
+        const before = await livekit();
+        const without = popos(alpha);
+        expect(without.TUCANO_VOICE_BRIDGE_TOKEN).toBeUndefined();
+        const alone = [container(alpha, "livekit"), container(alpha, "voice")];
+        await expect(names()).resolves.toStrictEqual(alone);
+
+        const files = filesOf(root, alpha);
+        const keys = {
+          deepgram: randomBytes(20).toString("hex"),
+          elevenlabs: `sk_${randomBytes(24).toString("hex")}`,
+        };
+        writeFileSync(
+          files.agents,
+          `POPOS_CALLS_DEEPGRAM_KEY=${keys.deepgram}\nPOPOS_CALLS_ELEVENLABS_KEY=${keys.elevenlabs}\n`,
+          { mode: 0o600 }
+        );
+        const tried: object[] = [];
+        const heard: string[] = [];
+        // Nothing answers at a name that ends in .invalid.
+        const spoken = ["--agents", "https://popos.invalid", "--root", root];
+        await makeCalls(parseOptions([alpha, ...spoken]), {
+          docker: dockerUntil(AbortSignal.timeout(240_000)),
+          say: (line) => {
+            heard.push(line);
+          },
+          tryKeys: async (given) => {
+            tried.push(given);
+            await Promise.resolve();
+          },
+        });
+        expect(tried).toStrictEqual([keys]);
+        expect(heard.at(-1)).toContain("doesn't take its token");
+        const bridge = popos(alpha).TUCANO_VOICE_BRIDGE_TOKEN ?? "";
+        expect(bridge).toMatch(/^[0-9a-f]{64}$/u);
+        const agents = container(alpha, "agents");
+        await expect(names()).resolves.toStrictEqual([agents, ...alone]);
+        // Healthy is what its port 8081 says once LiveKit has it.
+        await expect(
+          docker(
+            "inspect",
+            "--format",
+            "{{.State.Health.Status}} {{.RestartCount}} {{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}} {{json .HostConfig.Tmpfs}} {{json .HostConfig.PortBindings}}",
+            agents
+          )
+        ).resolves.toBe(
+          'healthy 0 57880:57880 true [ALL] [no-new-privileges:true] {"/tmp":"size=64m,mode=1777"} {}'
+        );
+        await expect(logs(agents)).resolves.toContain("registered worker");
+        await expect(livekit()).resolves.toBe(before);
+
+        const { code, out } = await callsHost([alpha, "--agents", "none"]);
+        expect(shown(out)).toContain("a room was made and closed");
+        expect(code).toBe(0);
+        await expect(names()).resolves.toStrictEqual(alone);
+        await expect(livekit()).resolves.toBe(before);
+        expect(popos(alpha)).toStrictEqual(without);
+        const everything = said + heard.join("\n");
+        for (const secret of [bridge, keys.deepgram, keys.elevenlabs]) {
+          expect(everything).not.toContain(secret);
+        }
+        said += heard.join("\n");
+      },
+      400_000
+    );
 
     it("never said a secret", () => {
       const secrets = [alpha, beta].flatMap((slug) =>

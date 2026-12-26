@@ -15,12 +15,17 @@ import type {
   Trouble,
   Wants,
 } from "../src/renderer/src/call-devices";
-import type { MediaNews, Picture } from "../src/renderer/src/call-media";
+import type {
+  AgentDoing,
+  MediaNews,
+  Picture,
+} from "../src/renderer/src/call-media";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { ACCESS_SHIM } from "../src/server/web-shim";
+import type { AgentServiceState } from "../src/shared/agents";
 import type { Call, CallPerson, EnteredCall } from "../src/shared/calls";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
-import type { Conversation } from "../src/shared/types";
+import type { Agent, Conversation } from "../src/shared/types";
 import { latch } from "./helpers/latch";
 
 const noop = (): void => {};
@@ -195,6 +200,7 @@ vi.mock(import("../src/renderer/src/call-media"), () => ({
     }
     hear = (news) => {
       listener({
+        agents: new Map(),
         line: "on",
         seats: new Map(),
         shown: undefined,
@@ -253,6 +259,28 @@ const SALES: Conversation = {
   kind: "channel",
   members: [],
   name: "sales",
+};
+const LIA: Agent = {
+  archived: false,
+  color: "violet",
+  computer: false,
+  effort: "medium",
+  grants: {},
+  handle: "lia",
+  id: "lia",
+  instructions: "",
+  limit: 0,
+  memory: "auto",
+  modelId: "claude:opus",
+  name: "Lia",
+  role: "",
+  used: 0,
+};
+const LIAS: Conversation = {
+  id: "lias",
+  kind: "dm",
+  members: ["lia"],
+  name: "lia",
 };
 const METHODS: Method[] = ["declineCall", "joinCall", "leaveCall", "startCall"];
 
@@ -323,13 +351,27 @@ const Page = ({ conversation }: { conversation: Conversation }): ReactNode => {
 };
 const show = async (
   conversation: Conversation,
-  { calls, methods = METHODS }: { calls?: Call[]; methods?: Method[] } = {}
+  {
+    agent = LIA,
+    calls,
+    methods = METHODS,
+    paused = false,
+    service = "available",
+    voice = false,
+  }: {
+    agent?: Agent;
+    calls?: Call[];
+    methods?: Method[];
+    paused?: boolean;
+    service?: AgentServiceState;
+    voice?: boolean;
+  } = {}
 ): Promise<void> => {
   const snapshot = postgresSnapshot(
     {
-      agents: [],
+      agents: [agent],
       boardReplies: [],
-      conversations: [PAIR, SALES],
+      conversations: [PAIR, SALES, LIAS],
       former: [],
       managesAgents: false,
       messages: [],
@@ -342,7 +384,7 @@ const show = async (
       ...(calls ? { calls } : {}),
     },
     {
-      agents: { manage: false, service: "available" },
+      agents: { manage: false, service },
       installation: "Team",
       methods,
       name: "Bia Lima",
@@ -352,6 +394,12 @@ const show = async (
   // Put off, as anyone in a call before it is done did.
   if (snapshot.postgres !== undefined) {
     snapshot.postgres.firstSetup = { later: true };
+    if (voice) {
+      snapshot.postgres.agentVoice = true;
+    }
+  }
+  if (paused) {
+    snapshot.settings.paused = true;
   }
   const entered = (people: CallPerson[]) => () => ({
     ...callIn(conversation, people, "me"),
@@ -425,6 +473,17 @@ const showsScreens = (can: boolean): void => {
   }
 };
 
+const talk = async (): Promise<void> => {
+  await show(LIAS, { voice: true });
+  await click("Call");
+  await click("Call");
+  await under(callIn(LIAS, [joined("me")], "me"));
+};
+
+const doing = (what: AgentDoing): Partial<MediaNews> => ({
+  agents: new Map([["lia", what]]),
+});
+
 const pass = (ms: number): void => {
   act(() => {
     vi.advanceTimersByTime(ms);
@@ -437,6 +496,56 @@ const shareTrouble = async (name: string, message = ""): Promise<unknown> => {
   refusalWords = message;
   await click("Share your screen");
   return document.querySelector(".call-trouble")?.textContent;
+};
+
+// In the desktop app, whose window can close; `told` are who hears of it.
+// `closed`: what the app answers of whether it closed since the camera was on.
+const inAppWindow = (
+  closed: () => Promise<unknown> = async () => await Promise.resolve(false)
+): {
+  closeWindow: () => Promise<void>;
+  // How many times nobody was left to hear of it.
+  deaf: () => number;
+  told: Set<() => void>;
+} => {
+  const told = new Set<() => void>();
+  let deaf = 0;
+  Object.assign(window, {
+    tucanoDesktop: {
+      camera: true,
+      onWindowClosed: (off: () => void) => {
+        told.add(off);
+        return () => {
+          told.delete(off);
+          deaf += told.size === 0 ? 1 : 0;
+        };
+      },
+      windowClosed: closed,
+    },
+  });
+  return {
+    closeWindow: async () => {
+      await settle(() => {
+        for (const off of told) {
+          off();
+        }
+      });
+    },
+    deaf: () => deaf,
+    told,
+  };
+};
+
+const KEPT_CALL =
+  '{"callId":"call-sales","entry":"entry-0","camera":true,"microphone":true}';
+
+// The page opened again, in the call it was in.
+const reloaded = async (as = KEPT_CALL): Promise<void> => {
+  opening.type = "reload";
+  kept.set("tucano.inCall", as);
+  await show(SALES, {
+    calls: [callIn(SALES, [joined("ana"), joined("me")])],
+  });
 };
 
 describe("the screens of a call", () => {
@@ -482,6 +591,116 @@ describe("the screens of a call", () => {
     expect(named("Call")).toBeUndefined();
     await show({ ...SALES, archived: true });
     expect(named("Meet")).toBeUndefined();
+  });
+
+  it("offers a call to an agent only where agents have a voice", async () => {
+    await show(LIAS);
+    expect(named("Call")).toBeUndefined();
+    await show(LIAS, { voice: true });
+    expect(named("Call")).toBeDefined();
+    await show(LIAS, { agent: { ...LIA, archived: true }, voice: true });
+    expect(named("Call")).toBeUndefined();
+    await show(LIAS, { service: "unavailable", voice: true });
+    expect(named("Call")).toBeUndefined();
+    await show(LIAS, { paused: true, voice: true });
+    expect(named("Call")).toBeUndefined();
+  });
+
+  it("says who hears them before they call an agent, and shows it no camera", async () => {
+    kept.set("tucano.call", '{"camera":true,"microphone":true}');
+    await show(LIAS, { voice: true });
+    await click("Call");
+    expect(words()).toContain("Call with Lia");
+    expect(words()).toContain("Your voice is transcribed by Deepgram");
+    expect(named("Turn the camera off")).toBeUndefined();
+    expect(open).toBe(1);
+    await click("Call");
+    expect(asked).toContainEqual(["startCall", { conversationId: "lias" }]);
+    expect(wanted).toStrictEqual({ camera: false, microphone: true });
+    // The next call with people starts as the last one did.
+    expect(kept.get("tucano.call")).toContain('"camera":true');
+    expect(named("Turn the camera on")).toBeUndefined();
+    await click("Hang up");
+    expect(asked.at(-1)?.[0]).toBe("leaveCall");
+  });
+
+  it("tells what the agent in the call is doing", async () => {
+    await talk();
+    const mine = { muted: false, speaking: false, unheard: false };
+    const seats = new Map([["me", mine]]);
+    const said = (news: Partial<MediaNews>): string => {
+      act(() => {
+        hear({ seats, ...news });
+      });
+      return lastSeat();
+    };
+    expect(said(doing("listening"))).toBe("LiaListening");
+    expect(said(doing("thinking"))).toBe("LiaThinking");
+    expect(said(doing("speaking"))).toBe("LiaSpeaking");
+    expect(said(doing("working"))).toBe("LiaWorking on it");
+    const muted = new Map([["me", { ...mine, muted: true }]]);
+    expect(said({ ...doing("listening"), seats: muted })).toBe(
+      "LiaYour microphone is off"
+    );
+    // Off, it keeps nobody from seeing what the agent does.
+    expect(said({ ...doing("thinking"), seats: muted })).toBe("LiaThinking");
+    expect(said({ ...doing("speaking"), seats: muted })).toBe("LiaSpeaking");
+    expect(said({ ...doing("working"), seats: muted })).toBe(
+      "LiaWorking on it"
+    );
+    // Without a line, this page knows nothing of what the agent does.
+    expect(said({ ...doing("listening"), line: "retrying" })).toBe("Lia");
+    expect(said(doing("listening"))).toBe("LiaListening");
+    // It isn't being alone: the agent is there.
+    expect(words()).not.toContain("Only you are here");
+  });
+
+  it("says that the agent never came, or is gone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await talk();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      expect(lastSeat()).toBe("LiaConnecting…");
+      pass(8000);
+      act(() => {
+        hear(doing("listening"));
+      });
+      expect(lastSeat()).not.toContain("Connecting");
+      // It came, so this is another wait, as long as the first.
+      act(() => {
+        hear({});
+      });
+      pass(9999);
+      expect(lastSeat()).toBe("LiaConnecting…");
+      pass(1);
+      expect(lastSeat()).toBe("LiaThe agent isn't in the call");
+      act(() => {
+        hear({ line: "retrying" });
+      });
+      expect(lastSeat()).toBe("Lia");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows on another device the call they have with an agent", async () => {
+    await show(LIAS, {
+      calls: [callIn(LIAS, [joined("me")], "me")],
+      voice: true,
+    });
+    expect(words()).toContain("You are in it from another tab or device.");
+    expect(named("Call")).toBeUndefined();
+    await click("Join here");
+    expect(words()).toContain("Your voice is transcribed by Deepgram");
+    expect(named("Turn the camera on")).toBeUndefined();
+    answers.joinCall = () => ({
+      ...callIn(LIAS, [joined("me")], "me"),
+      entry: "entry-2",
+    });
+    await click("Join");
+    expect(asked).toContainEqual(["joinCall", { callId: "call-lias" }]);
+    expect(words()).not.toContain("You are in it from another");
+    expect(named("Hang up")).toBeDefined();
   });
 
   it("calls the other person, heard and not seen, and says who is being called", async () => {
@@ -655,6 +874,31 @@ describe("the screens of a call", () => {
       expect(named("Share your screen")).toBeDefined();
     } finally {
       showsScreens(false);
+    }
+  });
+
+  it("turns the camera off with the app's window, before the call and in it, and says nothing went wrong", async () => {
+    const { closeWindow, told } = inAppWindow();
+    try {
+      await show(SALES);
+      await click("Meet");
+      await click("Turn the camera on");
+      expect(open).toBe(2);
+      // Nobody is in a call yet: the microphone goes off too.
+      await closeWindow();
+      expect(open).toBe(0);
+      expect(named("Unmute the microphone")).toBeDefined();
+      await click("Turn the camera on");
+      await click("Start");
+      expect(media.at(-1)).toBe("camera on");
+      await closeWindow();
+      expect(media.at(-1)).toBe("camera off");
+      expect(named("Turn the camera on")).toBeDefined();
+      expect(kept.get("tucano.inCall")).toContain('"camera":false');
+      expect(words()).not.toContain("The camera didn't");
+      await click("Leave the call");
+      expect(told.size).toBe(0);
+    } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }
   });
@@ -743,6 +987,233 @@ describe("the screens of a call", () => {
       hear({ line: "lost" });
     });
     expect(document.querySelector(".call-screen")).toBeNull();
+  });
+
+  it("leaves the camera off when the app's window closes while the call still connects", async () => {
+    const { closeWindow } = inAppWindow();
+    try {
+      const held = latch();
+      reaching = held.opened;
+      await show(SALES);
+      await click("Meet");
+      await click("Turn the camera on");
+      await click("Start");
+      expect(media.at(-1)).toContain("open");
+      await closeWindow();
+      await settle(held.open);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("leaves the camera off when the app's window closes while the microphone waits to be allowed", async () => {
+    const { closeWindow } = inAppWindow();
+    try {
+      const held = latch();
+      allowing = held.opened;
+      await show(SALES);
+      await click("Meet");
+      await click("Turn the camera on");
+      await click("Start");
+      expect(media.at(-1)).toBe("microphone on");
+      await closeWindow();
+      await settle(held.open);
+      expect(media).not.toContain("camera on");
+      expect(named("Turn the camera on")).toBeDefined();
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it.each(["NotReadableError", "NotFoundError"])(
+    "says nothing of a camera that was opening as the app's window closed (%s)",
+    async (refusal) => {
+      const { closeWindow } = inAppWindow();
+      try {
+        await enter(SALES);
+        const held = latch();
+        allowing = held.opened;
+        refuses = refusal;
+        await click("Turn the camera on");
+        await closeWindow();
+        await settle(held.open);
+        expect(media.slice(-2)).toStrictEqual(["camera on", "camera off"]);
+        expect(named("Turn the camera on")).toBeDefined();
+        expect(document.querySelector(".call-trouble")).toBeNull();
+      } finally {
+        Reflect.deleteProperty(window, "tucanoDesktop");
+      }
+    }
+  );
+
+  it.each([
+    [
+      "closed as the page opened again",
+      async () => await Promise.resolve(true),
+    ],
+    [
+      "may have, and the app doesn't say",
+      async () => await Promise.reject(new Error("No handler registered")),
+    ],
+  ])(
+    "comes back with the camera off when the app's window %s",
+    async (_what, closed) => {
+      inAppWindow(closed);
+      try {
+        await reloaded();
+        expect(media).toContain("microphone on");
+        expect(media).not.toContain("camera on");
+        expect(kept.get("tucano.inCall")).toContain('"camera":false');
+      } finally {
+        Reflect.deleteProperty(window, "tucanoDesktop");
+      }
+    }
+  );
+
+  it("comes back with the camera off in an app that can't say whether its window closed", async () => {
+    Object.assign(window, { tucanoDesktop: { camera: true } });
+    try {
+      await reloaded();
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("comes back with the camera on when the app's window never closed since", async () => {
+    const closed = vi.fn<() => Promise<unknown>>().mockResolvedValue(false);
+    inAppWindow(closed);
+    try {
+      await reloaded();
+      expect(media).toContain("camera on");
+      expect(closed).toHaveBeenCalledOnce();
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("asks nothing of the app's window to come back without the camera, or to come in", async () => {
+    const closed = vi.fn<() => Promise<unknown>>().mockResolvedValue(true);
+    inAppWindow(closed);
+    try {
+      await reloaded(KEPT_CALL.replace("true", "false"));
+      expect(media).toStrictEqual([
+        "open /calls/call-sales/entry-1",
+        "microphone on",
+      ]);
+      await click("Leave the call");
+      media.length = 0;
+      await show(PAIR);
+      const entering = enterCall(
+        { conversationId: "pair" },
+        { camera: true, microphone: true }
+      );
+      await settle();
+      await entering;
+      expect(media).toContain("camera on");
+      expect(closed).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("hears the app's window at every moment from coming in or back until it leaves", async () => {
+    const { deaf } = inAppWindow();
+    try {
+      await show(SALES);
+      const entering = enterCall(
+        { conversationId: "sales" },
+        { camera: true, microphone: true }
+      );
+      await settle();
+      await entering;
+      expect(media).toContain("camera on");
+      expect(deaf()).toBe(0);
+      await click("Leave the call");
+      expect(deaf()).toBe(1);
+      await reloaded();
+      expect(media.at(-1)).toBe("camera on");
+      expect(deaf()).toBe(1);
+      await click("Leave the call");
+      expect(deaf()).toBe(2);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("waits for the app before it comes back, and hears the window close meanwhile", async () => {
+    const answer = latch();
+    const { closeWindow, told } = inAppWindow(async () => {
+      await answer.opened;
+      return false;
+    });
+    try {
+      await reloaded();
+      expect(methods()).toStrictEqual([]);
+      await closeWindow();
+      await settle(answer.open);
+      expect(methods()).toStrictEqual(["joinCall"]);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+      await click("Leave the call");
+      expect(told.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("comes in with the camera off when the app's window closes before the server answers", async () => {
+    const { closeWindow, told } = inAppWindow();
+    try {
+      await show(SALES);
+      const held = latch();
+      answers.startCall = async () => {
+        await held.opened;
+        return { ...callIn(SALES, [joined("me")]), entry: "entry-1" };
+      };
+      await click("Meet");
+      await click("Turn the camera on");
+      await click("Start");
+      await closeWindow();
+      await settle(held.open);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+      expect(kept.get("tucano.inCall")).toContain('"camera":false');
+      expect(named("Turn the camera on")).toBeDefined();
+      await click("Leave the call");
+      expect(told.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("comes back after a reload with the camera off when the app's window closes meanwhile", async () => {
+    const { closeWindow, told } = inAppWindow();
+    try {
+      const held = latch();
+      checking = held.opened;
+      opening.type = "reload";
+      kept.set(
+        "tucano.inCall",
+        '{"callId":"call-sales","entry":"entry-0","camera":true,"microphone":true}'
+      );
+      await show(SALES, {
+        calls: [callIn(SALES, [joined("ana"), joined("me")])],
+      });
+      expect(methods()).toStrictEqual([]);
+      await closeWindow();
+      await settle(held.open);
+      expect(methods()).toStrictEqual(["joinCall"]);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+      await click("Leave the call");
+      expect(told.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
   });
 
   it("says that a page without HTTPS gets no microphone, whatever the browser says", async () => {
@@ -1273,6 +1744,24 @@ describe("the screens of a call", () => {
     await settle(held.open);
     expect(methods()).toStrictEqual([]);
     expect(media).toStrictEqual([]);
+  });
+
+  it("doesn't come back when this device is signed out before the app answers for its window", async () => {
+    closeWithAccess(root);
+    const answer = latch();
+    inAppWindow(async () => {
+      await answer.opened;
+      return false;
+    });
+    try {
+      await reloaded();
+      await signOut();
+      await settle(answer.open);
+      expect(methods()).toStrictEqual([]);
+      expect(media).toStrictEqual([]);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
   });
 
   it("leaves the media that opens only after they left", async () => {

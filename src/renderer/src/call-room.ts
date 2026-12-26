@@ -4,14 +4,21 @@
 // conversation hangs up nothing.
 import type { Call, EnteredCall } from "../../shared/calls";
 import type { CoreEvent } from "../../shared/rpc";
-import { readWants, screenTrouble, troubleOf } from "./call-devices";
+import {
+  closedSinceCamera,
+  onCameraOff,
+  readWants,
+  screenTrouble,
+  troubleOf,
+} from "./call-devices";
 import type { DeviceKind, SharedKind, Trouble, Wants } from "./call-devices";
-import type { Media, MediaNews, Seat } from "./call-media";
+import type { AgentDoing, Media, MediaNews, Seat } from "./call-media";
 import { callIn, callNow, isIn, noCallIn, openedWithCalls } from "./calls";
 import { call as rpc } from "./rpc";
 import { watched } from "./watched";
 
 export interface Mine {
+  agents: ReadonlyMap<string, AgentDoing>;
   callId: string;
   conversationId: string;
   entry: string;
@@ -51,6 +58,8 @@ export const toldOver = (): void => {
 };
 
 let media: Media | undefined;
+// Stops hearing that the app turned the camera off.
+let deaf: (() => void) | undefined;
 
 // For this tab alone, and only while it is in the call: opened again by a
 // reload, it comes back in.
@@ -78,6 +87,8 @@ function change(entry: string, news: Partial<Mine>): void {
 }
 
 function hangUp(): void {
+  deaf?.();
+  deaf = undefined;
   media?.leave();
   media = undefined;
   mine.set(undefined);
@@ -106,7 +117,12 @@ async function lost(entry: string): Promise<void> {
   const now = mine.get();
   if (now?.entry === entry) {
     media = undefined;
-    change(entry, { line: "retrying", seats: new Map(), shown: undefined });
+    change(entry, {
+      agents: new Map(),
+      line: "retrying",
+      seats: new Map(),
+      shown: undefined,
+    });
     change(entry, { line: await whyLost(now) });
     keep(mine.get());
   }
@@ -178,7 +194,29 @@ export async function share(on: boolean): Promise<void> {
   turned(now.entry, "screen", on, trouble);
 }
 
+// Even before it is on: coming into a call, it may be about to, and one that is
+// opening may fail for this alone. Off comes after, and takes that with it.
+function cameraIsOff(): void {
+  const now = mine.get();
+  if (now !== undefined) {
+    turned(now.entry, "camera", false, undefined);
+    void turn("camera", false);
+  }
+}
+
+// What they asked to come in with, until this page is in the call: with the
+// camera off once the app turned it off, whatever they chose before.
+function heeding(asked: Wants): { stop: () => void; wants: () => Wants } {
+  let wants = asked;
+  const stop = onCameraOff(() => {
+    wants = { ...wants, camera: false };
+  });
+  return { stop, wants: () => wants };
+}
+
 async function connect({ callId, entry, wants }: Mine): Promise<void> {
+  deaf?.();
+  deaf = onCameraOff(cameraIsOff);
   const here = (): boolean => mine.get()?.entry === entry;
   let opened: Media;
   try {
@@ -233,7 +271,7 @@ async function tellLeft({
 
 async function come(
   where: Where,
-  wants: Wants,
+  wants: () => Wants,
   // Any of them aborted, nobody is waiting to come in any more.
   given: readonly (AbortSignal | undefined)[],
   // The call this page was in when they asked.
@@ -257,6 +295,7 @@ async function come(
   const before = mine.get();
   hangUp();
   const now: Mine = {
+    agents: new Map(),
     callId,
     conversationId,
     entry,
@@ -264,7 +303,7 @@ async function come(
     seats: new Map(),
     silent: false,
     trouble: {},
-    wants,
+    wants: wants(),
   };
   mine.set(now);
   keep(now);
@@ -286,13 +325,18 @@ export async function enterCall(
   const before = coming;
   const from = mine.get()?.callId;
   const { signal } = open;
+  const asked = heeding(wants);
   const work = (async () => {
     try {
       await before;
     } catch {
       // Whoever asked for that one was told.
     }
-    await come(where, wants, [given, signal], from);
+    try {
+      await come(where, asked.wants, [given, signal], from);
+    } finally {
+      asked.stop();
+    }
   })();
   coming = work;
   await work;
@@ -387,7 +431,7 @@ export async function openedCalls(
   if (kept === undefined) {
     return;
   }
-  const { callId, wants } = kept;
+  const { callId } = kept;
   const call = calls.find(({ id }) => id === callId);
   if (call === undefined) {
     over.set({ why: "over" });
@@ -395,17 +439,27 @@ export async function openedCalls(
   }
   // They may have left it by another device, or gone there before this page
   // noticed: the conversation's card says so, and coming in is theirs to ask.
-  if (!isIn(call, you) || (await whyLost(kept)) === "elsewhere") {
+  if (!isIn(call, you)) {
     return;
   }
-  if (mine.get() !== undefined) {
-    return;
-  }
+  // Heard from before the question on: the window may close while it is asked.
+  const asked = heeding(kept.wants);
   try {
-    await enterCall({ callId }, wants, signal);
+    const off = kept.wants.camera && (await closedSinceCamera());
+    if ((await whyLost(kept)) === "elsewhere" || mine.get() !== undefined) {
+      return;
+    }
+    const wants = asked.wants();
+    await enterCall(
+      { callId },
+      { ...wants, camera: wants.camera && !off },
+      signal
+    );
   } catch (error) {
     over.set(
       error instanceof Error ? { because: error.message } : { why: "over" }
     );
+  } finally {
+    asked.stop();
   }
 }

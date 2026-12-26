@@ -208,6 +208,7 @@ export function FormField({
   singleLine = true,
   minLines = 1,
   maxLines,
+  maxLength,
   capitalization = 'sentences',
   autoCorrect = true,
   keyboardType = 'text',
@@ -229,6 +230,7 @@ export function FormField({
   singleLine?: boolean;
   minLines?: number;
   maxLines?: number;
+  maxLength?: number;
   capitalization?: Capitalization;
   autoCorrect?: boolean;
   keyboardType?: KeyboardType;
@@ -254,6 +256,7 @@ export function FormField({
       singleLine={singleLine}
       minLines={singleLine ? undefined : minLines}
       maxLines={singleLine ? undefined : lines}
+      maxLength={maxLength}
       capitalization={capitalization}
       autoCorrect={autoCorrect}
       keyboardType={keyboardOf(keyboardType)}
@@ -721,6 +724,7 @@ export function SegmentedTrack({
 /** A small bordered capsule button (`.bordered`, `.controlSize(.small)`). */
 export function SmallButton({
   title,
+  label,
   icon = null,
   prominent = false,
   tint,
@@ -730,6 +734,8 @@ export function SmallButton({
   style,
 }: {
   title: string;
+  /** What a screen reader says, when the title alone doesn't tell it from another. */
+  label?: string;
   icon?: IconName | null;
   prominent?: boolean;
   tint?: Color;
@@ -746,6 +752,7 @@ export function SmallButton({
     <Pressable
       onPress={onClick}
       disabled={!enabled}
+      accessibilityLabel={label}
       accessibilityRole="button"
       accessibilityState={{ disabled: !enabled }}
       android_ripple={{ color: alpha(text, 0.16) }}

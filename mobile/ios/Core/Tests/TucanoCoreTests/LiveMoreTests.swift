@@ -3,17 +3,17 @@ import Testing
 @testable import TucanoCore
 
 /// The rest of what the app reads, against a real server: usage, the wiki's extras, the server's own
-/// skills and MCPs, artifacts, computers. Only with TUCANO_TEST_MORE. Reads only, plus one tiny upload.
+/// MCPs, artifacts. Only with TUCANO_TEST_MORE. Reads only, plus one tiny upload.
 @Suite("Reading the rest of a real server", .enabled(if: ProcessInfo.processInfo.environment["TUCANO_TEST_MORE"] != nil))
 struct LiveMoreTests {
-    @Test("usage, wiki extras, local skills and MCPs, artifacts, computers, upload")
+    @Test("usage, wiki extras, local MCPs, artifacts, upload")
     func more() async throws {
         let pairing = try #require(Pairing.parse(ProcessInfo.processInfo.environment["TUCANO_TEST_LINK"] ?? ""))
         let link = Link(origin: pairing.origin, token: try #require(pairing.token, "TUCANO_TEST_LINK: a link with a token or a device key, not a one-time code"), pin: pairing.pin)
         var events = await link.incoming().makeAsyncIterator()
         guard case .hello = await events.next() else { Issue.record("no hello"); return }
         let snap = try await link.call("snapshot", as: Snapshot.self)
-        print("artifacts: \(snap.artifacts.count) (\(Set(snap.artifacts.compactMap(\.kind)).sorted().joined(separator: ","))), computers: \(snap.computers.map { "\($0.state ?? "?")/\($0.services?.count ?? 0)" }), browsers: \(snap.browsers.count), memories: \(snap.memories.count) pending \(snap.memories.filter { $0.state == "pending" }.count)")
+        print("artifacts: \(snap.artifacts.count) (\(Set(snap.artifacts.compactMap(\.kind)).sorted().joined(separator: ","))), memories: \(snap.memories.count) pending \(snap.memories.filter { $0.state == "pending" }.count)")
         if let img = snap.artifacts.first(where: { $0.kind == "image" }) {
             let data = try await link.fetch(img.path)
             print("artifact image: \(data.count) bytes")
@@ -34,10 +34,6 @@ struct LiveMoreTests {
         }
         let applied = try await link.call("wikiChanges", ["state": .string("applied")], as: [WikiChange].self)
         print("applied wiki changes: \(applied.count)")
-        let skills = try await link.call("localSkills", as: [LocalSkill].self)
-        print("server's own skills: \(skills.count)")
-        let mcps = try await link.call("harnessMcps", as: [HarnessMcp].self)
-        print("server's MCPs: \(mcps.count)")
         if case .object(let e)? = snap.settings.raw["engines"] {
             print("engines: " + e.compactMap { k, v in (try? v.decode(EngineStatus.self)).map { "\(k)=\($0.installed == true ? ($0.loggedIn == true ? "ok" : "no login") : "missing")" } }.sorted().joined(separator: " "))
         }

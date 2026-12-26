@@ -13,14 +13,12 @@ export type Route =
   | { readonly kind: 'connector'; readonly id: string }
   | { readonly kind: 'skill'; readonly id: string }
   /** Who answers to whom. */
-  | { readonly kind: 'org' }
   | { readonly kind: 'routines' }
   | { readonly kind: 'memory' }
   | { readonly kind: 'approvals' }
   | { readonly kind: 'connectors' }
   | { readonly kind: 'wikiChanges' }
   | { readonly kind: 'skills' }
-  | { readonly kind: 'settings' }
   | { readonly kind: 'inbox' }
   | { readonly kind: 'usage' }
   | { readonly kind: 'wikiReview' }
@@ -28,9 +26,7 @@ export type Route =
   | { readonly kind: 'wikiSchema' }
   | { readonly kind: 'advanced' }
   | { readonly kind: 'people' }
-  | { readonly kind: 'autonomy' }
-  | { readonly kind: 'actionRules'; readonly agentId: string | null }
-  | { readonly kind: 'browser'; readonly agentId: string }
+  | { readonly kind: 'computers' }
 
 /** Kotlin's constructors: `Route.Chat(id)`, `Route.Org`… */
 export const Route = {
@@ -42,14 +38,12 @@ export const Route = {
   WikiHistory: (title: string): Route => ({ kind: 'wikiHistory', title }),
   Connector: (id: string): Route => ({ kind: 'connector', id }),
   Skill: (id: string): Route => ({ kind: 'skill', id }),
-  Org: { kind: 'org' } as Route,
   Routines: { kind: 'routines' } as Route,
   Memory: { kind: 'memory' } as Route,
   Approvals: { kind: 'approvals' } as Route,
   Connectors: { kind: 'connectors' } as Route,
   WikiChanges: { kind: 'wikiChanges' } as Route,
   Skills: { kind: 'skills' } as Route,
-  Settings: { kind: 'settings' } as Route,
   Inbox: { kind: 'inbox' } as Route,
   Usage: { kind: 'usage' } as Route,
   WikiReview: { kind: 'wikiReview' } as Route,
@@ -57,9 +51,7 @@ export const Route = {
   WikiSchema: { kind: 'wikiSchema' } as Route,
   Advanced: { kind: 'advanced' } as Route,
   People: { kind: 'people' } as Route,
-  Autonomy: { kind: 'autonomy' } as Route,
-  ActionRules: (agentId: string | null): Route => ({ kind: 'actionRules', agentId }),
-  Browser: (agentId: string): Route => ({ kind: 'browser', agentId }),
+  Computers: { kind: 'computers' } as Route,
 
   /** A conversation or a thread: their own bottom (the composer), no tab bar. */
   isConversation(r: Route | null | undefined): boolean {
@@ -130,6 +122,14 @@ export class Nav {
     this._stacks[this._tab] = stack.slice(0, -1)
     this.changed()
     return true
+  }
+
+  /** What it shows is gone: out of the tab it is in, and every other screen stays where it is, the one shown too. */
+  close(route: Route): void {
+    const left = this._stacks.map((stack) => stack.filter((e) => !Route.equals(e.route, route)))
+    if (left.every((stack, i) => stack.length === this._stacks[i].length)) return
+    this._stacks = left
+    this.changed()
   }
 
   /** A tab's top: its own first screen. */

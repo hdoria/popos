@@ -35,9 +35,14 @@ struct AgentFace: View {
         RoundedRectangle(cornerRadius: size * 0.06, style: .continuous).fill(.white).frame(width: size * 0.13, height: size * 0.22)
     }
 
-    private var picture: UIImage? {
-        guard let p = agent?.picture, let comma = p.firstIndex(of: ","), let data = Data(base64Encoded: String(p[p.index(after: comma)...])) else { return nil }
-        return UIImage(data: data)
+    private var picture: UIImage? { UIImage(dataURL: agent?.picture) }
+}
+
+extension UIImage {
+    /// A picture that came inside its own address (data:image/…;base64,…), as the server keeps the ones of agents, people and the company.
+    convenience init?(dataURL: String?) {
+        guard let dataURL, let comma = dataURL.firstIndex(of: ","), let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])) else { return nil }
+        self.init(data: data)
     }
 }
 
@@ -144,27 +149,6 @@ struct Pill: View {
         Text(text).font(.caption.weight(.semibold)).foregroundStyle(color)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(color.opacity(0.12), in: Capsule())
-    }
-}
-
-/// "Writing…", as a chat says it: three dots hopping in a bubble, and what it's doing now.
-struct TypingBubble: View {
-    var label: String? = nil
-    @State private var hop = false
-    var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 5) {
-                ForEach(0..<3) { i in
-                    Circle().fill(Theme.text3).frame(width: 7, height: 7)
-                        .offset(y: hop ? -3 : 2)
-                        .animation(.easeInOut(duration: 0.42).repeatForever().delay(Double(i) * 0.14), value: hop)
-                }
-            }
-            if let label { Text(label).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(1).contentTransition(.opacity) }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(Theme.panel, in: Bubble(mine: false))
-        .onAppear { hop = true }
     }
 }
 

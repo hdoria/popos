@@ -1,0 +1,9 @@
+{
+  "handle": 32,
+  "instructions": 50000,
+  "jobMax": 2000,
+  "jobMin": 10,
+  "memory": 500,
+  "name": 40,
+  "role": 80
+}

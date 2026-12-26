@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Asked } from "../src/core/postgres/agent-access";
 import { ReadersBusy } from "../src/core/postgres/readers-busy";
+import { Refusal } from "../src/core/postgres/refusal";
 import {
   addressesIn,
   offersWeb,
@@ -458,6 +459,20 @@ describe("a page an agent asks to open", () => {
     const opened = await d.open(PLANS, signal, visited);
     expect(opened?.output).toContain("Ten a month");
     expect(opened).toHaveProperty("page", PLANS);
+  });
+
+  it("is not asked for again when it came and the readers had no turn to open it", async () => {
+    const d = setup({
+      read: async () =>
+        await Promise.reject(new Refusal("Two links are being read.")),
+    });
+    const { signal } = new AbortController();
+    const visited = new Set<string>();
+    const first = await d.open(PLANS, signal, visited);
+    expect(first?.output).toContain("page_unreadable");
+    // Its site was reached once: how often says something too.
+    const again = await d.open(PLANS, signal, visited);
+    expect(again?.output).toContain("already_opened");
   });
 
   it("brings no more of a page than an answer reads", async () => {

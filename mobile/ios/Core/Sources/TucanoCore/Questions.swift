@@ -109,10 +109,10 @@ public extension Decision {
 
     /// What was chosen, in words: "Aprovar divisão", "A, B, Outra coisa: …", or the text.
     func label(of answer: Answer) -> String {
-        if answer.skipped == true { return String(localized: "(pulou)", bundle: .main, comment: "a decision the person skipped") }
+        if answer.skipped == true { return String(localized: "(pulou)", bundle: Words.bundle, comment: "a decision the person skipped") }
         if kind == .text { return answer.text ?? "" }
         var parts = (answer.chosen ?? []).sorted().compactMap { i in options.flatMap { i >= 0 && i < $0.count ? $0[i].label : nil } }
-        if let other = answer.other, !other.isEmpty { parts.append(String(localized: "Outra coisa: \(other)", bundle: .main, comment: "an answer written in Something else")) }
+        if let other = answer.other, !other.isEmpty { parts.append(String(localized: "Outra coisa: \(other)", bundle: Words.bundle, comment: "an answer written in Something else")) }
         return parts.joined(separator: ", ")
     }
 
@@ -132,11 +132,15 @@ public enum Decisions {
     }
 }
 
-public extension Run {
-    /// The decisions asked. A message saved before decisions existed has only a question: it reads as one text decision.
-    var decisions: [Decision] {
-        if !questions.isEmpty { return questions }
-        return question.map { [Decision(question: $0, kind: .text)] } ?? []
+/// How a question stands for whoever has it open.
+public enum AskedState: Sendable {
+    case open
+    case unknown // an access changed and the inbox is still to be read again: nothing can be answered or closed yet, and nothing typed is lost
+    case over // answered elsewhere, or no longer this person's
+
+    /// `known`: what is asked here is what the server says now (Store.inboxKnown).
+    public init(of id: String, asked: [Question], known: Bool) {
+        self = asked.contains { $0.id == id } ? .open : known ? .over : .unknown
     }
 }
 

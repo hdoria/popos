@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  BackHandler,
   FlatList,
   Pressable,
   ScrollView,
@@ -16,20 +15,27 @@ import Svg, { Rect } from 'react-native-svg';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { delay } from '../core/L';
-import { Author, arr, at, obj, plain, type Agent, type Connector, type Routine } from '../core/Models';
+import { Author, at, obj, plain, type Agent, type Connector, type Routine } from '../core/Models';
+import { shownInTest } from '../core/AgentForm';
+import { decodeChoice, modelOf } from '../core/AiOptions';
+import aiCatalog from '../generated/ai-catalog.json';
 import { AgentFace } from '../ui/Components';
 import { GroupLabel, Icon, IconTile, Icons, WorkingRing, type IconName } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
 import { DrawnAgent } from '../ui/Avatars';
 import { Presence, feminine, presence as presenceOf } from '../ui/Presence';
-import { Empty, Screen, TopBar } from '../ui/Scaffolds';
+import { Confirm, Empty, Screen, TopBar } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
-import { AgentEditor, Models } from './AgentEditor';
-import { BrowserCard, ComputerCard } from './AgentPanels';
-import { Autonomy, AutonomyScreen } from './Autonomy';
-import { OrgEntry } from './OrgScreen';
+import { AgentEditor } from './AgentEditor';
+import { AgentMemoriesOf } from './AgentMemories';
+import { AgentInTest, TestBadge } from './AgentTest';
+import { AgentExport, AgentImport } from './AgentTransfer';
+import { computerWord } from './Computers';
+import { startsInvites } from './Invites';
+import { AgentsPaused } from './Paused';
 import { PeopleContent } from './People';
+import { OpenRoutine, opens } from './OpenRoutine';
 import { RoutineEditor } from './RoutineEditor';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
 import { TeamMeeting, TeamWikiAdd, TeamWikiPart } from './TeamPending';
@@ -46,12 +52,14 @@ export function TeamScreen() {
   const [part, setPart] = useState(0); // 0 Agentes, 1 Pessoas, 2 Wiki
   const [creating, setCreating] = useState(false);
   const [meeting, setMeeting] = useState(false); // the Tuca making a new agent with you
+  const [importing, setImporting] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [menu, setMenu] = useState(false);
 
   type Cell = { key: string; agent: Agent | null };
   const cells: Cell[] = store.team.map((a) => ({ key: a.id, agent: a }));
-  if (store.isAdmin) cells.push({ key: 'new', agent: null });
+  const makesAgents = store.managesAgents;
+  if (makesAgents) cells.push({ key: 'new', agent: null });
   const cellWidth = (width - 40 - 12) / 2;
 
   return (
@@ -61,35 +69,21 @@ export function TeamScreen() {
           <Text accessibilityRole="header" style={[display(34, 'black'), { color: T.text, flex: 1 }]}>{t('Time')}</Text>
           {/* The round button by the title: what to add in the part you're in. */}
           {part === 1 ? (
-            store.isAdmin ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
+            startsInvites(store) ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
           ) : part === 2 ? (
             <TeamWikiAdd />
-          ) : (
+          ) : makesAgents ? (
             <View>
               <RoundInkButton icon={Icons.Add} label={t('Novo agente')} onClick={() => setMenu(true)} />
               <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} containerColor={T.panel}>
-                {store.isAdmin ? <MenuChoice title={t('Novo agente com a Tuca')} icon={Icons.AutoAwesome} onClick={() => { setMenu(false); setMeeting(true); }} /> : null}
-                <MenuChoice
-                  title={t('Criar conversando com a Tuca')}
-                  icon={Icons.Forum}
-                  onClick={() => {
-                    setMenu(false);
-                    store.launch(async () => {
-                      try {
-                        const c = await store.tuca();
-                        if (c != null) store.go(Route.Chat(c));
-                      } catch (e) {
-                        if (e instanceof Refusal) store.problem = e.why;
-                        else throw e;
-                      }
-                    });
-                  }}
-                />
-                {store.isAdmin ? <MenuChoice title={t('Criar do zero')} icon={Icons.EditNote} onClick={() => { setMenu(false); setCreating(true); }} /> : null}
+                <MenuChoice title={t('Novo agente com a Tuca')} icon={Icons.AutoAwesome} onClick={() => { setMenu(false); setMeeting(true); }} />
+                <MenuChoice title={t('Criar do zero')} icon={Icons.EditNote} onClick={() => { setMenu(false); setCreating(true); }} />
+                {store.importsAgents ? <MenuChoice title={t('Importar de um arquivo')} icon={Icons.Upload} onClick={() => { setMenu(false); setImporting(true); }} /> : null}
               </DropdownMenu>
             </View>
-          )}
+          ) : null}
         </View>
+        <AgentsPaused />
         <SegmentedTrack
           titles={[t('Agentes'), t('Pessoas'), t('Wiki')]}
           selected={part}
@@ -120,8 +114,7 @@ export function TeamScreen() {
               contentContainerStyle={{ paddingLeft: 20, paddingRight: 20, paddingTop: 18, paddingBottom: 20 }}
               columnWrapperStyle={{ gap: 12, alignItems: 'flex-start' }}
               ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
-              // Who answers to whom, on top of the cards, once there are two to arrange.
-              ListHeaderComponent={store.org && store.team.length > 1 ? <View style={{ marginBottom: 12 }}><OrgEntry /></View> : undefined}
+              ListEmptyComponent={<Empty title={t('Nenhum agente ainda')} icon={Icons.Groups} />}
               renderItem={({ item }) => (
                 <View style={{ width: cellWidth }}>
                   {item.agent != null ? <AgentCard store={store} a={item.agent} /> : <NewAgentCard onClick={() => setMeeting(true)} />}
@@ -131,7 +124,8 @@ export function TeamScreen() {
           )}
         </Refreshable>
       )}
-      {creating ? <AgentEditor existing={null} created={(id: string) => store.go(Route.Agent(id))} onDismiss={() => setCreating(false)} /> : null}
+      {creating ? <AgentEditor existing={null} created={(id: string | null) => { if (id !== null) store.go(Route.Agent(id)); }} onDismiss={() => setCreating(false)} /> : null}
+      {importing ? <AgentImport onDismiss={() => setImporting(false)} /> : null}
       {meeting ? <TeamMeeting done={() => setMeeting(false)} /> : null}
     </View>
   );
@@ -150,7 +144,10 @@ function AgentCard({ store, a }: { store: Store; a: Agent }) {
       style={{ alignSelf: 'stretch', minHeight: 196, borderRadius: 28, overflow: 'hidden', backgroundColor: T.agentSoft(a.color, a.customColor), padding: 16, justifyContent: 'space-between' }}
     >
       <View>
-        <AgentFace agent={a} size={64} working={Presence.isWorking(presence)} />
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <AgentFace agent={a} size={64} working={Presence.isWorking(presence)} />
+          <TestBadge agent={a} />
+        </View>
         <Text numberOfLines={1} ellipsizeMode="tail" style={[display(22, 'black'), { color: T.text, marginTop: 14 }]}>{a.name}</Text>
         <Text numberOfLines={2} ellipsizeMode="tail" style={[body(13, 'semibold'), { color: T.agentText(a.color, a.customColor) }]}>{a.role}</Text>
         <View style={{ height: 8 }} />
@@ -226,7 +223,7 @@ export function usageTokens(n: number): string {
 
 /**
  * One agent: who it is and what it's doing, a conversation a tap away; what it did this month, what
- * it may use, what it does on its own; its computer and browser. (AgentScreen)
+ * it may use, what it does on its own. (AgentScreen)
  */
 export function AgentScreen({ agentId }: { agentId: string }) {
   const store = useStore();
@@ -234,9 +231,9 @@ export function AgentScreen({ agentId }: { agentId: string }) {
   const nav = useNav();
   const shown = useTabShown();
   const [editing, setEditing] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [routine, setRoutine] = useState<Routine | null>(null);
-  // Its own autonomy, pushed over this page (Route.Autonomy has no agent: see the report).
-  const [autonomy, setAutonomy] = useState(false);
   const a = store.agent(agentId);
   const gone = a == null;
 
@@ -248,12 +245,6 @@ export function AgentScreen({ agentId }: { agentId: string }) {
     return () => { alive = false; };
   }, [gone, shown, nav]);
 
-  useEffect(() => {
-    if (!autonomy || !shown) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setAutonomy(false); return true; });
-    return () => sub.remove();
-  }, [autonomy, shown]);
-
   if (a == null) {
     return (
       <Screen title="" onBack={() => nav.back()}>
@@ -263,17 +254,14 @@ export function AgentScreen({ agentId }: { agentId: string }) {
       </Screen>
     );
   }
-  if (autonomy) {
-    return <AutonomyScreen agentId={a.id} onBack={() => setAutonomy(false)} />;
-  }
-  const latest = Array.from(store.messages.values()).filter(m => Author.agentId(m.author) === a.id && m.run?.status === 'done' && m.text.length)
+  const latest = Array.from(store.messages.values()).filter(m => Author.agentId(m.author) === a.id && m.isAnswer)
     .sort((u,v) => v.at - u.at)[0];
-  const editLabel = t('Editar %@', a.name);
   return (
     <View style={{ flex: 1, backgroundColor: T.bg }}>
       <ScrollView style={{ flex: 1 }}>
         <AgentHero store={store} a={a} />
         <View style={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 28, gap: 22 }}>
+          <AgentInTest agent={a} />
           {latest && <Pressable accessibilityRole="button" onPress={()=>store.openResult(latest)} style={{backgroundColor:T.panel,borderRadius:20,padding:16,gap:8}}>
             <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Última entrega')} · {When.ago(latest.at)}</Text>
             <Text numberOfLines={3} style={[body(15),{color:T.text2}]}>{latest.text}</Text>
@@ -282,17 +270,10 @@ export function AgentScreen({ agentId }: { agentId: string }) {
             <Text style={[body(15,'semibold'), {color:T.actionText}]}>{t('Limite mensal atingido. Ver uso')}</Text>
           </Pressable>}
           <AgentMonth store={store} a={a} />
-          <AgentTools store={store} a={a} give={() => setEditing(true)} />
-          {a.kind !== 'tuca' ? <AgentAutonomy store={store} a={a} open={() => setAutonomy(true)} /> : null}
-          <AgentRoutines store={store} a={a} edit={(r) => { if (store.canEdit(r)) setRoutine(r); }} />
-          {a.computer || store.browsers[a.id] != null ? (
-            <View style={{ gap: 10 }}>
-              <GroupLabel text={t('Computador e navegador')} />
-              {a.computer ? <ComputerCard agent={a} /> : null}
-              <BrowserCard agent={a} />
-            </View>
-          ) : null}
-          <AgentDetails a={a} />
+          <AgentTools store={store} a={a} />
+          <AgentRoutines store={store} a={a} edit={(r) => { if (opens(store, r)) setRoutine(r); }} />
+          <AgentMemoriesOf key={a.id} agent={a} />
+          <AgentDetails store={store} a={a} />
         </View>
       </ScrollView>
       <View style={{ position: 'absolute', left: 0, right: 0, top: 0 }} pointerEvents="box-none">
@@ -300,23 +281,55 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           onBack={() => nav.back()}
           background="transparent"
           actions={
-            a.kind !== 'tuca' && store.isAdmin ? (
-              <Pressable
-                onPress={() => setEditing(true)}
-                accessibilityRole="button"
-                accessibilityLabel={editLabel}
-                android_ripple={{ color: alpha(T.text, 0.12) }}
-                style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: alpha(T.panel, 0.9), alignItems: 'center', justifyContent: 'center' }}
-              >
-                <Icon name={Icons.Edit} size={20} color={T.text} />
-              </Pressable>
-            ) : null
+            // Archiving is in the editor.
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {store.exportsAgents && !a.archived && !a.deleted ? <HeroAction icon={Icons.IosShare} label={t('Exportar')} onClick={() => setExporting(true)} /> : null}
+              {store.offers(a) === 'edit' ? (
+                <HeroAction icon={Icons.Edit} label={t('Editar %@', a.name)} onClick={() => setEditing(true)} />
+              ) : store.offers(a) === 'restore' && store.serves('archiveAgent') ? (
+                <HeroAction icon={Icons.Undo} label={t('Trazer de volta pro time')} onClick={() => setRestoring(true)} />
+              ) : null}
+            </View>
           }
         />
       </View>
+      {exporting ? <AgentExport agent={a} onDismiss={() => setExporting(false)} /> : null}
       {editing ? <AgentEditor existing={a} onDismiss={() => setEditing(false)} /> : null}
-      {routine != null ? <RoutineEditor existing={routine} onDismiss={() => setRoutine(null)} /> : null}
+      {restoring ? (
+        <Confirm
+          title={t('Trazer de volta pro time')}
+          action={t('Trazer de volta')}
+          onDismiss={() => setRestoring(false)}
+          onConfirm={() =>
+            store.launch(async () => {
+              try {
+                await store.archiveAgent(a.id, false);
+              } catch (e) {
+                if (!(e instanceof Refusal)) throw e;
+                store.problem = e.why;
+              }
+            })
+          }
+        />
+      ) : null}
+      {routine != null ? <OpenRoutine routine={routine} onDismiss={() => setRoutine(null)} /> : null}
     </View>
+  );
+}
+
+/** A round button over the agent's light, at the top of its page. */
+function HeroAction({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
+  const T = useTheme();
+  return (
+    <Pressable
+      onPress={onClick}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      android_ripple={{ color: alpha(T.text, 0.12) }}
+      style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: alpha(T.panel, 0.9), alignItems: 'center', justifyContent: 'center' }}
+    >
+      <Icon name={icon} size={20} color={T.text} />
+    </Pressable>
   );
 }
 
@@ -358,6 +371,7 @@ function AgentHero({ store, a }: { store: Store; a: Agent }) {
       {status.length > 0 ? (
         <Text style={[body(15, 'semibold'), { color: T.agentText(a.color, a.customColor), textAlign: 'center', marginTop: 2 }]}>{status}</Text>
       ) : null}
+      {shownInTest(a) ? <View style={{ marginTop: 8 }}><TestBadge agent={a} /></View> : null}
       <Pressable
         onPress={() => {
           haptics.impact();
@@ -387,7 +401,7 @@ function AgentMonth({ store, a }: { store: Store; a: Agent }) {
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   let replies = 0;
-  for (const m of store.messages.values()) if (Author.agentId(m.author) === a.id && m.run != null && m.at >= start) replies++;
+  for (const m of store.messages.values()) if (Author.agentId(m.author) === a.id && m.isAnswer && m.at >= start) replies++;
   const share = a.limit > 0 ? Math.min(a.used / a.limit, 1.0) : 0.0;
   const panel: ViewStyle = { flex: 1, backgroundColor: T.panel, borderRadius: 20, padding: 14 };
   return (
@@ -438,8 +452,8 @@ function caseInsensitive(x: string, y: string): number {
   return x.length - y.length;
 }
 
-/** Pode usar: the web, its computer and browser, the connectors it was given and how. */
-function AgentTools({ store, a, give }: { store: Store; a: Agent; give: () => void }) {
+/** Pode usar: the web, the computer, the connectors it was given and how. */
+function AgentTools({ store, a }: { store: Store; a: Agent }) {
   const T = useTheme();
   const w = at(a.raw, 'web');
   const web = w === undefined ? true : w !== false;
@@ -453,17 +467,19 @@ function AgentTools({ store, a, give }: { store: Store; a: Agent; give: () => vo
     grants.push([c, l]);
   }
   grants.sort((p, q) => caseInsensitive(p[0].name, q[0].name));
+  const { computers } = store;
+  // Archived or brought back, who may use one is another list.
+  useEffect(() => void computers.read(), [computers, a.archived]);
+  const computer = computers.standing(a);
   const teal = T.agentText('teal');
   const tealSoft = T.agentSoft('teal');
-  const canGive = store.isAdmin && a.kind !== 'tuca';
   return (
     <View style={{ gap: 10 }}>
       <GroupLabel text={t('Pode usar')} />
       <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 4 }}>
         {web ? <ToolRow icon={Icons.Language} tint={teal} fill={tealSoft} name={t('Web')} access={t('Liberado')} accessColor={teal} /> : null}
-        {a.browser ? <ToolRow icon={Icons.Explore} tint={teal} fill={tealSoft} name={t('Navegador próprio')} access={t('Liberado')} accessColor={teal} /> : null}
-        {a.computer ? (
-          <ToolRow icon={Icons.DesktopWindows} tint={teal} fill={tealSoft} name={t('Computador')} access={a.computerKind === 'mac' ? t('Este computador') : t('Linux isolado')} accessColor={teal} />
+        {computer !== null ? (
+          <ToolRow icon={Icons.DesktopWindows} tint={teal} fill={tealSoft} name={t('Computador')} access={computerWord(computer)} accessColor={computer === 'ready' ? teal : T.warn} />
         ) : null}
         {grants.map(([c, level]) => {
           const writes = level === 'read_write';
@@ -479,18 +495,7 @@ function AgentTools({ store, a, give }: { store: Store; a: Agent; give: () => vo
             />
           );
         })}
-        {canGive ? (
-          <Pressable
-            onPress={give}
-            accessibilityRole="button"
-            android_ripple={{ color: alpha(T.text, 0.12) }}
-            style={{ alignSelf: 'stretch', minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 12 }}
-          >
-            <IconTile icon={Icons.Add} tint={T.text2} fill={T.chip} size={32} />
-            <Text style={[body(15, 'semibold'), { color: T.text2 }]}>{t('Dar acesso a outra ferramenta')}</Text>
-          </Pressable>
-        ) : null}
-        {!web && !a.browser && !a.computer && grants.length === 0 && !canGive ? (
+        {!web && computer === null && grants.length === 0 ? (
           <View style={{ alignSelf: 'stretch', minHeight: 54, justifyContent: 'center' }}>
             <Text style={[body(15), { color: T.text3 }]}>{t('Só conversa: não usa ferramentas.')}</Text>
           </View>
@@ -506,7 +511,7 @@ function ToolRow({ icon, tint, fill, name, access, accessColor }: { icon: IconNa
     <View accessible style={{ alignSelf: 'stretch', minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <IconTile icon={icon} tint={tint} fill={fill} size={32} />
       <Text numberOfLines={1} ellipsizeMode="tail" style={[body(15, 'semibold'), { color: T.text, flex: 1 }]}>{name}</Text>
-      <Text numberOfLines={1} style={[body(14, 'semibold'), { color: accessColor }]}>{access}</Text>
+      <Text style={[body(14, 'semibold'), { color: accessColor, maxWidth: '60%', textAlign: 'right' }]}>{access}</Text>
     </View>
   );
 }
@@ -522,32 +527,6 @@ export function connectorIcon(name: string): IconName {
   if (n.includes('slack') || n.includes('discord')) return Icons.Tag;
   if (n.includes('whatsapp') || n.includes('telegram')) return Icons.ChatBubbleOutline;
   return Icons.Extension;
-}
-
-/** How far it goes on its own (AutonomyScreen): its level, or Settings' when it follows them. */
-function AgentAutonomy({ store, a, open }: { store: Store; a: Agent; open: () => void }) {
-  const T = useTheme();
-  const own = plain(at(a.raw, 'autonomy')) ?? null;
-  const level = own ?? plain(at(store.settings.raw, 'autonomy')) ?? 'normal';
-  const always = arr(at(a.raw, 'autoApprove'))?.length ?? 0;
-  return (
-    <View style={{ gap: 10 }}>
-      <GroupLabel text={t('Autonomia')} />
-      <Pressable
-        onPress={open}
-        accessibilityRole="button"
-        android_ripple={{ color: alpha(T.text, 0.12) }}
-        style={{ alignSelf: 'stretch', minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 12 }}
-      >
-        <IconTile icon={level === 'free' ? Icons.Bolt : level === 'careful' ? Icons.PanTool : Icons.Shield} tint={T.actionText} fill={T.accentSoft} size={32} />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={[body(15, 'semibold'), { color: T.text }]}>{own == null ? t('%@ (padrão)', Autonomy.label(level)) : Autonomy.label(level)}</Text>
-          <Text style={[body(13), { color: T.text3 }]}>{always > 0 ? t('%@ · %lld sempre permitidas', Autonomy.short(level), always) : Autonomy.short(level)}</Text>
-        </View>
-        <Icon name={Icons.AutoMirrored.Rounded.KeyboardArrowRight} size={20} color={T.text3} />
-      </Pressable>
-    </View>
-  );
 }
 
 /** Faz sozinha: its routines, and when each runs next. */
@@ -584,15 +563,16 @@ function AgentRoutines({ store, a, edit }: { store: Store; a: Agent; edit: (r: R
   );
 }
 
-/** The rest: how it's called, which model thinks for it. */
-function AgentDetails({ a }: { a: Agent }) {
+/** The rest: how it's called, which model thinks for it (the server tells that only to who manages agents). */
+function AgentDetails({ store, a }: { store: Store; a: Agent }) {
   const T = useTheme();
+  const ai = decodeChoice(at(a.raw, 'ai'));
   return (
     <View style={{ gap: 10 }}>
       <GroupLabel text={t('Detalhes')} />
       <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 4 }}>
         <InfoRow k={t('Nome pra chamar')} v={`@${a.handle}`} />
-        <InfoRow k={t('Modelo')} v={a.modelId.length === 0 ? t('padrão') : Models.label(a.modelId)} />
+        {store.managesAgents ? <InfoRow k={t('Modelo')} v={ai === null ? t('padrão') : (modelOf(aiCatalog, ai)?.name ?? ai.model)} /> : null}
       </View>
     </View>
   );
@@ -636,7 +616,7 @@ export function RoutinesScreen() {
       >
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, gap: 10 }}>
           {sorted.map((r) => (
-            <RoutineCard key={r.id} store={store} r={r} tap={() => { if (store.canEdit(r)) setEditing(r); }} />
+            <RoutineCard key={r.id} store={store} r={r} tap={() => { if (opens(store, r)) setEditing(r); }} />
           ))}
           {store.routines.length === 0 ? (
             <Empty
@@ -648,7 +628,7 @@ export function RoutinesScreen() {
           ) : null}
         </ScrollView>
       </Screen>
-      {editing != null ? <RoutineEditor existing={editing} onDismiss={() => setEditing(null)} /> : null}
+      {editing != null ? <OpenRoutine routine={editing} onDismiss={() => setEditing(null)} /> : null}
       {adding ? <RoutineEditor existing={null} onDismiss={() => setAdding(false)} /> : null}
     </>
   );

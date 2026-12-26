@@ -9461,7 +9461,7 @@
       "count": 28
     },
     "unicorn/no-await-expression-member": {
-      "count": 13
+      "count": 12
     },
     "unicorn/no-negated-condition": {
       "count": 1
@@ -10285,9 +10285,6 @@
     "import/consistent-type-specifier-style": {
       "count": 2
     },
-    "import/no-named-as-default-member": {
-      "count": 1
-    },
     "no-use-before-define": {
       "count": 3
     },
@@ -10301,9 +10298,6 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 2
-    },
-    "unicorn/numeric-separators-style": {
       "count": 1
     }
   },
@@ -10800,17 +10794,14 @@
     "typescript/no-non-null-assertion": {
       "count": 7
     },
-    "typescript/parameter-properties": {
-      "count": 1
-    },
     "typescript/promise-function-async": {
-      "count": 7
+      "count": 5
     },
     "typescript/return-await": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 9
+      "count": 8
     },
     "unicorn/no-array-sort": {
       "count": 1
@@ -11218,9 +11209,6 @@
   "src/core/postgres/tool-approvals.ts": {
     "curly": {
       "count": 6
-    },
-    "import/consistent-type-specifier-style": {
-      "count": 5
     },
     "typescript/no-non-null-assertion": {
       "count": 1
@@ -14825,7 +14813,7 @@
       "count": 1
     },
     "curly": {
-      "count": 46
+      "count": 45
     },
     "no-await-in-loop": {
       "count": 1
@@ -17235,7 +17223,7 @@
       "count": 1
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 14
+      "count": 13
     },
     "react/hook-use-state": {
       "count": 4
@@ -17253,7 +17241,7 @@
       "count": 1
     },
     "react/set-state-in-effect": {
-      "count": 8
+      "count": 7
     },
     "require-unicode-regexp": {
       "count": 30
@@ -17271,7 +17259,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 160
+      "count": 157
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -20238,10 +20226,10 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-non-null-assertion": {
-      "count": 8
+      "count": 5
     },
     "typescript/strict-boolean-expressions": {
       "count": 1
@@ -20510,7 +20498,7 @@
       "count": 7
     },
     "no-inline-comments": {
-      "count": 4
+      "count": 3
     },
     "no-nested-ternary": {
       "count": 37
@@ -20546,7 +20534,7 @@
       "count": 31
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 3
+      "count": 2
     },
     "react/no-unescaped-entities": {
       "count": 2
@@ -24181,7 +24169,7 @@
       "count": 1
     },
     "curly": {
-      "count": 14
+      "count": 13
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -24226,7 +24214,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 32
+      "count": 31
     },
     "typescript/strict-boolean-expressions": {
       "count": 13
@@ -24240,7 +24228,7 @@
   },
   "src/renderer/src/components/leve/Logins.tsx": {
     "curly": {
-      "count": 3
+      "count": 2
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -24275,20 +24263,14 @@
     "promise/prefer-catch": {
       "count": 3
     },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    },
     "react/button-has-type": {
       "count": 3
-    },
-    "react/exhaustive-effect-dependencies": {
-      "count": 1
     },
     "require-unicode-regexp": {
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 19
+      "count": 18
     },
     "typescript/strict-boolean-expressions": {
       "count": 5
@@ -25297,9 +25279,6 @@
     "promise/prefer-catch": {
       "count": 1
     },
-    "typescript/no-confusing-void-expression": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
       "count": 3
     },
@@ -25494,10 +25473,10 @@
   },
   "src/renderer/src/components/leve/team/bits.tsx": {
     "curly": {
-      "count": 2
+      "count": 1
     },
     "import/consistent-type-specifier-style": {
-      "count": 2
+      "count": 1
     },
     "jsx-a11y/click-events-have-key-events": {
       "count": 2
@@ -25518,7 +25497,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-non-null-assertion": {
       "count": 1
@@ -27547,9 +27526,6 @@
     "no-plusplus": {
       "count": 2
     },
-    "no-use-before-define": {
-      "count": 3
-    },
     "promise/avoid-new": {
       "count": 1
     },
@@ -28158,7 +28134,7 @@
       "count": 1
     },
     "curly": {
-      "count": 69
+      "count": 66
     },
     "import/consistent-type-specifier-style": {
       "count": 9
@@ -28372,9 +28348,6 @@
     "import/consistent-type-specifier-style": {
       "count": 2
     },
-    "import/no-named-as-default-member": {
-      "count": 3
-    },
     "no-use-before-define": {
       "count": 4
     },
@@ -28400,10 +28373,10 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 8
+      "count": 5
     },
     "unicorn/numeric-separators-style": {
-      "count": 4
+      "count": 1
     },
     "unicorn/text-encoding-identifier-case": {
       "count": 1
@@ -28411,7 +28384,7 @@
   },
   "src/server/postgres-people.ts": {
     "curly": {
-      "count": 21
+      "count": 18
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -28789,9 +28762,6 @@
     "import/consistent-type-specifier-style": {
       "count": 4
     },
-    "import/no-named-as-default-member": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
       "count": 1
     },
@@ -28799,9 +28769,6 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 2
-    },
-    "unicorn/numeric-separators-style": {
       "count": 1
     }
   },
@@ -29138,7 +29105,7 @@
       "count": 1
     },
     "no-inline-comments": {
-      "count": 39
+      "count": 38
     },
     "require-unicode-regexp": {
       "count": 6
@@ -30319,7 +30286,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 261
+      "count": 260
     },
     "typescript/consistent-type-definitions": {
       "count": 5
@@ -47940,7 +47907,7 @@
   },
   "test/postgres-message-attachments-web.test.ts": {
     "curly": {
-      "count": 9
+      "count": 8
     },
     "import/consistent-type-specifier-style": {
       "count": 4
@@ -61535,7 +61502,7 @@
       "count": 18
     },
     "typescript/no-unsafe-assignment": {
-      "count": 5
+      "count": 4
     },
     "typescript/no-unsafe-call": {
       "count": 18

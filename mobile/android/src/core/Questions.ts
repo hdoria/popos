@@ -1,5 +1,5 @@
 import { L } from './L'
-import { type Decodable, type Init, type JSON, DecodingError, Decodable as D, deepEqual, keyed, listOf, type Run } from './Models'
+import { type Decodable, type Init, type JSON, DecodingError, Decodable as D, deepEqual, keyed, listOf } from './Models'
 
 // What an agent asks with ask_user (src/shared/questions.ts): one to four decisions, each a single
 // choice, a multiple choice or a free text. The answers are kept on the asking message, one per
@@ -179,14 +179,6 @@ const isEmpty = (s: string | null | undefined) => s === null || s === undefined 
 export const Decisions = {
   MAX_QUESTION_LENGTH: 200,
 
-  /** Messages saved before decisions existed have a question string: it reads as one text decision. */
-  of(run: Run | null | undefined): Decision[] {
-    if (run === null || run === undefined) return []
-    if (run.questions.length > 0) return run.questions
-    const q = run.question
-    return q !== null && q.length > 0 ? [new Decision({ question: q, kind: Decision.TEXT })] : []
-  },
-
   isAnswered(answer: Answer | null | undefined): boolean {
     return (
       answer !== null &&
@@ -230,3 +222,13 @@ export const Decisions = {
     return labels.join(', ')
   },
 }
+
+/** How a question stands for whoever has it open. */
+export type AskedState = 'open' | 'unknown' | 'over'
+
+/**
+ * 'unknown': an access changed and the inbox is still to be read again (`known`), so nothing can be answered or closed
+ * yet, and nothing typed is lost. 'over': answered elsewhere, or no longer this person's.
+ */
+export const askedState = (asked: readonly { readonly id: string }[], id: string, known: boolean): AskedState =>
+  asked.some((q) => q.id === id) ? 'open' : known ? 'over' : 'unknown'

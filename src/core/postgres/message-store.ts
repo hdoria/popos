@@ -19,13 +19,15 @@ export async function storedMessage(c: PoolClient, id: string): Promise<StoredMe
 
 // The message, and one unread row for each of `unreadBy`: two statements, however many people read it. The readers
 // go as one array parameter, so an installation of any size stays within the protocol's limit on parameters.
-export async function insertMessage(c: PoolClient, message: NewMessage, unreadBy: string[]): Promise<void> {
+// `routineRevision`: of the routine it is a run of. It stays out of the message, which goes to the page as it is.
+export async function insertMessage(c: PoolClient, message: NewMessage, unreadBy: string[], routineRevision?: number): Promise<void> {
   const db = drizzleOn(c)
   await db.insert(messages).values({
     id: message.id,
     conversationId: message.conversationId,
     authorKind: message.author.kind,
     routineRun: message.routine ?? null,
+    routineRevision: routineRevision ?? null,
     authorId: message.author.id,
     text: message.text,
     at: message.at,
