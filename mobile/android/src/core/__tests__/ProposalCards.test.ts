@@ -74,7 +74,14 @@ describe('what a proposal shows before it is decided', () => {
 
   test('a call to a service: which, what it runs and all that leaves', () => {
     expect(fields(proposal('service_propose'))).toEqual([['service', 'Mail'], ['action', 'send_message'], ['sent', '{\n  "to": "a@example.com"\n}']])
-    expect(cardOf(proposal('service_propose', { ranCode: true }))?.notes).toEqual(['serviceAccount', 'serviceExactly', 'serviceAfterCode'])
+    for (const [before, note] of [
+      [{ ranCode: true }, 'serviceAfterCode'],
+      [{ readOutside: true }, 'serviceAfterReading'],
+      [{ ranCode: true, readOutside: true }, 'serviceAfterBoth'],
+    ] as const) {
+      const p = proposal('service_propose', before)
+      expect([p.decidable, cardOf(p)?.notes]).toEqual([true, ['serviceAccount', 'serviceExactly', note]])
+    }
   })
 
   test('a long one asks to be read whole before it can be approved', () => {
@@ -234,6 +241,12 @@ describe('changing the words before approving', () => {
     expect(s?.texts).toEqual({ '/to': 'c@example.com' })
     expect(fields(s!.proposal)?.[2]).toEqual(['sent', globalThis.JSON.stringify({ ...sent, to: 'c@example.com' }, null, 2)])
     expect(reworded(task, { title: 'Call the printer' })?.texts).toEqual({})
+  })
+
+  test('what was read before a call is still said with other words in it', () => {
+    const args = { arguments: { to: 'a@example.com' } }
+    const p = proposal('service_propose', { ranCode: true, readOutside: true, editable: { tool: 'service_propose', args } })
+    expect(cardOf(reworded(p, { '/to': 'c@example.com' })!.proposal)?.notes).toContain('serviceAfterBoth')
   })
 
   test('a text that cannot be used says which one', () => {

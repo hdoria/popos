@@ -14,7 +14,7 @@ export type Proposed =
   | { readonly tool: 'edit_wiki_page'; readonly title: string; readonly before: string; readonly after: string }
   | { readonly tool: 'create_document'; readonly name: string; readonly content: string; readonly folder?: string; readonly waits: boolean }
   | { readonly tool: 'remember'; readonly text: string }
-  | { readonly tool: 'service_propose'; readonly service: string; readonly call: string; readonly sent: string; readonly ranCode: boolean }
+  | { readonly tool: 'service_propose'; readonly service: string; readonly call: string; readonly sent: string; readonly ranCode: boolean; readonly readOutside: boolean }
 
 /** A field of the card: `kind` is what this app calls it, and the rest is the agent's. */
 export type CardField =
@@ -28,7 +28,7 @@ export type TextKind =
 /** What this app says of it before it is decided. */
 export type CardNote =
   | 'channelOnlyYou' | 'taskByAgent' | 'taskUnassigned' | 'taskOnlyYou' | 'routineHere' | 'routineOnlyYou' | 'pageRest' | 'pageEveryone'
-  | 'documentNoFolder' | 'documentWaits' | 'documentReaders' | 'memoryHere' | 'serviceAccount' | 'serviceExactly' | 'serviceAfterCode'
+  | 'documentNoFolder' | 'documentWaits' | 'documentReaders' | 'memoryHere' | 'serviceAccount' | 'serviceExactly' | 'serviceAfterCode' | 'serviceAfterReading' | 'serviceAfterBoth'
 
 export interface ProposalCard {
   readonly tool: Proposed['tool']
@@ -149,7 +149,7 @@ function proposedIn(tool: string, f: Fields): Proposed | null {
     case 'remember':
       return { tool, text: f.words('text') }
     case 'service_propose':
-      return { tool, service: f.words('service'), call: f.words('call'), sent: f.words('arguments'), ranCode: f.flag('ranCode') }
+      return { tool, service: f.words('service'), call: f.words('call'), sent: f.words('arguments'), ranCode: f.flag('ranCode'), readOutside: f.flag('readOutside') }
     default:
       return null
   }
@@ -214,6 +214,12 @@ export class ToolProposal {
 const texts = (...fields: readonly [TextKind, string | undefined][]): CardField[] =>
   fields.flatMap(([kind, text]) => (text === undefined ? [] : [{ kind, text }]))
 
+/** What was read before a service's call that may have shaped it, in one sentence, whatever it was. */
+function cameBefore(p: { readonly ranCode: boolean; readonly readOutside: boolean }): CardNote[] {
+  if (p.ranCode) return [p.readOutside ? 'serviceAfterBoth' : 'serviceAfterCode']
+  return p.readOutside ? ['serviceAfterReading'] : []
+}
+
 function shown(p: Proposed): { fields: CardField[]; notes: CardNote[] } {
   switch (p.tool) {
     case 'create_channel':
@@ -242,7 +248,7 @@ function shown(p: Proposed): { fields: CardField[]; notes: CardNote[] } {
     case 'service_propose':
       return {
         fields: texts(['service', p.service], ['action', p.call], ['sent', p.sent]),
-        notes: ['serviceAccount', 'serviceExactly', ...(p.ranCode ? ['serviceAfterCode' as const] : [])],
+        notes: ['serviceAccount', 'serviceExactly', ...cameBefore(p)],
       }
   }
 }

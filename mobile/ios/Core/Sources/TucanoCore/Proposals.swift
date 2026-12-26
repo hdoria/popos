@@ -11,7 +11,7 @@ public enum Proposed: Hashable, Sendable {
     case editWikiPage(title: String, before: String, after: String)
     case createDocument(name: String, content: String, folder: String?, waits: Bool)
     case remember(text: String)
-    case servicePropose(service: String, call: String, sent: String, ranCode: Bool)
+    case servicePropose(service: String, call: String, sent: String, ranCode: Bool, readOutside: Bool)
 }
 
 /// A field of the card: which one says what this app calls it, and the rest is the agent's.
@@ -36,7 +36,7 @@ private extension CardField {
 /// What this app says of it before it is decided.
 public enum CardNote: Sendable {
     case channelOnlyYou, taskByAgent, taskUnassigned, taskOnlyYou, routineHere, routineOnlyYou, pageRest, pageEveryone
-    case documentNoFolder, documentWaits, documentReaders, memoryHere, serviceAccount, serviceExactly, serviceAfterCode
+    case documentNoFolder, documentWaits, documentReaders, memoryHere, serviceAccount, serviceExactly, serviceAfterCode, serviceAfterReading, serviceAfterBoth
 }
 
 public struct ProposalCard: Hashable, Sendable {
@@ -179,10 +179,16 @@ private extension Proposed {
             return (texts((.document, name), (.folder, folder), (.documentText, content)), (folder == nil ? [.documentNoFolder] : []) + (waits ? [.documentWaits] : []) + [.documentReaders])
         case .remember(let text):
             return (texts((.memory, text)), [.memoryHere])
-        case .servicePropose(let service, let call, let sent, let ranCode):
-            return (texts((.service, service), (.action, call), (.sent, sent)), [.serviceAccount, .serviceExactly] + (ranCode ? [.serviceAfterCode] : []))
+        case .servicePropose(let service, let call, let sent, let ranCode, let readOutside):
+            return (texts((.service, service), (.action, call), (.sent, sent)), [.serviceAccount, .serviceExactly] + cameBefore(ranCode: ranCode, readOutside: readOutside))
         }
     }
+}
+
+/// What was read before a service's call that may have shaped it, in one sentence, whatever it was.
+private func cameBefore(ranCode: Bool, readOutside: Bool) -> [CardNote] {
+    if ranCode { return [readOutside ? .serviceAfterBoth : .serviceAfterCode] }
+    return readOutside ? [.serviceAfterReading] : []
 }
 
 /// The fields of a proposal, one by one. Whole only when each was there, of its kind, and none was left unread.
@@ -252,7 +258,7 @@ private func proposed(_ tool: String, _ f: inout Fields) -> Proposed? {
     case "remember":
         return .remember(text: f.words("text"))
     case "service_propose":
-        return .servicePropose(service: f.words("service"), call: f.words("call"), sent: f.words("arguments"), ranCode: f.flag("ranCode"))
+        return .servicePropose(service: f.words("service"), call: f.words("call"), sent: f.words("arguments"), ranCode: f.flag("ranCode"), readOutside: f.flag("readOutside"))
     default:
         return nil
     }

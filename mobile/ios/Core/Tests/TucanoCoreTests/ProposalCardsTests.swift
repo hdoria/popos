@@ -92,7 +92,15 @@ struct ProposalCardsTests {
     @Test("a call to a service: which, what it runs and all that leaves")
     func service() throws {
         #expect(fields(try proposal("service_propose")) == [.text(.service, "Mail"), .text(.action, "send_message"), .text(.sent, "{\n  \"to\": \"a@example.com\"\n}")])
-        #expect(try proposal("service_propose", #"{"ranCode":true}"#).card?.notes == [.serviceAccount, .serviceExactly, .serviceAfterCode])
+        for (before, note) in [
+            (#"{"ranCode":true}"#, CardNote.serviceAfterCode),
+            (#"{"readOutside":true}"#, .serviceAfterReading),
+            (#"{"ranCode":true,"readOutside":true}"#, .serviceAfterBoth),
+        ] {
+            let p = try proposal("service_propose", before)
+            #expect(p.decidable)
+            #expect(p.card?.notes == [.serviceAccount, .serviceExactly, note])
+        }
     }
 
     @Test("a long one asks to be read whole before it can be approved")
@@ -292,6 +300,13 @@ struct ProposalEditsTests {
         #expect(s.texts == ["/to": "c@example.com"])
         #expect(s.proposal.card?.fields.last == .text(.sent, sent.replacingOccurrences(of: "a@", with: "c@")))
         #expect(try task().reworded(["title": "Call the printer"])?.texts == [:])
+    }
+
+    @Test("what was read before a call is still said with other words in it")
+    func readBefore() throws {
+        let p = try proposal("service_propose", #"{"ranCode":true,"readOutside":true,"editable":{"tool":"service_propose","args":{"arguments":{"to":"a@example.com"}}}}"#)
+        let own = try #require(p.reworded(["/to": "c@example.com"]))
+        #expect(own.proposal.card?.notes.contains(.serviceAfterBoth) == true)
     }
 
     @Test("a text that cannot be used says which one")

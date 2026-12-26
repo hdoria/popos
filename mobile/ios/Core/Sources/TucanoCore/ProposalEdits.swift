@@ -35,7 +35,7 @@ extension ToolProposal {
         case .createTask(let title, let notes, _, _):
             guard same("title", title), same("notes", notes) else { return [] }
             return [EditableText(at: "title", kind: .title, text: title, optional: false), EditableText(at: "notes", kind: .details, text: notes ?? "", optional: true)]
-        case .servicePropose(_, _, let sent, _):
+        case .servicePropose(_, _, let sent, _, _):
             guard let call = args["arguments"], case .object = call, call.shownCall.isExactly(sent) else { return [] }
             let found = call.texts()
             return found.count > Self.most ? [] : found
@@ -62,9 +62,9 @@ extension ToolProposal {
         switch what {
         case .createChannel: p.what = .createChannel(name: now["name"] ?? "", topic: now["topic"])
         case .createTask(_, _, let due, let byAgent): p.what = .createTask(title: now["title"] ?? "", notes: now["notes"], due: due, byAgent: byAgent)
-        case .servicePropose(let service, let call, _, let ranCode):
+        case .servicePropose(let service, let call, _, let ranCode, let readOutside):
             guard case .object(let e)? = editable, case .object(let args)? = e["args"], let sent = args["arguments"] else { return nil }
-            p.what = .servicePropose(service: service, call: call, sent: sent.rewritten(texts).shownCall, ranCode: ranCode)
+            p.what = .servicePropose(service: service, call: call, sent: sent.rewritten(texts).shownCall, ranCode: ranCode, readOutside: readOutside)
         default: return nil
         }
         return (p, texts)

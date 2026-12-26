@@ -61,6 +61,8 @@ private extension CardNote {
         case .serviceAccount: String(localized: "Vai com a conta conectada a este serviço, que é a mesma para todos aqui.")
         case .serviceExactly: String(localized: "É exatamente isto que vai para o serviço, uma vez, e só se você aprovar.")
         case .serviceAfterCode: String(localized: "Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados.")
+        case .serviceAfterReading: String(localized: "Um agente pode ter lido uma imagem, um PDF ou uma página da web nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.")
+        case .serviceAfterBoth: String(localized: "Um agente pode ter rodado código e lido arquivos ou páginas da web nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.")
         }
     }
 }
