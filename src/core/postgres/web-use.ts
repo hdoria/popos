@@ -35,7 +35,8 @@ export type ReadPage = (
   url: string,
   destinations: DestinationRules,
   signal: AbortSignal,
-  // Asked right before anything leaves, since a page may wait long for its turn. False: nothing does.
+  // Asked right before anything leaves, since a page may wait long for its turn. False: nothing does. Asked again before
+  // the page is opened, since it may be long in coming. False: it isn't read.
   stands: () => Promise<boolean>
 ) => Promise<LinkRead | undefined>;
 
@@ -345,7 +346,8 @@ export class WebUse {
         async () => await this.stands(address, o)
       );
     } catch (error) {
-      // Busy is the server's own word, and the only one that is passed on.
+      // Busy is the server's own word, and the only one that is passed on. It is said only while the site was asked for
+      // nothing: a page that came and found no turn did not open, and is not asked for again.
       return error instanceof ReadersBusy ? BUSY : undefined;
     }
   }

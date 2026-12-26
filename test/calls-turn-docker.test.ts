@@ -2,7 +2,8 @@
 // certificate from an ACME authority that finds the host as Let's Encrypt does,
 // sound between browsers that may use nothing else, and a relay that reaches
 // nothing but the media. Linux only: this host gets a public address, and it
-// takes port 443. Runs with CALLS_HOST_PROOF=1, and takes away what it made.
+// takes port 443 on it and on 127.0.0.1. Runs with CALLS_HOST_PROOF=1, and takes
+// away what it made.
 import { randomBytes } from "node:crypto";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
@@ -45,9 +46,9 @@ const PEBBLE =
   "ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef";
 const MEDIA = path.join(import.meta.dirname, "..", "deploy", "calls.yaml");
 const TURN = path.join(import.meta.dirname, "..", "deploy", "calls-turn.yaml");
-const TURN_IMAGE = /image: (?<ref>traefik\S+)/u.exec(
-  readFileSync(TURN, "utf-8")
-)?.groups?.ref;
+const TURN_FILE = readFileSync(TURN, "utf-8");
+const TURN_IMAGE = /image: (?<ref>traefik\S+)/u.exec(TURN_FILE)?.groups?.ref;
+const EVERYWHERE = "- 0.0.0.0:443:443";
 
 declare global {
   interface Window {
@@ -185,8 +186,13 @@ describe.skipIf(
     const options = parseOptions([slug, ...more, "--root", root]);
     await callsHost(options, {
       docker: async (args) => {
-        const all = args.map((arg) => (arg === MEDIA ? media : arg));
-        const at = all.indexOf(TURN);
+        const turn = path.join(base, "turn.yaml");
+        const its = new Map([
+          [MEDIA, media],
+          [TURN, turn],
+        ]);
+        const all = args.map((arg) => its.get(arg) ?? arg);
+        const at = all.indexOf(turn);
         if (at !== -1) {
           all.splice(at + 1, 0, "--file", path.join(base, "authority.yaml"));
         }
@@ -308,6 +314,15 @@ describe.skipIf(
         },
       })
     );
+    // Some of GitHub's machines have a program of their own on 127.0.0.2:443,
+    // and then nobody else gets that port everywhere: only where it is used here.
+    writeFileSync(
+      path.join(base, "turn.yaml"),
+      TURN_FILE.replace(
+        EVERYWHERE,
+        `- ${PRIVATE}:443:443\n      - ${PUBLIC}:443:443`
+      )
+    );
     const here = Object.values(networkInterfaces()).flat();
     if (!here.some((one) => one?.address === PUBLIC)) {
       await address("add");
@@ -366,7 +381,11 @@ describe.skipIf(
       );
       return text.split("\n").toSorted();
     };
-    await expect(published("turn")).resolves.toStrictEqual(["0.0.0.0 443/tcp"]);
+    expect(TURN_FILE).toContain(EVERYWHERE);
+    await expect(published("turn")).resolves.toStrictEqual([
+      `${PRIVATE} 443/tcp`,
+      `${PUBLIC} 443/tcp`,
+    ]);
     await expect(published("livekit")).resolves.toStrictEqual(
       [
         `0.0.0.0 ${setting("POPOS_CALLS_TCP_PORT")}/tcp`,

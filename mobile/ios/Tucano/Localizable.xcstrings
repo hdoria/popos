@@ -440,6 +440,22 @@
     "Mudar nome": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rename"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mudar nome"}}}},
     "Na página do serviço (OAuth)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "On the service's page (OAuth)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Na página do serviço (OAuth)"}}}},
     "Nada com “%@” aqui. Se o serviço tem um servidor MCP, conecte pelo endereço.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing with “%@” here. If the service has an MCP server, connect it by its address."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada com “%@” aqui. Se o serviço tem um servidor MCP, conecte pelo endereço."}}}},
+    "Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was cancelled: this invite is no longer open. If someone made another link for it, cancel the new one in the list."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista."
+          }
+        }
+      }
+    },
     "Nenhum agente tem acesso até você dar. Leitura vale só para as ferramentas que não alteram nada. As rotinas do agente usam esse acesso só para ler, e leem sozinhas.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No agent has access until you give it. Reading covers only the tools that change nothing. The agent's routines use this access only to read, and they read by themselves."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhum agente tem acesso até você dar. Leitura vale só para as ferramentas que não alteram nada. As rotinas do agente usam esse acesso só para ler, e leem sozinhas."}}}},
     "Nenhum agente usa ainda": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No agent uses it yet"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhum agente usa ainda"}}}},
     "Nenhum convite pendente.": {
@@ -830,6 +846,22 @@
         }
       }
     },
+    "vê só o que você escolheu": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sees only what you picked"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vê só o que você escolheu"
+          }
+        }
+      }
+    },
     "Última entrega": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Latest delivery"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Última entrega"}}}},
     "Última execução · %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Last run · %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Última execução · %@"}}}},
     "**%@** guardou um documento pra você aprovar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "**%@** saved a document for your approval"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "**%@** guardou um documento pra você aprovar"}}}},
@@ -865,6 +897,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador."
+          }
+        }
+      }
+    },
+    "A IA que escolhe quem responde": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The AI that chooses who answers"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A IA que escolhe quem responde"
           }
         }
       }
@@ -1233,6 +1281,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui carregar os modelos. O agente continua com o que tem."
+          }
+        }
+      }
+    },
+    "Não deu para escolher quem responde. Marque um agente com @.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't tell which agent should answer. Mention one with @."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não deu para escolher quem responde. Marque um agente com @."
           }
         }
       }

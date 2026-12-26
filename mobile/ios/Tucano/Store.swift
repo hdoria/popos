@@ -49,7 +49,8 @@ final class Store {
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
-                replyBook = ReplyBook()
+                // The same book: a new one starts its clock over, and a read from before would pass for a later one.
+                replyBook.open(ReplyAccess(available: false, paused: false))
                 lives.removeAll()
                 replyNews += 1
                 conversations = []
@@ -618,10 +619,10 @@ final class Store {
             .filter { $0.attempt == .goOn ? serves("continueAgentReply") : serves("retryAgentReply") }
     }
 
-    /// The server cancelled it: there is nothing to try.
-    func refusedReply(_ conversationId: String, thread: String?) -> AgentReply? {
+    /// Ended badly, with nothing to try.
+    func replyOver(_ conversationId: String, thread: String?) -> AgentReply? {
         _ = replyNews
-        return phase == .live ? replyBook.refused(conversationId, thread: thread) : nil
+        return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
     }
 
     /// Another go at it would be refused: it was repeated already, here or on another device.
@@ -917,11 +918,18 @@ final class Store {
     /// Being changed now: the service itself, or what one agent may do with it.
     func changingConnection(_ id: String, agent: String? = nil) -> Bool { changingConnections.contains(agent.map { "\(id) \($0)" } ?? id) }
 
-    /// Once at a time for each thing changed. Nil: it is on its way already.
+    /// Once at a time for each thing changed. Nil: it is on its way already, or whoever asked has since lost the right or left.
     private func changeConnection<T>(_ key: String, _ change: () async throws -> T) async throws -> T? {
         guard changingConnections.insert(key).inserted else { return nil }
         defer { changingConnections.remove(key) }
-        return try await change()
+        let session = connectionSession
+        do {
+            let done = try await change()
+            return session == connectionSession ? done : nil
+        } catch {
+            guard session == connectionSession else { return nil }
+            throw error
+        }
     }
 
     /// The same, with a banner when it fails: whether it went through.
@@ -965,8 +973,9 @@ final class Store {
     func finishes(_ back: SignInReturn) -> Bool { back.isOf(server.origin) }
     /// Ends a sign-in whose page sent the person back to the app (SignInReturn).
     func finishSignIn(_ back: SignInReturn) async {
+        let session = managesConnections ? connectionSession : nil
         let end = await link.finishSignIn(back, language: Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true ? "en" : "pt-BR")
-        guard !stopped, phase != .signedOut else { return }
+        guard !stopped, phase != .signedOut, session == nil || session == connectionSession else { return }
         switch end {
         case .connected(let name): notice = String(localized: "\(name) foi conectado.")
         case .refused(let why): problem = why

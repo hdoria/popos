@@ -3,7 +3,7 @@ import Testing
 @testable import TucanoCore
 
 /// What the Store throws (Refusal): the server's no, with its code, or no answer at all.
-private struct No: CodedFailure, LocalizedError {
+private struct NoWithCode: CodedFailure, LocalizedError {
     let offline: Bool
     var code: String?
     var errorDescription: String? { "não" }
@@ -18,7 +18,7 @@ private struct No: CodedFailure, LocalizedError {
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
         let n = asked.count
         asked.append(Asked(method: method, params: params))
-        if closed { throw No(offline: true) }
+        if closed { throw NoWithCode(offline: true) }
         return try await withCheckedThrowingContinuation { waiting[n] = $0 }
     }
 
@@ -39,11 +39,11 @@ private struct No: CodedFailure, LocalizedError {
     }
     func fail(_ method: String, offline: Bool, code: String? = nil) async throws {
         let n = try await open(method)
-        waiting.removeValue(forKey: n)?.resume(throwing: No(offline: offline, code: code))
+        waiting.removeValue(forKey: n)?.resume(throwing: NoWithCode(offline: offline, code: code))
     }
     private var closed = false
     /// From here on nothing is answered: what the test leaves waiting ends too.
-    func close() { closed = true; for c in waiting.values { c.resume(throwing: No(offline: true)) }; waiting = [:] }
+    func close() { closed = true; for c in waiting.values { c.resume(throwing: NoWithCode(offline: true)) }; waiting = [:] }
 }
 
 /// Signing in to a subscription: what goes to the server, and what each answer shows.

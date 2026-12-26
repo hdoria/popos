@@ -175,6 +175,32 @@ describe('the replies', () => {
   })
 })
 
+test('what was asked for before signing out does not reach the next session', async () => {
+  const late: Record<string, (body: Json) => void> = {}
+  const others = line.call
+  line.call = (method, params) => {
+    const answer = others(method, params)
+    return method === 'agentReplies' || method === 'inbox' ? new Promise((bring) => { late[method] = bring }) : answer
+  }
+  store.opened('c')
+  await news({ type: 'inbox' })
+  expect(Object.keys(late).sort()).toEqual(['agentReplies', 'inbox'])
+  const old = { ...late }
+
+  await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+  expect(store.phase).toBe('signedOut')
+  line.call = others
+  server.replies = [reply('new', 'running')]
+  server.inbox = inbox('q-new')
+  await line.hear({ kind: 'hello', client: 'y' })
+  await settled()
+  old.agentReplies!([reply('old', 'running')])
+  old.inbox!(inbox('q-old'))
+  await settled()
+  expect(store.goingReplies('c', null).map((r) => r.id)).toEqual(['new'])
+  expect(waiting()).toEqual(['q-new'])
+})
+
 describe('a reply while it is written', () => {
   const writing = (draft?: string): Json => reply('r1', 'running', draft === undefined ? {} : { draft })
   const told = (...replies: Json[]): Promise<void> => news({ type: 'agent_replies', conversationId: 'c', replies })
@@ -554,6 +580,45 @@ describe('the connected services', () => {
     expect(await b).toBe(true)
   })
 
+  test('what was asked for before the right was lost, or before signing out, says nothing when it ends', async () => {
+    const losses = [() => people('member'), async () => { await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null }) }]
+    for (const lose of losses) {
+      await as('admin')
+      const c = found('c1')
+      const checks = held('checkConnection')
+      const accesses = held('setConnectionAccess')
+      const connects = held('connectService')
+      const ends = held('GET connectors/callback')
+      const check = store.checkConnection(c)
+      const access = store.setConnectionAccess(c, 'a', 'read')
+      const connect = store.connect({ kind: 'address' }, {})
+      const end = store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })
+      store.notice = null
+      store.problem = null
+      await lose()
+      await line.hear({ kind: 'hello', client: 'z' })
+      await settled()
+      expect(store.phase).toBe('live')
+      checks[0]!.bring(null)
+      accesses[0]!.fail('No.')
+      connects[0]!.fail('No.')
+      ends[0]!.bring({ kind: 'connected', name: 'Linear' })
+      expect(await Promise.all([check, access, connect, end])).toEqual([false, false, null, undefined])
+      expect([store.notice, store.problem]).toEqual([null, null])
+      expect(store.changingConnection('c1')).toBe(false)
+    }
+  })
+
+  test('a link that comes back to someone who never managed them still gets its answer', async () => {
+    await as('member')
+    const ends = held('GET connectors/callback')
+    const end = store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })
+    await people('member')
+    ends[0]!.bring({ kind: 'refused', why: 'Not yours.' })
+    await end
+    expect(store.problem).toBe('Not yours.')
+  })
+
   test('a sign-in that came back by the browser is finished here, and says how it ended', async () => {
     await as('admin')
     const back = { origin: 'http://localhost', code: 'c', state: 's' }
@@ -786,7 +851,7 @@ describe('the invites', () => {
     const others = line.call
     const rights = new InviteRights({ role: 'owner', permissions: ['invite_members'] })
     const desk = new InviteDesk(store, 'https://ana.example.com')
-    const make = () => desk.make(new InviteDraft(), rights, rights, { agents: [], channels: [] })
+    const make = () => desk.make(new InviteDraft(), rights, rights, { agents: [], channels: [], teams: [] })
     let failure: unknown = new Refused('not you')
     line.call = (method, params) => {
       others(method, params)

@@ -252,9 +252,10 @@ export class PostgresChatPages {
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
     // A page or file is read in a process of its own that takes memory nothing here counts, so on the server a
-    // reading takes a turn like an opening, one reading at a time, and starts only while little is unsent.
+    // reading takes a turn like an opening, one reading at a time, and starts only while little is unsent. A page is
+    // downloaded before its turn, so a slow site holds up no file and no opening.
     this.readersFree = readersWaitOn(
-      serverReadings(this.openings, { room: () => mayRead(this.unsent, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
+      serverReadings(this.openings, { downloads: turns(this.room.downloadsAtOnce), room: () => mayRead(this.unsent, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
     )
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
