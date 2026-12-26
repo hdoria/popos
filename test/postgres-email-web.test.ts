@@ -272,7 +272,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         headers: { accept: "text/html" },
       });
       expect(page.status).toBe(401);
-      expect(page.headers.get("cache-control")).toBe("no-store");
+      expect(page.headers.get("cache-control")).toBe("no-store, no-transform");
       expect(page.headers.get("content-security-policy")).toMatch(
         /default-src 'none'/u
       );
