@@ -9,7 +9,7 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
-import { L } from "../src/shared/lang";
+import { inLang, L } from "../src/shared/lang";
 import type { MyEmail } from "../src/shared/sign-in-email";
 
 // Two tabs of one browser: they share what it keeps, and nothing else.
@@ -666,6 +666,18 @@ describe("a code that could not be sent", () => {
     await answers("myEmail", { result: OLD });
     await click(L("ui.myEmail.change"));
   };
+
+  // The mail server may have taken it, and only its answer was lost.
+  it.each([
+    ["en", "We couldn’t confirm that the code was sent to"],
+    ["pt", "Não conseguimos confirmar o envio do código para"],
+    ["tr", "adresine gönderildiğini doğrulayamadık"],
+  ])("is said to be unconfirmed, not refused, in %s", (lang, words) => {
+    const { email } = MINE;
+    const said = inLang(lang, () => L("ui.myEmail.unsent", { email }));
+    expect(said).toContain(words);
+    expect(said).toContain(email);
+  });
 
   it("is told by the read that began last, when it comes last", async () => {
     await opensForm();

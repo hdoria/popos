@@ -16,6 +16,8 @@ export interface FakeMail {
 
 export interface FakeSmtp {
   close: () => Promise<void>;
+  // Whether it takes every message from now on and goes before saying so.
+  hangUp: (on: boolean) => void;
   // What clients said, one entry per command.
   heard: string[];
   mails: FakeMail[];
@@ -78,6 +80,7 @@ export async function fakeSmtp(o: Options = {}): Promise<FakeSmtp> {
   const mails: FakeMail[] = [];
   const heard: string[] = [];
   const open = new Set<Socket>();
+  let hangsUp = false;
   let refusal: string | undefined;
 
   const talk = (socket: Socket, greet: boolean, secure: boolean): void => {
@@ -132,6 +135,10 @@ export async function fakeSmtp(o: Options = {}): Promise<FakeSmtp> {
       if (inData) {
         inData = false;
         mails.push(readMail(from, to, said));
+        if (hangsUp) {
+          socket.destroy();
+          return;
+        }
         say("250 taken");
       } else {
         command(said);
@@ -174,6 +181,9 @@ export async function fakeSmtp(o: Options = {}): Promise<FakeSmtp> {
           resolve();
         });
       });
+    },
+    hangUp: (on) => {
+      hangsUp = on;
     },
     heard,
     mails,

@@ -5627,7 +5627,7 @@
   "ui.myEmail.sent": "{email} adresine gönderdiğimiz 6 rakamı yaz. 10 dakika geçerli.",
   "ui.myEmail.taken": "Buradaki başka bir hesap bu e-postayı kullanıyor. Başka bir adres kullan veya sunucuyu yöneten kişiyle konuş.",
   "ui.myEmail.title": "Giriş e-postası",
-  "ui.myEmail.unsent": "Kodu {email} adresine gönderemedik. Adresi kontrol et ve birazdan yeni bir kod iste. Sorun sürerse sunucuyu yöneten kişiyle konuş.",
+  "ui.myEmail.unsent": "Kodun {email} adresine gönderildiğini doğrulayamadık. Gelirse kullanabilirsin. Gelmezse adresi kontrol et ve birazdan yeni bir kod iste. Sorun sürerse sunucuyu yöneten kişiyle konuş.",
   "ui.onboarding.access": "erişim",
   "ui.onboarding.access2": "Erişim",
   "ui.onboarding.agent": "ajan",

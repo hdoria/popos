@@ -35,6 +35,8 @@ const HELO = "helo@example.com";
 const NOBODY = "nobody@example.com";
 // Where people open the server, which here answers only on 127.0.0.1.
 const SITE = "https://popos.example.com";
+// What settings say of a code that the mail server didn't say it took.
+const UNCONFIRMED = "Não conseguimos confirmar o envio do código";
 // What a page throws when no answer came to what it asked.
 const NO_ANSWER =
   "O servidor não confirmou a operação. Confira a conversa antes de tentar de novo.";
@@ -272,6 +274,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
 
   // Also when a case fails while it refuses: the ones after it need their codes.
   afterEach(() => {
+    smtp.hangUp(false);
     smtp.refuse(undefined);
   });
 
@@ -432,7 +435,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await row.locator("input[type=email]").fill(ANA_NEXT);
       await row.getByRole("button", { name: "Receber código" }).click();
       const alert = row.getByRole("alert");
-      await alert.getByText("Não conseguimos enviar").waitFor();
+      await alert.getByText(UNCONFIRMED).waitFor();
       await expect(row.textContent()).resolves.not.toMatch(
         /535|5\.7\.8|Username|smtp/iu
       );
@@ -444,6 +447,9 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await door.keyboard.press("Enter");
       await door.locator("#code").waitFor();
       await expect(door.getByRole("alert").count()).resolves.toBe(0);
+      await expect(door.locator("body").textContent()).resolves.not.toContain(
+        UNCONFIRMED
+      );
       await door.context().close();
       // The server took it on the next try: the page says so by itself.
       smtp.refuse(undefined);
@@ -463,6 +469,36 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         .click();
       await desk.getByText("Este aparelho foi desconectado").waitFor();
       await expect(knownBrowsers()).resolves.toBe(had);
+      await desk.context().close();
+    },
+    LATE
+  );
+
+  it(
+    "doesn't say that the code didn't go when only the mail server's answer was lost",
+    async () => {
+      const desk = await ownerPage();
+      await openPeople(desk);
+      const row = desk.locator('[data-testid="my-email"]');
+      await row.getByRole("button", { name: "Trocar" }).click();
+      const had = mailsTo(ANA_NEW).length;
+      smtp.hangUp(true);
+      // The address she has already: confirmed again, nothing changes.
+      await row.locator("input[type=email]").fill(ANA_NEW);
+      await row.getByRole("button", { name: "Receber código" }).click();
+      const alert = row.getByRole("alert");
+      await alert.getByText(UNCONFIRMED).waitFor();
+      await expect(alert.textContent()).resolves.toContain(
+        "Se ele chegar, pode usar."
+      );
+      await expect(row.textContent()).resolves.not.toContain("que enviamos");
+      await shoot(desk, "settings-not-confirmed");
+      // It had gone, and what the notice says of it holds.
+      const code = await codeTo(ANA_NEW, had);
+      await row.locator("input[autocomplete=one-time-code]").fill(code);
+      await row.getByRole("button", { name: "Confirmar" }).click();
+      await row.getByText(`Você entra com ${ANA_NEW}`).waitFor();
+      await alert.waitFor({ state: "detached" });
       await desk.context().close();
     },
     LATE
