@@ -60,6 +60,8 @@ const { anything, telling } = vi.hoisted(() => ({
 const app = telling();
 const page = telling();
 const windows: ReturnType<typeof telling>[] = [];
+// Where the person's touches in a server's page reach its preload.
+const touched = new EventTarget();
 vi.mock(import("electron"), () => {
   const rest = anything();
   Object.assign(app, {
@@ -172,6 +174,11 @@ let dir = "";
 beforeAll(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "popos-app-window-"));
   vi.stubEnv("TUCANO_DATA", dir);
+  vi.stubGlobal("addEventListener", touched.addEventListener.bind(touched));
+  vi.stubGlobal(
+    "removeEventListener",
+    touched.removeEventListener.bind(touched)
+  );
   Object.assign(app, { setPath: vi.fn<() => void>() });
   await import("../src/main/index");
   await setTimeout(0);
@@ -179,11 +186,13 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   rmSync(dir, { force: true, recursive: true });
 });
 
-// A server's page, once it listens.
-const listening = async () => {
+// A server's page, once it listens. `meanwhile`: before the app's answer to
+// whether the camera is held gets there.
+const listening = async (meanwhile?: () => void) => {
   await import("../src/preload/server");
   const given = fake.exposed.get("tucanoDesktop");
   const hear: unknown = given && Reflect.get(given, "onWindowClosed");
@@ -192,6 +201,7 @@ const listening = async () => {
   }
   const off = vi.fn<() => void>();
   const stop: unknown = Reflect.apply(hear, given, [off]);
+  meanwhile?.();
   await setTimeout(0);
   return {
     off,
@@ -254,6 +264,43 @@ describe("the app's window", () => {
     const { off, stop } = await listening();
     expect(off).toHaveBeenCalledOnce();
     stop();
+    fake.held = false;
+  });
+
+  it.each(["pointerdown", "keydown"])(
+    "leaves alone the camera of who touched the page before the answer got there, by %s",
+    async (touch) => {
+      fake.held = true;
+      const { off, stop } = await listening(() => {
+        touched.dispatchEvent(new Event(touch));
+      });
+      expect(off).not.toHaveBeenCalled();
+      page.say("server:window-closed");
+      expect(off).toHaveBeenCalledOnce();
+      stop();
+      fake.held = false;
+    }
+  );
+
+  it("tells a page whose window closed right after that touch, before the answer", async () => {
+    fake.held = true;
+    const { off, stop } = await listening(() => {
+      touched.dispatchEvent(new Event("pointerdown"));
+      page.say("server:window-closed");
+    });
+    expect(off).toHaveBeenCalledOnce();
+    stop();
+    fake.held = false;
+  });
+
+  it("goes by the touches after the question alone", async () => {
+    fake.held = true;
+    const { stop } = await listening();
+    touched.dispatchEvent(new Event("pointerdown"));
+    stop();
+    const again = await listening();
+    expect(again.off).toHaveBeenCalledOnce();
+    again.stop();
     fake.held = false;
   });
 });

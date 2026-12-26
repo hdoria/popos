@@ -41,10 +41,22 @@ contextBridge.exposeInMainWorld('tucanoDesktop', {
       off()
     }
     ipcRenderer.on('server:window-closed', listener)
+    // The answer may get here after they touched the page, and turned the camera on: it is old by then.
+    let touched = false
+    const touch = (): void => {
+      touched = true
+    }
     const ask = async (): Promise<void> => {
-      const held: unknown = await ipcRenderer.invoke('server:camera-held')
-      if (held === true && listening) {
-        off()
+      addEventListener('pointerdown', touch, true)
+      addEventListener('keydown', touch, true)
+      try {
+        const held: unknown = await ipcRenderer.invoke('server:camera-held')
+        if (held === true && listening && !touched) {
+          off()
+        }
+      } finally {
+        removeEventListener('pointerdown', touch, true)
+        removeEventListener('keydown', touch, true)
       }
     }
     ask().catch(() => {
