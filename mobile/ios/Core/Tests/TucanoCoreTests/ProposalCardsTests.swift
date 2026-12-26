@@ -305,6 +305,28 @@ struct ProposalEditsTests {
         #expect(exactly(try title("Pay\u{202E} now\u{200B}\u{7}"), "Pay now"))
         #expect(exactly(try title("x\u{200D}\u{200D}\u{200D}y \u{1F468}\u{200D}\u{1F469} \u{2764}\u{FE0F}"), "x\u{200D}y \u{1F468}\u{200D}\u{1F469} \u{2764}\u{FE0F}"))
         #expect(exactly(try channel().reworded(["topic": "All\u{2060} of\u{0}it\u{2028}now"])?.texts["topic"], "All of it now"))
+    @Test("a text the server took from the agent is not in the way of changing another")
+    func untouched() throws {
+        let long = String(repeating: "x", count: 8001)
+        func shown(_ body: String) -> String { "{\n  \"body\": \"\(body)\",\n  \"long\": \"\(long)\",\n  \"separator\": \" \"\n}" }
+        let p = try service(#"{"body":"Hi","separator":" ","long":"\#(long)"}"#, shown: shown("Hi"))
+        #expect(p.wrongText(["/body": "Hello", "/separator": " ", "/long": long]) == nil)
+        let own = try #require(p.reworded(["/body": "Hello", "/separator": " "]))
+        #expect(own.texts == ["/body": "Hello"])
+        #expect(own.proposal.card?.fields.last == .text(.sent, shown("Hello")))
+        #expect(p.wrongText(["/separator": "  "]) == "/separator")
+    }
+
+    @Test("two ways of writing a letter are two texts")
+    func letters() throws {
+        func cafe(_ title: String, kept: String) throws -> ToolProposal {
+            try proposal("create_task", #"{"title":"\#(title)","editable":{"tool":"create_task","args":{"title":"\#(kept)"}}}"#, without: "notes")
+        }
+        let own = try #require(try cafe("caf\u{E9}", kept: "caf\u{E9}").reworded(["title": "cafe\u{301}"]))
+        #expect(own.texts["title"].map { Array($0.utf8) } == Array("cafe\u{301}".utf8))
+        #expect(try cafe("caf\u{E9}", kept: "cafe\u{301}").editableTexts.isEmpty)
+    }
+
         #expect(exactly(try task().reworded(["notes": "a\u{AD}\u{1}b\r\n\u{E000}\n\u{FFFC}\nc"])?.texts["notes"], "a b\n\nc"))
         #expect(exactly(try mail().reworded(["/to": "a\u{202E}b\u{7}\tc\u{2028}d "])?.texts["/to"], "ab\tc\nd "))
         #expect(try task().wrongText(["title": "\u{200B}"]) == "title")

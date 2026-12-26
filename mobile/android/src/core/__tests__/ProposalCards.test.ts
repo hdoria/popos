@@ -246,6 +246,21 @@ describe('changing the words before approving', () => {
     expect(title('x\u200D\u200D\u200Dy \u{1F468}\u200D\u{1F469} \u2764\uFE0F')).toBe('x\u200Dy \u{1F468}\u200D\u{1F469} \u2764\uFE0F')
     expect(reworded(channel, { topic: 'All\u2060 of\u0000it\u2028now' })?.texts).toEqual({ topic: 'All of it now' })
     expect(notes('a\u00AD\u0001b\r\n\uE000\n\uFFFC\nc')).toBe('a b\n\nc')
+  test('a text the server took from the agent is not in the way of changing another', () => {
+    const args = { body: 'Hi', separator: ' ', long: 'x'.repeat(8001) }
+    const p = proposal('service_propose', { arguments: globalThis.JSON.stringify(args, null, 2), editable: { tool: 'service_propose', args: { arguments: args } } })
+    expect(wrongText(p, { '/body': 'Hello', '/separator': ' ', '/long': args.long })).toBeNull()
+    expect(reworded(p, { '/body': 'Hello', '/separator': ' ' })?.texts).toEqual({ '/body': 'Hello' })
+    expect(fields(reworded(p, { '/body': 'Hello' })!.proposal)?.[2]).toEqual(['sent', globalThis.JSON.stringify({ ...args, body: 'Hello' }, null, 2)])
+    expect(wrongText(p, { '/separator': '  ' })).toBe('/separator')
+  })
+
+  test('two ways of writing a letter are two texts', () => {
+    const p = proposal('create_task', { title: 'caf\u00E9', notes: undefined!, editable: { tool: 'create_task', args: { title: 'caf\u00E9' } } })
+    expect(reworded(p, { title: 'cafe\u0301' })?.texts).toEqual({ title: 'cafe\u0301' })
+    expect(editableTexts(proposal('create_task', { title: 'caf\u00E9', notes: undefined!, editable: { tool: 'create_task', args: { title: 'cafe\u0301' } } }))).toEqual([])
+  })
+
     expect(to('a\u202Eb\u0007\tc\u2028d ')).toBe('ab\tc\nd ')
     expect(wrongText(task, { title: '\u200B' })).toBe('title')
     expect(wrongText(task, { title: 'null' })).toBe('title')

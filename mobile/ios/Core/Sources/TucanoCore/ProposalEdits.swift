@@ -43,9 +43,9 @@ extension ToolProposal {
         }
     }
 
-    /// The place of the first text that can't be used, if one can't.
+    /// The place of the first text that can't be used, if one can't. One left as the agent wrote it is the server's to take.
     public func wrongText(_ typed: [String: String]) -> String? {
-        editableTexts.first { !$0.fits(typed[$0.at] ?? $0.text) }?.at
+        editableTexts.first { f in typed[f.at].map { !$0.isExactly(f.text) && !f.fits($0) } ?? false }?.at
     }
 
     /// The proposal as it would run with these words, and those that differ from the agent's. Nil when one has no place in it or can't be used.
@@ -77,12 +77,12 @@ private extension EditableText.Kind {
         switch self {
         case .argument: return text.oneBreak.without { $0.isControl && $0 != "\n" && $0 != "\t" }.withoutHidden
         case .name:
-            var name = text.trimmed
+            var name = text.trimmedAsKept
             if name.unicodeScalars.first == "#" { name.unicodeScalars.removeFirst() }
             let plain = name.decomposedStringWithCanonicalMapping.without { (0x300...0x36F).contains($0.value) }
-            return String(plain.trimmed.lowercased().spaces("-").unicodeScalars.filter { $0.isASCII && ($0.properties.isAlphabetic || "0123456789_-".unicodeScalars.contains($0)) }.map(Character.init).prefix(60))
-        case .title, .topic: return text.withoutHidden.plainSpaces { _ in false }.spaces(" ").trimmed.orNothing
-        case .details: return text.withoutHidden.oneBreak.plainSpaces { $0 == "\n" }.inSight.trimmed.orNothing
+            return String(plain.trimmedAsKept.lowercased().spaces("-").unicodeScalars.filter { $0.isASCII && ($0.properties.isAlphabetic || "0123456789_-".unicodeScalars.contains($0)) }.map(Character.init).prefix(60))
+        case .title, .topic: return text.withoutHidden.plainSpaces { _ in false }.spaces(" ").trimmedAsKept.orNothing
+        case .details: return text.withoutHidden.oneBreak.plainSpaces { $0 == "\n" }.inSight.trimmedAsKept.orNothing
         }
     }
 }
@@ -120,7 +120,8 @@ extension String {
     /// The same characters one by one: to Swift, two ways of writing "é" are equal.
     fileprivate func isExactly(_ other: String) -> Bool { utf8.elementsEqual(other.utf8) }
 
-    fileprivate var trimmed: String {
+    /// Without the spaces at its ends, as JavaScript's trim, and so the server, cuts them.
+    fileprivate var trimmedAsKept: String {
         let all = unicodeScalars
         guard let first = all.firstIndex(where: { !$0.isSpace }), let last = all.lastIndex(where: { !$0.isSpace }) else { return "" }
         return String(all[first...last])
@@ -162,6 +163,8 @@ extension String {
         }
         return String(out)
     }
+
+    var oneLine: String { spaces(" ").trimmedAsKept }
 
     fileprivate var oneBreak: String {
         var out = String.UnicodeScalarView(), before: Unicode.Scalar?

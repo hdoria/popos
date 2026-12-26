@@ -119,9 +119,9 @@ function tidy(kind: EditableText['kind'], text: string): string {
 
 const fits = (field: EditableText, text: string): boolean => text.length <= field.max && (field.optional || hasWords(tidy(field.kind, text)))
 
-/** The place of the first text that can't be used, if one can't. */
+/** The place of the first text that can't be used, if one can't. One left as the agent wrote it is the server's to take. */
 export function wrongText(p: ToolProposal, typed: OwnTexts): string | null {
-  return editableTexts(p).find((field) => !fits(field, typed[field.at] ?? field.text))?.at ?? null
+  return editableTexts(p).find((field) => (typed[field.at] ?? field.text) !== field.text && !fits(field, typed[field.at]!))?.at ?? null
 }
 
 /** The proposal as it would run with these words, and those that differ from the agent's. Null when one has no place in it or can't be used. */
