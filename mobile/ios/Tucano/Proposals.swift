@@ -182,8 +182,8 @@ struct ProposalView: View {
     let reply: AgentReply
     /// The words this view shows whole, in the sheet that was opened to read them.
     var wholeOf: Data?
-    /// What it is in a list with, so a tap meant for the one that was in its place decides nothing.
-    var among = ""
+    /// What it is in a list with, so a tap meant for the one that was in its place decides nothing. Empty when it is alone.
+    let among: String
     /// Whether the card it was decided on stays to say how it ended.
     var staysToTell: () -> Bool = { false }
     var onDecided: () -> Void = {}
@@ -223,7 +223,7 @@ struct ProposalView: View {
             }
             .sheet(item: $opened) { whole in
                 NavigationStack {
-                    ScrollView { ProposalView(reply: reply, wholeOf: whole.id, staysToTell: staysToTell) { opened = nil }.padding(20) }
+                    ScrollView { ProposalView(reply: reply, wholeOf: whole.id, among: "", staysToTell: staysToTell) { opened = nil }.padding(20) }
                         .background(Theme.bg)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { opened = nil } } }
                 }
@@ -232,7 +232,7 @@ struct ProposalView: View {
             .sheet(isPresented: $editing) { WordsEditor(proposal: p, started: own?.texts ?? [:]) }
             // It says something else now: closed, to be opened and read again.
             .onChange(of: words) { opened = nil }
-            .onChange(of: among, initial: true) { standing.seen(among, at: ProcessInfo.processInfo.systemUptime) }
+            .stands($standing, among: among)
             .onChange(of: p.decidable) { _, can in if !can { editing = false } }
         }
     }
@@ -280,7 +280,7 @@ struct ProposalView: View {
     }
 
     private func decide(_ approve: Bool, _ texts: [String: String]) {
-        guard standing.takes(at: ProcessInfo.processInfo.systemUptime) else { return }
+        guard standing.takes else { return }
         refused = nil
         Task {
             do {
@@ -379,7 +379,7 @@ struct ChatProposal: View {
         let waiting = store.proposals(conversationId, thread: thread).first
         if let reply = waiting ?? store.endedProposal(conversationId, thread: thread) {
             let card = VStack(spacing: 0) {
-                ProposalView(reply: reply, staysToTell: { ended(reply.id) })
+                ProposalView(reply: reply, among: "", staysToTell: { ended(reply.id) })
                 if waiting == nil { Button("Fechar") { store.closeProposal(reply.proposal?.id ?? "") }.buttonStyle(.quiet) }
             }
             .padding(14)

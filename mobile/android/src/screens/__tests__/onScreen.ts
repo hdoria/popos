@@ -8,6 +8,7 @@ let kept = new Map<string, unknown[]>()
 let own: unknown[] = []
 let next = 0
 let changed = false
+let effects: (() => void)[] = []
 
 const slot = (first: () => unknown): [unknown[], number] => {
   const i = next++
@@ -28,6 +29,19 @@ export const hooks = {
     const [mine, i] = slot(() => ({ current: first }))
     return mine[i]
   },
+  useMemo: (make: () => unknown) => {
+    const [mine, i] = slot(make)
+    return mine[i]
+  },
+  useReducer: (_: unknown, first: unknown) => [first, (): void => { changed = true }],
+  /** Runs after the drawing, when what it depends on changed. Nothing is cleaned up. */
+  useEffect: (run: () => void, on?: unknown[]) => {
+    const [mine, i] = slot(() => null)
+    const was = mine[i] as unknown[] | null
+    if (was !== null && on?.every((x, n) => Object.is(x, was[n]))) return
+    mine[i] = on ?? []
+    effects.push(run)
+  },
 }
 
 export interface Props {
@@ -38,6 +52,8 @@ export interface Props {
   numberOfLines?: number
   style?: unknown
   onClick?: () => void
+  onPress?: () => void
+  disabled?: boolean
   onConfirm?: () => void
   onDismiss?: () => void
   onValueChange?: (text: string) => void
@@ -70,9 +86,11 @@ function draw(node: ReactNode, path: string, within: readonly Piece[], seen: Set
 export function onScreen(node: ReactNode): Piece[] {
   for (let i = 0; i < 10; i++) {
     changed = false
+    effects = []
     const seen = new Set<string>()
     const pieces = draw(node, '', [], seen)
     for (const path of kept.keys()) if (!seen.has(path)) kept.delete(path)
+    for (const run of effects) run()
     if (!changed) return pieces
   }
   throw new Error('It never stops drawing')
