@@ -96,6 +96,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     const url = 'https://example.com/relatorio?a=1'
     const committed: Promise<number | null>[] = []
     serveWikiSources({
+      onAccess: () => {},
       register: (m, fn) => void methods.set(m, fn),
       tell(event) {
         events.push(event)
@@ -260,6 +261,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     const events: unknown[] = []
     const committed: Promise<number>[] = []
     serveWikiSources({
+      onAccess: () => {},
       register: (m, action) => void methods.set(m, action),
       tell(event, to) {
         events.push([event, to])

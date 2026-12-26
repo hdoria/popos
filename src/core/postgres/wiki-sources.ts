@@ -4,6 +4,7 @@ import { isIP } from 'node:net'
 import { and, count, desc, eq, or, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import type { DestinationRules } from '../../shared/destinations'
+import { mayReach, placeOf } from '../../shared/destinations'
 import { L } from '../../shared/lang'
 import { blockedAddress } from '../../shared/net'
 import type { Params, Result } from '../../shared/rpc'
@@ -26,8 +27,17 @@ type Extract = (name: string, data: Buffer) => Promise<string>
 export type LinkRead = { title: string; text: string } | { blocked: string }
 export interface WikiSourcesOptions {
   extract?: Extract
-  // As an agent's page is read (web-use.ts). `who`: the person whose link it is.
-  readLink?: (url: string, destinations: DestinationRules, signal: AbortSignal | undefined, stands: (() => Promise<boolean>) | undefined, who: string) => Promise<LinkRead | undefined>
+  // As an agent's page is read (ReadPage in web-use.ts). `who`: the person whose link it is.
+  readLink?: (url: string, destinations: DestinationRules, signal: AbortSignal, stands: () => Promise<boolean>, who: string) => Promise<LinkRead | undefined>
+}
+// A link being read.
+interface LinkReading {
+  // Where it goes, once the team's list leaves that out.
+  outside: string | undefined
+  // Whether it may still be read, as write() asks when it is saved: whoever is no longer here is refused.
+  stands: () => Promise<boolean>
+  // Ends it.
+  stop: AbortController
 }
 type Revision = { documentId: string; documentVersion: number }
 type Contribution = Pick<typeof sources.$inferSelect, 'kind' | 'title' | 'body' | 'data'> & { url?: string }
@@ -155,8 +165,20 @@ export async function wikiInstructionsFor(db: Tx): Promise<string> {
   return row?.body ?? L('core.postgresWiki.instructions')
 }
 
+async function stopIfGone({ stands, stop }: LinkReading): Promise<void> {
+  try {
+    await stands()
+  } catch (error) {
+    // What could not be asked now is asked before the page is opened.
+    if (error instanceof Refusal) {
+      stop.abort(error)
+    }
+  }
+}
+
 export class PostgresWikiSources extends PostgresWiki {
-  private readonly readingLinks = new Set<string>()
+  // By the person whose link it is.
+  private readonly readingLinks = new Map<string, LinkReading>()
 
   constructor(pool: Pool, private readonly options: WikiSourcesOptions = {}) {
     super(pool)
@@ -205,10 +227,23 @@ export class PostgresWikiSources extends PostgresWiki {
     const destinations = await this.read(actorId, destinationRules)
     const unreadable = (): never => refuse(L('core.postgresWiki.pageUnreadable'))
     if (this.readingLinks.has(actorId)) return refuse(L('core.postgresWiki.linksBusy'))
-    this.readingLinks.add(actorId)
+    const reading: LinkReading = {
+      outside: undefined,
+      stands: async () => {
+        const rules = await this.read(actorId, destinationRules, askedAt)
+        reading.outside = mayReach(rules, url) ? undefined : placeOf(url)
+        return reading.outside === undefined
+      },
+      stop: new AbortController()
+    }
+    this.readingLinks.set(actorId, reading)
     let page
     try {
-      page = await this.options.readLink?.(url.href, destinations, undefined, undefined, actorId)
+      page = await this.options.readLink?.(url.href, destinations, reading.stop.signal, reading.stands, actorId)
+      if (reading.outside !== undefined) {
+        page = { blocked: reading.outside }
+      }
+      reading.stop.signal.throwIfAborted()
     } catch (error) {
       if (error instanceof Refusal) throw error
       return unreadable()
@@ -224,6 +259,14 @@ export class PostgresWikiSources extends PostgresWiki {
     const title = clip(cleanTitle(page.title), 200, 800) || clip(url.hostname, 200, 800)
     const body = textOf(page.text, WIKI_LIMITS.body).trim()
     return this.write(actorId, (db, person) => insertSource(db, person, { kind: 'link', title, body, url: url.href, data: null }, now), askedAt)
+  }
+
+  // Who may be here changed. A link read for someone who is not any more is let go of at once, wherever it is, and what
+  // its reader had goes to the next one.
+  accessMoved(): void {
+    for (const reading of this.readingLinks.values()) {
+      void stopIfGone(reading)
+    }
   }
 
   removeSource(actorId: string, id: string, now = Date.now()): Promise<boolean> {
