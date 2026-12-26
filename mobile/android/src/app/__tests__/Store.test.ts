@@ -610,7 +610,7 @@ describe('the connected services', () => {
       accesses[0]!.fail('No.')
       connects[0]!.fail('No.')
       ends[0]!.bring({ kind: 'connected', name: 'Linear' })
-      expect(await Promise.all([check, access, connect, end])).toEqual([false, false, null, true])
+      expect(await Promise.all([check, access, connect, end])).toEqual([false, false, null, { kind: 'connected', name: 'Linear' }])
       expect([store.notice, store.problem]).toEqual([null, null])
       expect(store.changingConnection('c1')).toBe(false)
     }
@@ -656,17 +656,16 @@ describe('the connected services', () => {
     const ends: Json[] = [{ kind: 'connected', name: 'Linear' }, { kind: 'refused', why: 'Too late.' }, { kind: 'inDoubt' }]
     const others = line.call
     line.call = (method, params) => { const x = others(method, params); return method.startsWith('GET') ? ends.shift() : x }
-    expect(await store.finishSignIn(back)).toBe(true)
+    expect(await store.finishSignIn(back)).toMatchObject({ kind: 'connected' })
     expect(asked('GET connectors/callback')).toEqual([back])
     expect(store.notice).toContain('Linear')
     expect(asked('connections')).toHaveLength(2)
     expect(store.refusedSignIn).toBeNull()
-    expect(await store.finishSignIn(back)).toBe(true)
+    expect(await store.finishSignIn(back)).toMatchObject({ kind: 'refused' })
     expect(store.problem).toBe('Too late.')
     // By its state, for the sheet that waits for it.
     expect(store.refusedSignIn).toEqual({ state: 's', why: 'Too late.' })
-    // Nobody knows whether the server had it, so the link may be taken again.
-    expect(await store.finishSignIn(back)).toBe(false)
+    expect(await store.finishSignIn(back)).toEqual({ kind: 'inDoubt' })
     expect(store.problem).not.toBe('Too late.')
     await people('member')
     expect(store.refusedSignIn).toBeNull()
@@ -676,8 +675,7 @@ describe('the connected services', () => {
     store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
     const others = line.call
     line.call = (method, params) => { const x = others(method, params); return method.startsWith('GET') ? { kind: 'signedOut' } : x }
-    // The server didn't take the code: once this phone is connected again, the same link may still end it.
-    expect(await store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })).toBe(false)
+    expect(await store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })).toEqual({ kind: 'signedOut' })
     expect([store.phase, store.problem, store.notice]).toEqual(['signedOut', null, null])
   })
 })

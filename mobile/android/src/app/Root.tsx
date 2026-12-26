@@ -71,7 +71,7 @@ export function RootView({
     if (returned === null || returned.origin !== Pairing.origin(server.origin)) return
     onReturned()
     store.launch(async () => {
-      if (await store.finishSignIn(returned)) Links.signInEnded(returned.state)
+      Links.signInAnswered(returned.state, await store.finishSignIn(returned))
     })
   }, [returned, store]) // eslint-disable-line react-hooks/exhaustive-deps
   const consentKey = `app:ai-consent-${server.id}`
