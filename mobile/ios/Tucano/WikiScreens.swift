@@ -2,6 +2,8 @@ import SwiftUI
 import TucanoCore
 import UIKit
 
+extension Store: WikiServer {}
+
 /// The team's wiki: what it knows, searchable, by kind. On its own, or inside the Time tab
 /// (`embedded`: its own search field, and the add button lives by the tab's title).
 struct WikiScreen: View {
@@ -177,7 +179,7 @@ struct WikiAddMenu<Label: View>: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 guard let data = try? Data(contentsOf: url) else { return }
                 do {
-                    try await store.request("wikiAddFile", ["name": .string(url.lastPathComponent), "data": .string(data.base64EncodedString())])
+                    try await store.request(.wikiAddFile(url.lastPathComponent, data))
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 } catch { store.problem = error.localizedDescription }
             }
@@ -192,9 +194,14 @@ struct WikiPageScreen: View {
     @State private var page: WikiPage?
     @State private var missing = false
     @State private var failed: String? // couldn't ask (no connection) or the server said no: not the same as a page that doesn't exist
-    @State private var editing = false
+    @State private var editing: WikiPage? // as it was when it was opened to edit: a save goes over that copy
     @State private var removing = false
-    @Environment(\.dismiss) private var dismiss
+    @State private var asking = false // someone changed it before it was deleted
+    /// The page as it was when it was asked about: news of the page still comes in behind the question.
+    @State private var seen: WikiPage?
+    @State private var busy = false
+    @State private var shown = false
+    @Environment(\.closeRoute) private var closeRoute
 
     var body: some View {
         ScrollView {
@@ -230,26 +237,55 @@ struct WikiPageScreen: View {
         .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let page {
+            if busy {
+                ToolbarItem(placement: .primaryAction) { ProgressView() }
+            } else if let page {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("Editar", systemImage: "pencil") { editing = true }
+                        Button("Editar", systemImage: "pencil") { editing = page }
                         NavigationLink(value: Route.wikiHistory(page.title)) { Label("Histórico", systemImage: "clock.arrow.circlepath") }
-                        Button("Apagar página", systemImage: "trash", role: .destructive) { removing = true }
+                        Button("Apagar página", systemImage: "trash", role: .destructive) { seen = page; removing = true }
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
             }
         }
-        .confirmationDialog("Apagar \(title)?", isPresented: $removing, titleVisibility: .visible) {
-            Button("Apagar", role: .destructive) { Task { await store.perform("wikiRemove", ["title": .string(title)], failed: String(localized: "Não consegui apagar.")); store.wikiRevision += 1; dismiss() } }
-        } message: { Text("Fica no histórico; dá pra voltar.") }
-        .sheet(isPresented: $editing) { if let page { WikiEditor(page: page) { self.page = $0 } } }
+        .confirmationDialog("Apagar \(title)?", isPresented: $removing, titleVisibility: .visible, presenting: seen) { page in
+            Button("Apagar", role: .destructive) { Task { await remove(page) } }
+        } message: { _ in Text("Fica no histórico; dá pra voltar.") }
+        .alert("A página mudou", isPresented: $asking, presenting: seen) { page in
+            Button("Apagar mesmo assim", role: .destructive) { Task { await remove(page) } }
+            Button("Ver a página", role: .cancel) {}
+        } message: { _ in Text("Esta página recebeu uma mudança depois que você a abriu. Se apagar, essa mudança sai junto. Tudo fica no histórico.") }
+        .sheet(item: $editing) { WikiEditor(page: $0) { page = $0 } }
         .task(id: "\(store.wikiRevision)\(store.phase == .live)") { await load() }
+        .onAppear { shown = true }
+        .onDisappear { shown = false }
+    }
+
+    private func remove(_ page: WikiPage) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let end = try await store.wikiDesk.remove(page)
+            if end == .busy { return store.problem = WikiVersionSheet.onItsWay }
+            if store.problem == WikiVersionSheet.onItsWay { store.problem = nil } // said by another screen of the page, and over now
+            store.wikiRevision += 1
+            guard case .changed(let now) = end else { return closeRoute(.wiki(title)) }
+            guard shown else { return store.problem = String(localized: "Não consegui apagar \(title). A página mudou depois que você a abriu.") }
+            seen = now
+            asking = true
+        } catch {
+            let failed = String(localized: "Não consegui apagar.")
+            store.problem = if let no = error as? Refusal, !no.offline { "\(failed) \(no.why)" } else { failed }
+        }
     }
 
     private func load() async {
         do {
-            page = try await store.wikiPage(title)
+            let read = try await store.wikiPage(title)
+            guard !Task.isCancelled else { return }
+            page = read
             missing = false
             failed = nil
         } catch is DecodingError {

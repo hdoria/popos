@@ -45,7 +45,7 @@ export function FindResults({ query }: { query: string }) {
   }, [query, store, retry, store.phase])
   const matches = (text: string) => text.toLowerCase().includes(query.toLowerCase())
   const agents = store.team.filter((a) => matches([a.name, a.role, a.handle].join(' ')))
-  const routines = store.routines.filter((r) => matches(r.name))
+  const routines = store.has('routines') ? store.routines.filter((r) => matches(r.name)) : []
   const documents = store.waitingDocuments.filter((d) => matches(d.name + ' ' + d.summary))
   const files = store.artifacts.filter((f) => matches([f.name, f.title].join(' ')))
   const row = (key: string, title: string, detail: string, action: () => void) => (

@@ -55,6 +55,7 @@ const REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
   'not-allowed': 'server.postgresAgents.notAllowed',
   'not-found': 'server.postgresAgents.notFound',
   'archive-first': 'server.postgresAgents.archiveFirst',
+  'no-search': 'server.postgresAgents.noSearch',
   invalid: 'server.postgresAgents.invalid',
   'name-taken': 'server.postgresAgents.nameTaken',
   'too-long': 'server.postgresAgents.tooLong',

@@ -314,6 +314,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         callback: CALLBACK,
         connections: [],
         destinations: ANY_DESTINATION,
+        refused: [],
         signedIn: [],
       });
 
@@ -525,6 +526,89 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(ended(owner)).resolves.toStrictEqual([signInOf(first)]);
       await expect(ended(other)).resolves.toStrictEqual([]);
     }, 60_000);
+
+    it("tells whoever started a sign-in, and no one else, that it was refused", async () => {
+      const fake = await service({ auth: "oauth" });
+      const s = await server(fake);
+      const other = await s.joins("admin");
+      const asked = { auth: "oauth", name: "Tracker", url: fake.url };
+      const begin = async (personId: string) => {
+        const out = await s.connectors.connect(personId, asked);
+        const state = pageOf(out).searchParams.get("state") ?? "";
+        return { id: signInOf(out), page: pageOf(out), state };
+      };
+      const refused = async (personId: string) => {
+        const view = await s.connectors.list(personId);
+        return view.refused;
+      };
+      const [mine, going, theirs] = [
+        await begin(owner),
+        await begin(owner),
+        await begin(other),
+      ];
+      // Nobody's sign-in is refused, and nobody is told to look again.
+      s.connectors.turnedDown("made-up");
+      expect(s.changed).not.toHaveBeenCalled();
+      await expect(refused(owner)).resolves.toStrictEqual([]);
+
+      s.connectors.turnedDown(mine.state);
+      s.connectors.turnedDown(mine.state);
+      expect(s.changed).toHaveBeenCalledOnce();
+      await expect(refused(owner)).resolves.toStrictEqual([mine.id]);
+      await expect(refused(other)).resolves.toStrictEqual([]);
+      s.connectors.turnedDown(theirs.state);
+      await expect(refused(owner)).resolves.toStrictEqual([mine.id]);
+      await expect(refused(other)).resolves.toStrictEqual([theirs.id]);
+
+      // The one still under way goes on.
+      await s.connectors.finish(owner, await signInAt(going.page));
+      await expect(s.connectors.list(owner)).resolves.toMatchObject({
+        refused: [mine.id],
+        signedIn: [going.id],
+      });
+
+      // Said to a browser the person is signed in on, or by the service when the code is traded.
+      s.changed.mockClear();
+      const [denied, bad] = [await begin(owner), await begin(owner)];
+      const { state } = denied;
+      await refusal(
+        s.connectors.finish(owner, { code: null, iss: null, state })
+      );
+      await refusal(
+        s.connectors.finish(owner, {
+          ...(await signInAt(bad.page)),
+          code: "made-up",
+        })
+      );
+      expect(s.changed).toHaveBeenCalledTimes(2);
+      await expect(refused(owner)).resolves.toStrictEqual([
+        mine.id,
+        denied.id,
+        bad.id,
+      ]);
+
+      // Only for as long as a sign-in lasts.
+      const late = await begin(owner);
+      vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ["Date"] });
+      s.connectors.turnedDown(late.state);
+      await expect(refused(owner)).resolves.toStrictEqual([]);
+      vi.useRealTimers();
+    }, 60_000);
+
+    it("keeps only the last of the sign-ins refused", async () => {
+      const fake = await service({ auth: "oauth" });
+      const s = await server(fake);
+      const asked = { auth: "oauth", name: "Tracker", url: fake.url };
+      const ids: string[] = [];
+      for (let i = 0; i < 102; i += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each is refused before the next begins
+        const out = await s.connectors.connect(owner, asked);
+        s.connectors.turnedDown(pageOf(out).searchParams.get("state") ?? "");
+        ids.push(signInOf(out));
+      }
+      const { refused } = await s.connectors.list(owner);
+      expect(refused).toStrictEqual(ids.slice(-100));
+    }, 120_000);
 
     it("asks for the company's own app where the service registers none", async () => {
       const fake = await service({ auth: "oauth" });

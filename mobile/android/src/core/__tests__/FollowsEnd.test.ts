@@ -3,7 +3,7 @@ import { FollowsEnd } from '../FollowsEnd'
 
 /** A FlatList as React Native has it: it says it grew first, and learns its footer's new height after (VirtualizedList.scrollToEnd). */
 class List {
-  readonly viewport = 600
+  viewport = 600
   offset = 0
   private footer = 0
   private knownFooter = 0
@@ -40,6 +40,13 @@ class List {
     this.frame()
   }
 
+  /** The keyboard comes up, or goes: the messages have less room, or more, and stay where they were. */
+  room(viewport: number): void {
+    this.viewport = viewport
+    this.follow.resized(viewport)
+    this.frame()
+  }
+
   private frame(): void {
     for (const then of this.frames.splice(0)) then()
   }
@@ -64,5 +71,20 @@ describe('the end of a conversation', () => {
     list.scrollTo(list.end)
     list.write(80)
     expect(list.offset).toBe(list.end)
+  })
+
+  test('stays on screen when the keyboard comes up, and when it goes', () => {
+    const list = new List(2000)
+    list.room(300)
+    expect(list.offset).toBe(1700)
+    list.room(600)
+    expect(list.offset).toBe(1400)
+  })
+
+  test('is not where the keyboard takes someone reading further up', () => {
+    const list = new List(2000)
+    list.scrollTo(300)
+    list.room(300)
+    expect(list.offset).toBe(300)
   })
 })

@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setServed } from '../src/renderer/src/served'
 import { setAgentAccess } from '../src/renderer/src/postgres-agents'
 import { toAgent } from '../src/shared/agents'
@@ -89,4 +89,14 @@ it("doesn't pull me back if I moved to another conversation before it came back"
   back({ id: 'm4', conversationId: 'threads' })
   expect(store.getState().panel).toBeNull()
   expect(store.getState().view).toEqual({ kind: 'conversation', id: 'chat' })
+})
+
+describe('the web search of a message', () => {
+  it('asks for a web search only for the message sent with it', async () => {
+    store.navigate({ kind: 'conversation', id: 'chat' })
+    await store.sendMessage('chat', 'what do plans cost?', [], undefined, [], undefined, undefined, 'c1', false, false, true)
+    await store.sendMessage('chat', 'thanks')
+    expect(sent).toMatchObject([{ clientId: 'c1', searchWeb: true, text: 'what do plans cost?' }, { text: 'thanks' }])
+    expect(sent[1]).not.toHaveProperty('searchWeb')
+  })
 })

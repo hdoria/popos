@@ -221,12 +221,14 @@ const NO_ADDRESS =
   "\nYou can open a public web page or PDF only when the person writes its address in the message that calls you. This one has none you can open.";
 
 // Why an agent that may search the web doesn't in this answer, whatever it looked up.
-export type NoSearch = "files" | "unasked";
+export type NoSearch = "files" | "unasked" | "unready";
 const NO_SEARCH: Record<NoSearch, string> = {
   files:
     "\nYou can't search the web in the answer to a message that brings you files. If it needs a search, ask for it in a message without them.",
   unasked:
     "\nYou can search the web only in the answer to a message sent with the web search turned on, and this one was not. If it needs one, ask the person to turn it on and send the message again.",
+  unready:
+    "\nThe person asked for a web search, and you can't make one now: this installation has no search key that works. Say so, and that whoever manages connections can see to it. Don't guess what a search would have found.",
 };
 
 // What the agent is told of the web, for a round that may use it or comes after one that did.

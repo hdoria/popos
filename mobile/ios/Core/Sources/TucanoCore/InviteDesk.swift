@@ -137,7 +137,7 @@ public final class InviteDesk {
         sending = true
         do {
             let answer = try await line.request("invitePerson", draft.params(opened))
-            let invite = try made(asked, answer, name: ProfileChange.asServerKeeps(draft.name), email: draft.email, draft.summary(opened, teams: here.teams))
+            let invite = try made(asked, answer, name: draft.name.asServerKeeps, email: draft.email, draft.summary(opened, teams: here.teams))
             if invite != nil { Task { await read() } } // it says what the server kept
             return invite
         } catch {

@@ -4,6 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import type { ReadTool } from "../../shared/agent-knowledge-tools";
+import { SEARCH_TOOL } from "../../shared/agent-web-tools";
 import type { ReplyStep } from "../../shared/agents";
 import { asksRun, asksService, asksWeb } from "./reply-lookups";
 import type { Ask } from "./reply-lookups";
@@ -37,7 +38,7 @@ export function stepOf(
     return { kind: "computer" };
   }
   if (asksWeb(asked)) {
-    return { kind: "web" };
+    return { kind: asked.name === SEARCH_TOOL ? "search" : "web" };
   }
   if (!asksService(asked)) {
     return STEPS[asked.name];

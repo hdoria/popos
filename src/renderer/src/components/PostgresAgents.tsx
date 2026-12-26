@@ -9,6 +9,7 @@ import { AGENT_LIMITS, LASTING_FAILURES } from '../../../shared/agents'
 import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
 import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
+import { SEARCH_SERVICE } from '../../../shared/web-search'
 import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
 import { call } from '../rpc'
 import { serves } from '../served'
@@ -116,7 +117,13 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
 
 // While the AI chooses, the reply holds one of those it may choose: the name says nothing yet.
 function stopped(reply: AgentReplyView, name: string): string {
-  return reply.picked === 'choosing' ? L('ui.channelAnswers.stopped') : L('ui.postgresAgents.stopped', { name })
+  if (reply.picked === 'choosing') {
+    return L('ui.channelAnswers.stopped')
+  }
+  const text = L('ui.postgresAgents.stopped', { name })
+  // No answer comes to show what went out before that.
+  const { webSearches: searches = [] } = reply
+  return searches.length === 0 ? text : `${text} ${L('ui.postgresAgents.stoppedSearched', { searches: searches.map((s) => `“${s}”`).join(', '), service: SEARCH_SERVICE })}`
 }
 
 function directionsFor(reply: AgentReplyView, name: string): string {
@@ -216,8 +223,8 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
   // One message may have called several agents. The server returns the latest attempt for each. The one a choice held
   // says nothing: archived, there may be others to choose.
   const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r) && (r.picked === 'choosing' || !names.find((a) => a.id === r.agentId)?.archived))
-  const ended = last && !closed.has(last.id) && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused') ? last : undefined
-  const text = ended && said(ended, nameOf(ended))
+  const ended = last && !closed.has(last.id) && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused' || last.webSearches) ? last : undefined
+  const text = ended && (ended.webSearches ? stopped(ended, nameOf(ended)) : said(ended, nameOf(ended)))
   const status = ended !== undefined && text !== undefined && (
     <div className="agent-status" role="status" aria-live="polite">
       <div className="agent-status__line is-fail">

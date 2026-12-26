@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, count, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
+import { AdministrationRefusal } from "../../shared/administration";
 import type { AuditKind } from "../../shared/administration";
 import {
   CONNECTION_LIMITS,
@@ -142,7 +143,8 @@ export interface ConnectorsOptions {
   callback: string;
   // What this server calls itself to a service.
   name: string;
-  // Told when a connector changed with nobody asking: its sign-in ended.
+  // Told when a connector changed with nobody asking: its sign-in ended, or one
+  // under way was refused.
   changed?: () => void;
 }
 
@@ -316,6 +318,11 @@ export class PostgresConnectors {
   private readonly landed = new Map<
     string,
     { at: number; name: string; personId: string; state: string }
+  >();
+  // Those that ended with a no, by their id: for the window waiting on each.
+  private readonly refused = new Map<
+    string,
+    { at: number; personId: string }
   >();
   // Those whose code is being traded now, by their state.
   private readonly trading = new Map<
@@ -628,10 +635,15 @@ export class PostgresConnectors {
         const signedIn = [...this.landed].flatMap(([id, { personId }]) =>
           personId === actorId ? [id] : []
         );
+        const now = Date.now();
+        const refused = [...this.refused].flatMap(([id, { at, personId }]) =>
+          personId === actorId && now - at <= SIGN_IN_MS ? [id] : []
+        );
         return {
           callback: this.o.callback,
           connections,
           destinations,
+          refused,
           signedIn,
         };
       },
@@ -821,7 +833,27 @@ export class PostgresConnectors {
   // Whoever has the state may end its sign-in, and nothing else: it finishes
   // none without the person who started it.
   turnedDown(state: string): void {
-    this.signIns.delete(state);
+    const signIn = this.signIns.get(state);
+    if (signIn !== undefined) {
+      this.signIns.delete(state);
+      this.keepRefused(signIn);
+    }
+  }
+
+  // Which one, and nothing of what the service wrote. Whoever waits for it is
+  // told to look again.
+  private keepRefused({ askedAt, id, personId }: SignIn): void {
+    const now = Date.now();
+    if (now - askedAt > SIGN_IN_MS) {
+      return;
+    }
+    for (const [old, { at }] of this.refused) {
+      if (now - at > SIGN_IN_MS || this.refused.size >= MAX_SIGN_INS) {
+        this.refused.delete(old);
+      }
+    }
+    this.refused.set(id, { at: now, personId });
+    this.o.changed?.();
   }
 
   // The person came back from the service's page. The state works once, for
@@ -855,6 +887,12 @@ export class PostgresConnectors {
     this.trading.set(state, { done, personId });
     try {
       return await done;
+    } catch (error) {
+      // Anything else is ours, and says nothing of how the sign-in ended.
+      if (error instanceof Refusal || error instanceof AdministrationRefusal) {
+        this.keepRefused(signIn);
+      }
+      throw error;
     } finally {
       this.trading.delete(state);
     }

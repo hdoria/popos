@@ -1,6 +1,6 @@
 import { type InviteChoices, type InviteDraft, type InviteMail, type InviteRights, type InviteSummary, NewInvite, OpenInvite, inviteLink } from './Invites'
 import type { JSON } from './Models'
-import { asServerKeeps } from './Preferences'
+import { asServerKeeps } from './Names'
 import { Reread } from './Reread'
 
 /** Who asks the server (the Store). What it throws says in `offline` whether the answer never came: only then may the thing have been done. */

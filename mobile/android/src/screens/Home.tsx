@@ -24,7 +24,7 @@ import { Links, useArrived } from '../app/Links'
 import { useOpening } from '../app/Notifications'
 import { RootView } from '../app/Root'
 import { redeemErrorWords, useServers, type Server, type Servers } from '../app/Servers'
-import { SignInReturn, whenRead } from '../core/Connections'
+import { SignInReturn, whenRead, whereToFinish } from '../core/Connections'
 import { Agent } from '../core/Models'
 import { Pairing } from '../core/Pairing'
 import { AgentFace } from '../ui/Components'
@@ -164,11 +164,16 @@ export function Home({ servers }: { servers: Servers }) {
     else setPending(p)
   }
 
-  /** Back from a service's sign-in in the browser: the Tucano it was started on opens and finishes it with its own key. */
+  /** Back from a service's sign-in in the browser: the Tucano it was started on opens and finishes it with its own key. Any page can send one, so nothing else changes the one that is open. */
   const finish = (back: SignInReturn | null) => {
-    const on = back === null ? undefined : list.find((s) => Pairing.origin(s.origin) === back.origin && servers.token(s) !== null)
-    if (on === undefined) {
-      setProblem(HomeProblem(t('Este celular não está conectado ao servidor dessa entrada. Termine no app ou no navegador em que você começou, ou comece de novo por lá.'), t('Não deu pra terminar a entrada')))
+    const here = list.map((s) => ({ id: s.id, origin: s.origin, key: servers.token(s) !== null }))
+    const on = back === null ? null : whereToFinish(back, here, picking ? null : (active?.id ?? null), Links.signInUnderWay)
+    if (on?.kind !== 'server') {
+      const why =
+        on?.kind === 'notStarted'
+          ? t('Não há uma entrada em andamento neste celular para esse servidor, ou o prazo dela passou. Comece de novo pelos conectores.')
+          : t('Este celular não está conectado ao servidor dessa entrada. Termine no app ou no navegador em que você começou, ou comece de novo por lá.')
+      setProblem(HomeProblem(why, t('Não deu pra terminar a entrada')))
       return
     }
     open(on.id)
@@ -214,10 +219,10 @@ export function Home({ servers }: { servers: Servers }) {
   const fromOutside = useArrived()
   useEffect(() => {
     const url = fromOutside
-    if (url == null) return
+    if (url == null || current == null) return // which one is open is known first
     Links.arrived = null
     opened(url)
-  }, [fromOutside]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fromOutside, current == null]) // eslint-disable-line react-hooks/exhaustive-deps
   // The scanner closed: what it read is connected now, so an alert or the invite has a screen to come up on.
   useEffect(() => {
     if (scanning) return

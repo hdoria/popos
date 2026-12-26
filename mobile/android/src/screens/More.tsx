@@ -61,14 +61,20 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
           </Group>
         ) : null}
         <Group>
-          <Link title={t('Rotinas')} icon={Icons.Update} detail={t('%lld ligadas', store.routines.filter((r) => r.enabled).length)} onClick={() => nav.open(Route.Routines)} />
-          <Link
-            title={t('Memória')}
-            icon={Icons.Psychology}
-            detail={`${store.memories.filter((m) => m.state === 'active').length}`}
-            onClick={() => nav.open(Route.Memory)}
-          />
-          <Link title={t('Skills')} icon={Icons.AutoFixHigh} detail={`${store.library.active.length}`} onClick={() => nav.open(Route.Skills)} />
+          {store.has('routines') ? (
+            <Link title={t('Rotinas')} icon={Icons.Update} detail={t('%lld ligadas', store.routines.filter((r) => r.enabled).length)} onClick={() => nav.open(Route.Routines)} />
+          ) : null}
+          {store.has('memory') ? (
+            <Link
+              title={t('Memória')}
+              icon={Icons.Psychology}
+              detail={`${store.memories.filter((m) => m.state === 'active').length}`}
+              onClick={() => nav.open(Route.Memory)}
+            />
+          ) : null}
+          {store.has('skills') ? (
+            <Link title={t('Skills')} icon={Icons.AutoFixHigh} detail={`${store.library.active.length}`} onClick={() => nav.open(Route.Skills)} />
+          ) : null}
           <Link title={t('Aprovações')} icon={Icons.VerifiedUser} detail={approvals === 0 ? '' : t('%lld esperando', approvals)} onClick={() => nav.open(Route.Approvals)} />
           {/* From when they ran the installation: only there does anyone connect one. */}
           {store.aiReach === 'own' && store.ai !== null && store.ai.accounts.length > 0 ? (
@@ -96,31 +102,37 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
                   onClick={() => nav.open(Route.AiAccounts)}
                 />
               ) : null}
-              <Link title={t('Mudanças na wiki')} icon={Icons.Inbox} detail="" onClick={() => nav.open(Route.WikiChanges)} />
+              {store.has('wiki') ? (
+                <Link title={t('Mudanças na wiki')} icon={Icons.Inbox} detail="" onClick={() => nav.open(Route.WikiChanges)} />
+              ) : null}
               {store.managesComputers ? <Link title={t('Computador dos agentes')} icon={Icons.DesktopWindows} detail="" onClick={() => nav.open(Route.Computers)} /> : null}
               <Link title={t('Uso')} icon={Icons.BarChart} detail="" onClick={() => nav.open(Route.Usage)} />
               {advancedSections(store).any ? <Link title={t('Integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}
             </Group>
-            <Group>
-              <YouToggle
-                title={t('Pausar tudo')}
-                checked={store.paused}
-                onChange={(on) => store.launch(() => store.setPaused(on))}
-                subtitle={t('Nenhum agente começa a trabalhar, nenhuma rotina roda.')}
-                icon={Icons.PauseCircle}
-                iconTint={T.warn}
-              />
-            </Group>
+            {store.serves('pauseAgents') ? (
+              <Group>
+                <YouToggle
+                  title={t('Pausar tudo')}
+                  checked={store.paused}
+                  onChange={(on) => store.launch(() => store.setPaused(on))}
+                  subtitle={t('Nenhum agente começa a trabalhar, nenhuma rotina roda.')}
+                  icon={Icons.PauseCircle}
+                  iconTint={T.warn}
+                />
+              </Group>
+            ) : null}
           </View>
         ) : null}
-        <View style={{ gap: 8 }}>
-          <GroupLabel text={t('Preferências')} style={{ paddingHorizontal: 6 }} />
-          <Group>
-            <AppearanceRow store={store} />
-            <LanguageRow store={store} />
-          </Group>
-          <Footnote text={t('Valem em todos os seus aparelhos e na página. O Preto OLED é só deste aparelho.')} />
-        </View>
+        {store.serves('setMyTheme') || store.serves('setMyLanguage') ? (
+          <View style={{ gap: 8 }}>
+            <GroupLabel text={t('Preferências')} style={{ paddingHorizontal: 6 }} />
+            <Group>
+              {store.serves('setMyTheme') ? <AppearanceRow store={store} /> : null}
+              {store.serves('setMyLanguage') ? <LanguageRow store={store} /> : null}
+            </Group>
+            <Footnote text={t('Valem em todos os seus aparelhos e na página. O Preto OLED é só deste aparelho.')} />
+          </View>
+        ) : null}
         {store.serves('setPush') ? (
           <View style={{ gap: 8 }}>
             <GroupLabel text={t('Este celular')} style={{ paddingHorizontal: 6 }} />

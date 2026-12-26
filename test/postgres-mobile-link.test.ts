@@ -23,7 +23,7 @@ import type {
 const root = path.join(import.meta.dirname, "..");
 const WITHOUT_PARAMS = {
   ".swift":
-    /\b(?:request|perform|call)\(\s*"(?<name>\w+)"\s*(?:\)|,\s*(?:as|failed):|,\s*\[:\])/gu,
+    /\b(?:request|perform|call|ServerCall)\(\s*"(?<name>\w+)"\s*(?:\)|,\s*(?:as|failed):|,\s*\[:\])/gu,
   ".ts":
     /\b(?:request|act|call)\(\s*'(?<name>\w+)'\s*(?:\)|,\s*(?:\{\s*\}|[A-Z]))/gu,
 };
@@ -96,6 +96,7 @@ describe.skipIf(!builtServerReady)("a phone's line with the server", () => {
     const bare = new Set([
       ...calledBare("mobile/android/src", WITHOUT_PARAMS[".ts"]),
       ...calledBare("mobile/ios/Tucano", WITHOUT_PARAMS[".swift"]),
+      ...calledBare("mobile/ios/Core/Sources", WITHOUT_PARAMS[".swift"]),
     ]);
     // Leaving ends the line: the next test.
     bare.delete("leave");
@@ -134,6 +135,21 @@ describe.skipIf(!builtServerReady)("a phone's line with the server", () => {
     await expect(
       link.call("listRoutines", {}, app.Routine.list)
     ).resolves.toStrictEqual([]);
+  }, 60_000);
+
+  it("has the four areas, and refuses by itself what the server doesn't list", async () => {
+    const { link, sent } = await phone(owner);
+    const { served } = await link.call("snapshot", {}, app.Snapshot);
+    const areas = ["memory", "routines", "skills", "wiki"] as const;
+    expect(areas.filter((area) => !served.has(area))).toStrictEqual([]);
+    expect(served.all("connectorCatalog")).toBeFalsy();
+    const before = sent.length;
+    await expect(link.call("connectorCatalog", {})).rejects.toBeInstanceOf(
+      app.Link.Failure.Refused
+    );
+    expect(sent).toHaveLength(before);
+    await expect(link.call("wiki", {})).resolves.toBeDefined();
+    expect(sent).toHaveLength(before + 1);
   }, 60_000);
 
   it("lets a member leave", async () => {

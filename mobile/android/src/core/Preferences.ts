@@ -1,5 +1,6 @@
 import { clip } from "./AgentForm";
 import { type JSON, deepEqual, obj } from "./Models";
+import { asServerKeeps } from "./Names";
 
 interface Pick {
   // What the person wants now, and what is on its way to the server.
@@ -45,8 +46,6 @@ export interface Ended {
 export class Picks {
   private readonly picks = new Map<string, Pick>();
   private readonly doubts = new Map<string, Doubt>();
-  /** How many whole states were read. */
-  reads = 0;
 
   /** Picked here. True: send it now. False: one is on its way, and this one follows it. */
   pick(key: string, value: JSON, own?: boolean): boolean {
@@ -116,7 +115,6 @@ export class Picks {
 
   /** The whole state was read, with these. One it leaves out is off, as a pause that ended. */
   opened(said: Readonly<Record<string, JSON>>): void {
-    this.reads += 1;
     for (const key of [...this.picks.keys(), ...this.doubts.keys()]) {
       this.reread(key, said[key] ?? false);
     }
@@ -212,17 +210,6 @@ export interface ProfileChange {
   /** Null takes it off. */
   readonly picture?: string | null;
 }
-
-const INVISIBLE =
-  /\u034F|[\u17B4\u17B5]|[\u180B-\u180F]|[\uFE00-\uFE0F]|[\p{Cf}\p{Cc}\u115F\u1160\u2800\u3164\uFFA0]/gu;
-
-/** A name as the server keeps it (src/shared/names.ts): what it has may not be what was typed. */
-export const asServerKeeps = (name: string): string =>
-  name
-    .normalize("NFKC")
-    .replace(INVISIBLE, "")
-    .replace(/\s+/gu, " ")
-    .trim();
 
 /** All that was sent is what the server has now: saved, though no answer said so. */
 export const profileHas = (

@@ -10,13 +10,14 @@ import { FormSection, FormToggle, SmallButton, rememberHaptics } from './TeamKit
 // There is no way back to test.
 
 /** Whether a new agent starts in test, where that is offered (Store.testsAgents). */
-export function TestFirst({ testing, onChange }: { testing: boolean; onChange: (testing: boolean) => void }) {
+export function TestFirst({ testing, enabled = true, onChange }: { testing: boolean; enabled?: boolean; onChange: (testing: boolean) => void }) {
   return (
     <FormSection>
       <FormToggle
         title={t('Testar antes de liberar para a equipe')}
         detail={t('Até você liberar, só quem gerencia agentes vê este agente, e ele não lê o que está aberto a todos os agentes.')}
         checked={testing}
+        enabled={enabled}
         onChange={onChange}
       />
     </FormSection>

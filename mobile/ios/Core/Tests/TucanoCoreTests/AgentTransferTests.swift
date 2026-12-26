@@ -10,9 +10,10 @@ import Testing
     var after: [Agent]?
     private(set) var reloads = 0
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? { try await line.request(method, params) }
-    func reload() async {
+    func reload() async -> Bool {
         reloads += 1
         agents = after ?? agents
+        return true
     }
 }
 
