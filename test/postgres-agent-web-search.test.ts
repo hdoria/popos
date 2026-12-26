@@ -24,6 +24,7 @@ import type {
 } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import type { ChatDelivery } from "../src/core/postgres/chat";
 import { PersonalMemories } from "../src/core/postgres/memories";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { openingFor } from "../src/core/postgres/opening";
@@ -192,6 +193,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     ) => {
       const sent: ReplyRequest[] = [];
       const opened: string[] = [];
+      const heard: ChatDelivery[] = [];
       const provider: AgentService = {
         model: "test",
         reply: async (request) => {
@@ -205,6 +207,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         takes: { images: true, pdfs: true },
       };
       server = agentChat(pool, {
+        deliver: (out) => {
+          heard.push(...out);
+        },
         // One at a time: a message sent meanwhile waits.
         limits: { running: 1, ...o.limits },
         // Only what the person wrote is asked of a site.
@@ -275,6 +280,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         chat,
         dm,
         handle,
+        heard,
         last,
         next: (more: Step[]): void => {
           steps.push(...more);
@@ -1018,6 +1024,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         pages: [PLANS],
         searches: ["plans"],
       });
+      // The pages already open hear the same.
+      await d.chat.idle();
+      const told = d.heard.flatMap(({ event }) =>
+        event.type === "message_changed" && event.message.id === edited.said?.id
+          ? [event.message]
+          : []
+      );
+      expect(told).toMatchObject([
+        { webPages: [PLANS], webSearches: ["plans"] },
+      ]);
       await edits.delete(d.actor, { messageId }, Date.now());
       const deleted = await d.last();
       expect(deleted.said).toMatchObject({
