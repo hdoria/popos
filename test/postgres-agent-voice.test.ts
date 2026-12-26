@@ -35,6 +35,7 @@ import type { Calls } from "../src/server/calls";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { answerVoice, isBridgePath } from "../src/server/voice-bridge";
+import { failureNote } from "../src/shared/agents";
 import type { EnteredCall } from "../src/shared/calls";
 import { L, setLang } from "../src/shared/lang";
 import type { Result } from "../src/shared/rpc";
@@ -482,6 +483,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     });
 
+    it("asks once more a model that doesn't start, and says why no answer came", async () => {
+      const call = await start();
+      model = async (_request, signal) => {
+        if (asked.length === 1) {
+          await once(signal, "abort");
+          return { ok: false, reason: "timeout" };
+        }
+        return { cut: false, ok: true, text: "Bom dia." };
+      };
+      const slow = await reply(call.id);
+      await expect(slow.text()).resolves.toBe(
+        '{"delta":"Bom dia."}\n{"done":true}\n'
+      );
+      expect(asked).toHaveLength(2);
+      model = async () =>
+        await Promise.resolve({ ok: false, reason: "network" });
+      const none = await reply(call.id);
+      await expect(none.text()).resolves.toBe(
+        `${JSON.stringify({ delta: failureNote("network") })}\n{"done":true}\n`
+      );
+      expect(asked).toHaveLength(3);
+    }, 30_000);
+
     it("stops an answer once another is asked for, and once the call is over", async () => {
       const call = await start();
       const over: string[] = [];
@@ -607,6 +631,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(mine).toHaveLength(2);
     });
 
+    it("asks with the words just said, not with the same ones said long before", async () => {
+      const call = await start();
+      const line = { speaker: `u:${owner.id}`, text: "Resume a semana" };
+      const mine = async (): Promise<(number | null)[]> => {
+        const { rows } = await sql.query<{ asks: number; start_ms: number }>(
+          `SELECT s.start_ms, (SELECT count(*)::int FROM agent_replies r WHERE r.request_id = m.id) AS asks
+             FROM messages m JOIN spoken_lines s ON s.message_id = m.id
+            WHERE m.conversation_id = $1 AND NOT s.by_agent ORDER BY m.seq`,
+          [dm]
+        );
+        return rows.map((r) => (r.asks === 0 ? null : r.start_ms));
+      };
+      await hear(call.id, { ...line, startMs: 100 });
+      await sql.query("UPDATE messages SET at = at - 120000 WHERE text = $1", [
+        line.text,
+      ]);
+      await handoff(call.id, line.text);
+      await hear(call.id, { ...line, startMs: 700 });
+      await expect(mine()).resolves.toStrictEqual([null, 700]);
+      await waitFor("the first to be said", () => voice.said.length === 1);
+      // Asked again: neither the one that is done, nor the remark before it.
+      await handoff(call.id, line.text);
+      await hear(call.id, { ...line, startMs: 9000 });
+      await expect(mine()).resolves.toStrictEqual([null, 700, 9000]);
+    });
+
     it("opens no address that was only said", async () => {
       await page.call("updateAgent", { id: agent.id, web: true });
       const text = "Abre https://example.com/x";
@@ -683,6 +733,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [dm]
       );
       expect(rows).toStrictEqual([{ status: "pending" }]);
+      const answer = await reply(call.id);
+      await answer.text();
+      expect(asked.at(-1)?.instructions).toMatch(
+        /^You are Clara, in a call\.\n\n.*Only the buttons on that card decide it/u
+      );
     });
 
     it("says that work failed", async () => {

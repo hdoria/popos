@@ -13,11 +13,17 @@ import { randomUUID } from "node:crypto";
 
 import type { Pool, PoolClient } from "pg";
 
+import { failureNote } from "../../shared/agents";
 import type { AgentRecord } from "../../shared/agents";
 import { L } from "../../shared/lang";
 import type { Conversation, Message, Person } from "../../shared/types";
 import { askOnce } from "../ai/call-time";
-import type { ReplyOutcome, ReplyTurn } from "../ai/service";
+import type {
+  AgentService,
+  ReplyOutcome,
+  ReplyRequest,
+  ReplyTurn,
+} from "../ai/service";
 import { withoutGoal } from "../job-goal";
 import { replyThread } from "../message-routing";
 import type { NewMessage } from "../message-routing";
@@ -42,6 +48,12 @@ const LONGEST = 4000;
 // How long after a call its last words may still come, however long its room
 // takes to close.
 const LAST_WORDS_MS = 60_000;
+// How long someone in a call waits for the first word before the model is asked
+// once more, and then told that no answer came.
+const FIRST_WORD_MS = 8000;
+// Work is asked for with the words just said: the same ones said long before
+// were another request, or none.
+const JUST_SAID_MS = 60_000;
 // How many of the last calls to end are known to have ended.
 const ENDED_KEPT = 1000;
 // An announcement that the person cut short is known by its first words. With
@@ -100,6 +112,11 @@ interface AskRow {
   text: string | null;
 }
 
+// The voice service doesn't know of the cards: without this the agent takes a
+// spoken yes for a new request.
+const CARD_WAITS =
+  "Something you asked to do waits for this person's decision, on a card in the conversation. Only the buttons on that card decide it, never what is said here. If they say yes or no to it out loud, tell them to use the card, and hand nothing off for it.";
+
 const PERSON = "u:";
 const AGENT = "a:";
 
@@ -143,6 +160,50 @@ const unnamed = (turn: ReplyTurn, name: string): ReplyTurn =>
           .join("\n"),
       }
     : turn;
+
+// Nobody is left in silence: a model that doesn't start is asked once more, and
+// what kept an answer from coming is said in its place.
+async function askAloud(
+  service: AgentService,
+  request: Omit<ReplyRequest, "waits">,
+  signal: AbortSignal
+): Promise<ReplyOutcome> {
+  let begun = false;
+  const once = async (): Promise<{ late: boolean; outcome: ReplyOutcome }> => {
+    const late = new AbortController();
+    const timer = setTimeout(() => {
+      late.abort();
+    }, FIRST_WORD_MS);
+    try {
+      const outcome = await askOnce(
+        service,
+        {
+          ...request,
+          wrote: (text) => {
+            clearTimeout(timer);
+            begun = true;
+            request.wrote?.(text);
+          },
+        },
+        AbortSignal.any([signal, late.signal])
+      );
+      return { late: late.signal.aborted, outcome };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const first = await once();
+  const { outcome } = first.late && !signal.aborted ? await once() : first;
+  if (
+    outcome.ok ||
+    begun ||
+    signal.aborted ||
+    (await request.still?.()) !== true
+  ) {
+    return outcome;
+  }
+  return { cut: false, ok: true, text: failureNote(outcome.reason) };
+}
 
 // Who is in this call with whom, while both may be. `closing`: also in the
 // moment after it ended, for the last words said in it.
@@ -291,18 +352,28 @@ export class AgentVoice {
     wrote: (text: string) => void
   ): Promise<ReplyOutcome> {
     const { agentId, callId, input, instructions, maxOutputTokens } = p;
-    const { person, service } = await transaction(this.pool, async (c) => {
-      const on = await onCall(c, callId, agentId);
-      return {
-        person: on.person,
-        service: await measuredService(
-          this.o.services,
-          drizzleOn(c),
-          { personId: on.person.id, purpose: "call-reply" },
-          on.agent.ai ?? null
-        ),
-      };
-    });
+    const { card, person, service } = await transaction(
+      this.pool,
+      async (c) => {
+        const on = await onCall(c, callId, agentId);
+        const { rowCount } = await c.query(
+          `SELECT 1 FROM tool_approvals
+          WHERE conversation_id = $1 AND agent_id = $2 AND requested_by = $3 AND status = 'pending' AND expires_at > $4
+          LIMIT 1`,
+          [on.conversation.id, agentId, on.person.id, Date.now()]
+        );
+        return {
+          card: rowCount !== 0,
+          person: on.person,
+          service: await measuredService(
+            this.o.services,
+            drizzleOn(c),
+            { personId: on.person.id, purpose: "call-reply" },
+            on.agent.ai ?? null
+          ),
+        };
+      }
+    );
     if (typeof service === "string") {
       throw new VoiceRefusalError("call.no_model");
     }
@@ -310,12 +381,14 @@ export class AgentVoice {
     this.answering.get(callId)?.abort();
     this.answering.set(callId, mine);
     try {
-      return await askOnce(
+      return await askAloud(
         service,
         {
           asker: person.name,
           input: input.map((turn) => unnamed(turn, person.name)),
-          instructions,
+          instructions: card
+            ? `${instructions}\n\n${CARD_WAITS}`
+            : instructions,
           maxOutputTokens,
           still: still(this.pool, async (c) => {
             await onCall(c, callId, agentId);
@@ -567,8 +640,9 @@ export class AgentVoice {
     return true;
   }
 
-  // The message with these words, which the service tells of first. Written now
-  // if that never came, or if the work it asked for is over: they ask again.
+  // The message with these words, just said, which the service tells of first.
+  // Written now if that never came, or if the work it asked for is over: they
+  // ask again.
   private async lineFor(
     c: PoolClient,
     on: OnCall,
@@ -576,11 +650,16 @@ export class AgentVoice {
   ): Promise<{ events: ChatDelivery[]; message: Message }> {
     const words = withoutGoal(text.trim()).slice(0, LONGEST);
     const { rows } = await c.query<{ at: string; id: string }>(
-      `SELECT m.id, m.at FROM spoken_lines s JOIN messages m ON m.id = s.message_id
-        WHERE s.call_id = $1 AND NOT s.by_agent AND m.text = $2 AND m.deleted_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = m.id AND r.status NOT IN ('pending', 'running'))
-        ORDER BY m.seq DESC LIMIT 1`,
-      [on.callId, words]
+      `WITH last AS (
+         SELECT m.id, m.at FROM spoken_lines s JOIN messages m ON m.id = s.message_id
+          WHERE s.call_id = $1 AND NOT s.by_agent AND m.text = $2 AND m.deleted_at IS NULL
+          ORDER BY m.seq DESC LIMIT 1
+       )
+       SELECT id, at FROM last
+        WHERE CASE WHEN EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = last.id)
+                THEN NOT EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = last.id AND r.status NOT IN ('pending', 'running'))
+                ELSE last.at > $3 END`,
+      [on.callId, words, Date.now() - JUST_SAID_MS]
     );
     const [found] = rows;
     if (found) {
