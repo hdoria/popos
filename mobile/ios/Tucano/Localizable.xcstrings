@@ -1133,6 +1133,7 @@
     "Interrompido": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Interrupted"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Interrompido"}}}},
     "Limite mensal atingido. Ver uso": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Monthly limit reached. View usage"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Limite mensal atingido. Ver uso"}}}},
     "Mensagem apagada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Message deleted"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mensagem apagada"}}}},
+    "Mensagem guardada na wiki": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Message kept in the wiki"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mensagem guardada na wiki"}}}},
     "Mensagem indisponível. Atualize a conversa.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Message unavailable. Refresh the conversation."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mensagem indisponível. Atualize a conversa."}}}},
     "Menção inválida. Escolha o destino": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unknown mention. Choose a recipient"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Menção inválida. Escolha o destino"}}}},
     "Na fila": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Queued"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Na fila"}}}},
@@ -3003,34 +3004,6 @@
         }
       }
     },
-    "%lld mudanças na wiki esperando você": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld wiki change waiting for you"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld wiki changes waiting for you"
-                }
-              }
-            }
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld mudanças na wiki esperando você"
-          }
-        }
-      }
-    },
     "%lld novas": {
       "localizations": {
         "en": {
@@ -3367,22 +3340,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 hora"
-          }
-        }
-      }
-    },
-    "1 mudança na wiki esperando você": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 wiki change waiting for you"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 mudança na wiki esperando você"
           }
         }
       }
@@ -10827,22 +10784,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "O curador"
-          }
-        }
-      }
-    },
-    "O curador não achou nada novo pra guardar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The curator found nothing new to keep"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O curador não achou nada novo pra guardar"
           }
         }
       }

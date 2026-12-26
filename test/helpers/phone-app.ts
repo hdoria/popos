@@ -49,6 +49,18 @@ export interface PhoneSummary {
 export interface PhoneProposal {
   decidable: boolean;
   id: string;
+  status: string;
+}
+
+export interface PhoneReply {
+  conversationId: string;
+  id: string;
+  proposal: PhoneProposal | null;
+}
+
+export interface PhoneMessage {
+  id: string;
+  text: string;
 }
 
 export interface PhoneShelf {
@@ -156,6 +168,10 @@ export interface PhoneStore {
     handleTyped: boolean,
     first: boolean
   ) => Promise<string | null>;
+  decideProposal: (
+    reply: PhoneReply,
+    approve: boolean
+  ) => Promise<PhoneProposal | "unconfirmed" | null>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
   enqueue: (
@@ -176,17 +192,22 @@ export interface PhoneStore {
     conversationId: string,
     thread: string | null
   ) => void;
+  keepInWiki: (message: PhoneMessage) => Promise<boolean>;
+  keepsInWiki: (message: PhoneMessage) => boolean;
   lacksFirstAgent: boolean;
   language: string | null;
   leftStep: (step: string, later?: boolean) => Promise<void>;
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
+  messageById: (id: string) => PhoneMessage | null;
   messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  notice: string | null;
   offline: { pending: PhoneSend[] };
   paused: boolean;
   phase: string;
   problem: string | null;
+  proposals: (conversationId?: string) => PhoneReply[];
   putOffFirstSetup: () => Promise<void>;
   request: (
     method: string,
@@ -211,7 +232,7 @@ export interface PhoneStore {
 
 export interface PhoneApp {
   Agent: { decode: (json: unknown) => PhoneAgent };
-  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  AgentReply: { list: (json: unknown) => PhoneReply[] };
   AgentReleases: new (
     server: { request: PhoneLink["call"] },
     changed: () => void

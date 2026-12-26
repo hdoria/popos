@@ -52,6 +52,7 @@ export interface Props {
   label?: string
   enabled?: boolean
   numberOfLines?: number
+  maxLength?: number
   style?: unknown
   onClick?: () => void
   onPress?: () => void

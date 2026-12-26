@@ -150,6 +150,8 @@ export class ReplyBook {
   private readonly heardWords = new Map<string, Map<string, string>>()
   // The proposals seen waiting, until their end was read.
   private readonly watched = new Set<string>()
+  // The decisions whose end this phone hasn't said: the proposal of each, and its conversation.
+  private readonly doubts = new Map<string, string>()
   // Where each proposal seen here was made.
   private readonly places = new Map<string, string>()
 
@@ -164,16 +166,20 @@ export class ReplyBook {
     this.opened = ++this.clock
   }
 
+  /** This phone was signed out: nothing of who left stays. */
+  left(): void {
+    this.open({ available: false, paused: false })
+    this.watched.clear()
+    this.places.clear()
+    this.doubts.clear()
+  }
+
   available(available: boolean): void {
     this.access = { ...this.access, available }
   }
 
   paused(paused: boolean): void {
     this.access = { ...this.access, paused }
-  }
-
-  get answers(): boolean {
-    return this.access.available
   }
 
   /** News of a conversation. False when all it says is what a reply went to read or wrote so far, as on the page (onlyStepsMoved). */
@@ -248,6 +254,7 @@ export class ReplyBook {
     this.news.delete(conversationId)
     this.heardWords.delete(conversationId)
     this.atOpening = this.atOpening.filter((w) => w.conversationId !== conversationId)
+    for (const [proposal, place] of this.doubts) if (place === conversationId) this.doubts.delete(proposal)
     return proposals
   }
 
@@ -319,6 +326,31 @@ export class ReplyBook {
     this.told.set(conversationId, ++this.clock)
     const list = this.lists.get(conversationId)
     if (list !== undefined) this.lists.set(conversationId, list.map((r) => (r.id === replyId ? r.with({ proposal: null }) : r)))
+  }
+
+  /** A decision went up and how it ended couldn't be read: `cleared` says it once it is here. */
+  doubt(conversationId: string, proposalId: string): void {
+    this.doubts.set(proposalId, conversationId)
+  }
+
+  /** Nobody has to be told how that one ended any more. False when it wasn't in doubt. */
+  trust(proposalId: string): boolean {
+    return this.doubts.delete(proposalId)
+  }
+
+  /** The conversations with a decision in doubt: no opening names one with nothing else waiting. */
+  get doubtful(): string[] {
+    return [...new Set(this.doubts.values())]
+  }
+
+  /** The ones in doubt whose end is here now, each told once. */
+  cleared(): ToolProposal[] {
+    const ended = [...this.doubts].flatMap(([id, conversationId]) => {
+      const p = this.proposal(conversationId, id)
+      return p === null || p.waits || p.status === 'running' ? [] : [p]
+    })
+    for (const p of ended) this.doubts.delete(p.id)
+    return ended
   }
 
   /** How a proposal is now, when it is here. */

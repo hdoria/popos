@@ -31,6 +31,9 @@ public struct AgentMemory: Decodable, Identifiable, Hashable, Sendable {
         canEdit = c.value(.canEdit, false)
     }
 
+    /// Its words on one line, to tell it from another by ear.
+    public var brief: String { text.brief }
+
     /// As the server has it once this person saved these words: in use again, for whoever reads the conversation now.
     mutating func saved(_ words: String, by you: String?) {
         text = words

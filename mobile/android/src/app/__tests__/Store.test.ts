@@ -893,13 +893,11 @@ describe('what goes up', () => {
 
   test('what the wiki is made from, its pages and its review', async () => {
     server.calls = []
-    server.answers.wikiKeepMessage = 2
     await store.addWikiNote('Closed on Mondays', '')
     await store.addWikiNote('Closed on Mondays', 'Hours')
     await store.addWikiLink('https://example.com')
     await store.addWikiFile('a.txt', 'AA')
     await store.ingestAgain('s1')
-    expect(await store.keepInWiki('m1')).toBe('2')
     await store.removeWikiPage('Prices')
     await store.restoreWikiPage(3)
     await store.saveWikiSchema('One page for each client')
@@ -913,7 +911,6 @@ describe('what goes up', () => {
       ['wikiAddLink', { url: 'https://example.com' }],
       ['wikiAddFile', { name: 'a.txt', data: 'AA' }],
       ['wikiIngestAgain', { id: 's1' }],
-      ['wikiKeepMessage', { messageId: 'm1' }],
       ['wikiRemove', { title: 'Prices' }],
       ['wikiRestore', { id: 3 }],
       ['wikiSaveSchema', { text: 'One page for each client' }],
@@ -1057,6 +1054,191 @@ describe('what an agent proposes', () => {
     })
   })
 
+  /** Each call of `method` waits for the test: `bring` answers with what the server has by then. */
+  const held = (method: string): { bring: () => void }[] => {
+    const calls: { bring: () => void }[] = []
+    const others = line.call
+    line.call = (name, params) => (name === method ? new Promise((resolve) => calls.push({ bring: () => resolve(others(name, params)) })) : others(name, params))
+    return calls
+  }
+
+  test('two decided at once each say how they ended, whichever read comes first', async () => {
+    const [p1, p2] = store.proposals()
+    const [decisions, reads] = [held('decideApproval'), held('agentReplies')]
+    const [first, second] = [store.decideProposal(p1!, true), store.decideProposal(p2!, false)]
+    decisions[0]!.bring()
+    await settled()
+    decisions[1]!.bring()
+    await settled()
+    // The read of the first went out before the second was decided: it says nothing here.
+    for (let i = 0; i < reads.length; i++) {
+      reads[i]!.bring()
+      await settled()
+    }
+    expect(await first).toMatchObject({ id: 'p1', status: 'done' })
+    expect(await second).toMatchObject({ id: 'p2', status: 'refused' })
+    expect(waits()).toEqual([])
+    expect([store.notice, store.problem]).toEqual([null, null])
+  })
+
+  test('many decided at once are all read back', async () => {
+    const names = Array.from({ length: 24 }, (_, i) => `p${i}`)
+    let list = names.map((id) => proposing(id))
+    // One after another, and each read takes as long as two decisions: all but the last ones are overtaken.
+    let turn = Promise.resolve()
+    const read = line.call
+    line.call = async (method, params) => {
+      const answer = read(method, params)
+      if (method === 'agentReplies') for (let i = 0; i < 2; i++) await settled()
+      return answer
+    }
+    decide = async ({ id }) => {
+      turn = turn.then(settled)
+      await turn
+      list = list.map((r) => ((r as { id: string }).id === `r${id}` ? proposing(id, 'done') : r))
+      server.replies = list
+      return null
+    }
+    await news({ type: 'agent_replies', conversationId: 'c', replies: list })
+    const ended = await Promise.all(store.proposals().map((r) => store.decideProposal(r, true)))
+    expect(ended.map((p) => (p === 'unconfirmed' || p === null ? p : p.status))).toEqual(names.map(() => 'done'))
+  })
+
+  test('news from before a decision, come after it, is not how it ended', async () => {
+    const [p1] = store.proposals()
+    const reads = held('agentReplies')
+    const going = store.decideProposal(p1!, true)
+    await settled()
+    await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1')] })
+    reads[0]!.bring()
+    await settled()
+    reads[1]?.bring()
+    expect(await going).toMatchObject({ id: 'p1', status: 'done' })
+  })
+
+  test('a server that never says how it ended is asked a few times, and no more', async () => {
+    const [p1] = store.proposals()
+    decide = () => null
+    server.calls = []
+    expect(await store.decideProposal(p1!, true)).toBe('unconfirmed')
+    expect(asked('agentReplies')).toHaveLength(3)
+  })
+
+  describe('whose end could not be read', () => {
+    const back = async (): Promise<void> => {
+      await line.hear({ kind: 'hello', client: 'y' })
+      await settled()
+    }
+    /** The server takes it, and the line falls before its answer. */
+    const cutOff = async (status: string): Promise<unknown> => {
+      const [p1] = store.proposals()
+      decide = async () => {
+        server.replies = [proposing('p2'), proposing('p1', status)]
+        await line.hear({ kind: 'down' })
+        throw new Error('the line fell')
+      }
+      // The opening of a conversation with nothing else waiting names it no more.
+      const others = line.call
+      line.call = (method, params) => {
+        const answer = others(method, params)
+        return method === 'snapshot' ? { ...(answer as object), postgres: { methods: server.methods!, agents: { service: 'available' } } } : answer
+      }
+      return store.decideProposal(p1!, status !== 'refused')
+    }
+
+    test('is told once the line is back, and only once', async () => {
+      store.writeOver('p1', { text: 'Mine' })
+      expect(await cutOff('done')).toBe('unconfirmed')
+      expect(store.notice).toBeNull()
+      await back()
+      expect(store.notice).toBe('Guardado. Você pode mudar ou apagar na página Memória.')
+      expect(store.wordsOver('p1')).toBeNull()
+      store.notice = null
+      await store.reload()
+      await settled()
+      expect(store.notice).toBeNull()
+    })
+
+    test('and that ended badly is told as a problem', async () => {
+      await cutOff('failed')
+      await back()
+      expect(store.notice).toBeNull()
+      expect(store.problem).toMatch(/^Nada foi guardado: este agente já guarda/)
+    })
+
+    test('still waiting says nothing yet, and says how it ends', async () => {
+      const [p1] = store.proposals()
+      decide = () => { throw new Error('the line fell') }
+      await expect(store.decideProposal(p1!, true)).rejects.toMatchObject({ offline: true })
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1')] })
+      expect(store.notice).toBeNull()
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p2'), proposing('p1', 'done')] })
+      expect(store.notice).toBe('Guardado. Você pode mudar ou apagar na página Memória.')
+    })
+
+    test('decided again, says how it ended and not that it was decided already', async () => {
+      const [p1] = store.proposals()
+      decide = () => { throw new Error('the line fell') }
+      await expect(store.decideProposal(p1!, true)).rejects.toMatchObject({ offline: true })
+      decide = () => {
+        server.replies = [proposing('p2'), proposing('p1', 'done')]
+        throw new Refused('That proposal was already decided.')
+      }
+      expect(await store.decideProposal(p1!, true)).toMatchObject({ id: 'p1', status: 'done' })
+      expect(store.notice).toBeNull()
+    })
+
+    test('is still told when the next decision, which brought it, says its own', async () => {
+      const [p1, p2] = store.proposals()
+      const others = line.call
+      decide = () => {
+        server.replies = [proposing('p2'), proposing('p1', 'done')]
+        throw new Error('the line fell')
+      }
+      line.call = (method, params) => {
+        if (method === 'agentReplies') throw new Error('the line fell')
+        return others(method, params)
+      }
+      expect(await store.decideProposal(p1!, true)).toBe('unconfirmed')
+      line.call = others
+      decide = () => {
+        server.replies = [proposing('p2', 'refused'), proposing('p1', 'done')]
+        return null
+      }
+      expect(await store.decideProposal(p2!, false)).toMatchObject({ status: 'refused' })
+      const lost = store.notice
+      expect(lost).toMatch(/^Guardado/)
+      store.tell('Recusado.', true) // as the card does
+      expect(store.notice).toBe(`${lost} Recusado.`)
+    })
+
+    test('is told to nobody else', async () => {
+      await cutOff('done')
+      await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+      await back()
+      store.opened('c')
+      await settled()
+      expect([store.notice, store.problem]).toEqual([null, null])
+    })
+  })
+
+  test('is found and decided with the AI service out', async () => {
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'snapshot') return answer
+      const { postgres, ...opening } = answer as { postgres: Record<string, Json> }
+      return { ...opening, postgres: { ...postgres, agents: { service: 'unavailable', manage: false } } }
+    }
+    await live()
+    expect(waits()).toEqual(['p1', 'p2'])
+    expect(await store.decideProposal(store.proposals()[0]!, true)).toMatchObject({ id: 'p1', status: 'done' })
+    // It comes back: what waited goes on waiting.
+    await news({ type: 'agent_access', access: { service: 'available', manage: false } })
+    await settled()
+    expect(waits()).toEqual(['p2'])
+  })
+
   test('keeps what was being typed while the line is down, and nothing of it for the next person', async () => {
     store.typeOver('p1', { title: 'Half a' })
     store.writeOver('p2', { title: 'Mine' })
@@ -1131,6 +1313,50 @@ describe('what an agent proposes', () => {
     server.methods = ['agentReplies']
     await live()
     expect(waits()).toEqual([])
+  })
+})
+
+describe('a message kept in the wiki', () => {
+  const said = (more: Record<string, Json> = {}): Promise<void> =>
+    news({ type: 'message', message: { id: 'm2', conversationId: 'c', author: { kind: 'person', id: 'me' }, text: 'We open at nine', at: 2, ...more } })
+
+  test('is offered only where the server takes it', async () => {
+    await said()
+    expect(store.keepsInWiki(store.messageById('m2')!)).toBe(false)
+    server.methods = [...server.methods!, 'wikiKeepMessage']
+    await store.reload()
+    await said()
+    expect(store.keepsInWiki(store.messageById('m2')!)).toBe(true)
+    await news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['a'], people: [{ id: 'me', since: 1 }] } })
+    expect(store.keepsInWiki(store.messageById('m2')!)).toBe(false)
+  })
+
+  test('goes once for two quick taps, and says it was kept', async () => {
+    await said()
+    const others = line.call
+    line.call = (method, params) => (others(method, params), method === 'wikiKeepMessage' ? 0 : null)
+    const m = store.messageById('m2')!
+    expect(await Promise.all([store.keepInWiki(m), store.keepInWiki(m)])).toEqual([true, false])
+    expect(asked('wikiKeepMessage')).toEqual([{ messageId: 'm2' }])
+    expect(store.notice).toBe('Mensagem guardada na wiki')
+  })
+
+  test('that the server refuses says why, and not that it was kept', async () => {
+    await said()
+    line.call = () => { throw new Refused('Not yours.') }
+    await expect(store.keepInWiki(store.messageById('m2')!)).rejects.toThrow('Not yours.')
+    expect(store.notice).toBeNull()
+  })
+
+  test('says nothing to who signed out meanwhile', async () => {
+    await said()
+    let answer = (): void => {}
+    line.call = () => new Promise((resolve) => { answer = () => resolve(0) })
+    const going = store.keepInWiki(store.messageById('m2')!)
+    store.phase = 'signedOut'
+    answer()
+    await going
+    expect(store.notice).toBeNull()
   })
 })
 

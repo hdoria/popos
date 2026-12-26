@@ -167,7 +167,7 @@ struct AgentFormTests {
         let limits = try JSONDecoder().decode([String: Int].self, from: Data(contentsOf: file))
         #expect(limits == [
             "name": AgentLimits.name, "role": AgentLimits.role, "handle": AgentLimits.handle, "instructions": AgentLimits.instructions,
-            "jobMin": AgentLimits.job.lowerBound, "jobMax": AgentLimits.job.upperBound,
+            "jobMin": AgentLimits.job.lowerBound, "jobMax": AgentLimits.job.upperBound, "memory": AgentMemory.limit,
         ])
     }
 

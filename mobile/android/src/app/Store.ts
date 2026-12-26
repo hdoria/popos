@@ -40,6 +40,7 @@ import {
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import type { OwnTexts, ToolProposal } from '../core/Proposals'
+import { type Reading, Told, readBack } from '../core/Decision'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, lacksFirstAgent, lookOf, openingLeaves, partsOf } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
@@ -56,7 +57,9 @@ import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges,
 import { AgentReleases } from '../core/AgentRelease'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
+import { wikiTakes } from '../core/WikiMessages'
 import { t } from '../ui/L10n'
+import { endingWords, endsWell } from '../ui/ProposalEnding'
 import { Route } from './Nav'
 import { Notifications } from './Notifications'
 import type { Server } from './Servers'
@@ -214,7 +217,9 @@ export class Store {
       this.s.connectors = []
       this.s.artifacts = []
       this.s.revision++
-      this.replyBook.open({ available: false, paused: false })
+      this.replyBook.left()
+      this.toldWell = new Told()
+      this.toldBadly = new Told()
       this.ownWords.clear()
       this.typedWords.clear()
       this.visit++
@@ -1065,24 +1070,44 @@ export class Store {
 
   private repliesChanged(conversationId: string): void {
     this.showWords(conversationId)
+    this.tellCleared()
     this.changed()
   }
 
-  /** False when they couldn't be read. */
-  private async loadReplies(conversationId: string): Promise<boolean> {
-    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies') || this.history.gone(conversationId)) return false
+  /** Decisions whose answer was lost: how they ended, now that it is here. */
+  private tellCleared(): void {
+    const ended = this.replyBook.cleared()
+    for (const p of ended) this.ownWords.delete(p.id)
+    const endings = [...new Set(ended.map((p) => p.ending ?? 'unseen'))]
+    const [well, badly] = [true, false].map((asAsked) => endings.filter((e) => endsWell(e) === asAsked).map(endingWords).join(' '))
+    if (well) this.tell(well, true, true)
+    if (badly) this.tell(badly, false, true)
+  }
+
+  private toldWell = new Told()
+  private toldBadly = new Told()
+  /** Says how a decision ended, over what was said of another unless that one's answer was `lost`. */
+  tell(words: string, well: boolean, lost = false): void {
+    if (well) this.notice = this.toldWell.next(this.notice, words, lost)
+    else this.problem = this.toldBadly.next(this.problem, words, lost)
+  }
+
+  /** With the AI service out too: what waits for this person can still be decided. */
+  private async loadReplies(conversationId: string): Promise<Reading> {
+    if (this.phase !== 'live' || !this.serves('agentReplies') || this.history.gone(conversationId)) return 'failed'
     const since = this.replyBook.reading()
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
-      if (this.replyBook.read(conversationId, since, list)) this.repliesChanged(conversationId)
-      return true
+      if (!this.replyBook.read(conversationId, since, list)) return 'overtaken'
+      this.repliesChanged(conversationId)
+      return 'taken'
     } catch { // The news of each reply still comes down the stream.
-      return false
+      return 'failed'
     }
   }
 
   private loadOpenReplies(others: readonly string[] = []): void {
-    for (const id of new Set([...this._onScreen, ...others])) void this.loadReplies(id)
+    for (const id of new Set([...this._onScreen, ...others, ...this.replyBook.doubtful])) void this.loadReplies(id)
   }
 
   private readonly inboxReads = new Reread()
@@ -1236,8 +1261,8 @@ export class Store {
   /**
    * Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
    * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it, or may have, but this phone
-   * couldn't read how it ended, or null when there is nothing to say: it was already deciding it, or was signed out or
-   * lost the conversation meanwhile. Throws what the server refused.
+   * couldn't read how it ended (it is told once it is read: tellCleared), or null when there is nothing to say: it was
+   * already deciding it, or was signed out or lost the conversation meanwhile. Throws what the server refused.
    */
   async decideProposal(reply: AgentReply, approve: boolean, texts: OwnTexts | null = null): Promise<ToolProposal | 'unconfirmed' | null> {
     const p = reply.proposal
@@ -1247,6 +1272,7 @@ export class Store {
     try {
       return await this.deciding.run(p.id, async () => {
         this.changed()
+        const doubted = this.replyBook.trust(p.id)
         const params: Record<string, JSON> = { id: p.id, decision: approve ? 'approved' : 'refused' }
         if (approve && texts !== null && Object.keys(texts).length > 0) params.texts = { ...texts }
         let failed: unknown = null
@@ -1257,15 +1283,22 @@ export class Store {
         }
         if (left()) return null
         this.replyBook.decided(reply.conversationId, failed === null ? reply.id : null)
-        const read = await this.loadReplies(reply.conversationId)
+        const { known, proposal: now } = await readBack(
+          failed === null,
+          async () => (left() ? 'failed' : this.loadReplies(reply.conversationId)),
+          () => this.replyBook.proposal(reply.conversationId, p.id),
+        )
         if (left()) return null
-        const now = this.replyBook.proposal(reply.conversationId, p.id)
-        // Its answer was lost, and it may have been decided: how it is now says so, when it could be read.
-        const lost = failed instanceof Refusal && failed.offline && (!read || now?.waits !== true)
-        if (failed !== null && !lost) throw failed
-        const ended = now?.waits === false ? now : null
-        if (failed === null || ended !== null) this.ownWords.delete(p.id)
-        return ended ?? 'unconfirmed'
+        const lost = failed instanceof Refusal && failed.offline
+        // The answer to this one was lost, or to one before it: it may have been decided, and how it is now says so.
+        if (now?.waits === false && (failed === null || lost || doubted)) {
+          this.ownWords.delete(p.id)
+          return now
+        }
+        if (failed === null || lost || doubted) this.replyBook.doubt(reply.conversationId, p.id)
+        if (failed !== null && (!lost || (known && now?.waits === true))) throw failed
+        if (failed === null) this.ownWords.delete(p.id)
+        return 'unconfirmed'
       })
     } finally {
       this.changed()
@@ -1338,6 +1371,20 @@ export class Store {
     return null
   }
 
+  private readonly keeping = new Turns()
+  /** The wiki takes this message: elsewhere the server always says no. */
+  keepsInWiki(m: Message): boolean { return this.serves('wikiKeepMessage') && wikiTakes(m, this.conversation(m.conversationId)) }
+  /** Copies a message's text to the wiki, for everyone. False when it is on its way already. Throws what the server refused. */
+  async keepInWiki(m: Message): Promise<boolean> {
+    const visit = this.visit
+    const kept = await this.keeping.run(m.id, async () => {
+      // The answer counts the pages it changed: always none, for the text alone is kept.
+      await this.request('wikiKeepMessage', { messageId: m.id })
+      if (visit === this.visit) this.notice = t('Mensagem guardada na wiki')
+      return true
+    })
+    return kept === true
+  }
   wiki(): Promise<WikiIndex> { return this.request('wiki', {}, WikiIndex) }
   wikiPage(title: string): Promise<WikiPage> { return this.request('wikiPage', { title }, WikiPage) }
   wikiSearch(q: string): Promise<WikiHit[]> { return this.request('wikiSearch', { q }, WikiHit.list) }
@@ -1431,8 +1478,6 @@ export class Store {
   ingestAgain(source: string): Promise<void> { return this.act('wikiIngestAgain', { id: source }, t('Não consegui.')) }
   runWikiReview(): Promise<void> { return this.act('wikiRunReview', {}, t('Não consegui começar a revisão.')) }
   dismissFinding(id: string): Promise<void> { return this.act('wikiDismissFinding', { id }, t('Não consegui.')) }
-  /** Hands a message to the wiki's curator: how many changes came of it. */
-  async keepInWiki(messageId: string): Promise<string | null> { return plain(await this.request('wikiKeepMessage', { messageId })) ?? null }
 
   // agents
   /** May create agents and change them: the server says who, whatever their role. */
