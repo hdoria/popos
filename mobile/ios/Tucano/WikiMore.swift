@@ -215,7 +215,7 @@ struct WikiSchemaScreen: View {
 struct WikiHistoryScreen: View {
     let title: String
     @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeRoute) private var closeRoute
     @State private var history: WikiHistory?
     @State private var attempt = 0
     @State private var open: WikiVersion?
@@ -237,7 +237,7 @@ struct WikiHistoryScreen: View {
             WikiVersionSheet(title: title, version: v, seen: history?.page, changed: { attempt += 1 }) {
                 store.wikiRevision += 1
                 open = nil
-                dismiss()
+                closeRoute(.wikiHistory(title))
             }
         }
     }

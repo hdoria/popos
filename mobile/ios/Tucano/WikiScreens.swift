@@ -201,7 +201,7 @@ struct WikiPageScreen: View {
     @State private var seen: WikiPage?
     @State private var busy = false
     @State private var shown = false
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeRoute) private var closeRoute
 
     var body: some View {
         ScrollView {
@@ -270,7 +270,7 @@ struct WikiPageScreen: View {
             let end = try await store.wikiDesk.remove(page)
             if end == .busy { return store.problem = WikiVersionSheet.onItsWay }
             store.wikiRevision += 1
-            guard case .changed(let now) = end else { return dismiss() }
+            guard case .changed(let now) = end else { return closeRoute(.wiki(title)) }
             guard shown else { return store.problem = String(localized: "Não consegui apagar \(title). A página mudou depois que você a abriu.") }
             seen = now
             asking = true

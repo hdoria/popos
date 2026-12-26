@@ -282,3 +282,15 @@ test.each([
   expect(asked.trimEnd().endsWith(`let end = try await store.wikiDesk.${change}`)).toBe(true)
   expect(asked.slice(asked.lastIndexOf('private func'))).toMatch(/guard !busy else \{ return \}\s+busy = true\s+defer \{ busy = false \}/)
 })
+
+/** Backlinks open other pages over this one while the answer is on its way: `dismiss()` there takes nothing out, or takes the page above. */
+test.each([
+  ['WikiScreens.swift', 'struct WikiPageScreen', 'closeRoute(.wiki(title))'],
+  ['WikiMore.swift', 'struct WikiHistoryScreen', 'closeRoute(.wikiHistory(title))'],
+])('on the iPhone (%s), a change that is done takes its own screen out, and no other', (file, screen, close) => {
+  const code = readFileSync(new URL(`../../../../ios/Tucano/${file}`, import.meta.url), 'utf8')
+  const start = code.indexOf(screen)
+  const body = code.slice(start, code.indexOf('\n}\n', start))
+  expect(body).toContain(close)
+  expect(body).not.toContain('dismiss()')
+})
