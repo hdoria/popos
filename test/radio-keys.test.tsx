@@ -203,6 +203,10 @@ describe("a group of options, from the keyboard", () => {
     expect(stops()).toStrictEqual(["Large"]);
     await press("Tab", { shiftKey: true });
     expect(here()).toBe("Large");
+    await press("Home");
+    await press("Tab", { shiftKey: true });
+    expect(here()).toBe("Before");
+    expect(stops()).toStrictEqual(["Large"]);
   });
 
   it("goes past the options that are disabled", async () => {
