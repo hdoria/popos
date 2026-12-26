@@ -46,7 +46,7 @@ import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
 import type { SourcesShelf } from '../core/RoutineSources'
-import { Served } from '../core/Served'
+import { type Area, Served } from '../core/Served'
 import { nameTaken } from '../core/SignInDesk'
 import { SkillBook, type SkillChange, SkillDesk, SkillLibrary } from '../core/Skills'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
@@ -902,6 +902,8 @@ export class Store {
 
   /** This Tucano answers every one of these methods: an entry that leads to another isn't shown. */
   serves(...need: string[]): boolean { return this.s.served.all(...need) }
+  /** The wiki, the memory, the skills or the routines are on this Tucano: without them, nothing leads there. */
+  has(area: Area): boolean { return this.s.served.has(area) }
 
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
   private get onPostgres(): boolean { return this.s.served.methods !== null }
@@ -1009,6 +1011,7 @@ export class Store {
   }
 
   get upcomingRoutines(): Routine[] {
+    if (!this.has('routines')) return []
     return this.routines.filter((r) => r.enabled && r.nextAt !== null).sort((a, b) => (a.nextAt ?? 0) - (b.nextAt ?? 0))
   }
 
@@ -1464,7 +1467,7 @@ export class Store {
   }
   wiki(): Promise<WikiIndex> { return this.request('wiki', {}, WikiIndex) }
   wikiPage(title: string): Promise<WikiPage> { return this.request('wikiPage', { title }, WikiPage) }
-  wikiSearch(q: string): Promise<WikiHit[]> { return this.request('wikiSearch', { q }, WikiHit.list) }
+  async wikiSearch(q: string): Promise<WikiHit[]> { return this.has('wiki') ? this.request('wikiSearch', { q }, WikiHit.list) : [] }
 
   focusMessage: string | null = null
   openResult(m: Message): void {

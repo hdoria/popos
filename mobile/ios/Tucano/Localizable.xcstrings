@@ -201,6 +201,22 @@
         }
       }
     },
+    "Isso ainda não está disponível neste servidor.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This isn't available on this server yet."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Isso ainda não está disponível neste servidor."
+          }
+        }
+      }
+    },
     "Nenhum computador está conectado ainda.": {
       "localizations": {
         "en": {

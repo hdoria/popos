@@ -1,0 +1,47 @@
+# The phones' own code against the real server: the tests of the PostgreSQL proof that run the Android app
+# (test/helpers/phone-app.ts) or read either app's calls, on one machine. For a change to that code alone, which would
+# otherwise run the whole proof (postgres-proof.yml) or, without this, none of it. A change to the server or to the
+# helpers runs them there, with the rest.
+name: Phone proof
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths
+      - "mobile/android/src/**"
+      - "mobile/ios/Tucano/**"
+      - ".github/workflows/phone-proof.yml"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    name: Phones on PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # As in the PostgreSQL proof: the build, the tests and the servers they start go without the local database.
+      NODE_OPTIONS: --no-experimental-sqlite
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # The list comes from the tests themselves: a new one that uses the apps runs here too.
+      - run: |
+          files=$(grep -lE 'helpers/phone-app|mobile/(android|ios)/' test/postgres-*.test.ts)
+          npx vitest run $files --maxWorkers=2
+        env:
+          POSTGRES_PROOF: "1"

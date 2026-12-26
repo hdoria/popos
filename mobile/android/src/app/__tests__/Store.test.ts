@@ -2545,7 +2545,7 @@ describe('what the routine on screen can look up', () => {
     server.calls = []
     await store.reload()
     await settled()
-    expect([store.serves('routineSources'), store.servesSources]).toEqual([true, false])
+    expect([store.serves('routineSources'), store.servesSources]).toEqual([false, false])
     expect(sources()).toEqual([])
   })
 
@@ -2743,5 +2743,48 @@ describe("the agents' computers", () => {
     server.calls = []
     await store.computers.read()
     expect([store.managesComputers, store.computers.view, asked('agentComputers')]).toEqual([false, null, []])
+  })
+})
+
+describe('the areas a server may not have', () => {
+  const areas = ['memory', 'routines', 'skills', 'wiki'] as const
+  const there = (): string[] => areas.filter((area) => store.has(area))
+  const routine: Json = { id: 'r', agentId: 'a', conversationId: 'c', name: 'Weekly', enabled: true, nextAt: 5 }
+
+  beforeEach(async () => {
+    server.snapshot = { routines: [routine] }
+    server.answers = { listRoutines: [routine], wikiSearch: [{ title: 'Home', snippet: 'hi' }] }
+    server.methods = ['addMemory', 'listRoutines', 'saveSkill', 'wiki', 'wikiSearch', 'pauseAgents']
+    await store.reload()
+    await settled()
+  })
+
+  test('are there while it answers them', async () => {
+    expect(there()).toEqual([...areas])
+    expect(store.upcomingRoutines.map((r) => r.id)).toEqual(['r'])
+    expect((await store.wikiSearch('h')).map((hit) => hit.title)).toEqual(['Home'])
+  })
+
+  test('go from the screen already open when the list changes, and nothing leads to them or asks for them', async () => {
+    server.methods = ['agentReplies']
+    await store.reload()
+    await settled()
+    server.calls = []
+    expect([there(), store.serves('pauseAgents'), store.upcomingRoutines]).toEqual([[], false, []])
+    expect([await store.wikiSearch('h'), asked('wikiSearch')]).toEqual([[], []])
+  })
+
+  test('are all there on a Tucano that lists nothing, without what only PostgreSQL has', async () => {
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'snapshot') return answer
+      const { postgres: _, ...older } = answer as Record<string, Json>
+      return older
+    }
+    await store.reload()
+    await settled()
+    expect([there(), store.upcomingRoutines.length]).toEqual([[...areas], 1])
+    expect([store.serves('wikiSearch', 'postMessage'), store.serves('pauseAgents'), store.serves('setMyLanguage')]).toEqual([true, false, false])
   })
 })

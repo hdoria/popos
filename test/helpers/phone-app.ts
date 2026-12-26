@@ -382,7 +382,11 @@ export interface PhoneApp {
   };
   Snapshot: PhoneDecoder<{
     conversations: { id: string; isChannel: boolean }[];
-    served: { methods: Set<string> | null };
+    served: {
+      all: (...need: string[]) => boolean;
+      has: (area: "memory" | "routines" | "skills" | "wiki") => boolean;
+      methods: Set<string> | null;
+    };
   }>;
   Store: new (
     server: { id: string; origin: string; pin: null },

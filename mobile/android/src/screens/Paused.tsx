@@ -36,7 +36,7 @@ export function AgentsPaused() {
       >
         {t("Agentes pausados")}
       </Text>
-      {store.isAdmin ? (
+      {store.isAdmin && store.serves("pauseAgents") ? (
         <Pressable
           accessibilityRole="button"
           onPress={() => store.launch(() => store.setPaused(false))}
