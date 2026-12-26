@@ -220,8 +220,6 @@ struct RootView: View {
         }
         // [[Wiki]] links, in a reply or a page, open that page in this tab.
         .environment(\.openURL, OpenURLAction { url in
-            // A site an agent runs on the server: through the server, signed in.
-            if let page = store.reachable(url) { store.page = page; return .handled }
             switch TextLink.decide(url, server: store.server.origin) {
             case .wiki(let title): open(.wiki(title), in: i)
             case .chat(let id): if store.conversation(id) != nil { open(.chat(id), in: i) }
@@ -273,6 +271,7 @@ struct RootView: View {
         case .wikiReview: WikiReviewScreen()
         case .advanced: AdvancedScreen()
         case .people: PeopleScreen()
+        case .computers: ComputersScreen()
         case .wikiSources: WikiSourcesScreen()
         case .wikiSchema: WikiSchemaScreen()
         case .wikiHistory(let t): WikiHistoryScreen(title: t)
@@ -328,7 +327,7 @@ struct MoreScreen: View {
                     link(.routines, String(localized: "Rotinas"), "clock.arrow.circlepath", String(localized: "\(store.routines.filter(\.enabled).count) ligadas"))
                     link(.memory, String(localized: "Memória"), "brain.head.profile", "\(store.memories.filter { $0.state == "active" }.count)")
                     link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.library.active.count)")
-                    let approvals = store.pendingApprovals.count + store.proposedMemories().count
+                    let approvals = store.pendingApprovals.count + store.proposals().count
                     link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", approvals == 0 ? "" : String(localized: "\(approvals) esperando"))
                 }
                 // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.
@@ -340,6 +339,7 @@ struct MoreScreen: View {
                                 link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", "\(store.connectors.filter { $0.status == "connected" }.count)/\(store.connectors.count)")
                             }
                             link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")
+                            if store.managesComputers { link(.computers, String(localized: "Computador dos agentes"), "desktopcomputer", "") }
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
                             if store.serves("updateSettings") { link(.settings, String(localized: "Configurações"), "gearshape.fill", "") }
                             if AdvancedSections(store).any { link(.advanced, String(localized: "Contas e integrações"), "key.fill", "") }

@@ -29,7 +29,7 @@ export type Route =
   | { readonly kind: 'people' }
   | { readonly kind: 'autonomy' }
   | { readonly kind: 'actionRules' }
-  | { readonly kind: 'browser'; readonly agentId: string }
+  | { readonly kind: 'computers' }
 
 /** Kotlin's constructors: `Route.Chat(id)`, `Route.Org`… */
 export const Route = {
@@ -57,7 +57,7 @@ export const Route = {
   People: { kind: 'people' } as Route,
   Autonomy: { kind: 'autonomy' } as Route,
   ActionRules: { kind: 'actionRules' } as Route,
-  Browser: (agentId: string): Route => ({ kind: 'browser', agentId }),
+  Computers: { kind: 'computers' } as Route,
 
   /** A conversation or a thread: their own bottom (the composer), no tab bar. */
   isConversation(r: Route | null | undefined): boolean {
