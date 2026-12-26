@@ -62,9 +62,9 @@
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   let said = false;
-  // What the browser said that arrived.
+  // What the browser said that it lost.
   /** @type {WeakSet<EventTarget>} */
-  const came = new WeakSet();
+  const lost = new WeakSet();
 
   // The app's own script, which fails with any file it imports, and the bridge
   // it talks to the server through. An extension or a proxy may put others in
@@ -109,23 +109,26 @@
       return false;
     }
   };
-  // The files the page names ahead, asked for again before it loads. A browser
-  // may keep that it lost one, and lose it again in each new load without
-  // asking the network: WebKit does. Whole, so that the new load finds them in
-  // the browser, and only those that didn't come: on a slow network, all of them
-  // again would take far longer than the one that was lost.
+  // The lost files that the page names ahead, asked for again before it loads.
+  // WebKit kept that it lost one, and lost it again in each new load without
+  // asking the network (webkit.org/b/270357, mended in October 2026). Whole, so
+  // that the new load finds them in the browser. The others may still be on
+  // their way, and on a slow network asking for them too would hold all back.
   /** @type {() => Promise<boolean>} */
   const bringLost = async () => {
     /** @type {NodeListOf<HTMLLinkElement>} */
     const ahead = document.querySelectorAll("link[rel=modulepreload]");
     const files = await Promise.allSettled(
       [...ahead]
-        .filter((link) => !came.has(link))
+        .filter((link) => lost.has(link))
         .map(async ({ href }) => {
           const file = await fetch(href, {
             cache: "reload",
             signal: AbortSignal.timeout(ANSWER_MS),
           });
+          if (!file.ok) {
+            throw new Error(`${file.status} for ${href}`);
+          }
           await file.arrayBuffer();
         })
     );
@@ -186,7 +189,7 @@
     }
     asking = true;
     clearTimeout(timer);
-    // Without one of the files the page loads all the same, unless the network
+    // Without one of the files the page loads all the same, unless the server
     // went away again meanwhile.
     if (
       (await isServerThere()) &&
@@ -211,6 +214,9 @@
   document.addEventListener(
     "error",
     ({ target }) => {
+      if (target !== null) {
+        lost.add(target);
+      }
       if (known || !isNeeded(target)) {
         return;
       }
@@ -236,9 +242,6 @@
   document.addEventListener(
     "load",
     ({ target }) => {
-      if (target !== null) {
-        came.add(target);
-      }
       if (known || !isNeeded(target) || target.type !== "module") {
         return;
       }

@@ -44,6 +44,7 @@ let ahead: string[] = [];
 let bring: (file: string, signal: AbortSignal) => Promise<void> = async () => {
   await Promise.resolve();
 };
+let fileAnswer: () => { ok: boolean } = () => ({ ok: true });
 // What the page asked the network for, and its loads, in order.
 let order: string[] = [];
 // How long each load before this one lasted, and when this one began.
@@ -109,9 +110,9 @@ const loseForGood = async (lose: () => void): Promise<number[]> => {
 const loseApp = (): void => {
   tell("error", APP);
 };
-// The browser says that one named ahead is there.
-const come = (file: string): void => {
-  for (const hear of told.load ?? []) {
+// The browser says that it lost one named ahead.
+const loseAhead = (file: string): void => {
+  for (const hear of told.error ?? []) {
     hear({ target: page.querySelector(`link[href="${file}"]`) });
   }
 };
@@ -141,6 +142,7 @@ const network = async (
   order.push(`${init.cache ?? "default"} ${url}`);
   // The answer begins before the file is all there.
   return {
+    ...fileAnswer(),
     arrayBuffer: async () => {
       await bring(url, init.signal);
       order.push(`whole ${url}`);
@@ -161,6 +163,7 @@ beforeEach(() => {
   bring = async () => {
     await Promise.resolve();
   };
+  fileAnswer = () => ({ ok: true });
   answer = () => ({ ok: true });
   vi.stubGlobal("HTMLScriptElement", FakeScript);
   vi.stubGlobal("navigator", { language: "en-US" });
@@ -300,8 +303,8 @@ describe("a file the app needs to open, lost by the network", () => {
   });
 });
 
-// A browser may keep that it lost one, and lose it again in each new load
-// without asking the network: WebKit does.
+// WebKit kept that it lost one, and lost it again in each new load without
+// asking the network (webkit.org/b/270357).
 describe("the files the page names ahead", () => {
   beforeEach(() => {
     ahead = [PART, OTHER_PART];
@@ -309,13 +312,13 @@ describe("the files the page names ahead", () => {
     order = [];
   });
 
-  it("asks the network for what didn't come, whole, and only then loads the page", async () => {
+  it("asks the network for the one that was lost, whole, and only then loads the page", async () => {
     bring = async () => {
       await new Promise((resolve) => {
         setTimeout(resolve, 3000);
       });
     };
-    come(OTHER_PART);
+    loseAhead(PART);
     tell("error", APP);
     await vi.advanceTimersByTimeAsync(1000);
     expect(order).toStrictEqual(["server", `reload ${PART}`]);
@@ -328,19 +331,35 @@ describe("the files the page names ahead", () => {
     ]);
   });
 
-  it("asks for one that came after the app was lost no more than for the others", async () => {
+  it("asks for one lost after the app was", async () => {
     tell("error", APP);
-    come(OTHER_PART);
+    loseAhead(OTHER_PART);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(order).toContain(`reload ${PART}`);
-    expect(order).not.toContain(`reload ${OTHER_PART}`);
+    expect(order).toStrictEqual([
+      "server",
+      `reload ${OTHER_PART}`,
+      `whole ${OTHER_PART}`,
+      "load",
+    ]);
+  });
+
+  // Asked for twice, on a slow network, none of them would come in time.
+  it("leaves alone those that came or are on their way", async () => {
+    tell("error", BRIDGE);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(order).toStrictEqual(["server", "load"]);
   });
 
   it("loads the page without the one that never comes, five times and no more", async () => {
     bring = async () => {
       await Promise.reject(new TypeError("Failed to fetch"));
     };
-    await expect(loseForGood(loseApp)).resolves.toStrictEqual(WAITS);
+    await expect(
+      loseForGood(() => {
+        loseAhead(PART);
+        loseApp();
+      })
+    ).resolves.toStrictEqual(WAITS);
     expect(said()).toContain(LOST);
   });
 
@@ -357,6 +376,7 @@ describe("the files the page names ahead", () => {
         signal.addEventListener("abort", reject);
       });
     };
+    loseAhead(PART);
     tell("error", APP);
     await vi.advanceTimersByTimeAsync(5999);
     expect(order).not.toContain("load");
@@ -364,24 +384,41 @@ describe("the files the page names ahead", () => {
     expect(order.at(-1)).toBe("load");
   });
 
-  it("stays when the network goes while they come, and loads once it is back", async () => {
-    bring = async () => {
-      answer = () => "none";
-      await Promise.reject(new TypeError("Failed to fetch"));
-    };
-    tell("error", APP);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(order).not.toContain("load");
-    answer = () => ({ ok: true });
-    bring = async () => {
-      await Promise.resolve();
-    };
-    await vi.advanceTimersByTimeAsync(16_000);
-    expect(order.filter((what) => what === "load")).toHaveLength(1);
-  });
+  it.each<[string, Answer, () => { ok: boolean }]>([
+    [
+      "the network goes",
+      "none",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+    [
+      "the server goes from behind its proxy",
+      { status: 502 },
+      () => ({ ok: false }),
+    ],
+  ])(
+    "stays when %s while they come, and loads once it is back",
+    async (_name, after, given) => {
+      fileAnswer = () => {
+        answer = () => after;
+        return given();
+      };
+      loseAhead(PART);
+      tell("error", APP);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(order).toContain(`reload ${PART}`);
+      expect(order).not.toContain("load");
+      answer = () => ({ ok: true });
+      fileAnswer = () => ({ ok: true });
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(order.filter((what) => what === "load")).toHaveLength(1);
+    }
+  );
 
   it("are left alone while the server doesn't answer", async () => {
     answer = () => "none";
+    loseAhead(PART);
     tell("error", APP);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(new Set(order)).toStrictEqual(new Set(["server"]));
