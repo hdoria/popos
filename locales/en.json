@@ -8869,7 +8869,7 @@
   "ui.teamHistory.destinationRefused": "{by, select, agent {asked {agent}, and the server stopped it from reaching {destination}} routine {had a routine run in their name: the server stopped {agent} from reaching {destination}} other {tried to reach {destination}, and the server stopped it}}{hasService, select, true { (service: {service})} other {}}",
   "ui.teamHistory.webRead": "asked {agent}, which went to read a page on {destination}",
   "ui.teamHistory.webSearch": "asked {agent}, which searched the web with {service}",
-  "ui.teamHistory.webSearchKey": "{change, select, connected {let agents search the web with {service}} replaced {replaced the {service} key} checked {checked the {service} key} other {removed the {service} key}}",
+  "ui.teamHistory.webSearchKey": "{change, select, connected {connected {service} for agents to search the web} replaced {replaced the {service} key} checked {checked the {service} key} other {removed the {service} key}}",
   "ui.teamHistory.connectedComputer": "connected the computer {name}",
   "ui.teamHistory.removedComputer": "removed the computer {name}",
   "ui.teamHistory.computerAccess": "{level, select, on {let {agent} use the computer} other {stopped {agent} from using the computer}}",
