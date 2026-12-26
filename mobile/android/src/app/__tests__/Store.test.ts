@@ -172,6 +172,32 @@ describe('the replies', () => {
   })
 })
 
+test('what was asked for before signing out does not reach the next session', async () => {
+  const late: Record<string, (body: Json) => void> = {}
+  const others = line.call
+  line.call = (method, params) => {
+    const answer = others(method, params)
+    return method === 'agentReplies' || method === 'inbox' ? new Promise((bring) => { late[method] = bring }) : answer
+  }
+  store.opened('c')
+  await news({ type: 'inbox' })
+  expect(Object.keys(late).sort()).toEqual(['agentReplies', 'inbox'])
+  const old = { ...late }
+
+  await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+  expect(store.phase).toBe('signedOut')
+  line.call = others
+  server.replies = [reply('new', 'running')]
+  server.inbox = inbox('q-new')
+  await line.hear({ kind: 'hello', client: 'y' })
+  await settled()
+  old.agentReplies!([reply('old', 'running')])
+  old.inbox!(inbox('q-old'))
+  await settled()
+  expect(store.goingReplies('c', null).map((r) => r.id)).toEqual(['new'])
+  expect(waiting()).toEqual(['q-new'])
+})
+
 describe('a reply while it is written', () => {
   const writing = (draft?: string): Json => reply('r1', 'running', draft === undefined ? {} : { draft })
   const told = (...replies: Json[]): Promise<void> => news({ type: 'agent_replies', conversationId: 'c', replies })
