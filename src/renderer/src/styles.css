@@ -19135,6 +19135,10 @@ button.agent-card__now:hover {
   .main > .page > .page__scroll > .page-body > .tabs {
     top: var(--under-menu);
   }
+  /* With a call or a notice above the page, the button is over that. */
+  .main > :is(.call-stage, .email-banner, .server-wait:has(> p)) ~ .page > .page__scroll:has(> .page-body > .tabs) {
+    --under-menu: 0px;
+  }
 }
 /* Four tabs side by side on the narrowest phones. */
 @media (max-width: 360px) {

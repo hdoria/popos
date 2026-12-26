@@ -6,17 +6,33 @@ import { parseHTML } from "linkedom";
 import { chromium } from "playwright";
 import type { Browser, Page as View } from "playwright";
 import type { ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { InHub } from "../src/renderer/src/components/hub-context";
 import { inLang, L } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
 
-// The app's components read them as they load.
-const dom = parseHTML("<!doctype html><html></html>");
-Object.assign(globalThis, { document: dom.document, window: dom.window });
+// Where the app's components are drawn, to be measured in the browser as they come out.
+const dom = parseHTML("<!doctype html><html><body></body></html>");
+Object.assign(globalThis, {
+  document: dom.document,
+  HTMLElement: dom.HTMLElement,
+  Node: dom.Node,
+  window: dom.window,
+});
+const { flushSync } = await import("react-dom");
+const { createRoot } = await import("react-dom/client");
 const { Page, Tabs } = await import("../src/renderer/src/components/Pages");
+const drawn = (what: ReactNode): string => {
+  const at = dom.document.createElement("div");
+  const root = createRoot(at);
+  flushSync(() => {
+    root.render(what);
+  });
+  const { innerHTML } = at;
+  root.unmount();
+  return innerHTML;
+};
 
 const read = (path: string): Buffer =>
   readFileSync(new URL(`../${path}`, import.meta.url));
@@ -92,6 +108,15 @@ const hubPage = (): ReactNode => (
   </section>
 );
 
+const noticedPage = (): ReactNode => (
+  <>
+    <div className="server-wait">
+      <p>The server is slow to answer.</p>
+    </div>
+    {agentPage()}
+  </>
+);
+
 const BROWSER = "a browser";
 const NOTCHED = "a phone with a notch";
 const MAC = "a Mac's window";
@@ -116,7 +141,7 @@ const open = async (
   }
   const notch = where === NOTCHED ? 59 : 0;
   const style = css.replaceAll("env(safe-area-inset-top)", `${notch}px`);
-  const shown = inLang(lang, () => renderToStaticMarkup(main()));
+  const shown = inLang(lang, () => drawn(main()));
   await view.setContent(`<!doctype html>${openingFor(where, width)}
     <style>${fonts}${style} * { animation: none !important }</style>
     <div id="root"><div class="app"><button class="mobile-nav">Menu</button><aside class="sidebar"></aside>
@@ -220,6 +245,18 @@ describe.skipIf(!browser)("the tabs of a page on a phone", () => {
       // On a Mac, it is as far to the right as the first of these.
       seen.delete("mobile-nav");
       expect([...seen]).toStrictEqual(["page__scroll"]);
+      // What stands there is of the page's own color, so nothing shows through.
+      const [band, paper] = await view.evaluate(() =>
+        [
+          getComputedStyle(
+            document.querySelector(".page__scroll") ?? document.body,
+            "::before"
+          ),
+          getComputedStyle(document.querySelector(".main") ?? document.body),
+        ].map(({ backgroundColor }) => backgroundColor)
+      );
+      expect(band).toMatch(/^rgb\(/u);
+      expect(band).toBe(paper);
       await view.close();
     }
   );
@@ -270,12 +307,15 @@ describe.skipIf(!browser)("the tabs of a page elsewhere", () => {
   it.each([
     ["on a computer", 1280, agentPage],
     ["in a hub, below its head", 390, hubPage],
+    ["on a phone, below a notice", 390, noticedPage],
   ] as const)("stay at the page's very top %s", async (_, width, main) => {
     const view = await open(width, BROWSER, { main });
     await scrollTo(view, 600);
     const bar = await box(view, ".tabs");
     const page = await box(view, ".page__scroll");
+    const menu = await box(view, ".mobile-nav");
     expect(bar.top).toBe(page.top);
+    expect(apart(bar, menu)).toBeTruthy();
     await view.close();
   });
 });
