@@ -105,5 +105,9 @@ describe("what a page shows when its test fails", () => {
 
   it("takes the app's sentence out of a notice that says more", () => {
     expect(shown(`Ana Ficticia: ${NO_ANSWER}`)).toBe(`/: … ${NO_ANSWER}`);
+    // With the button inside it, as the history of People and roles says it.
+    expect(shown("Não deu pra carregar agora. Tentar de novo")).toBe(
+      "/: … Não deu pra carregar agora."
+    );
   });
 });

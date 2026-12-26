@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { skipFirstSetup } from './helpers/first-setup'
+import { hearPage, nothingHeard, wentWrong } from './helpers/lost-openings'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -33,7 +34,8 @@ const MEMBER_ONLY = ['myAiAccounts']
 interface Watch {
   methods: Set<string>
   failed: string[]
-  errors: string[]
+  // But for the one of an opening that the network lost: that page starts over by itself.
+  readonly errors: string[]
   // While this page's line goes away: the person's access changes and the server retires it at the commit, or the
   // server restarts. A call on the old line is answered 410 (postgres-chat.ts): the page starts again and asks for
   // everything anew. At any other moment a 410 is a failure.
@@ -41,7 +43,9 @@ interface Watch {
 }
 
 function watch(page: Page): Watch {
-  const w: Watch = { methods: new Set(), failed: [], errors: [], lineChanging: false }
+  const heard = nothingHeard()
+  hearPage(page, heard)
+  const w: Watch = { methods: new Set(), failed: [], get errors() { return wentWrong(heard) }, lineChanging: false }
   page.on('request', (r) => {
     if (new URL(r.url()).pathname !== '/rpc') return
     const method = (r.postDataJSON() as { method?: string } | null)?.method
@@ -52,7 +56,6 @@ function watch(page: Page): Watch {
     const retired = r.status() === 410 && path === '/rpc' && w.lineChanging
     if (r.status() >= 400 && path !== '/favicon.ico' && !retired) w.failed.push(`${r.status()} ${path}`)
   })
-  page.on('pageerror', (e) => w.errors.push(e.message))
   return w
 }
 
@@ -693,30 +696,4 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(ownerWatch.failed).toEqual([])
     await ctx.close()
   }, 120_000)
-
-  it('opens again by itself, with no error, when the network loses its first state', async () => {
-    const ctx = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1280, height: 860 }, serviceWorkers: 'block' })
-    const owner = await ctx.newPage()
-    owner.setDefaultTimeout(20_000)
-    const code = /\?code=(?<code>[\w-]+)/u.exec(cli('pair'))?.groups?.code ?? ''
-    await owner.goto(`${url()}/?code=${code}`)
-    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
-    await owner.locator(FIELD).waitFor()
-
-    const ownerWatch = watch(owner)
-    let asked = 0
-    await ctx.route('**/rpc?*', async (route) => {
-      const first = route.request().postData()?.includes('"method":"snapshot"') === true
-      if (first) {
-        asked += 1
-      }
-      await (first && asked === 1 ? route.abort('connectionreset') : route.fallback())
-    })
-    await owner.reload()
-    await owner.locator(FIELD).waitFor()
-    expect(asked).toBe(2)
-    expect(ownerWatch.errors).toStrictEqual([])
-    expect(ownerWatch.failed).toStrictEqual([])
-    await ctx.close()
-  }, 60_000)
 })

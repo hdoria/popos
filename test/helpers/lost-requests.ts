@@ -144,7 +144,7 @@ const lookAt = async (page: Page): Promise<string> => {
 
 const watch = async (): Promise<void> => {
   const { _electron: electron, chromium } = await import("playwright");
-  // In the order they opened in the test, from 1.
+  // In the order they opened, from 1: any that a test before left open first.
   let pages: Page[] = [];
   const lost: { at: number; what: string }[] = [];
   const numberOf = (request: Request): string => {
@@ -157,6 +157,8 @@ const watch = async (): Promise<void> => {
     }
   };
   const listen = (context: BrowserContext): void => {
+    // The desktop app's window is there already.
+    pages.push(...context.pages());
     context.on("page", (page) => {
       pages.push(page);
     });
@@ -199,13 +201,14 @@ const watch = async (): Promise<void> => {
         page.isClosed() ? [] : [`page ${String(i + 1)}  ${await lookAt(page)}`]
       )
     );
+    // None, when the test closed them on its way out.
+    const shown = screens.flat();
     // oxlint-disable-next-line no-console -- this is for whoever reads the failed run
     console.error(
       [
         `Requests the pages lost in this test: ${String(lost.length)}${lost.length > SHOWN ? `, the last ${String(SHOWN)} here` : ""}`,
         ...lines,
-        "What the pages still open showed:",
-        ...screens.flat(),
+        ...(shown.length === 0 ? [] : ["What its pages showed:", ...shown]),
       ].join("\n")
     );
   });
