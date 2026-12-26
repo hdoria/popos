@@ -13,6 +13,8 @@ export type PendingSend = MediaDraft & {
   created: number
   state: 'queued' | 'sending' | 'failed'
 }
+/** What is here now, for the next time the app opens without a line. */
+export type Kept = Pick<Snapshot, 'you' | 'people' | 'agents' | 'conversations' | 'served'> & { readonly messages: Iterable<Message> }
 const directory = (id: string) => new Directory(Paths.document, 'tucano-offline', id)
 export function eraseOffline(id: string) {
   const folder = directory(id)
@@ -65,12 +67,10 @@ export class Offline {
     if (file.exists) file.delete()
   }
   private key(chat: string, thread: string | null) {
-    return (
-      'media-' +
-      encodeURIComponent(JSON.stringify([chat, thread]))
-        .replaceAll('_', '%5F')
-        .replaceAll('%', '_')
-    )
+    return this.named(JSON.stringify([chat, thread]))
+  }
+  private named(key: string) {
+    return 'media-' + encodeURIComponent(key).replaceAll('_', '%5F').replaceAll('%', '_')
   }
   draft(chat: string, thread: string | null): MediaDraft {
     const key = this.key(chat, thread)
@@ -107,6 +107,13 @@ export class Offline {
   discard(item: PendingSend) {
     this.remove('send-' + item.id)
     this.pending = this.pending.filter((p) => p.id !== item.id)
+  }
+  /** This person lost a conversation: nothing kept for it stays. One being sent ends where it is (Store.flushQueue). */
+  leave(chat: string) {
+    const mine = this.named(JSON.stringify([chat]).slice(0, -1) + ',')
+    for (const key of [...this.media.keys()]) if (key.startsWith(mine)) this.media.delete(key)
+    for (const file of this.folder.exists ? this.folder.list() : []) if (file instanceof File && file.name.startsWith(mine)) file.delete()
+    for (const item of this.pending) if (item.conversation === chat && item.state !== 'sending') this.discard(item)
   }
   reset() {
     this.pending = []
@@ -148,7 +155,15 @@ export class Offline {
       return null
     }
   }
-  cache(s: Snapshot) {
+  /** When it can't be written, the one from before goes: what left since would still be in it. */
+  cache(s: Kept) {
+    try {
+      this.keep(s)
+    } catch {
+      this.remove('recent')
+    }
+  }
+  private keep(s: Kept) {
     // Only enough to read recent conversations. No account settings, credentials or tool arguments.
     const messages = Array.from(s.messages)
       .sort((a, b) => b.at - a.at)

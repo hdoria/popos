@@ -1,57 +1,11 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { Offline, eraseOffline } from '../../app/Offline'
+import { disk } from '../../app/__tests__/phone'
 import { Snapshot } from '../Models'
 
-const disk = vi.hoisted(() => new Map<string, string>())
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { multiRemove: async () => {} } }))
-vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
-vi.mock('expo-file-system', () => {
-  class Directory {
-    path: string
-    constructor(...path: string[]) {
-      this.path = path.join('/')
-    }
-    get exists() {
-      return this.list().length > 0
-    }
-    create() {}
-    list() {
-      return [...disk.keys()]
-        .filter((p) => p.startsWith(this.path + '/'))
-        .map((p) => new File(this, p.slice(this.path.length + 1)))
-    }
-    delete() {
-      for (const f of this.list()) f.delete()
-    }
-  }
-  class File {
-    constructor(
-      public folder: Directory,
-      public name: string,
-    ) {}
-    get path() {
-      return this.folder.path + '/' + this.name
-    }
-    get exists() {
-      return disk.has(this.path)
-    }
-    writeSync(value: string) {
-      disk.set(this.path, value)
-    }
-    textSync() {
-      return disk.get(this.path)
-    }
-    moveSync(other: File) {
-      other.writeSync(this.textSync()!)
-      this.delete()
-      this.name = other.name
-    }
-    delete() {
-      disk.delete(this.path)
-    }
-  }
-  return { File, Directory, Paths: { document: 'doc' } }
-})
+vi.mock('@react-native-async-storage/async-storage', () => import('../../app/__tests__/phone'))
+vi.mock('expo-crypto', () => import('../../app/__tests__/phone'))
+vi.mock('expo-file-system', () => import('../../app/__tests__/phone'))
 
 const media = { images: [], docs: [{ size: 3, mime: 'text/plain', name: 'nota.txt', data: 'YWJj', thumbnail: null }] }
 beforeEach(() => disk.clear())

@@ -45,7 +45,7 @@ final class Store {
                 skillBook.left()
                 drafts.removeAll()
                 openDrafts.removeAll()
-                index = MessageIndex()
+                history.clear()
                 // The same book: a new one starts its clock over, and a read from before would pass for a later one.
                 replyBook.open(ReplyAccess(available: false, paused: false))
                 for shelf in shelves.allObjects { shelf.forget() }
@@ -93,12 +93,15 @@ final class Store {
     @ObservationIgnored private var withdrawn: Set<Listed> = []
     /// The server said something changed while a snapshot was on its way, which may be from before it.
     @ObservationIgnored private var newsMeanwhile = false
+    /// What an access took while a snapshot was on its way, which may be from before it.
+    @ObservationIgnored private var accessMeanwhile: AgentAccess?
     var inbox: Inbox? // nil: an older server
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
     // The messages, read only through `revision`: their changes come together at most ten times
     // a second (bump). The screens stay still while agents write.
-    @ObservationIgnored private var index = MessageIndex()
-    private var stored: [String: Message] { index.messages }
+    @ObservationIgnored private var history = History()
+    private var index: MessageIndex { history.index }
+    private var stored: [String: Message] { history.messages }
     var messages: [String: Message] { _ = revision; return stored }
     private(set) var revision = 0 // goes up with every change to the messages, for the lists that read them
     @ObservationIgnored private var bumping = false
@@ -116,8 +119,7 @@ final class Store {
     /// and while the app is away.
     @ObservationIgnored private(set) var drafts: [String: String] = [:]
     /// Conversations whose whole history is here (the snapshot brings only the latest).
-    private var cursors: [String: Double] = [:]
-    private(set) var wholeHistory: Set<String> = []
+    var wholeHistory: Set<String> { _ = revision; return history.whole }
     @ObservationIgnored private var reloading: Task<Void, Never>? // the snapshot on its way, for whoever asks meanwhile
     var problem: String? // an action that didn't go through, for a banner
     var notice: String? // something that went well, for a moment
@@ -138,7 +140,7 @@ final class Store {
             people = cached.people
             you = cached.you
             served = cached.served
-            index = MessageIndex(Dictionary(cached.messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 }))
+            history.restore(cached.messages)
         }
     }
 
@@ -154,7 +156,7 @@ final class Store {
         }
         offline.restore(draft, key: key)
         draft.mediaChanged = { [weak self, weak draft] in
-            guard let self, let draft, !self.stopped, self.phase != .signedOut else { return }
+            guard let self, let draft, !self.stopped, self.phase != .signedOut, !self.history.gone(conversationId) else { return }
             do { try self.offline.save(draft, key: key) }
             catch { self.problem = String(localized: "Estes anexos só estão salvos nesta sessão.") }
         }
@@ -164,7 +166,7 @@ final class Store {
 
     private func keepDraft(_ text: String, _ conversationId: String, thread: String?) {
         let key = conversationId + "|" + (thread ?? "")
-        guard !stopped && phase != .signedOut else { return }
+        guard !stopped && phase != .signedOut && !history.gone(conversationId) else { return }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
         guard drafts[key] != value else { return }
         drafts[key] = value
@@ -275,46 +277,27 @@ final class Store {
 
     private func takeSnapshot() async {
         newsMeanwhile = false
+        accessMeanwhile = nil
         withdrawn = []
+        let asked = history.asking()
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, phase != .signedOut else { return }
             settings = snap.settings
             served = snap.served
-            agentAccess = snap.agentAccess
+            let before = (conversations: conversations, messages: stored)
+            history.open(snap, asked: asked, keep: loaded)
+            agentAccess = accessMeanwhile ?? snap.agentAccess
             agents = snap.agents
-            conversations = snap.conversations
+            conversations = snap.conversations.filter { !history.gone($0.id) }
             approvals = snap.approvals
             memories = snap.memories
             connectors = snap.connectors
             skillBook.opened(snap.skills)
             isolatedComputers = snap.isolatedComputers
-            artifacts = snap.artifacts
+            artifacts = snap.artifacts.filter { !history.gone($0.conversationId) }
             computers = Dictionary(snap.computers.map { ($0.agentId, $0) }, uniquingKeysWith: { $1 })
             browsers = Dictionary(snap.browsers.map { ($0.agentId, $0) }, uniquingKeysWith: { $1 })
-            var fresh = Dictionary(snap.messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-            // A revived thread can predate the continuous window by years.
-            var bounds = snap.since ?? [:]
-            if snap.since == nil {
-                for m in snap.messages { bounds[m.conversationId] = min(bounds[m.conversationId] ?? .infinity, m.at) }
-            }
-            for m in stored.values where loaded && m.at < (bounds[m.conversationId] ?? -.infinity) && fresh[m.id] == nil {
-                fresh[m.id] = m
-            }
-            // Only join windows that share an item inside both continuous ranges.
-            // A reply from before either boundary cannot prove continuity.
-            var complete: Set<String> = snap.since == nil ? [] : Set(snap.conversations.map(\.id)).subtracting(bounds.keys)
-            if loaded, snap.since != nil {
-                for m in snap.messages {
-                    let chat = m.conversationId
-                    guard let start = bounds[chat], m.at >= start, stored[m.id] != nil else { continue }
-                    if wholeHistory.contains(chat) { complete.insert(chat) }
-                    else if let prior = cursors[chat], m.at >= prior { bounds[chat] = min(start, prior) }
-                }
-            }
-            cursors = bounds
-            wholeHistory = complete
-            index = MessageIndex(fresh)
             people = snap.people
             former = snap.former
             you = snap.you
@@ -330,8 +313,13 @@ final class Store {
                 routines = snap.routines
                 unsure.remove(.routines)
             }
-            replyBook.open(snap.replies, snap.atWork)
+            replyBook.open(ReplyAccess(available: agentAccess.answers, paused: snap.replies.paused), snap.atWork.filter { !history.gone($0.conversationId) })
             lives.removeAll()
+            // What an access took while this was on its way, or while there was no line, goes from the phone too.
+            for c in before.conversations where conversation(c.id) == nil {
+                clearPhone(c.id, Set(before.messages.values.filter { $0.conversationId == c.id }.map(\.id)))
+            }
+            if accessMeanwhile != nil, !agentAccess.manage { stopManaging() }
             replyNews += 1
             revision += 1
             invitesRevision += 1
@@ -342,7 +330,7 @@ final class Store {
                 Task { await readInbox() }
                 Task { await readRoutines() }
             }
-            try? offline.cache(snap)
+            keepCopy()
             flushQueue()
             registerPush()
         } catch Link.Failure.signedOut {
@@ -354,6 +342,9 @@ final class Store {
     }
 
     private func apply(_ e: Event) {
+        // Late news: neither an agent deleted for good nor what is in a conversation this person lost comes back.
+        if history.gone(e.content) { return }
+        if case .agent(let a) = e, onPostgres, Access.revives(agent(a.id), a) { return }
         if case .agent(let a) = e { skillBook.heard(e, was: agent(a.id)) } else { skillBook.heard(e) }
         switch e {
         case .message(let m):
@@ -370,14 +361,9 @@ final class Store {
                 artifacts.removeAll { $0.messageId == m.id }
                 readInboxAgain()
             }
-            // One from further back comes changed with its page.
-            if stored[m.id] != nil { take(m) }
+            if history.changed(m) { bump() }
         case .threadSummary(let id, let text, let at):
-            guard var root = stored[id], at > root.threadSummaryAt else { return }
-            root.threadSummary = text
-            root.threadSummaryAt = at
-            index.put(root)
-            bump()
+            if history.summed(id, text, at: at) { bump() }
         case .agent(let a):
             let before = agent(a.id)
             upsert(&agents, a)
@@ -389,19 +375,19 @@ final class Store {
             if let before, before.archived != a.archived { loadOpenReplies() }
         case .conversation(let c):
             let before = conversation(c.id)
+            history.told(c)
             upsert(&conversations, c)
+            if Access.comesBack(before, c) { readInboxAgain() }
             // This comes with every message and every read: only a change in who answers is worth another read.
             if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
             if before?.audienceLike(c) != true { withdrawRoutines { $0.conversationId == c.id } }
         case .conversationRemoved(let id):
-            conversations.removeAll { $0.id == id }
-            replyBook.forget(id)
+            lose(id)
+            keepCopy()
             withdrawRoutines { $0.conversationId == id }
             withdrawInbox()
-            repliesChanged(id)
-            if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
         case .messagesRemoved(let ids):
-            index.remove(ids)
+            history.removed(ids)
             bump()
         case .approval(let a): upsert(&approvals, a)
         case .routine(let r): upsert(&routines, r)
@@ -421,7 +407,12 @@ final class Store {
         case .workspacePicture(let picture): settings.workspacePicture = picture
         case .docs: readInboxAgain()
         case .wiki: wikiRevision += 1
-        case .invites: invitesRevision += 1
+        case .invites(let floor):
+            if let floor {
+                history.invited(floor)
+                bump()
+            }
+            invitesRevision += 1
         case .people(let list, let gone):
             people = list
             peopleRevision += 1
@@ -443,7 +434,12 @@ final class Store {
         // Only the row that shows the words redraws.
         case .agentDraft(let id, let replyId, let draft): if replyBook.wrote(id, replyId, draft) { showWords(id) }
         case .agentAccess(let access):
+            accessMeanwhile = access
             agentAccess = access
+            if !access.manage {
+                stopManaging()
+                keepCopy()
+            }
             replyBook.access.available = access.answers
             replyNews += 1
             loadOpenReplies()
@@ -458,8 +454,53 @@ final class Store {
     }
 
     private func take(_ m: Message) {
-        index.put(m)
+        history.heard(m)
         bump()
+    }
+
+    /// This person no longer reads a conversation: nothing of it stays on the screens.
+    private func lose(_ id: String) {
+        let messages = history.leave(id)
+        conversations.removeAll { $0.id == id }
+        let files = Access.files(artifacts, without: id, messages)
+        for a in artifacts where !files.contains(a) { fetched[a.path] = nil }
+        artifacts = files
+        replyBook.forget(id)
+        repliesChanged(id)
+        lives = lives.filter { $0.value.conversationId != id }
+        clearPhone(id, messages)
+        revision += 1
+        if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
+    }
+
+    /// …nor on the phone: what was being written there, what waited to go, and its notifications.
+    private func clearPhone(_ id: String, _ messages: Set<String>) {
+        let typed = Access.drafts(drafts.keys, of: id)
+        for key in Access.drafts(openDrafts.keys, of: id) {
+            openDrafts[key]?.clear()
+            openDrafts[key] = nil
+        }
+        for key in typed { drafts[key] = nil }
+        if !typed.isEmpty { UserDefaults.standard.set(drafts, forKey: draftsKey) }
+        offline.leave(id, drafts: typed + [id + "|"] + messages.map { id + "|" + $0 })
+        let server = server.id.uuidString
+        Task { await PushCenter.leave(server: server, conversation: id) }
+    }
+
+    /// This person lost it, and it hasn't come back.
+    func lost(_ conversationId: String) -> Bool { history.gone(conversationId) }
+
+    /// Without managing agents: the ones in test go, and of the others what only a manager reads.
+    private func stopManaging() {
+        guard onPostgres else { return }
+        let left = Access.withoutManaging(agents, conversations)
+        agents = left.agents
+        for id in left.lost { lose(id) }
+    }
+
+    /// What is here now, for the next time the app opens without a line.
+    private func keepCopy() {
+        offline.cache(you: you, people: people, agents: agents, conversations: conversations, messages: Array(stored.values), served: served)
     }
 
     private func upsert<T: Identifiable>(_ list: inout [T], _ item: T) where T.ID == String {
@@ -625,25 +666,19 @@ final class Store {
     /// Earlier messages of a conversation, from the server, before what's here. False when there are none.
     @discardableResult
     func loadOlder(_ conversationId: String, through: String? = nil) async -> Bool {
-        guard !wholeHistory.contains(conversationId) else { return false }
-        let here = stored.values.filter { $0.conversationId == conversationId }
-        let before = cursors[conversationId] ?? here.map(\.at).min() ?? Date().timeIntervalSince1970 * 1000
+        guard let asked = history.older(conversationId, now: Date().timeIntervalSince1970 * 1000) else { return false }
         do {
-            var params: [String: JSON] = ["conversationId": .string(conversationId), "before": .number(before)]
+            var params: [String: JSON] = ["conversationId": .string(conversationId), "before": .number(asked.before)]
             if let through { params["through"] = .string(through) }
-            guard case .object(let o)? = try await link.call("olderMessages", params),
-                  let page = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
-            for m in page where stored[m.id] == nil { index.put(m) }
-            let next: Double
-            if case .number(let since)? = o["since"] { next = since }
-            else { next = page.map(\.at).min() ?? 0 }
-            if next == 0 { wholeHistory.insert(conversationId) }
-            else if next < before { cursors[conversationId] = next }
-            else { throw URLError(.cannotParseResponse) }
+            let answer = try await link.call("olderMessages", params)
+            guard history.counts(asked) else { return false }
+            guard case .object(let o)? = answer, let page = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
+            let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
+            try history.join(asked, page, since: since)
             revision += 1
             return !page.isEmpty
         } catch {
-            problem = String(localized: "Não consegui trazer as mensagens anteriores.")
+            if history.counts(asked) { problem = String(localized: "Não consegui trazer as mensagens anteriores.") }
             return false
         }
     }
@@ -1004,6 +1039,8 @@ final class Store {
     func deleteConversation(_ id: String) async throws { try await request("deleteConversation", ["id": .string(id)]) }
 
     // summaries
+    /// A thread's summary isn't this person's to read: what it covers is from before people came in.
+    func hidesSummary(_ rootId: String) -> Bool { messageById(rootId).map(history.hidesSummary) ?? false }
     /// What the agents remember of a conversation's older part, or of a thread's, as it is now.
     func openSummary(_ conversationId: String, root: Message?) async throws -> OpenSummary {
         if let root {
@@ -1135,7 +1172,7 @@ final class Store {
     }
 
     private func notify(title: String, body: String, conversationId: String?) {
-        if let conversationId, muted.contains(conversationId) { return }
+        if let conversationId, muted.contains(conversationId) || history.gone(conversationId) { return }
         if UIApplication.shared.applicationState == .active, conversationId != nil, conversationId == openConversation { return }
         if UIApplication.shared.applicationState == .background && pushReady { return }
         let content = UNMutableNotificationContent()

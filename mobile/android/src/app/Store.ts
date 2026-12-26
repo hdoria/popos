@@ -3,7 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
-import { MessageIndex } from '../core/MessageIndex'
+import { comesBack, contentOf, filesWithout, revives, withoutManaging } from '../core/Access'
+import { History } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { Outgoing } from '../core/Outgoing'
 import {
@@ -168,7 +169,6 @@ export class Store {
     problem: null as string | null, // an action that didn't go through, for a banner
     notice: null as string | null, // something that went well, for a moment
     page: null as string | null, // a page of the server's to open in the app
-    wholeHistory: new Set<string>() as ReadonlySet<string>,
     revision: 0,
   }
 
@@ -203,7 +203,7 @@ export class Store {
       this.replyBook.open({ available: false, paused: false })
       for (const shelf of this.shelves) shelf.forget()
       this.loaded = false
-      this.index=new MessageIndex()
+      this.history.clear()
       this.drafts.clear()
     }
   }
@@ -251,8 +251,7 @@ export class Store {
   get page(): string | null { return this.s.page }
   set page(v: string | null) { this.set('page', v) }
   /** Conversations whose whole history is here (the snapshot brings only the latest). */
-  private cursors = new Map<string, number>()
-  get wholeHistory(): ReadonlySet<string> { return this.s.wholeHistory }
+  get wholeHistory(): ReadonlySet<string> { return this.history.whole }
   /** Bumped when messages change (not while a reply is written: that's its LiveText). */
   get revision(): number { return this.s.revision }
   private bumpRevision(): void { this.set('revision', this.s.revision + 1) }
@@ -260,8 +259,9 @@ export class Store {
   // The messages, read only through `revision`: a reply being written changes its own
   // LiveText, not every screen that lists messages; the other changes come together at most ten
   // times a second (bump). The screens stay still while agents write.
-  private index = new MessageIndex()
-  private get stored(): ReadonlyMap<string, Message> { return this.index.messages }
+  private readonly history = new History()
+  private get index(): History['here'] { return this.history.here }
+  private get stored(): ReadonlyMap<string, Message> { return this.history.messages }
   get messages(): ReadonlyMap<string, Message> { return this.stored }
   private lives = new Map<string, { readonly conversationId: string; readonly words: LiveText }>()
   private bumping = false
@@ -292,7 +292,7 @@ export class Store {
       this.s.people = cached.people
       this.s.you = cached.you
       this.s.served = cached.served
-      this.index = new MessageIndex(new Map(cached.messages.map(m => [m.id, m])))
+      this.history.restore(cached.messages)
     }
     this.prefsKey = `store-${server.id}`
     void this.loadDrafts()
@@ -340,7 +340,7 @@ export class Store {
         const ok=await this.send(item.text,item.conversation,item.thread,
           item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})))
         if(this.closed || !this.offline.pending.includes(item)) return
-        if(ok) this.offline.discard(item)
+        if(ok || this.history.gone(item.conversation)) this.offline.discard(item)
         else this.offline.setState(item,'failed')
         this.changed()
       }
@@ -354,7 +354,12 @@ export class Store {
       const text = await AsyncStorage.getItem(`${this.prefsKey}:drafts`)
       if (!text || this.closed || this.phase === 'signedOut') return
       const saved = JSON.parse(text) as Record<string, string>
-      for (const [k, v] of Object.entries(saved)) if (!this.drafts.has(k)) this.drafts.set(k, v)
+      for (const [k, v] of Object.entries(saved)) {
+        const id = k.slice(0, k.indexOf('|'))
+        // Lost while these were being read, or while the app was closed.
+        if (this.history.gone(id) || (this.loaded && this.conversation(id) === null)) continue
+        if (!this.drafts.has(k)) this.drafts.set(k, v)
+      }
     } catch {} finally {
       this.draftsLoaded = true
       this.changed()
@@ -365,12 +370,15 @@ export class Store {
     return this.drafts.get(`${conversationId}|${thread ?? ''}`) ?? ''
   }
   keepDraft(text: string, conversationId: string, thread: string | null): void {
-    if (this.closed || this.phase === 'signedOut') return
+    if (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId)) return
     const key = `${conversationId}|${thread ?? ''}`
     const value = text.trim().length > 0 ? text : null
     if ((this.drafts.get(key) ?? null) === value) return
     if (value === null) this.drafts.delete(key)
     else this.drafts.set(key, value)
+    this.saveDrafts()
+  }
+  private saveDrafts(): void {
     void AsyncStorage.setItem(`${this.prefsKey}:drafts`, JSON.stringify(Object.fromEntries(this.drafts))).catch(() => {})
   }
 
@@ -482,7 +490,7 @@ export class Store {
           return
         }
         if (!this.foreground && this.registeredToken != null) return
-        if (incoming.conversationId && this.muted.includes(incoming.conversationId)) return
+        if (incoming.conversationId && (this.muted.includes(incoming.conversationId) || this.history.gone(incoming.conversationId))) return
         void Notifications.post(this.server, incoming.title, incoming.body, incoming.conversationId, this.openConversation, this.foreground)
         break
       case 'response':
@@ -511,42 +519,27 @@ export class Store {
 
   private async takeSnapshot(): Promise<void> {
     this.newsMeanwhile = false
+    this.accessMeanwhile = null
     this.withdrawn.clear()
+    const asked = this.history.asking()
     try {
       const snap = await this.link.call('snapshot', Snapshot)
       if (this.closed || this.phase === 'signedOut') return
       this.s.settings = snap.settings
       this.s.served = snap.served
-      this.s.agentAccess = snap.agentAccess
+      this.history.open(snap, asked, this.loaded)
+      this.s.agentAccess = this.accessMeanwhile ?? snap.agentAccess
       this.s.agents = snap.agents
-      this.s.conversations = snap.conversations
+      const before = this.conversations
+      this.s.conversations = snap.conversations.filter((c) => !this.history.gone(c.id))
       this.s.approvals = snap.approvals
       this.s.memories = snap.memories
       this.s.connectors = snap.connectors
       this.skillBook.opened(snap.skills)
       this.s.isolatedComputers = snap.isolatedComputers
-      this.s.artifacts = snap.artifacts
+      this.s.artifacts = snap.artifacts.filter((a) => !this.history.gone(a.conversationId))
       this.s.computers = Object.fromEntries(snap.computers.map((c) => [c.agentId, c]))
       this.s.browsers = Object.fromEntries(snap.browsers.map((b) => [b.agentId, b]))
-      const fresh = new Map<string, Message>()
-      for (const m of snap.messages) fresh.set(m.id, m)
-      // Only the continuous window is a cursor. Older active threads are outliers.
-      const bounds = new Map(Object.entries(snap.since ?? {}))
-      if (!snap.since) for (const m of snap.messages) bounds.set(m.conversationId, Math.min(bounds.get(m.conversationId) ?? Infinity, m.at))
-      if (this.loaded) for (const m of this.stored.values()) if (!fresh.has(m.id) && m.at < (bounds.get(m.conversationId) ?? -Infinity)) fresh.set(m.id, m)
-      const complete = new Set(snap.since ? snap.conversations.map(c => c.id).filter(id => !bounds.has(id)) : [])
-      // Preserve previously loaded pages only with evidence that both continuous windows overlap.
-      if (this.loaded && snap.since) for (const m of snap.messages) {
-        const chat = m.conversationId
-        const start = bounds.get(chat)
-        if (start == null || m.at < start || !this.stored.has(m.id)) continue
-        const prior = this.cursors.get(chat)
-        if (this.wholeHistory.has(chat)) complete.add(chat)
-        else if (prior != null && m.at >= prior) bounds.set(chat, Math.min(start,prior))
-      }
-      this.cursors = bounds
-      this.s.wholeHistory = complete
-      this.index = new MessageIndex(fresh)
       this.s.people = snap.people
       this.s.former = snap.former
       this.s.you = snap.you
@@ -562,8 +555,11 @@ export class Store {
         this.s.routines = snap.routines
         this.unsure.delete(this.routineReads)
       }
-      this.replyBook.open(snap.replies, snap.atWork)
+      this.replyBook.open({ ...snap.replies, available: this.s.agentAccess.answers }, snap.atWork.filter((w) => !this.history.gone(w.conversationId)))
       this.lives.clear()
+      // What an access took while this was on its way, or while there was no line, goes from the phone too.
+      for (const c of before) if (this.conversation(c.id) === null) this.clearPhone(c.id)
+      if (this.accessMeanwhile !== null && !this.s.agentAccess.manage) this.stopManaging()
       this.s.revision++
       this.s.invitesRevision++
       this.loaded = true
@@ -574,7 +570,7 @@ export class Store {
         void this.readInbox()
         void this.readRoutines()
       }
-      try { this.offline.cache(snap) } catch { /* The connection remains usable without disk space. */ }
+      this.keepCopy()
       void this.flushQueue()
       this.registerPush()
     } catch (e) {
@@ -588,6 +584,8 @@ export class Store {
   }
 
   private apply(e: Event): void {
+    // Late news: neither an agent deleted for good nor what is in a conversation this person lost comes back.
+    if (this.history.gone(contentOf(e)) || (e.kind === 'agent' && this.onPostgres && revives(this.agent(e.agent.id), e.agent))) return
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
     switch (e.kind) {
       case 'message': {
@@ -606,17 +604,10 @@ export class Store {
           this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
           void this.readInbox()
         }
-        // One from further back comes changed with its page.
-        if (this.stored.has(m.id)) this.take(m)
+        if (this.history.changed(m)) this.bump()
         break
       }
-      case 'threadSummary': {
-        const root = this.stored.get(e.rootId)
-        if (!root || e.at <= root.threadSummaryAt) break
-        this.index.put(root.copy({ threadSummary: e.text, threadSummaryAt: e.at }))
-        this.bump()
-        break
-      }
+      case 'threadSummary': if (this.history.summed(e.rootId, e.text, e.at)) this.bump(); break
       case 'agent': {
         const before = this.agent(e.agent.id)
         this.agents = upsert(this.agents, e.agent, (x) => x.id)
@@ -631,21 +622,22 @@ export class Store {
       }
       case 'conversation': {
         const before = this.conversation(e.conversation.id)
+        this.history.told(e.conversation)
         this.conversations = upsert(this.conversations, e.conversation, (x) => x.id)
+        if (comesBack(before, e.conversation)) void this.readInbox()
         // This comes with every message and every read: only a change in who answers is worth another read.
         if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
         if (before?.audienceLike(e.conversation) !== true) this.withdrawRoutines((r) => r.conversationId === e.conversation.id)
         break
       }
       case 'conversationRemoved':
-        this.conversations = this.conversations.filter((c) => c.id !== e.id)
-        this.replyBook.forget(e.id)
+        this.lose(e.id)
+        this.keepCopy()
         this.withdrawRoutines((r) => r.conversationId === e.id)
         this.withdrawInbox()
-        if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(e.id)
         break
       case 'messagesRemoved':
-        this.index.remove(e.ids)
+        this.history.removed(e.ids)
         this.bump()
         break
       case 'approval': this.approvals = upsert(this.approvals, e.approval, (x) => x.id); break
@@ -664,7 +656,13 @@ export class Store {
       case 'workspacePicture': this.settings = this.settings.withPicture(e.picture); break
       case 'docs': void this.readInbox(); break
       case 'wiki': this.wikiRevision = this.wikiRevision + 1; break
-      case 'invites': this.set('invitesRevision', this.s.invitesRevision + 1); break
+      case 'invites':
+        if (e.summaryFloor !== null) {
+          this.history.invited(e.summaryFloor)
+          this.bump()
+        }
+        this.set('invitesRevision', this.s.invitesRevision + 1)
+        break
       case 'people':
         this.people = e.people
         if (e.former.length > 0) this.former = e.former
@@ -691,7 +689,12 @@ export class Store {
         if (this.replyBook.wrote(e.conversationId, e.replyId, e.draft)) this.showWords(e.conversationId)
         break
       case 'agentAccess':
+        this.accessMeanwhile = e.access
         this.s.agentAccess = e.access
+        if (!e.access.manage) {
+          this.stopManaging()
+          this.keepCopy()
+        }
         this.replyBook.available(e.access.answers)
         this.changed()
         this.loadOpenReplies()
@@ -705,8 +708,50 @@ export class Store {
   }
 
   private take(m: Message): void {
-    this.index.put(m)
+    this.history.heard(m)
     this.bump()
+  }
+
+  /** What an access took while a snapshot was on its way, which may be from before it. */
+  private accessMeanwhile: AgentAccess | null = null
+
+  /** This person no longer reads a conversation: nothing of it stays on the screens. */
+  private lose(id: string): void {
+    const messages = this.history.leave(id)
+    this.conversations = this.conversations.filter((c) => c.id !== id)
+    const files = filesWithout(this.artifacts, id, messages)
+    for (const a of this.artifacts) if (!files.includes(a)) this.fetched.delete(a.path)
+    this.artifacts = files
+    this.replyBook.forget(id)
+    this.showWords(id)
+    for (const [reply, l] of this.lives) if (l.conversationId === id) this.lives.delete(reply)
+    this.clearPhone(id)
+    this.bumpRevision()
+    if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(id)
+  }
+
+  /** …nor on the phone: what was being written there, what waited to go, and its notifications. */
+  private clearPhone(id: string): void {
+    let had = false
+    for (const key of [...this.drafts.keys()]) if (key.startsWith(`${id}|`)) had = this.drafts.delete(key)
+    if (had) this.saveDrafts()
+    try { this.offline.leave(id) } catch { this.problem = t('Não consegui remover o envio.') }
+    void Notifications.leave(this.server, id)
+  }
+
+  /** Without managing agents: the ones in test go, and of the others what only a manager reads. */
+  private stopManaging(): void {
+    if (!this.onPostgres) return
+    const { agents, lost } = withoutManaging(this.agents, this.conversations)
+    this.agents = agents
+    for (const id of lost) this.lose(id)
+  }
+
+  /** What is here now, for the next time the app opens without a line. */
+  private keepCopy(): void {
+    try {
+      this.offline.cache({ you: this.you, people: this.people, agents: this.agents, conversations: this.conversations, served: this.s.served, messages: this.stored.values() })
+    } catch { /* The connection remains usable without the disk. */ }
   }
 
   // MARK: what the screens read
@@ -868,22 +913,19 @@ export class Store {
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
   async loadOlder(conversationId: string, through?: string): Promise<boolean> {
-    if (this.wholeHistory.has(conversationId)) return false
-    const before = this.cursors.get(conversationId) ?? Date.now()
+    const asked = this.history.older(conversationId, Date.now())
+    if (asked === null) return false
     try {
-      const o = obj(await this.link.call('olderMessages', { conversationId, before, ...(through ? { through } : {}) }))
+      const o = obj(await this.link.call('olderMessages', { conversationId, before: asked.before, ...(through ? { through } : {}) }))
+      if (!this.history.counts(asked)) return false
       if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
       const page = Message.list(o.messages)
-      const next = num(o.since) ?? (page.length ? page.reduce((a, m) => Math.min(a, m.at), before) : 0)
-      if (next === 0) this.s.wholeHistory = new Set([...this.wholeHistory, conversationId])
-      else if (next < before) this.cursors.set(conversationId, next)
-      else throw new Error('Invalid cursor')
-      for (const m of page) if (!this.stored.has(m.id)) this.index.put(m)
+      this.history.join(asked, page, num(o.since) ?? null)
       this.bumpRevision()
       return page.length > 0
     } catch (e) {
       if (isCancel(e)) throw e
-      this.problem = t('Não consegui trazer as mensagens anteriores.')
+      if (this.history.counts(asked)) this.problem = t('Não consegui trazer as mensagens anteriores.')
       return false
     }
   }
@@ -1320,6 +1362,11 @@ export class Store {
   async deleteConversation(id: string): Promise<void> { await this.request('deleteConversation', { id }) }
 
   // summaries
+  /** A thread's summary isn't this person's to read: what it covers is from before people came in. */
+  hidesSummary(rootId: string): boolean {
+    const root = this.messageById(rootId)
+    return root !== null && this.history.hidesSummary(root)
+  }
   /** What the agents remember of a conversation's older part, or of a thread's, as it is now. */
   async openSummary(conversationId: string, root: Message | null): Promise<OpenSummary> {
     if (root !== null) {

@@ -10,8 +10,10 @@ struct LocalMedia: Codable {
     }
     let images: [Part]
     let docs: [Part]
+    var conversation: String? // whose draft it is: the file's name doesn't say
 
-    @MainActor init(_ draft: ChatDraft) {
+    @MainActor init(_ draft: ChatDraft, conversation: String? = nil) {
+        self.conversation = conversation
         images = draft.images.map { Part(name: $0.name, mime: $0.mime, data: $0.data) }
         docs = draft.docs.map { Part(name: $0.name, mime: nil, data: $0.data) }
     }
@@ -77,7 +79,7 @@ final class Offline {
         if draft.images.isEmpty && draft.docs.isEmpty {
             let url = folder.appending(path: name)
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-        } else { try write(JSONEncoder().encode(LocalMedia(draft)), name) }
+        } else { try write(JSONEncoder().encode(LocalMedia(draft, conversation: key.split(separator: "|").first.map(String.init))), name) }
     }
     func put(_ item: PendingSend) throws {
         try write(JSONEncoder().encode(item), "send-" + item.id.uuidString)
@@ -87,6 +89,18 @@ final class Offline {
     func discard(_ item: PendingSend) throws {
         try FileManager.default.removeItem(at: folder.appending(path: "send-" + item.id.uuidString))
         pending.removeAll { $0.id == item.id }
+    }
+    /// This person lost a conversation: nothing kept for it stays. One being sent ends where it is (flushQueue).
+    /// `drafts`: the keys its drafts may have, for the files from before each said whose it is.
+    func leave(_ conversation: String, drafts: [String]) {
+        let names = Set(drafts.map(mediaKey))
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.lastPathComponent.hasPrefix("media-") {
+            let mine = names.contains(file.lastPathComponent)
+                || (try? JSONDecoder().decode(LocalMedia.self, from: Data(contentsOf: file)))?.conversation == conversation
+            if mine { try? FileManager.default.removeItem(at: file) }
+        }
+        for item in pending where item.conversation == conversation && item.state != .sending { try? discard(item) }
     }
     func reset() { pending = [] }
     func chatPins() -> Set<String> {
@@ -108,9 +122,15 @@ final class Offline {
     func recent() -> Snapshot? {
         try? JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: folder.appending(path: "recent")))
     }
-    func cache(_ snap: Snapshot) throws {
+    /// What is here now, for the next time the app opens without a line. When it can't be written, the one from before
+    /// goes: what left since would still be in it.
+    func cache(you: String?, people: [Person], agents: [Agent], conversations: [Conversation], messages: [Message], served: Served) {
+        do { try keep(you, people, agents, conversations, messages, served) }
+        catch { try? FileManager.default.removeItem(at: folder.appending(path: "recent")) }
+    }
+    private func keep(_ you: String?, _ people: [Person], _ agents: [Agent], _ conversations: [Conversation], _ all: [Message], _ served: Served) throws {
         // Only the fields needed to read conversations. No credentials, settings or tool arguments.
-        let messages: [[String: Any]] = snap.messages.sorted { $0.at > $1.at }.prefix(300).map { message in
+        let messages: [[String: Any]] = all.sorted { $0.at > $1.at }.prefix(300).map { message in
             let author: [String: String]
             switch message.author {
             case .me: author = ["kind": "me"]
@@ -124,13 +144,13 @@ final class Offline {
                     "failed": message.failed, "asked": message.asked]
         }
         var data: [String: Any] = [
-            "messages": messages, "you": snap.you as Any,
-            "people": snap.people.map { ["id": $0.id, "name": $0.name, "role": $0.role] },
-            "agents": snap.agents.map { ["id": $0.id, "name": $0.name, "handle": $0.handle, "color": $0.color, "archived": $0.archived, "deleted": $0.deleted, "kind": $0.kind as Any] as [String: Any] },
-            "conversations": snap.conversations.map { ["id": $0.id, "name": $0.name, "kind": $0.kind, "members": $0.members] as [String: Any] }
+            "messages": messages, "you": you as Any,
+            "people": people.map { ["id": $0.id, "name": $0.name, "role": $0.role] },
+            "agents": agents.map { ["id": $0.id, "name": $0.name, "handle": $0.handle, "color": $0.color, "archived": $0.archived, "deleted": $0.deleted, "kind": $0.kind as Any] as [String: Any] },
+            "conversations": conversations.map { ["id": $0.id, "name": $0.name, "kind": $0.kind, "members": $0.members] as [String: Any] }
         ]
         // What it answers: offline, the app offers what it did.
-        if let methods = snap.served.methods { data["postgres"] = ["methods": Array(methods)] }
+        if let methods = served.methods { data["postgres"] = ["methods": Array(methods)] }
         try write(JSONSerialization.data(withJSONObject: data), "recent")
     }
 }
@@ -163,7 +183,7 @@ extension Store {
                     let files = item.media.docs.map { ["name": JSON.string($0.name), "data": .string($0.data.base64EncodedString())] }
                     let ok = await send(item.text, to: item.conversation, thread: item.thread, images: images, files: files)
                     guard !stopped, phase != .signedOut else { return }
-                    if ok { try offline.discard(item) }
+                    if ok || lost(item.conversation) { try offline.discard(item) }
                     else { item.state = .failed; try offline.put(item) }
                 }
             } catch { problem = error.localizedDescription }

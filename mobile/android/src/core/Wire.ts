@@ -166,8 +166,8 @@ export type Event =
   /** Someone joined, left or changed their name. */
   | { readonly kind: 'people'; readonly people: Person[]; readonly former: Person[] }
   | { readonly kind: 'personPicture'; readonly id: string; readonly picture: string | null }
-  /** An invite was made, taken back, renewed or used. */
-  | { readonly kind: 'invites' }
+  /** An invite was made, taken back, renewed or used. The first one says from when summaries may be read (Snapshot.summaryFloor). */
+  | { readonly kind: 'invites'; readonly summaryFloor: number | null }
   /** What waits on this person changed; null: it only says so, and the inbox has to be read again. */
   | { readonly kind: 'inbox'; readonly inbox: InboxModel | null }
   /** The work handed down the tree, as this person sees it now. */
@@ -277,7 +277,7 @@ export const Event = {
       case 'docs':
         return { kind: 'docs' }
       case 'invites':
-        return { kind: 'invites' }
+        return { kind: 'invites', summaryFloor: num(at(o, 'summaryFloor')) ?? null }
       case 'people':
         return { kind: 'people', people: field('people', peopleList) ?? [], former: field('former', peopleList) ?? [] }
       case 'person_picture':

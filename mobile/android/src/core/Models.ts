@@ -1247,6 +1247,8 @@ export class Snapshot {
   readonly agentAccess: AgentAccess
   /** The conversations with a proposal waiting for this person. */
   readonly proposedIn: string[]
+  /** When people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did. */
+  readonly summaryFloor: number
 
   constructor(f: SnapshotInit = {}) {
     this.since = f.since ?? null
@@ -1273,6 +1275,7 @@ export class Snapshot {
     this.served = f.served ?? new Served()
     this.agentAccess = f.agentAccess ?? new AgentAccess()
     this.proposedIn = f.proposedIn ?? []
+    this.summaryFloor = f.summaryFloor ?? 0
   }
 
   copy(p: Partial<SnapshotInit> = {}): Snapshot {
@@ -1315,6 +1318,7 @@ export class Snapshot {
       served: c.maybe('postgres', Served) ?? new Served(),
       agentAccess,
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
+      summaryFloor: num(at(obj(postgres), 'summaryFloor')) ?? 0,
     })
   }
 

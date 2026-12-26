@@ -1,0 +1,396 @@
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
+import { Incoming } from '../../core/Wire'
+import { Notifications } from '../Notifications'
+import { Offline } from '../Offline'
+import type { Server } from '../Servers'
+import { Store } from '../Store'
+import { disk, notifications, storage } from './phone'
+
+/**
+ * What a phone keeps of a conversation or of a permission this person no longer has: nothing, on the screens or on the
+ * phone's disk. The server only says that it went. Only the Link and the phone itself are invented.
+ */
+const { line } = vi.hoisted(() => ({
+  line: { call: (_method: string, _params: Record<string, unknown>): unknown => null, hear: (_: unknown): unknown => null },
+}))
+vi.mock('@react-native-async-storage/async-storage', () => import('./phone'))
+vi.mock('expo-crypto', () => import('./phone'))
+vi.mock('expo-file-system', () => import('./phone'))
+vi.mock('expo-notifications', () => import('./phone'))
+vi.mock('react-native', () => import('./phone'))
+vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
+vi.mock('../../core/Link', () => ({
+  Link: class {
+    static Failure = { Refused: class {}, SignedOut: class {} }
+    incoming = (hear: (i: unknown) => unknown) => {
+      line.hear = hear
+      return () => {}
+    }
+    viewing = async () => true
+    stop() {}
+    async fetch(path: string) { return new Uint8Array(await line.call('fetch', { path }) as number[]) }
+    async call(method: string, a?: unknown, b?: DecodableLike<unknown>) {
+      const typed = typeof a === 'function' || typeof (a as { decode?: unknown } | undefined)?.decode === 'function'
+      const type = typed ? (a as DecodableLike<unknown>) : b
+      const answer = (await line.call(method, typed ? {} : ((a ?? {}) as Record<string, unknown>))) as Json
+      return type === undefined ? answer : decodeWith(answer, type)
+    }
+  },
+}))
+
+type Fields = Record<string, Json>
+const phone = { id: 's', origin: 'http://localhost', pin: null } as Server
+const channel = (id: string, more: Fields = {}): Fields => ({ id, kind: 'channel', name: id, members: ['a'], ...more })
+const message = (id: string, conversationId: string, at: number, more: Fields = {}): Fields => ({
+  id, conversationId, author: { kind: 'person', id: 'p' }, text: `words of ${id}`, at, ...more,
+})
+const file = (id: string, conversationId: string, messageId: string): Fields => ({ id, agentId: 'a', conversationId, messageId, name: `${id}.pdf` })
+const media = { images: [], docs: [{ name: 'plan.txt', mime: 'text/plain', data: 'AA', size: 1, thumbnail: null }] }
+
+let state: Fields
+let calls: [string, Record<string, unknown>][]
+let store: Store
+
+const asked = (method: string): Record<string, unknown>[] => calls.filter(([name]) => name === method).map(([, params]) => params)
+const news = async (event: Json): Promise<void> => {
+  await line.hear(Incoming.parse('message', JSON.stringify({ event })))
+}
+const settled = (): Promise<void> => new Promise((done) => setTimeout(done))
+const texts = (): string[] => [...store.messages.values()].map((m) => m.id).sort()
+const written = (): string => [...disk, ...storage].flat().join('\n')
+const offline = () => new Offline('s').recent()
+
+/** Holds the answers of one method, to bring each when the test says. */
+function held(method: string): ((body: Json) => void)[] {
+  const bring: ((body: Json) => void)[] = []
+  const others = line.call
+  line.call = (name, params) => {
+    const answer = others(name, params)
+    return name === method ? new Promise((done) => bring.push(done)) : answer
+  }
+  return bring
+}
+
+beforeEach(async () => {
+  disk.clear()
+  storage.clear()
+  notifications.clear()
+  calls = []
+  state = {
+    you: 'me',
+    people: [{ id: 'me', name: 'Me' }, { id: 'p', name: 'Pat' }],
+    agents: [{ id: 'a', name: 'Ana', instructions: 'Be brief' }],
+    conversations: [channel('c'), channel('d')],
+    since: { c: 10, d: 10 },
+    messages: [message('c1', 'c', 11), message('c2', 'c', 12, { threadId: 'c1' }), message('d1', 'd', 13)],
+    artifacts: [file('f1', 'c', 'c1'), file('f2', 'd', 'd1')],
+    inbox: { approvals: [], questions: [] },
+    postgres: { methods: ['agentReplies', 'inbox', 'listRoutines', 'readNotices', 'olderMessages', 'updateAgent', 'createAgent', 'editThreadSummary'], agents: { service: 'available', manage: true } },
+  }
+  line.call = (method, params) => {
+    calls.push([method, params])
+    if (method === 'snapshot') return state
+    if (method === 'inbox') return state.inbox
+    if (method === 'agentReplies' || method === 'listRoutines') return []
+    return null
+  }
+  store = new Store(phone, 'test')
+  store.start()
+  await line.hear({ kind: 'hello', client: 'x' })
+  await settled()
+  expect(store.phase).toBe('live')
+  calls = []
+})
+
+describe('a conversation this person lost', () => {
+  test('takes its messages and files from every screen', async () => {
+    let drawn = 0
+    store.subscribe(() => { drawn++ })
+    await news({ type: 'conversation_removed', id: 'c' })
+    await settled()
+    expect(texts()).toEqual(['d1'])
+    expect([store.artifactsOf('c1'), store.artifacts.map((a) => a.id)]).toEqual([[], ['f2']])
+    expect([store.timeline('c'), store.thread('c1'), store.last('c')]).toEqual([[], [], null])
+    expect(drawn).toBeGreaterThan(0)
+  })
+
+  test('leaves the copy on the phone at once', async () => {
+    expect(offline()?.messages.map((m) => m.id).sort()).toEqual(['c1', 'c2', 'd1'])
+    await news({ type: 'conversation_removed', id: 'c' })
+    expect(offline()?.messages.map((m) => m.id)).toEqual(['d1'])
+    expect(offline()?.conversations.map((c) => c.id)).toEqual(['d'])
+    expect(written()).not.toContain('words of c')
+  })
+
+  test('leaves no copy at all when the new one cannot be written', async () => {
+    const write = vi.spyOn(Offline.prototype as unknown as { write(name: string): void }, 'write').mockImplementation(() => { throw new Error('disk full') })
+    await news({ type: 'conversation_removed', id: 'c' })
+    write.mockRestore()
+    expect(offline()).toBeNull()
+    expect(texts()).toEqual(['d1'])
+  })
+
+  test('takes what was being written there, and what was typed on its way out', async () => {
+    store.keepDraft('for c', 'c', null)
+    store.keepDraft('for the thread', 'c', 'c1')
+    store.keepDraft('for d', 'd', null)
+    store.offline.saveDraft('c', null, media)
+    store.offline.saveDraft('c', 'c9', media)
+    store.offline.saveDraft('d', null, media)
+    await news({ type: 'conversation_removed', id: 'c' })
+    // The field on screen says what it has once more as it closes.
+    store.keepDraft('for c', 'c', null)
+    expect([store.draft('c', null), store.draft('c', 'c1'), store.draft('d', null)]).toEqual(['', '', 'for d'])
+    expect(store.offline.draft('c', null).docs).toEqual([])
+    const again = new Offline('s')
+    expect([again.draft('c', null).docs.length, again.draft('c', 'c9').docs.length, again.draft('d', null).docs.length]).toEqual([0, 0, 1])
+    expect([...storage.values()].join('')).toBe('{"d|":"for d"}')
+  })
+
+  test('takes what was waiting to be sent there', async () => {
+    await line.hear({ kind: 'down' })
+    store.enqueue('c', null, 'late', media)
+    store.enqueue('d', null, 'fine', media)
+    await news({ type: 'conversation_removed', id: 'c' })
+    expect(store.offline.pending.map((p) => p.text)).toEqual(['fine'])
+    expect(new Offline('s').pending.map((p) => p.text)).toEqual(['fine'])
+  })
+
+  test('one on its way out ends there, and does not stop the others', async () => {
+    const sent = held('sendMessage')
+    store.enqueue('c', null, 'late', media)
+    await settled()
+    store.enqueue('d', null, 'fine', media)
+    await news({ type: 'conversation_removed', id: 'c' })
+    sent[0]!(null)
+    await settled()
+    expect(asked('sendMessage').map((p) => p.text)).toEqual(['late', 'fine'])
+    sent[1]!(null)
+    await settled()
+    expect(store.offline.pending).toEqual([])
+  })
+
+  test('takes its notifications from the phone, and only its own', async () => {
+    const post = (server: Server, id: string): Promise<void> => Notifications.post(server, 'Ana', id, id, null, false)
+    await post(phone, 'c')
+    await post(phone, 'd')
+    await post({ ...phone, id: 'other' } as Server, 'e')
+    notifications.set('pushed', { server: 's', conversation: 'c', threadId: 'c1' })
+    notifications.set('elsewhere', { server: 'other', conversation: 'c' })
+    await news({ type: 'conversation_removed', id: 'c' })
+    await settled()
+    expect([...notifications.values()].map((d) => `${String(d.server)} ${String(d.conversation)}`).sort()).toEqual(['other c', 'other e', 's d'])
+  })
+
+  test('brings nothing back with news that comes late', async () => {
+    await news({ type: 'conversation_removed', id: 'c' })
+    await news({ type: 'message', message: message('c3', 'c', 14) })
+    await news({ type: 'message_changed', message: message('c1', 'c', 11) })
+    await news({ type: 'artifact', artifact: file('f3', 'c', 'c1') })
+    await news({ type: 'agent_replies', conversationId: 'c', replies: [{ id: 'r', agentId: 'a', conversationId: 'c', requestId: 'c1', status: 'running', createdAt: 1 }] })
+    expect(texts()).toEqual(['d1'])
+    expect(store.artifacts.map((a) => a.id)).toEqual(['f2'])
+    expect(store.working).toEqual([])
+    // Let in again, it is a conversation like the others.
+    await news({ type: 'conversation', conversation: channel('c') })
+    await news({ type: 'message', message: message('c4', 'c', 15) })
+    expect(texts()).toEqual(['c4', 'd1'])
+  })
+
+  test('stays out when the whole state on its way is from before', async () => {
+    const answers = held('snapshot')
+    void store.reload()
+    await settled()
+    await news({ type: 'conversation_removed', id: 'c' })
+    answers[0]!(state)
+    await settled()
+    expect(store.conversations.map((c) => c.id)).toEqual(['d'])
+    expect([texts(), store.artifacts.map((a) => a.id)]).toEqual([['d1'], ['f2']])
+    expect(written()).not.toContain('words of c')
+  })
+
+  test('that went while the app was closed takes what was kept for it', async () => {
+    store.keepDraft('for c', 'c', null)
+    store.offline.saveDraft('c', null, media)
+    await Notifications.post(phone, 'Ana', 'hi', 'c', null, false)
+    store.close()
+    state = { ...state, conversations: [channel('d')], messages: [message('d1', 'd', 13)], artifacts: [] }
+    store = new Store(phone, 'test')
+    store.start()
+    await settled()
+    expect(store.draft('c', null)).toBe('for c')
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(store.draft('c', null)).toBe('')
+    expect(written()).not.toMatch(/for c|media-/)
+    expect(notifications.size).toBe(0)
+  })
+})
+
+describe('older messages', () => {
+  const page = { messages: [message('c0', 'c', 5)], since: 0 }
+
+  test('that arrive after the conversation went, or after it went and came back, are dropped', async () => {
+    const answers = held('olderMessages')
+    for (const back of [false, true]) {
+      const read = store.loadOlder('c')
+      await settled()
+      await news({ type: 'conversation_removed', id: 'c' })
+      if (back) await news({ type: 'conversation', conversation: channel('c') })
+      answers.pop()!(page)
+      expect(await read).toBe(false)
+      expect([texts(), store.wholeHistory.has('c')]).toEqual([['d1'], false])
+      await news({ type: 'conversation', conversation: channel('c') })
+    }
+    expect(store.problem).toBeNull()
+  })
+
+  test('that could not come from a conversation that went are no problem to tell', async () => {
+    const others = line.call
+    let fail = (): void => {}
+    line.call = (method, params) => (method === 'olderMessages' ? new Promise((_, no) => { fail = () => no(new Error('refused')) }) : others(method, params))
+    const read = store.loadOlder('c')
+    await settled()
+    await news({ type: 'conversation_removed', id: 'c' })
+    fail()
+    expect([await read, store.problem]).toEqual([false, null])
+    const other = store.loadOlder('d')
+    await settled()
+    fail()
+    expect([await other, store.problem]).toEqual([false, 'Não consegui trazer as mensagens anteriores.'])
+  })
+
+  test('do not undo what changed while they were on their way', async () => {
+    const answers = held('olderMessages')
+    const read = store.loadOlder('c')
+    await settled()
+    await news({ type: 'message_changed', message: message('old1', 'c', 5, { text: 'better' }) })
+    await news({ type: 'message_changed', message: message('old2', 'c', 6, { text: '', deletedAt: 9 }) })
+    await news({ type: 'messages_removed', ids: ['old3'] })
+    answers[0]!({ messages: [message('old1', 'c', 5), message('old2', 'c', 6), message('old3', 'c', 7), message('old4', 'c', 8)], since: 4 })
+    expect(await read).toBe(true)
+    expect(store.messageById('old1')?.text).toBe('better')
+    expect(store.messageById('old2')?.deleted).toBe(true)
+    expect(store.messageById('old3')).toBeNull()
+    expect(store.messageById('old4')?.text).toBe('words of old4')
+  })
+
+  test('bring the words as they are now when they were asked for after the change', async () => {
+    await news({ type: 'message_changed', message: message('old1', 'c', 5, { text: 'better' }) })
+    line.call = () => ({ messages: [message('old1', 'c', 5, { text: 'best' })], since: 0 })
+    await store.loadOlder('c')
+    expect(store.messageById('old1')?.text).toBe('best')
+  })
+})
+
+describe('without managing agents any more', () => {
+  const access = (manage: boolean): Json => ({ type: 'agent_access', access: { service: 'available', manage } })
+
+  beforeEach(async () => {
+    state = {
+      ...state,
+      agents: [{ id: 'a', name: 'Ana', instructions: 'Be brief', ai: { provider: 'x' } }, { id: 't', name: 'Teo', instructions: 'Secret plan', testing: true }],
+      conversations: [channel('c'), { id: 'dt', kind: 'dm', name: 't', owner: 'me' }, { id: 'da', kind: 'dm', name: 'a', owner: 'me' }],
+      since: {},
+      messages: [message('c1', 'c', 11), message('t1', 'dt', 12), message('a1', 'da', 13)],
+      artifacts: [file('f1', 'dt', 't1')],
+    }
+    await store.reload()
+  })
+
+  test('agents in test go with their direct conversations, and the others lose their instructions', async () => {
+    store.keepDraft('for Teo', 'dt', null)
+    await news(access(false))
+    expect(store.agents.map((a) => [a.id, a.raw.instructions, 'ai' in a.raw])).toEqual([['a', '', false]])
+    expect(store.conversations.map((c) => c.id)).toEqual(['c', 'da'])
+    expect([texts(), store.artifacts]).toEqual([['a1', 'c1'], []])
+    expect(offline()?.agents.map((a) => a.id)).toEqual(['a'])
+    expect(offline()?.conversations.map((c) => c.id)).toEqual(['c', 'da'])
+    expect(written()).not.toMatch(/Teo|words of t1/)
+  })
+
+  test('nothing goes while the permission is there', async () => {
+    await news(access(true))
+    expect(store.agents.map((a) => [a.id, a.raw.instructions])).toEqual([['a', 'Be brief'], ['t', 'Secret plan']])
+    expect(texts()).toEqual(['a1', 'c1', 't1'])
+  })
+
+  test('a whole state from before does not bring them back', async () => {
+    const answers = held('snapshot')
+    void store.reload()
+    await settled()
+    await news(access(false))
+    answers[0]!(state)
+    await settled()
+    expect([store.managesAgents, store.agents.map((a) => [a.id, a.raw.instructions]), texts()]).toEqual([false, [['a', '']], ['a1', 'c1']])
+    expect(written()).not.toMatch(/Teo|words of t1/)
+  })
+})
+
+describe('the inbox, with a channel that comes', () => {
+  test('is read again when it is back or new, and not for one that was already here', async () => {
+    const reads = async (conversation: Json): Promise<number> => {
+      calls = []
+      await news({ type: 'conversation', conversation })
+      await settled()
+      return asked('inbox').length
+    }
+    expect(await reads(channel('c', { unread: 2 }))).toBe(0)
+    expect(await reads(channel('c', { archived: true }))).toBe(0)
+    expect(await reads(channel('c'))).toBe(1)
+    await news({ type: 'conversation_removed', id: 'c' })
+    await settled()
+    expect(await reads(channel('c'))).toBe(1)
+    expect(await reads(channel('n'))).toBe(1)
+    expect(await reads({ id: 'dm', kind: 'dm', name: 'a', owner: 'me' })).toBe(0)
+  })
+})
+
+describe('an agent deleted for good', () => {
+  test('is not brought back by news of it that comes late', async () => {
+    await news({ type: 'agent', agent: { id: 'a', name: 'Ana', archived: true, deleted: true } })
+    await news({ type: 'agent', agent: { id: 'a', name: 'Ana Maria' } })
+    expect(store.agents.map((a) => [a.name, a.deleted])).toEqual([['Ana', true]])
+    expect(store.team).toEqual([])
+  })
+
+  test('comes as an older server sends it, which keeps no such order', async () => {
+    const { postgres: _, ...older } = state
+    state = older
+    await store.reload()
+    await news({ type: 'agent', agent: { id: 'a', name: 'Ana', archived: true, deleted: true } })
+    await news({ type: 'agent', agent: { id: 'a', name: 'Ana Maria' } })
+    expect(store.agents.map((a) => a.name)).toEqual(['Ana Maria'])
+  })
+})
+
+describe("a thread's summary from before people came in", () => {
+  const summary = { text: 'Said before', until: 1, at: 9 }
+  const said = (id: string): string | null | undefined => store.messageById(id)?.threadSummary
+
+  test('does not show in a channel, whatever brings it, and does in a direct conversation', async () => {
+    const dm = { id: 'dm', kind: 'dm', name: 'a', owner: 'me' }
+    state = {
+      ...state, conversations: [channel('c'), dm], since: { c: 5, dm: 5 },
+      messages: [message('early', 'c', 6, { threadSummary: summary }), message('later', 'c', 30, { threadSummary: summary }), message('ours', 'dm', 6, { threadSummary: summary })],
+      postgres: { ...(state.postgres as Fields), summaryFloor: 20 },
+    }
+    await store.reload()
+    expect([said('early'), said('later'), said('ours')]).toEqual([null, 'Said before', 'Said before'])
+    expect([store.hidesSummary('early'), store.hidesSummary('later'), store.hidesSummary('ours')]).toEqual([true, false, false])
+    await news({ type: 'thread_summary', conversationId: 'c', rootId: 'early', summary: { text: 'Again', until: 1, at: 10 } })
+    await news({ type: 'message_changed', message: message('early', 'c', 6, { threadSummary: summary }) })
+    line.call = () => ({ messages: [message('older', 'c', 4, { threadSummary: summary })], since: 0 })
+    await store.loadOlder('c')
+    expect([said('early'), said('older')]).toEqual([null, null])
+  })
+
+  test('goes when the first person is invited', async () => {
+    await news({ type: 'message', message: message('early', 'c', 6, { threadSummary: summary }) })
+    await news({ type: 'invites' })
+    expect(said('early')).toBe('Said before')
+    await news({ type: 'invites', summaryFloor: 20 })
+    expect(said('early')).toBeNull()
+  })
+})

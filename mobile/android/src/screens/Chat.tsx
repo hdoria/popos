@@ -290,7 +290,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
             {threadRootId == null && conversation != null ? (
               <MoreMenu openGallery={() => showGallery(true)} openFavorites={() => showFavorites(true)} c={conversation} agent={dmAgent} openChannel={() => setChannelSettings(true)} openSummary={() => setSummary(true)} />
             ) : null}
-            {threadRootId != null ? (
+            {threadRootId != null && !store.hidesSummary(threadRootId) ? (
               <Pressable
                 onPress={() => setSummary(true)}
                 accessibilityRole="button"
