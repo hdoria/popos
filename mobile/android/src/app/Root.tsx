@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Pressable, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AdvancedScreen } from '../screens/Advanced'
+import { AiAccountScreen, AiAccountsScreen } from '../screens/AiAccounts'
 import { ComputersScreen } from '../screens/Computers'
 import { ApprovalsScreen } from '../screens/Approvals'
 import { ServerPage } from '../screens/Artifacts'
@@ -28,6 +29,8 @@ import {
   WikiSchemaScreen,
   WikiSourcesScreen,
 } from '../screens/Wiki'
+import type { SignInReturn } from '../core/Connections'
+import { Pairing } from '../core/Pairing'
 import { LocalOpenUrl } from '../ui/Components'
 import { Icon, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
@@ -46,12 +49,32 @@ import { TabBar } from './TabBar'
  * anything, once per Tucano, the first minutes with what goes to the AI providers and a yes.
  * (Root.swift)
  */
-export function RootView({ server, token, switchServer }: { server: Server; token: string; switchServer: () => void }) {
+export function RootView({
+  server,
+  token,
+  switchServer,
+  returned = null,
+  onReturned = () => {},
+}: {
+  server: Server
+  token: string
+  switchServer: () => void
+  /** Back from a service's sign-in in the browser (SignInReturn), to be finished once. */
+  returned?: SignInReturn | null
+  onReturned?: () => void
+}) {
   const store = useMemo(() => new Store(server, token), [server.id, token]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     store.start()
     return () => store.close()
   }, [store])
+  useEffect(() => {
+    if (returned === null || returned.origin !== Pairing.origin(server.origin)) return
+    onReturned()
+    store.launch(async () => {
+      Links.signInAnswered(returned.state, await store.finishSignIn(returned))
+    })
+  }, [returned, store]) // eslint-disable-line react-hooks/exhaustive-deps
   const consentKey = `app:ai-consent-${server.id}`
   const [aiConsent, setAiConsent] = useState<boolean | null>(null)
   useEffect(() => {
@@ -340,6 +363,8 @@ function Destination({ entry }: { entry: Entry }) {
     case 'usage': return <UsageScreen />
     case 'wikiReview': return <WikiReviewScreen />
     case 'advanced': return <AdvancedScreen />
+    case 'aiAccounts': return <AiAccountsScreen />
+    case 'aiAccount': return <AiAccountScreen id={route.id} />
     case 'people': return <PeopleScreen />
     case 'wikiSources': return <WikiSourcesScreen />
     case 'wikiSchema': return <WikiSchemaScreen />

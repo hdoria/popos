@@ -8,7 +8,8 @@ export interface Room {
   // how large that will be, nobody knows before.
   callBytes: number;
   // How many pages are downloaded at a time, or wait downloaded for their turn
-  // to be opened, for the whole server. Each is a process beside the turns.
+  // to be opened, for the whole server, and one for each person at most. Each
+  // is a process beside the turns.
   downloadsAtOnce: number;
   // Above this nobody's opening is read.
   hardBytes: number;
@@ -55,9 +56,12 @@ export const OPENING_ROOM: Room = {
   // (rpc-shapes.ts). Most answers are far smaller, so this lets 32 calls run at
   // once on a line, and 17 behind the largest opening. The app makes a few.
   callBytes: MB,
-  // Measured: such a process takes 40 MB, and 74 MB with the largest page it
-  // takes. After many openings the default container has about 100 MB left
-  // beside the reader of a large file (`readersBelowBytes`): room for one.
+  // Measured: such a process takes 40 MB of its own, and 74 MB with the largest
+  // page it takes. A site can make it take more, until it is ended at
+  // `READER_LIMITS.downloadMb` (reader-process.ts), which counts what it shares
+  // with the server too. After many openings the default container has about
+  // 100 MB left beside the reader of a large file (`readersBelowBytes`): room
+  // for one.
   downloadsAtOnce: 1,
   // Measured in the default container (1 CPU, 1 GB): reading two openings at
   // once peaks near 480 MB, and each line that sleeps keeps about 4 MB more in
@@ -85,7 +89,7 @@ export const OPENING_ROOM: Room = {
   // One person's openings leave up to 79 MB: the last of them, 15 MB at most,
   // starts under 64 MB (`mayOpen`). Worked out from what was measured, not
   // measured itself: these 32 MB are less than the process that a reader alone
-  // does not have beside it (`downloadsAtOnce`, 40 to 74 MB), so the server and
+  // does not have beside it (`downloadsAtOnce`, 40 MB or more), so the server and
   // its readers take no more than they do under `readersBelowBytes`.
   readersAloneBelowBytes: 96 * MB,
   // After many openings the server keeps part of their memory for a while,

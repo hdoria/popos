@@ -15,6 +15,7 @@ import { Field, Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { alpha, body, useTheme } from '../ui/Theme';
 import { AnimatedVisibility, DropdownMenu, MenuItem, Spinner, useHapticFeedback } from './Chat';
+import { PausedMention } from './Paused';
 import { SendFiles } from './SendFiles';
 import { rememberDictation, type Dictation } from './TalkDictation';
 
@@ -228,10 +229,13 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
     // Someone of the team too, with a server shared by several people: @ana asks Ana.
     const people = store.people.filter((p) => p.id !== store.you && p.handle.length > 0 && (q.length === 0 || p.handle.startsWith(q) || p.name.toLowerCase().startsWith(q))).slice(0, 4);
     suggestions = (
+      <>
+      {options.length > 0 ? <PausedMention conversationId={conversationId} threadRootId={thread} /> : null}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 12, gap: 8 }}>
         {options.map((a) => <MentionChip key={`agent-${a.id}`} name={a.name} face={<AgentFace agent={a} size={24} />} onClick={() => mention(a.handle)} />)}
         {people.map((p) => <MentionChip key={`person-${p.id}`} name={p.name} face={<PersonFace person={p} size={24} />} onClick={() => mention(p.handle)} />)}
       </ScrollView>
+      </>
     );
   }
 

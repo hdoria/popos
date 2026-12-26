@@ -9,6 +9,9 @@ export interface ReplyAccess {
 
 export type Attempt = 'retry' | 'continue'
 
+/** Why the server cancelled a reply: the routine it ran for changed, someone's access did, or a reason this app doesn't know. */
+export type Refusal = 'routine' | 'access' | 'unknown'
+
 /** The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES). */
 const LASTING = new Set([
   'not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit',
@@ -107,6 +110,13 @@ export class AgentReply {
     return null
   }
 
+  /** Null: the server didn't cancel it. By the page's rule (PostgresAgents.tsx said), but for a reason it doesn't know. */
+  get refusal(): Refusal | null {
+    if (this.status !== 'refused') return null
+    if (this.reason === 'interrupted') return 'routine'
+    return this.reason === 'revoked' ? 'access' : 'unknown'
+  }
+
   static decode(json: JSON): AgentReply {
     const c = keyed(json)
     const { step, draft, ...rest } = c.o
@@ -150,6 +160,8 @@ export class ReplyBook {
   private readonly heardWords = new Map<string, Map<string, string>>()
   // The proposals seen waiting, until their end was read.
   private readonly watched = new Set<string>()
+  // The decisions whose end this phone hasn't said: the proposal of each, and its conversation.
+  private readonly doubts = new Map<string, string>()
   // Where each proposal seen here was made.
   private readonly places = new Map<string, string>()
 
@@ -164,16 +176,20 @@ export class ReplyBook {
     this.opened = ++this.clock
   }
 
+  /** This phone was signed out: nothing of who left stays. */
+  left(): void {
+    this.open({ available: false, paused: false })
+    this.watched.clear()
+    this.places.clear()
+    this.doubts.clear()
+  }
+
   available(available: boolean): void {
     this.access = { ...this.access, available }
   }
 
   paused(paused: boolean): void {
     this.access = { ...this.access, paused }
-  }
-
-  get answers(): boolean {
-    return this.access.available
   }
 
   /** News of a conversation. False when all it says is what a reply went to read or wrote so far, as on the page (onlyStepsMoved). */
@@ -248,6 +264,7 @@ export class ReplyBook {
     this.news.delete(conversationId)
     this.heardWords.delete(conversationId)
     this.atOpening = this.atOpening.filter((w) => w.conversationId !== conversationId)
+    for (const [proposal, place] of this.doubts) if (place === conversationId) this.doubts.delete(proposal)
     return proposals
   }
 
@@ -321,6 +338,31 @@ export class ReplyBook {
     if (list !== undefined) this.lists.set(conversationId, list.map((r) => (r.id === replyId ? r.with({ proposal: null }) : r)))
   }
 
+  /** A decision went up and how it ended couldn't be read: `cleared` says it once it is here. */
+  doubt(conversationId: string, proposalId: string): void {
+    this.doubts.set(proposalId, conversationId)
+  }
+
+  /** Nobody has to be told how that one ended any more. False when it wasn't in doubt. */
+  trust(proposalId: string): boolean {
+    return this.doubts.delete(proposalId)
+  }
+
+  /** The conversations with a decision in doubt: no opening names one with nothing else waiting. */
+  get doubtful(): string[] {
+    return [...new Set(this.doubts.values())]
+  }
+
+  /** The ones in doubt whose end is here now, each told once. */
+  cleared(): ToolProposal[] {
+    const ended = [...this.doubts].flatMap(([id, conversationId]) => {
+      const p = this.proposal(conversationId, id)
+      return p === null || p.waits || p.status === 'running' ? [] : [p]
+    })
+    for (const p of ended) this.doubts.delete(p.id)
+    return ended
+  }
+
   /** How a proposal is now, when it is here. */
   proposal(conversationId: string, id: string): ToolProposal | null {
     return this.lists.get(conversationId)?.find((r) => r.proposal?.id === id)?.proposal ?? null
@@ -334,6 +376,16 @@ export class ReplyBook {
     if (last.status === 'refused') return last.picked === null ? last : null
     if (last.status !== 'failed' || last.reason === null || last.reason === 'revoked') return null
     return this.attempts(conversationId, threadId, archived).includes(last) ? null : last
+  }
+
+  /**
+   * While agents are paused, whether to say it over the field, by the page's rule (PostgresAgents.tsx ReplyLines):
+   * always to who talks to an agent alone, and in a channel only to who has a reply that the pause stopped there.
+   */
+  pausedOver(conversationId: string, threadId: string | null, alone: boolean): boolean {
+    if (!this.access.paused || alone) return this.access.paused
+    const own = (this.lists.get(conversationId) ?? []).filter((r) => !r.leadOut)
+    return this.access.available && own.some((r) => r.requestId === own[0]?.requestId && r.attempt !== null && (threadId === null || r.threadId === threadId))
   }
 
   /** The server would refuse another go at this one: it was repeated already, here or on another device, or can't be any more. */

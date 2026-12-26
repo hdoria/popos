@@ -1,0 +1,1082 @@
+{
+ "en": {
+  "categories": [
+   {
+    "id": "google",
+    "name": "Google"
+   },
+   {
+    "id": "microsoft",
+    "name": "Microsoft"
+   },
+   {
+    "id": "dev",
+    "name": "Development"
+   },
+   {
+    "id": "work",
+    "name": "Projects and tasks"
+   },
+   {
+    "id": "business",
+    "name": "Business and data"
+   },
+   {
+    "id": "design",
+    "name": "Design and websites"
+   },
+   {
+    "id": "research",
+    "name": "Research"
+   },
+   {
+    "id": "finance",
+    "name": "Finance"
+   }
+  ],
+  "guides": {
+   "google": {
+    "title": "Your Google app",
+    "lead": "Google only lets in apps registered with it. You make yours once, in about 10 minutes, and Gmail, Drive, Calendar, Docs and Sheets sign in with it. It all stays in your account: the data goes from Google straight to your PopOS.",
+    "steps": [
+     {
+      "link": "https://console.cloud.google.com/projectcreate",
+      "linkText": "Create a project in Google Cloud",
+      "text": ", named as you like (PopOS, say)."
+     },
+     {
+      "link": "https://console.cloud.google.com/flows/enableapi?apiid=gmail.googleapis.com,gmailmcp.googleapis.com,calendar-json.googleapis.com,calendarmcp.googleapis.com,drive.googleapis.com,drivemcp.googleapis.com,docs.googleapis.com,docsmcp.googleapis.com,sheets.googleapis.com,sheetsmcp.googleapis.com",
+      "linkText": "Turn on the APIs",
+      "text": ": with the project chosen at the top, click Next and Enable. They are Gmail, Drive, Calendar, Docs and Sheets, and the MCP one of each."
+     },
+     {
+      "link": "https://developers.google.com/workspace/preview",
+      "linkText": "Enroll the project in the Developer Preview",
+      "text": ": Google's MCP servers are still in preview and only serve projects enrolled in the Google Workspace Developer Preview Program. The form asks for the project number (on the project's dashboard). Approval usually takes a couple of days: go on with the steps and save, but until then the Google connectors fail."
+     },
+     {
+      "link": "https://console.cloud.google.com/auth/overview",
+      "linkText": "Set up the sign-in screen",
+      "text": " (Google Auth Platform › Get started): the app name and your email; under Audience, External (or Internal, in a company Google Workspace account). Then, under Audience › Test users, add your email."
+     },
+     {
+      "link": "https://console.cloud.google.com/auth/clients/create",
+      "linkText": "Create the client",
+      "text": ": under Application type, Web application. In Authorized redirect URIs, add RETURNADDRESS. Check “Use this client for an AI agent” (without it Google refuses the connectors) and click Create."
+     },
+     {
+      "text": "Copy the client ID and the client secret it shows and paste them here:"
+     }
+    ],
+    "idLabel": "Client ID",
+    "idPlaceholder": "1234567890-abc….apps.googleusercontent.com",
+    "secretLabel": "Client secret",
+    "secretPlaceholder": "GOCSPX-…",
+    "notes": [
+     "While the app is in testing, Google asks you to sign in again every 7 days. To stop that, click Publish app under Audience: the sign-in will say “Google hasn’t verified this app”. It’s your own app: click Advanced and go on.",
+     "Rather not set this up? Composio, in the store, connects Google without it, but your data goes through its servers."
+    ]
+   },
+   "slack": {
+    "title": "Your Slack app",
+    "lead": "Slack lets only directory apps or a workspace's internal apps use its MCP server. You make yours, internal, in about 2 minutes: the link brings it all filled in. The data goes from Slack straight to your PopOS.",
+    "steps": [
+     {
+      "link": "https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22PopOS%22%2C%22description%22%3A%22PopOS's%20agents%20in%20your%20Slack%2C%20through%20Slack's%20MCP%20server.%22%7D%2C%22oauth_config%22%3A%7B%22redirect_urls%22%3A%5B%22RETURNADDRESS%22%5D%2C%22scopes%22%3A%7B%22user%22%3A%5B%22canvases%3Aread%22%2C%22canvases%3Awrite%22%2C%22channels%3Ahistory%22%2C%22channels%3Aread%22%2C%22channels%3Awrite%22%2C%22chat%3Awrite%22%2C%22emoji%3Aread%22%2C%22files%3Aread%22%2C%22files%3Awrite%22%2C%22groups%3Ahistory%22%2C%22groups%3Aread%22%2C%22groups%3Awrite%22%2C%22im%3Ahistory%22%2C%22im%3Aread%22%2C%22im%3Awrite%22%2C%22lists%3Aread%22%2C%22lists%3Awrite%22%2C%22mpim%3Ahistory%22%2C%22mpim%3Aread%22%2C%22mpim%3Awrite%22%2C%22reactions%3Aread%22%2C%22reactions%3Awrite%22%2C%22search%3Aread.files%22%2C%22search%3Aread.im%22%2C%22search%3Aread.mpim%22%2C%22search%3Aread.private%22%2C%22search%3Aread.public%22%2C%22search%3Aread.users%22%2C%22users%3Aread%22%2C%22users%3Aread.email%22%5D%7D%7D%2C%22settings%22%3A%7B%22is_mcp_enabled%22%3Atrue%2C%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Afalse%2C%22token_rotation_enabled%22%3Afalse%7D%7D",
+      "linkText": "Create the app in Slack",
+      "text": ": choose your workspace, click Next and Create. The name, the permissions, the return address and MCP come filled in."
+     },
+     {
+      "text": "Under Basic Information › App Credentials, copy the Client ID and the Client Secret (Show) and paste them here:"
+     }
+    ],
+    "idLabel": "Client ID",
+    "idPlaceholder": "1234567890.1234567890123",
+    "secretLabel": "Client Secret",
+    "secretPlaceholder": "",
+    "notes": [
+     "In a company workspace, an admin may need to approve the app first: Slack says so at sign-in, and the request goes to them."
+    ]
+   }
+  },
+  "services": [
+   {
+    "about": "Email, drafts and labels",
+    "app": "google",
+    "category": "google",
+    "fields": [],
+    "id": "gmail",
+    "name": "Gmail"
+   },
+   {
+    "about": "Events, invites and free time",
+    "app": "google",
+    "category": "google",
+    "fields": [],
+    "id": "google-calendar",
+    "name": "Google Calendar"
+   },
+   {
+    "about": "Find, read and create files",
+    "app": "google",
+    "category": "google",
+    "fields": [],
+    "id": "google-drive",
+    "name": "Google Drive"
+   },
+   {
+    "about": "Read, create and edit documents",
+    "app": "google",
+    "category": "google",
+    "fields": [],
+    "id": "google-docs",
+    "name": "Google Docs"
+   },
+   {
+    "about": "Read, create and edit spreadsheets",
+    "app": "google",
+    "category": "google",
+    "fields": [],
+    "id": "google-sheets",
+    "name": "Google Sheets"
+   },
+   {
+    "about": "Issues, projects and cycles",
+    "category": "dev",
+    "fields": [],
+    "id": "linear",
+    "name": "Linear"
+   },
+   {
+    "about": "Errors and crashes in production",
+    "category": "dev",
+    "fields": [],
+    "id": "sentry",
+    "name": "Sentry"
+   },
+   {
+    "about": "Errors, logs, traces and product analytics",
+    "category": "dev",
+    "fields": [],
+    "id": "logbrew",
+    "name": "LogBrew"
+   },
+   {
+    "about": "Deploys, logs and projects",
+    "category": "dev",
+    "fields": [],
+    "id": "vercel",
+    "name": "Vercel"
+   },
+   {
+    "about": "Workers, DNS and storage",
+    "category": "dev",
+    "fields": [],
+    "id": "cloudflare",
+    "name": "Cloudflare"
+   },
+   {
+    "about": "Postgres databases, branches and migrations",
+    "category": "dev",
+    "fields": [],
+    "id": "neon",
+    "name": "Neon"
+   },
+   {
+    "about": "Postgres databases, tables, migrations and Edge Functions",
+    "category": "dev",
+    "fields": [],
+    "id": "supabase",
+    "name": "Supabase"
+   },
+   {
+    "about": "Prisma Postgres databases",
+    "category": "dev",
+    "fields": [],
+    "id": "prisma",
+    "name": "Prisma"
+   },
+   {
+    "about": "Sites, deploys and logs",
+    "category": "dev",
+    "fields": [],
+    "id": "netlify",
+    "name": "Netlify"
+   },
+   {
+    "about": "Services, deploys and logs",
+    "category": "dev",
+    "fields": [],
+    "id": "railway",
+    "name": "Railway"
+   },
+   {
+    "about": "Bug reports with video and logs",
+    "category": "dev",
+    "fields": [],
+    "id": "jam",
+    "name": "Jam"
+   },
+   {
+    "about": "Known security vulnerabilities, by package and by CVE",
+    "category": "dev",
+    "fields": [],
+    "id": "cve-now",
+    "name": "cve.now"
+   },
+   {
+    "about": "Repositories, issues and pull requests",
+    "category": "dev",
+    "fields": [
+     {
+      "hint": "A personal access token, from github.com/settings/personal-access-tokens, with the repositories the agents may see.",
+      "id": "token",
+      "label": "Personal access token",
+      "placeholder": "github_pat_…",
+      "secret": true
+     }
+    ],
+    "id": "github",
+    "name": "GitHub"
+   },
+   {
+    "about": "Repositories, issues and merge requests",
+    "category": "dev",
+    "fields": [],
+    "id": "gitlab",
+    "name": "GitLab"
+   },
+   {
+    "about": "Problems, logs and metrics in production",
+    "category": "dev",
+    "fields": [
+     {
+      "hint": "The start of its address: abc12345.apps.dynatrace.com.",
+      "id": "environment",
+      "label": "Environment",
+      "placeholder": "abc12345",
+      "secret": false
+     },
+     {
+      "hint": "A platform token, with the scopes mcp-gateway:servers:invoke and mcp-gateway:servers:read.",
+      "id": "token",
+      "label": "Platform token",
+      "placeholder": "dt0s16.…",
+      "secret": true
+     }
+    ],
+    "id": "dynatrace",
+    "name": "Dynatrace"
+   },
+   {
+    "about": "Messages, channels, canvases and lists",
+    "app": "slack",
+    "category": "work",
+    "fields": [],
+    "id": "slack",
+    "name": "Slack"
+   },
+   {
+    "about": "Pages, databases and docs",
+    "category": "work",
+    "fields": [],
+    "id": "notion",
+    "name": "Notion"
+   },
+   {
+    "about": "Jira issues and Confluence pages",
+    "category": "work",
+    "fields": [],
+    "id": "atlassian",
+    "name": "Jira e Confluence"
+   },
+   {
+    "about": "Boards, lists and cards",
+    "category": "work",
+    "fields": [],
+    "id": "trello",
+    "name": "Trello"
+   },
+   {
+    "about": "Boards, items and updates",
+    "category": "work",
+    "fields": [],
+    "id": "monday",
+    "name": "monday.com"
+   },
+   {
+    "about": "Tasks, docs and goals",
+    "category": "work",
+    "fields": [],
+    "id": "clickup",
+    "name": "ClickUp"
+   },
+   {
+    "about": "Personal tasks and projects",
+    "category": "work",
+    "fields": [],
+    "id": "todoist",
+    "name": "Todoist"
+   },
+   {
+    "about": "Tasks, lists and habits",
+    "category": "work",
+    "fields": [],
+    "id": "ticktick",
+    "name": "TickTick"
+   },
+   {
+    "about": "Notes from your meetings",
+    "category": "work",
+    "fields": [],
+    "id": "granola",
+    "name": "Granola"
+   },
+   {
+    "about": "Product analytics, flags and errors",
+    "category": "business",
+    "fields": [],
+    "id": "posthog",
+    "name": "PostHog"
+   },
+   {
+    "about": "Payments, customers and subscriptions",
+    "category": "business",
+    "fields": [],
+    "id": "stripe",
+    "name": "Stripe"
+   },
+   {
+    "about": "App subscriptions",
+    "category": "business",
+    "fields": [],
+    "id": "revenuecat",
+    "name": "RevenueCat"
+   },
+   {
+    "about": "Payments and invoices",
+    "category": "business",
+    "fields": [],
+    "id": "paypal",
+    "name": "PayPal"
+   },
+   {
+    "about": "Sales, payments and inventory",
+    "category": "business",
+    "fields": [],
+    "id": "square",
+    "name": "Square"
+   },
+   {
+    "about": "Support conversations and customers",
+    "category": "business",
+    "fields": [],
+    "id": "intercom",
+    "name": "Intercom"
+   },
+   {
+    "about": "Bases and tables",
+    "category": "business",
+    "fields": [],
+    "id": "airtable",
+    "name": "Airtable"
+   },
+   {
+    "about": "Queries and Cortex agents",
+    "category": "business",
+    "fields": [
+     {
+      "hint": "The start of its address: myorg-myaccount.snowflakecomputing.com.",
+      "id": "account",
+      "label": "Account",
+      "placeholder": "myorg-myaccount",
+      "secret": false
+     },
+     {
+      "id": "database",
+      "label": "Database",
+      "placeholder": "ANALYTICS",
+      "secret": false
+     },
+     {
+      "id": "schema",
+      "label": "Schema",
+      "placeholder": "PUBLIC",
+      "secret": false
+     },
+     {
+      "hint": "The name given in CREATE MCP SERVER.",
+      "id": "server",
+      "label": "MCP server",
+      "placeholder": "AGENTS",
+      "secret": false
+     },
+     {
+      "hint": "A programmatic access token of your user (ALTER USER … ADD PROGRAMMATIC ACCESS TOKEN).",
+      "id": "token",
+      "label": "Programmatic access token",
+      "placeholder": "…",
+      "secret": true
+     }
+    ],
+    "id": "snowflake",
+    "name": "Snowflake"
+   },
+   {
+    "about": "Questions, dashboards and queries",
+    "category": "business",
+    "fields": [
+     {
+      "hint": "With the AI features on, in Admin → AI. The sign-in opens in the browser.",
+      "id": "site",
+      "label": "Your Metabase address",
+      "placeholder": "https://metabase.yourcompany.com",
+      "secret": false
+     }
+    ],
+    "id": "metabase",
+    "name": "Metabase"
+   },
+   {
+    "about": "Actions across thousands of apps",
+    "category": "business",
+    "fields": [],
+    "id": "zapier",
+    "name": "Zapier"
+   },
+   {
+    "about": "Your data goes through Composio · hundreds of apps with nothing to set up",
+    "category": "business",
+    "fields": [],
+    "id": "composio",
+    "name": "Composio",
+    "warning": "Through Composio, your data goes through its servers: emails, spreadsheets and whatever else the agents reach. The access to your accounts (Google, Notion…) is kept by Composio, not on your computer. PopOS doesn't control what it keeps or for how long. If you'd rather nothing go through a third party, use the direct connectors."
+   },
+   {
+    "about": "Designs, templates and exports",
+    "category": "design",
+    "fields": [],
+    "id": "canva",
+    "name": "Canva"
+   },
+   {
+    "about": "Sites, pages and CMS",
+    "category": "design",
+    "fields": [],
+    "id": "webflow",
+    "name": "Webflow"
+   },
+   {
+    "about": "Files, frames, components and variables",
+    "category": "design",
+    "fields": [],
+    "id": "figma",
+    "name": "Figma",
+    "note": "Figma signs in only the apps it approved. If it turns this one away, use the Client ID and Client Secret of an app of yours that Figma approved."
+   },
+   {
+    "about": "Sites and stores",
+    "category": "design",
+    "fields": [],
+    "id": "wix",
+    "name": "Wix"
+   },
+   {
+    "about": "Up-to-date library docs",
+    "category": "research",
+    "fields": [],
+    "id": "context7",
+    "name": "Context7"
+   },
+   {
+    "about": "Models, datasets and Spaces",
+    "category": "research",
+    "fields": [],
+    "id": "huggingface",
+    "name": "Hugging Face"
+   },
+   {
+    "about": "Web search",
+    "category": "research",
+    "fields": [],
+    "id": "exa",
+    "name": "Exa"
+   },
+   {
+    "about": "Web search and pages as Markdown",
+    "category": "research",
+    "fields": [],
+    "id": "keenable",
+    "name": "Keenable"
+   },
+   {
+    "about": "Wallet and crypto",
+    "category": "finance",
+    "fields": [],
+    "id": "coinbase",
+    "name": "Coinbase"
+   },
+   {
+    "about": "Stocks and investments",
+    "category": "finance",
+    "fields": [],
+    "id": "robinhood",
+    "name": "Robinhood"
+   },
+   {
+    "about": "Aave protocol data",
+    "category": "finance",
+    "fields": [],
+    "id": "aave",
+    "name": "Aave"
+   },
+   {
+    "about": "Accounts, cards and spending from your Brazilian banks, through Open Finance",
+    "category": "finance",
+    "fields": [],
+    "id": "mofi",
+    "name": "Mofi"
+   }
+  ]
+ },
+ "pt": {
+  "categories": [
+   {
+    "id": "google",
+    "name": "Google"
+   },
+   {
+    "id": "microsoft",
+    "name": "Microsoft"
+   },
+   {
+    "id": "dev",
+    "name": "Programação"
+   },
+   {
+    "id": "work",
+    "name": "Projetos e tarefas"
+   },
+   {
+    "id": "business",
+    "name": "Negócio e dados"
+   },
+   {
+    "id": "design",
+    "name": "Design e sites"
+   },
+   {
+    "id": "research",
+    "name": "Pesquisa"
+   },
+   {
+    "id": "finance",
+    "name": "Finanças"
+   }
+  ],
+  "guides": {
+   "google": {
+    "title": "Seu app do Google",
+    "lead": "O Google só deixa entrar apps cadastrados nele. Você cria o seu uma vez, em uns 10 minutos, e o Gmail, o Drive, o Calendar, o Docs e o Sheets entram com ele. Fica tudo na sua conta: os dados vão do Google direto pro seu PopOS.",
+    "steps": [
+     {
+      "link": "https://console.cloud.google.com/projectcreate",
+      "linkText": "Crie um projeto no Google Cloud",
+      "text": ", com o nome que quiser (PopOS, por exemplo)."
+     },
+     {
+      "link": "https://console.cloud.google.com/flows/enableapi?apiid=gmail.googleapis.com,gmailmcp.googleapis.com,calendar-json.googleapis.com,calendarmcp.googleapis.com,drive.googleapis.com,drivemcp.googleapis.com,docs.googleapis.com,docsmcp.googleapis.com,sheets.googleapis.com,sheetsmcp.googleapis.com",
+      "linkText": "Ative as APIs",
+      "text": ": com o projeto escolhido no topo, clique em Próxima e em Ativar. São as do Gmail, Drive, Calendar, Docs e Sheets e a MCP de cada um."
+     },
+     {
+      "link": "https://developers.google.com/workspace/preview",
+      "linkText": "Inscreva o projeto no Developer Preview",
+      "text": ": os servidores MCP do Google ainda estão em prévia e só atendem projetos inscritos no Google Workspace Developer Preview Program. O formulário pede o número do projeto (no painel do projeto). A aprovação costuma levar uns dias: siga os passos e salve, mas até lá os conectores do Google falham."
+     },
+     {
+      "link": "https://console.cloud.google.com/auth/overview",
+      "linkText": "Configure a tela de login",
+      "text": " (Google Auth Platform › Começar): o nome do app e o seu e-mail; em Público-alvo, Externo (ou Interno, numa conta Google Workspace de empresa). Depois, em Público-alvo › Usuários de teste, adicione o seu e-mail."
+     },
+     {
+      "link": "https://console.cloud.google.com/auth/clients/create",
+      "linkText": "Crie o cliente",
+      "text": ": em Tipo de aplicativo, Aplicativo da Web. Em URIs de redirecionamento autorizados, adicione RETURNADDRESS. Marque “Usar este cliente para um agente com IA” (sem isso o Google recusa os conectores) e clique em Criar."
+     },
+     {
+      "text": "Copie o ID do cliente e a chave secreta do cliente que aparecem e cole aqui:"
+     }
+    ],
+    "idLabel": "ID do cliente",
+    "idPlaceholder": "1234567890-abc….apps.googleusercontent.com",
+    "secretLabel": "Chave secreta do cliente",
+    "secretPlaceholder": "GOCSPX-…",
+    "notes": [
+     "Com o app em teste, o Google pede pra entrar de novo a cada 7 dias. Pra não pedir, em Público-alvo clique em Publicar app: no login vai aparecer “O Google não verificou este app”. É o seu próprio app: clique em Avançado e continue.",
+     "Prefere não configurar? A Composio, na loja, conecta o Google sem isso, mas seus dados passam pelos servidores dela."
+    ]
+   },
+   "slack": {
+    "title": "Seu app do Slack",
+    "lead": "O Slack só deixa usar o servidor MCP dele apps do diretório ou apps internos de um workspace. Você cria o seu, interno, em uns 2 minutos: o link já traz tudo preenchido. Os dados vão do Slack direto pro seu PopOS.",
+    "steps": [
+     {
+      "link": "https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22PopOS%22%2C%22description%22%3A%22Os%20agentes%20do%20PopOS%20no%20seu%20Slack%2C%20pelo%20servidor%20MCP%20do%20Slack.%22%7D%2C%22oauth_config%22%3A%7B%22redirect_urls%22%3A%5B%22RETURNADDRESS%22%5D%2C%22scopes%22%3A%7B%22user%22%3A%5B%22canvases%3Aread%22%2C%22canvases%3Awrite%22%2C%22channels%3Ahistory%22%2C%22channels%3Aread%22%2C%22channels%3Awrite%22%2C%22chat%3Awrite%22%2C%22emoji%3Aread%22%2C%22files%3Aread%22%2C%22files%3Awrite%22%2C%22groups%3Ahistory%22%2C%22groups%3Aread%22%2C%22groups%3Awrite%22%2C%22im%3Ahistory%22%2C%22im%3Aread%22%2C%22im%3Awrite%22%2C%22lists%3Aread%22%2C%22lists%3Awrite%22%2C%22mpim%3Ahistory%22%2C%22mpim%3Aread%22%2C%22mpim%3Awrite%22%2C%22reactions%3Aread%22%2C%22reactions%3Awrite%22%2C%22search%3Aread.files%22%2C%22search%3Aread.im%22%2C%22search%3Aread.mpim%22%2C%22search%3Aread.private%22%2C%22search%3Aread.public%22%2C%22search%3Aread.users%22%2C%22users%3Aread%22%2C%22users%3Aread.email%22%5D%7D%7D%2C%22settings%22%3A%7B%22is_mcp_enabled%22%3Atrue%2C%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Afalse%2C%22token_rotation_enabled%22%3Afalse%7D%7D",
+      "linkText": "Crie o app no Slack",
+      "text": ": escolha o seu workspace, clique em Próximo e em Criar. O nome, as permissões, o endereço de volta e o MCP já vêm preenchidos."
+     },
+     {
+      "text": "Em Basic Information › App Credentials, copie o Client ID e o Client Secret (Show) e cole aqui:"
+     }
+    ],
+    "idLabel": "Client ID",
+    "idPlaceholder": "1234567890.1234567890123",
+    "secretLabel": "Client Secret",
+    "secretPlaceholder": "",
+    "notes": [
+     "Num workspace de empresa, o admin pode precisar aprovar o app antes: o Slack avisa no login, e o pedido vai pra ele."
+    ]
+   }
+  },
+  "services": [
+   {
+    "about": "E-mails, rascunhos e marcadores",
+    "app": "google",
+    "category": "google",
+    "fields": [],
+    "id": "gmail",
+    "name": "Gmail"
+   },
+   {
+    "about": "Eventos, convites e horários livres",
+    "app": "google",
+    "category": "google",
+    "fields": [],
+    "id": "google-calendar",
+    "name": "Google Calendar"
+   },
+   {
+    "about": "Buscar, ler e criar arquivos",
+    "app": "google",
+    "category": "google",
+    "fields": [],
+    "id": "google-drive",
+    "name": "Google Drive"
+   },
+   {
+    "about": "Ler, criar e editar documentos",
+    "app": "google",
+    "category": "google",
+    "fields": [],
+    "id": "google-docs",
+    "name": "Google Docs"
+   },
+   {
+    "about": "Ler, criar e editar planilhas",
+    "app": "google",
+    "category": "google",
+    "fields": [],
+    "id": "google-sheets",
+    "name": "Google Sheets"
+   },
+   {
+    "about": "Issues, projetos e ciclos",
+    "category": "dev",
+    "fields": [],
+    "id": "linear",
+    "name": "Linear"
+   },
+   {
+    "about": "Erros e falhas em produção",
+    "category": "dev",
+    "fields": [],
+    "id": "sentry",
+    "name": "Sentry"
+   },
+   {
+    "about": "Erros, logs, traces e analytics de produto",
+    "category": "dev",
+    "fields": [],
+    "id": "logbrew",
+    "name": "LogBrew"
+   },
+   {
+    "about": "Deploys, logs e projetos",
+    "category": "dev",
+    "fields": [],
+    "id": "vercel",
+    "name": "Vercel"
+   },
+   {
+    "about": "Workers, DNS e armazenamento",
+    "category": "dev",
+    "fields": [],
+    "id": "cloudflare",
+    "name": "Cloudflare"
+   },
+   {
+    "about": "Bancos Postgres, branches e migrações",
+    "category": "dev",
+    "fields": [],
+    "id": "neon",
+    "name": "Neon"
+   },
+   {
+    "about": "Bancos Postgres, tabelas, migrações e Edge Functions",
+    "category": "dev",
+    "fields": [],
+    "id": "supabase",
+    "name": "Supabase"
+   },
+   {
+    "about": "Bancos Prisma Postgres",
+    "category": "dev",
+    "fields": [],
+    "id": "prisma",
+    "name": "Prisma"
+   },
+   {
+    "about": "Sites, deploys e logs",
+    "category": "dev",
+    "fields": [],
+    "id": "netlify",
+    "name": "Netlify"
+   },
+   {
+    "about": "Serviços, deploys e logs",
+    "category": "dev",
+    "fields": [],
+    "id": "railway",
+    "name": "Railway"
+   },
+   {
+    "about": "Relatos de bug com vídeo e logs",
+    "category": "dev",
+    "fields": [],
+    "id": "jam",
+    "name": "Jam"
+   },
+   {
+    "about": "Falhas de segurança conhecidas, por pacote e por CVE",
+    "category": "dev",
+    "fields": [],
+    "id": "cve-now",
+    "name": "cve.now"
+   },
+   {
+    "about": "Repositórios, issues e pull requests",
+    "category": "dev",
+    "fields": [
+     {
+      "hint": "Um token de acesso pessoal, de github.com/settings/personal-access-tokens, com os repositórios que os agentes podem ver.",
+      "id": "token",
+      "label": "Token de acesso pessoal",
+      "placeholder": "github_pat_…",
+      "secret": true
+     }
+    ],
+    "id": "github",
+    "name": "GitHub"
+   },
+   {
+    "about": "Repositórios, issues e merge requests",
+    "category": "dev",
+    "fields": [],
+    "id": "gitlab",
+    "name": "GitLab"
+   },
+   {
+    "about": "Problemas, logs e métricas em produção",
+    "category": "dev",
+    "fields": [
+     {
+      "hint": "O começo do endereço: abc12345.apps.dynatrace.com.",
+      "id": "environment",
+      "label": "Ambiente",
+      "placeholder": "abc12345",
+      "secret": false
+     },
+     {
+      "hint": "Um platform token, com os escopos mcp-gateway:servers:invoke e mcp-gateway:servers:read.",
+      "id": "token",
+      "label": "Platform token",
+      "placeholder": "dt0s16.…",
+      "secret": true
+     }
+    ],
+    "id": "dynatrace",
+    "name": "Dynatrace"
+   },
+   {
+    "about": "Mensagens, canais, canvases e listas",
+    "app": "slack",
+    "category": "work",
+    "fields": [],
+    "id": "slack",
+    "name": "Slack"
+   },
+   {
+    "about": "Páginas, bancos e documentos",
+    "category": "work",
+    "fields": [],
+    "id": "notion",
+    "name": "Notion"
+   },
+   {
+    "about": "Issues do Jira e páginas do Confluence",
+    "category": "work",
+    "fields": [],
+    "id": "atlassian",
+    "name": "Jira e Confluence"
+   },
+   {
+    "about": "Quadros, listas e cartões",
+    "category": "work",
+    "fields": [],
+    "id": "trello",
+    "name": "Trello"
+   },
+   {
+    "about": "Quadros, itens e atualizações",
+    "category": "work",
+    "fields": [],
+    "id": "monday",
+    "name": "monday.com"
+   },
+   {
+    "about": "Tarefas, docs e metas",
+    "category": "work",
+    "fields": [],
+    "id": "clickup",
+    "name": "ClickUp"
+   },
+   {
+    "about": "Tarefas e projetos pessoais",
+    "category": "work",
+    "fields": [],
+    "id": "todoist",
+    "name": "Todoist"
+   },
+   {
+    "about": "Tarefas, listas e hábitos",
+    "category": "work",
+    "fields": [],
+    "id": "ticktick",
+    "name": "TickTick"
+   },
+   {
+    "about": "Notas das suas reuniões",
+    "category": "work",
+    "fields": [],
+    "id": "granola",
+    "name": "Granola"
+   },
+   {
+    "about": "Análise de produto, flags e erros",
+    "category": "business",
+    "fields": [],
+    "id": "posthog",
+    "name": "PostHog"
+   },
+   {
+    "about": "Pagamentos, clientes e assinaturas",
+    "category": "business",
+    "fields": [],
+    "id": "stripe",
+    "name": "Stripe"
+   },
+   {
+    "about": "Assinaturas de apps",
+    "category": "business",
+    "fields": [],
+    "id": "revenuecat",
+    "name": "RevenueCat"
+   },
+   {
+    "about": "Pagamentos e faturas",
+    "category": "business",
+    "fields": [],
+    "id": "paypal",
+    "name": "PayPal"
+   },
+   {
+    "about": "Vendas, pagamentos e estoque",
+    "category": "business",
+    "fields": [],
+    "id": "square",
+    "name": "Square"
+   },
+   {
+    "about": "Conversas de suporte e clientes",
+    "category": "business",
+    "fields": [],
+    "id": "intercom",
+    "name": "Intercom"
+   },
+   {
+    "about": "Bases e tabelas",
+    "category": "business",
+    "fields": [],
+    "id": "airtable",
+    "name": "Airtable"
+   },
+   {
+    "about": "Consultas e agentes do Cortex",
+    "category": "business",
+    "fields": [
+     {
+      "hint": "O começo do endereço: minhaorg-minhaconta.snowflakecomputing.com.",
+      "id": "account",
+      "label": "Conta",
+      "placeholder": "minhaorg-minhaconta",
+      "secret": false
+     },
+     {
+      "id": "database",
+      "label": "Banco",
+      "placeholder": "ANALYTICS",
+      "secret": false
+     },
+     {
+      "id": "schema",
+      "label": "Schema",
+      "placeholder": "PUBLIC",
+      "secret": false
+     },
+     {
+      "hint": "O nome dado em CREATE MCP SERVER.",
+      "id": "server",
+      "label": "Servidor MCP",
+      "placeholder": "AGENTS",
+      "secret": false
+     },
+     {
+      "hint": "Um programmatic access token do seu usuário (ALTER USER … ADD PROGRAMMATIC ACCESS TOKEN).",
+      "id": "token",
+      "label": "Programmatic access token",
+      "placeholder": "…",
+      "secret": true
+     }
+    ],
+    "id": "snowflake",
+    "name": "Snowflake"
+   },
+   {
+    "about": "Perguntas, dashboards e consultas",
+    "category": "business",
+    "fields": [
+     {
+      "hint": "Com os recursos de IA ligados, em Admin → IA. O login abre no navegador.",
+      "id": "site",
+      "label": "Endereço do seu Metabase",
+      "placeholder": "https://metabase.suaempresa.com",
+      "secret": false
+     }
+    ],
+    "id": "metabase",
+    "name": "Metabase"
+   },
+   {
+    "about": "Ações em milhares de apps",
+    "category": "business",
+    "fields": [],
+    "id": "zapier",
+    "name": "Zapier"
+   },
+   {
+    "about": "Seus dados passam pela Composio · centenas de apps sem configurar nada",
+    "category": "business",
+    "fields": [],
+    "id": "composio",
+    "name": "Composio",
+    "warning": "Pela Composio, seus dados passam pelos servidores dela: e-mails, planilhas e o que mais os agentes acessarem. O acesso às suas contas (Google, Notion…) fica guardado com a Composio, não no seu computador. O PopOS não controla o que ela guarda nem por quanto tempo. Se preferir que nada passe por terceiros, use os conectores diretos."
+   },
+   {
+    "about": "Designs, modelos e exportações",
+    "category": "design",
+    "fields": [],
+    "id": "canva",
+    "name": "Canva"
+   },
+   {
+    "about": "Sites, páginas e CMS",
+    "category": "design",
+    "fields": [],
+    "id": "webflow",
+    "name": "Webflow"
+   },
+   {
+    "about": "Arquivos, telas, componentes e variáveis",
+    "category": "design",
+    "fields": [],
+    "id": "figma",
+    "name": "Figma",
+    "note": "O Figma só aceita aplicativos aprovados por ele. Se ele recusar este, use o Client ID e o Client Secret de um aplicativo seu que o Figma aprovou."
+   },
+   {
+    "about": "Sites e lojas",
+    "category": "design",
+    "fields": [],
+    "id": "wix",
+    "name": "Wix"
+   },
+   {
+    "about": "Documentação atual de bibliotecas",
+    "category": "research",
+    "fields": [],
+    "id": "context7",
+    "name": "Context7"
+   },
+   {
+    "about": "Modelos, datasets e Spaces",
+    "category": "research",
+    "fields": [],
+    "id": "huggingface",
+    "name": "Hugging Face"
+   },
+   {
+    "about": "Busca na web",
+    "category": "research",
+    "fields": [],
+    "id": "exa",
+    "name": "Exa"
+   },
+   {
+    "about": "Busca na web e páginas em Markdown",
+    "category": "research",
+    "fields": [],
+    "id": "keenable",
+    "name": "Keenable"
+   },
+   {
+    "about": "Carteira e cripto",
+    "category": "finance",
+    "fields": [],
+    "id": "coinbase",
+    "name": "Coinbase"
+   },
+   {
+    "about": "Ações e investimentos",
+    "category": "finance",
+    "fields": [],
+    "id": "robinhood",
+    "name": "Robinhood"
+   },
+   {
+    "about": "Dados do protocolo Aave",
+    "category": "finance",
+    "fields": [],
+    "id": "aave",
+    "name": "Aave"
+   },
+   {
+    "about": "Contas, cartões e gastos dos seus bancos, pelo Open Finance",
+    "category": "finance",
+    "fields": [],
+    "id": "mofi",
+    "name": "Mofi"
+   }
+  ]
+ }
+}

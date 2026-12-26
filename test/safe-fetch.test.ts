@@ -40,6 +40,10 @@ describe('a guarded fetch', () => {
         res.end()
         return
       }
+      if (req.url === '/megabyte') {
+        res.writeHead(200, { 'content-type': 'text/plain' }).end(Buffer.alloc(1024 * 1024, 'a'))
+        return
+      }
       if (req.url === '/to-metadata') return void res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' }).end()
       if (req.url === '/to-private-name') return void res.writeHead(301, { location: 'http://intranet.test/' }).end()
       if (req.url === '/to-ok') return void res.writeHead(302, { location: '/ok' }).end()
@@ -67,6 +71,18 @@ describe('a guarded fetch', () => {
     expect(Buffer.concat(pieces).toString()).toBe('0123456789'.repeat(1000))
     // Ten thousand came: nine times 1,024, and fewer than that after them.
     expect(pieces.length).toBeLessThan(1100)
+  })
+
+  // Far more than a socket gives at a time, on any system.
+  it('hands a page over in the pieces it is kept in, not in one more copy of it', async () => {
+    const read = safeFetch({ resolve, blocked: asPublic })
+    const answer = await read(`http://site.test:${port}/megabyte`)
+    const sizes: number[] = []
+    for await (const piece of answer.body ?? []) {
+      sizes.push(piece.length)
+    }
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(1024 * 1024)
+    expect(sizes.length).toBeGreaterThan(1)
   })
 
   it.each(['large-header', 'large-stream'])('closes an oversized response without waiting for its end (%s)', async path => {

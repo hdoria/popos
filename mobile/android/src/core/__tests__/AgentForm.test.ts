@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import {
-  type AgentFields, AgentLimits, JobDraft, agentFields, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
-  firstAsked, inTest, madeAfterAll, newAgent, openForm, overwrites, readsWiki, savesForm, shownInTest, takeDraft, wikiKnown, withAvatar, withColor, withWiki,
+  type AgentFields, AgentLimits, JobDraft, agentFields, agreed, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
+  firstAsked, inTest, isReleased, madeAfterAll, mayBeMade, newAgent, openForm, overwritten, readsWiki, savesForm, shownInTest, takeDraft, unseen, wikiChoices, wikiKnown, wikiReading,
+  withAvatar, withColor, withWiki,
 } from '../AgentForm'
+import { AGENT_MEMORY_LIMIT } from '../AgentMemories'
 import { Agent, Conversation, Person, parseJSON } from '../Models'
 
 const lia = Agent.decode(parseJSON(`{
@@ -70,13 +72,29 @@ test('what an agent reads of the wiki changes only when the person changes it', 
   const [none, read, newer] = ['none', 'read', 'write'].map(reading)
   expect([none, read, newer].map(readsWiki)).toEqual([false, true, false])
   expect([none, read, newer].map(wikiKnown)).toEqual([true, true, false])
-  expect(changes('a', read, withWiki(read, read, false))).toEqual({ id: 'a', wiki: 'none' })
-  expect(changes('a', none, withWiki(none, none, true))).toEqual({ id: 'a', wiki: 'read' })
-  // One this app doesn't know goes with nothing else, and comes back when the person changes their mind.
+  expect(changes('a', read, withWiki(read, false))).toEqual({ id: 'a', wiki: 'none' })
+  expect(changes('a', none, withWiki(none, true))).toEqual({ id: 'a', wiki: 'read' })
+  expect(changes('a', none, withWiki(withWiki(none, true), false))).toBeNull()
+  // One this app doesn't know goes with nothing else.
   expect(changes('a', newer, { ...newer, role: 'Outra' })).toEqual({ id: 'a', role: 'Outra' })
-  const chosen = withWiki(newer, newer, true)
-  expect(changes('a', newer, chosen)).toEqual({ id: 'a', wiki: 'read' })
-  expect(changes('a', newer, withWiki(chosen, newer, false))).toBeNull()
+})
+
+test('from a wiki choice the app does not know, not reading is one choice away, and so is leaving it', () => {
+  const newer = agentFields(Agent.decode({ id: 'a', wiki: 'write' }), [])
+  expect(wikiChoices(newer)).toEqual(['write', 'none', 'read'])
+  expect(wikiChoices(newer).map((wiki) => changes('a', newer, { ...newer, wiki }))).toEqual([null, { id: 'a', wiki: 'none' }, { id: 'a', wiki: 'read' }])
+  // Known, it is on or off.
+  expect(['none', 'read'].map((wiki) => wikiChoices({ ...newer, wiki }))).toEqual([[], []])
+})
+
+test('what an agent reads of the wiki is told on its page, and one the app does not know is not told as nothing', () => {
+  const reading = (f: object) => wikiReading(Agent.decode({ id: 'a', ...f }))
+  expect([{ wiki: 'read' }, { wiki: 'none' }, {}, { wiki: 'write' }].map(reading)).toEqual(['read', null, null, 'unknown'])
+})
+
+test('a channel takes who is on the team, but for those in test', () => {
+  const agent = (f: object) => Agent.decode({ id: 'a', ...f })
+  expect([{}, { testing: true }, { archived: true }, { kind: 'tuca' }].map((f) => isReleased(agent(f)))).toEqual([true, false, false, false])
 })
 
 test('an agent in test is shown so while it is on the team, not in the archive', () => {
@@ -124,7 +142,7 @@ test('a draft fills the form, and what can not be read is left out', () => {
 
 test('a field takes as much as the server does', () => {
   // test/mobile-agent-limits.test.ts, at the root, holds the file to the server.
-  expect(AgentLimits).toEqual(JSON.parse(readFileSync(new URL('../../../../../test/fixtures/agent-limits.json', import.meta.url), 'utf8')))
+  expect({ ...AgentLimits, memory: AGENT_MEMORY_LIMIT }).toEqual(JSON.parse(readFileSync(new URL('../../../../../test/fixtures/agent-limits.json', import.meta.url), 'utf8')))
 })
 
 test('an agent in test says so', () => {
@@ -147,6 +165,9 @@ test('what keeps the form from being saved is told', () => {
   expect(of({ name: 'Ana', handle: 'a' })).toBe('handle-invalid')
   expect(of({ name: 'Ana', handle: 'lia' })).toBe('handle-taken')
   expect(of({ name: ' joão paulo ', handle: 'joao' })).toBe('name-taken')
+  // Without the accents and the capitals it is still that name.
+  expect(of({ name: 'JOAO PAULO', handle: 'joao' })).toBe('name-taken')
+  expect(of({ name: 'Líá', handle: 'outra' })).toBe('name-taken')
   expect(of({ name: 'Ana', handle: 'ana' })).toBeNull()
   // The agent's own name isn't taken, nor is one it already had.
   expect(of({ role: 'Outra' }, 'a1', was)).toBeNull()
@@ -160,37 +181,101 @@ test('nothing is saved while a draft is being written, nor without a name', () =
   const form = openForm({ ...newAgent, name: 'Ana', handle: 'ana' })
   const saves = (s: typeof form) => savesForm(s, newAgent, null, [lia])
   expect(saves(form)).toBe(true)
-  expect(saves(askDraft(form))).toBe(false)
-  expect(saves(takeDraft(askDraft(form), draft))).toBe(true)
-  expect(saves(dropDraft(askDraft(form)))).toBe(true)
+  expect(saves(askDraft(form, 1))).toBe(false)
+  expect(saves(takeDraft(askDraft(form, 1), 1, draft))).toBe(true)
+  expect(saves(dropDraft(askDraft(form, 1)))).toBe(true)
   expect(saves(openForm(newAgent))).toBe(false)
   expect(saves(openForm({ ...newAgent, name: 'Lia', handle: 'lia' }))).toBe(false)
 })
 
 test('a draft fills what was as it was when asked for, and keeps what was typed meanwhile', () => {
-  const asked = askDraft(openForm({ ...newAgent, name: 'Ana', role: 'Antigo' }))
-  const filled = takeDraft(asked, draft)
+  const asked = askDraft(openForm({ ...newAgent, name: 'Ana', role: 'Antigo' }), 1)
+  const filled = takeDraft(asked, 1, draft)
   expect(filled).toEqual({ fields: { ...newAgent, name: 'Ana', role: 'Pesquisa', instructions: 'Pesquise.' }, asked: null, draft, kept: false })
-  const typed = takeDraft({ ...asked, fields: { ...asked.fields, name: 'Bia', instructions: 'O que eu escrevi.' } }, draft)
+  const typed = takeDraft({ ...asked, fields: { ...asked.fields, name: 'Bia', instructions: 'O que eu escrevi.' } }, 1, draft)
   expect(typed.fields).toEqual({ ...newAgent, name: 'Bia', role: 'Pesquisa', instructions: 'O que eu escrevi.' })
   expect(typed.kept).toBe(true)
-  const named = takeDraft({ ...asked, fields: { ...asked.fields, role: 'Redatora' } }, draft)
+  const named = takeDraft({ ...asked, fields: { ...asked.fields, role: 'Redatora' } }, 1, draft)
   expect([named.fields.role, named.fields.instructions, named.kept]).toEqual(['Redatora', 'Pesquise.', true])
 })
 
-test('a draft that arrives after it stopped being waited for changes nothing', () => {
-  const left = dropDraft(askDraft(openForm(newAgent)))
-  expect(takeDraft(left, draft)).toEqual(left)
+test('a draft that arrives after it stopped being waited for changes nothing, not even one asked for since', () => {
+  const left = dropDraft(askDraft(openForm(newAgent), 1))
+  expect(takeDraft(left, 1, draft)).toEqual(left)
+  const again = askDraft(left, 2)
+  expect(takeDraft(again, 1, draft)).toEqual(again)
+  // Nor does the end of the one given up let the other go.
+  expect(dropDraft(again, 1)).toEqual(again)
+  expect(takeDraft(again, 2, draft).fields.role).toBe('Pesquisa')
 })
 
-test('instructions that someone else changed meanwhile are not replaced unsaid', () => {
-  const now = { ...was, instructions: 'As minhas.' }
-  const current = (instructions: string) => Agent.decode({ id: 'a1', instructions })
-  expect(overwrites(was, now, current('As de outra pessoa.'))).toBe(true)
-  expect(overwrites(was, now, current('Pesquise.'))).toBe(false)
-  expect(overwrites(was, was, current('As de outra pessoa.'))).toBe(false)
-  // Saved already, and asked again because a channel didn't take it: the server keeps it trimmed.
-  expect(overwrites(was, { ...was, instructions: 'As minhas. ' }, current('As minhas.'))).toBe(false)
+const now = (f: Partial<AgentFields>): AgentFields => ({ ...was, ...f })
+/** Lia as someone else left her. */
+const theirs = (f: object): Agent => Agent.decode({ ...(lia.raw as object), ...f })
+
+test.each<[string, Partial<AgentFields>, object]>([
+  ['name', { name: 'Minha' }, { name: 'Dela' }],
+  ['handle', { handle: 'minha' }, { handle: 'dela' }],
+  ['role', { role: 'Meu' }, { role: 'Dela' }],
+  ['instructions', { instructions: 'As minhas.' }, { instructions: 'As dela.' }],
+  ['look', { look: { color: 'rose' } }, { customColor: '#445566' }],
+  ['effort', { effort: 'high' }, { effort: 'low' }],
+  ['web', { web: false }, { web: true }],
+  ['wiki', { wiki: 'read' }, { wiki: 'write' }],
+  ['ai', { ai: null }, { ai: { provider: 'openai', model: 'outro' } }],
+])('saving over what someone else did to the %s meanwhile is told', (field, mine, other) => {
+  const changed = field === 'web' ? [] : [field]
+  expect(overwritten(was, now(mine), theirs(other))).toEqual(changed)
+  // Not when only one of the two changed it, nor when both did the same.
+  expect(overwritten(was, now(mine), lia)).toEqual([])
+  expect(overwritten(was, was, theirs(other))).toEqual([])
+  expect(overwritten(was, agentFields(theirs(other), conversations), theirs(other))).toEqual([])
+})
+
+test('all that would be lost is told at once, and what each one changed apart is not', () => {
+  const current = theirs({ name: 'Dela', role: 'Dela', effort: 'high' })
+  expect(overwritten(was, now({ name: 'Minha', role: 'Meu', instructions: 'As minhas.' }), current)).toEqual(['name', 'role'])
+})
+
+test('saved already, and asked again because a channel did not take it, there is no one else to tell of', () => {
+  // The server keeps the texts trimmed, and the spaces of a name as one.
+  const mine = now({ name: ' Ana  Lia ', role: 'Meu ', instructions: 'As minhas. ' })
+  expect(overwritten(was, mine, theirs({ name: 'Ana Lia', role: 'Meu', instructions: 'As minhas.' }))).toEqual([])
+})
+
+/** The same table runs on the iPhone's Core, and on the server's own rule (Preferences.test.ts). */
+const names = JSON.parse(readFileSync(new URL('../../../../name-cases.json', import.meta.url), 'utf8')) as { typed: string; kept: string }[]
+
+test.each(names)('$typed, once saved, is not someone else’s: the server keeps it as $kept', ({ typed, kept }) => {
+  expect(overwritten(was, now({ name: typed }), theirs({ name: kept }))).toEqual([])
+  // A tab parts two words of a role, and goes from a name.
+  const role = typed.includes('\t') ? 'Ana Prado' : kept
+  expect(overwritten(was, now({ role: typed }), theirs({ role }))).toEqual([])
+  const lost = { asked: { ...newAgent, name: typed, instructions: 'Escreva.' }, before: new Set<string>() }
+  expect(madeAfterAll(lost, typed, [Agent.decode({ id: 'novo', name: kept, instructions: 'Escreva.' })])?.id).toBe('novo')
+})
+
+test('one emoji is not another', () => {
+  expect(overwritten(was, now({ name: 'Ana 👩‍💻', role: 'Dev 👩‍💻' }), theirs({ name: 'Ana 👩‍🔬', role: 'Dev 👩‍🔬' }))).toEqual(['name', 'role'])
+})
+
+test('what the person chose to replace is asked no more, and what changed after they chose is', () => {
+  const mine = now({ role: 'Meu', instructions: 'As minhas.' })
+  const seen = theirs({ role: 'Dela' })
+  const known = agreed(agentFields(seen, []), ['role'])
+  expect(overwritten(was, mine, seen, known)).toEqual([])
+  expect(overwritten(was, mine, theirs({ role: 'Dela', instructions: 'As dela.' }), known)).toEqual(['instructions'])
+  expect(overwritten(was, mine, theirs({ role: 'Outra vez' }), known)).toEqual(['role'])
+})
+
+test('what the question did not name is still asked about when the person changes it later', () => {
+  const current = theirs({ role: 'Dela', instructions: 'As dela.' })
+  const mine = now({ instructions: 'As minhas.' })
+  const shown = overwritten(was, mine, current)
+  expect(shown).toEqual(['instructions'])
+  // Saving failed, and then the role is changed too.
+  const known = agreed(agentFields(current, []), shown)
+  expect(overwritten(was, { ...mine, role: 'Meu' }, current, known, mine)).toEqual(['role'])
 })
 
 test('an agent made by a call whose answer never came is found again', () => {
@@ -203,4 +288,25 @@ test('an agent made by a call whose answer never came is found again', () => {
   expect(madeAfterAll({ ...lost, before: new Set(['novo']) }, 'Ana', [made])).toBeNull()
   expect(madeAfterAll(lost, 'Ana', [Agent.decode({ id: 'x', name: 'Ana', instructions: 'Outra coisa.' })])).toBeNull()
   expect(madeAfterAll(null, 'Ana', [made])).toBeNull()
+})
+
+test('a name in use may be of the agent whose answer never came, only while this person could not see it', () => {
+  const lost = { asked: { ...newAgent, name: 'Ana' }, before: new Set<string>() }
+  const [picked, sees] = [new Person({ id: 'me', limited: true }), new Person({ id: 'me' })]
+  expect(mayBeMade(lost, ' ana', picked, true)).toBe(true)
+  // Whoever sees every agent, and just read them, would see it.
+  expect(mayBeMade(lost, 'Ana', sees, true)).toBe(false)
+  expect(mayBeMade(lost, 'Ana', sees, false)).toBe(true)
+  expect(mayBeMade(lost, 'Ana', null, true)).toBe(true)
+  expect(mayBeMade(lost, 'Bia', picked, true)).toBe(false)
+  expect(mayBeMade(null, 'Ana', picked, true)).toBe(false)
+})
+
+test('an agent made and not shown is a matter of access only when the agents were read after it', () => {
+  const f = { ...newAgent, name: 'Ana' }
+  expect(unseen(f, true)).toBe('no-access')
+  expect(unseen(f, false)).toBe('not-read')
+  expect(unseen({ ...f, channels: new Set(['c']) }, false)).toBe('not-read-nor-placed')
+  // In test, it would go into no channel.
+  expect(unseen({ ...f, testing: true, channels: new Set(['c']) }, false)).toBe('not-read')
 })

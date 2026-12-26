@@ -578,12 +578,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           role: "Leitura",
           wiki: "read",
         });
-        await edit(readerId, (was) => app.withWiki(was, was, false));
+        await edit(readerId, (was) => app.withWiki(was, false));
         await expect(seen(readerId)).resolves.toMatchObject({
           role: "Leitura",
           wiki: "none",
         });
-        await edit(id, (was) => app.withWiki(was, was, true));
+        await edit(id, (was) => app.withWiki(was, true));
         await expect(seen(id)).resolves.toMatchObject({
           testing: true,
           wiki: "read",

@@ -59,4 +59,36 @@ describe('a proposal waiting', () => {
     b.decided('c', 'rp')
     expect(b.waitsOver('m2')).toBe(false)
   })
+
+  describe('decided without an answer', () => {
+    const now = (b: ReplyBook, status: string) => b.heard('c', [AgentReply.decode(proposing('p', status))])
+
+    test('is told when its end is here, once, and not while it waits or runs', () => {
+      const b = book(proposing('p'))
+      b.doubt('c', 'p')
+      expect([b.doubtful, b.cleared()]).toEqual([['c'], []])
+      now(b, 'running')
+      expect(b.cleared()).toEqual([])
+      now(b, 'done')
+      expect(b.cleared().map((p) => p.id)).toEqual(['p'])
+      expect([b.doubtful, b.cleared()]).toEqual([[], []])
+    })
+
+    test('outlasts a new opening, and goes with its conversation, with another decision and with the person', () => {
+      const b = book(proposing('p'))
+      b.doubt('c', 'p')
+      b.open({ available: true, paused: false })
+      b.forget('other')
+      expect(b.doubtful).toEqual(['c'])
+      b.forget('c')
+      expect(b.doubtful).toEqual([])
+      b.doubt('c', 'p')
+      expect([b.trust('p'), b.trust('p')]).toEqual([true, false])
+      b.doubt('c', 'p')
+      b.left()
+      b.open({ available: true, paused: false })
+      now(b, 'done')
+      expect([b.doubtful, b.cleared(), b.ended('c')]).toEqual([[], [], null])
+    })
+  })
 })

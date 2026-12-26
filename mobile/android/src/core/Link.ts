@@ -1,6 +1,8 @@
 import { type Http, type HttpBody, type HttpStream, Http as HttpDefault, queryComponent } from './Http'
 import { CancellationError, delay, L } from './L'
+import { type SignInEnd, SignInReturn } from './Connections'
 import { type DecodableLike, type JSON, at, decoder, encodeJSON, obj, parseJSON, plain } from './Models'
+import { Pairing } from './Pairing'
 import { Pin } from './Pin'
 import { Served } from './Served'
 import { Incoming, Request, SSEParser } from './Wire'
@@ -277,7 +279,7 @@ export class Link {
           const d = this.waiting.get(incoming.id)
           if (d !== undefined) {
             this.waiting.delete(incoming.id)
-            if (incoming.error !== null) d.reject(new Link.Failure.Refused(incoming.error))
+            if (incoming.error !== null) d.reject(new Link.Failure.Refused(incoming.error, incoming.code ?? null))
             else d.resolve(incoming.result)
           }
           if (this.snapshots.delete(incoming.id)) {
@@ -464,6 +466,25 @@ export class Link {
     return path
   }
 
+  /**
+   * Finishes a service's sign-in that came back by the browser, with this phone's key. Only on the server it was
+   * started on; the server trades the code with the service meanwhile, and the code goes in no error of ours.
+   */
+  async finishSignIn(back: SignInReturn, language: string): Promise<SignInEnd> {
+    if (Pairing.origin(this.origin) !== back.origin) return { kind: 'inDoubt' }
+    try {
+      const r = await this.http.request({
+        method: 'GET',
+        url: this.base + SignInReturn.path(back),
+        headers: { ...this.signed(), Accept: 'application/json', 'Accept-Language': language },
+        timeout: 60_000,
+      })
+      return SignInReturn.finished(r.status, r.text)
+    } catch {
+      return { kind: 'inDoubt' }
+    }
+  }
+
   private answer(id: number, failure: Link.Failure): void {
     const d = this.waiting.get(id)
     if (d === undefined) return
@@ -501,7 +522,8 @@ export namespace Link {
     }
 
     export class Refused extends Failure {
-      constructor(readonly why: string) {
+      /** `code`: which refusal it is, when the app does something about it. */
+      constructor(readonly why: string, readonly code: string | null = null) {
         super(why)
         this.name = 'Link.Failure.Refused'
       }

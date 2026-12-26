@@ -105,7 +105,8 @@ export const INSECURE_CONTEXT_SHIM = `(() => {
 // answers 401. The page then says so, plainly, in place of everything, and the bridge stops
 // reconnecting, so nothing seems to work while it silently doesn't. Defines `access` for the bridge:
 // `answer(status)` with a server's answer (true: access is gone), `check()` after the line dropped
-// for good (asks the server once; a network error is not a refusal).
+// for good (asks the server once; a network error is not a refusal, nor is no answer in 10 s, twice what the
+// server gives its database).
 // The app hears `tucano:signed-out` first, and forgets what was written over proposals, and lets go of the
 // camera and the microphone (signed-out.ts).
 // The page names the server by its brand: the name in the page's own copy of it (src/server/brand.ts
@@ -168,7 +169,7 @@ export const ACCESS_SHIM = `const access = (() => {
       return gone
     },
     answer,
-    check: () => fetch('./tucano-web.js', { method: 'HEAD', cache: 'no-store' }).then((r) => answer(r.status), () => gone)
+    check: () => fetch('./tucano-web.js', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(10000) }).then((r) => answer(r.status), () => gone)
   }
 })()
 `

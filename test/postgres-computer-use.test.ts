@@ -37,6 +37,7 @@ import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
 import { answerRpc } from "../src/core/postgres/server-messages";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
+import { PostgresWebSearch } from "../src/core/postgres/web-search";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
@@ -53,6 +54,7 @@ import { MEMORY_PROMPT_BUDGET } from "../src/shared/types";
 import { FakeBox } from "./helpers/fake-box";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { fakeSearch } from "./helpers/fake-search-service";
 import {
   cleanProof,
   connection,
@@ -149,7 +151,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const running: { stop: () => Promise<void> }[] = [];
 
     const server = async (
-      o: { limits?: Partial<AgentLimits>; with?: PostgresComputers } = {}
+      o: {
+        limits?: Partial<AgentLimits>;
+        search?: PostgresWebSearch;
+        with?: PostgresComputers;
+      } = {}
     ) => {
       const key = Buffer.from(alpha.secrets.serverKey, "base64");
       const internal = [remote.origin];
@@ -185,6 +191,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             title: "Plans",
           }),
         revocations: revocationsOf(alpha),
+        search: o.search,
         service,
       });
       running.push(wired.replies, wired.tools);
@@ -1100,6 +1107,45 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.deletes(read);
       const again = await d.ask([d.propose], { text: "Yes, again" });
       expect(cameBefore(again)).toStrictEqual(READ_ONE);
+    }, 60_000);
+
+    it("says so when an earlier answer searched the web", async () => {
+      const fake = await fakeSearch();
+      try {
+        const key = Buffer.from(alpha.secrets.serverKey, "base64");
+        const search = new PostgresWebSearch(pool, {
+          fetch: fake.fetch,
+          sealer: sealer(key, alpha.identity.id, "web search v1"),
+        });
+        await search.connect(owner, "search-key-that-opens-nothing-1234");
+        const s = await server({ limits: { contextMessages: 1 }, search });
+        const d = await asking(s);
+        await s.agents.update(owner, d.agent.id, {
+          web: true,
+          webSearch: true,
+        });
+        expect(cameBefore(await d.ask([d.propose]))).toStrictEqual(NOTHING);
+        await d.ask([calling("web_search", { query: "plans" }), say("Yes?")], {
+          searchWeb: true,
+          text: "Find me plans",
+        });
+        const [first, second] = s.sent.slice(-2);
+        expect(second).toContain("Ten a month");
+        // What came of it goes to no connected service, nor asks for a change in one.
+        for (const tool of Object.values(SERVICE_TOOLS)) {
+          expect(offers(first, tool)).toBeTruthy();
+          expect(offers(second, tool)).toBeFalsy();
+        }
+        const both = await d.ask(
+          [calling("web_search", { query: "plans" }), d.propose],
+          { searchWeb: true, text: "Find me plans" }
+        );
+        expect(both).not.toHaveProperty("proposal");
+        const yes = await d.ask([d.propose], { text: "Yes" });
+        expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+      } finally {
+        await fake.close();
+      }
     }, 60_000);
 
     it("tells what only its computer got from what went to the model", async () => {

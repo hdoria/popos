@@ -264,6 +264,8 @@ export interface AgentRecord {
   wiki: AgentWiki
   // It may open web pages its person points to; unset, it doesn't (docs/adr/0018-paginas-da-web.md).
   web?: true
+  // It also searches it, with the installation's key. Never without `web`.
+  webSearch?: true
   // Unset: the installation's default.
   ai?: AiChoice
   archived?: boolean
@@ -304,6 +306,7 @@ export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
     wiki: r.deleted ? 'none' : r.wiki,
     computer: false,
     web: r.deleted !== true && r.web === true,
+    ...(r.deleted !== true && r.webSearch === true ? { webSearch: true as const } : {}),
     browser: false,
     proactive: false,
     archived: !!(r.archived || r.deleted),

@@ -522,6 +522,8 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
         await card(page, 'Seu acesso').waitFor()
         await showsPicture(page)
       }
+      // The other two open by themselves too. One that doesn't is said here, not at the next look at it.
+      await Promise.all([adminPage, phone].map(async (page) => { await card(page, 'Seu acesso').waitFor() }))
     })
     expect(await theme(owner)).toBe('dark')
     expect(await theme(member)).toBe('light')

@@ -10,7 +10,7 @@ export const AGENT_FILE = { agents: 40, text: 1_000_000, bytes: 4_000_000 } as c
 /** Who asks the server, and the team as this person sees it (the Store). */
 export interface TransferLine extends InviteLine {
   readonly agents: readonly Agent[]
-  reload(): Promise<void>
+  reload(): Promise<unknown>
 }
 
 /** What the server found in the file for the person to look at first, its secrets already masked. */

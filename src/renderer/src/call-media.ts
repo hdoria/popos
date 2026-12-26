@@ -5,6 +5,7 @@ import {
   LogLevel,
   Room,
   RoomEvent,
+  ScreenSharePresets,
   setLogLevel,
   Track,
   TrackEvent,
@@ -14,10 +15,11 @@ import type {
   Participant,
   RemoteParticipant,
   RemoteTrack,
+  TrackPublishOptions,
 } from "livekit-client";
 
 import { whyOff } from "./call-devices";
-import type { DeviceKind, Trouble, Wants } from "./call-devices";
+import type { DeviceKind, SharedKind, Trouble, Wants } from "./call-devices";
 
 // What puts a camera in a <video> of the page, and takes it out.
 export interface Picture {
@@ -30,6 +32,7 @@ export interface Picture {
 export interface Seat {
   muted: boolean;
   picture?: Picture;
+  screen?: Picture;
   speaking: boolean;
   // Their microphone is on, and nothing of it arrives here.
   unheard: boolean;
@@ -47,14 +50,16 @@ export interface MediaNews {
   seats: ReadonlyMap<string, Seat>;
   // The browser plays nothing until the person clicks.
   silent: boolean;
+  // Whose screen to show: of the others who share theirs, the last to start.
+  shown: string | undefined;
 }
 
 export interface Media {
   leave: () => void;
   play: () => Promise<void>;
   // Throws the browser's own error for the device, or a NetworkError when what
-  // it hears or sees didn't reach the call.
-  turn: (kind: DeviceKind, on: boolean) => Promise<void>;
+  // it hears or sees didn't reach the call. The screen is chosen each time.
+  turn: (kind: SharedKind, on: boolean) => Promise<void>;
 }
 
 const SEATS = [
@@ -72,6 +77,13 @@ const SEATS = [
   RoomEvent.TrackUnpublished,
   RoomEvent.TrackUnsubscribed,
 ] as const;
+
+// Letters stay sharp rather than motion smooth, and whoever has little room gets
+// fewer pictures a second. Without the computer's sound.
+const SCREEN: TrackPublishOptions = {
+  screenShareEncoding: ScreenSharePresets.h1080fps15.encoding,
+  screenShareSimulcastLayers: [ScreenSharePresets.h720fps5],
+};
 
 // A microphone that is on sends something even in silence: this many looks in a
 // row without a byte more, and it isn't arriving.
@@ -123,10 +135,12 @@ const seatOf = (one: Participant): Omit<Seat, "unheard"> => {
   const camera = one.getTrackPublication(Track.Source.Camera);
   const picture =
     camera?.isMuted === false ? (camera.videoTrack ?? undefined) : undefined;
+  const screen = one.getTrackPublication(Track.Source.ScreenShare)?.videoTrack;
   return {
     muted: !one.isMicrophoneEnabled,
     speaking: one.isSpeaking,
     ...(picture === undefined ? {} : { picture }),
+    ...(screen === undefined ? {} : { screen }),
   };
 };
 
@@ -149,7 +163,7 @@ export async function openMedia(
   wants: Wants,
   hear: (news: MediaNews) => void,
   // A device that was on was turned off, and not by the person.
-  dropped: (kind: DeviceKind, trouble: Trouble) => void
+  dropped: (kind: SharedKind, trouble: Trouble) => void
 ): Promise<Media> {
   setLogLevel(LogLevel.error);
   const room = new Room({
@@ -161,19 +175,22 @@ export async function openMedia(
     videoCaptureDefaults: chosen(wants.cameraId),
   });
   const me = room.localParticipant;
-  // One track of each device for the whole call, muted and unmuted. A muted
-  // camera is off. LiveKit takes both out and publishes them again when it
-  // reconnects, so its own list says nothing meanwhile: looking there, a second
-  // microphone would open, that no button mutes.
-  const own = new Map<DeviceKind, LocalTrack>();
+  // One track of each device for the whole call, muted and unmuted, and another
+  // of the screen each time it is shown. A muted camera is off. LiveKit takes
+  // them out and publishes them again when it reconnects, so its own list says
+  // nothing meanwhile: looking there, a second microphone would open, that no
+  // button mutes.
+  const own = new Map<SharedKind, LocalTrack>();
   let line: MediaNews["line"] = "on";
   const mySeat = (): Seat => {
     const camera = own.get("camera");
+    const screen = own.get("screen");
     return {
       muted: own.get("microphone")?.isMuted !== false,
       speaking: me.isSpeaking,
       unheard: false,
       ...(camera?.isMuted === false ? { picture: camera } : {}),
+      ...(screen === undefined ? {} : { screen }),
     };
   };
   // What had arrived of each one's sound, and for how many looks it is the same.
@@ -183,6 +200,8 @@ export async function openMedia(
   // Whoever has the microphone on, while this page has a line to hear them by.
   const speaks = (one: RemoteParticipant): boolean =>
     line === "on" && one.isMicrophoneEnabled;
+  // Of the others, in the order they started.
+  let sharing: string[] = [];
   // It ended, and the page was told: what comes after, as a device that only
   // then opened, would tell it again, and draw anew the button to come back.
   let over = false;
@@ -213,12 +232,25 @@ export async function openMedia(
         .filter(([identity]) => identity.startsWith("u:"))
         .map(([identity, seat]) => [identity.slice(2), seat])
     );
+    const share = [...seats].flatMap(([id, { screen }]) =>
+      screen === undefined || `u:${id}` === me.identity ? [] : [id]
+    );
+    sharing = [
+      ...sharing.filter((id) => share.includes(id)),
+      ...share.filter((id) => !sharing.includes(id)),
+    ];
     const agents = new Map(
       [...room.remoteParticipants.values()]
         .filter(({ identity }) => identity.startsWith("a:"))
         .map((one) => [one.identity.slice(2), doingOf(one)])
     );
-    hear({ agents, line, seats, silent: !room.canPlaybackAudio });
+    hear({
+      agents,
+      line,
+      seats,
+      shown: sharing.at(-1),
+      silent: !room.canPlaybackAudio,
+    });
   };
   const now = (next: MediaNews["line"]) => (): void => {
     line = next;
@@ -323,12 +355,13 @@ export async function openMedia(
     over = true;
   });
   // One at a time for each device, so what was asked last is how it stays.
-  const turning: Record<DeviceKind, Promise<void>> = {
+  const turning: Record<SharedKind, Promise<void>> = {
     camera: Promise.resolve(),
     microphone: Promise.resolve(),
+    screen: Promise.resolve(),
   };
   const inTurn = async (
-    kind: DeviceKind,
+    kind: SharedKind,
     work: () => Promise<unknown>
   ): Promise<void> => {
     const before = turning[kind];
@@ -348,7 +381,7 @@ export async function openMedia(
     track.sender?.transport?.state !== "closed" &&
     me.getTrackPublications().some((one) => one.track === track);
   const lost = new Set<LocalTrack>();
-  const check = async (kind: DeviceKind): Promise<void> => {
+  const check = async (kind: SharedKind): Promise<void> => {
     await inTurn(kind, async () => {
       const track = own.get(kind);
       if (track === undefined || line !== "on") {
@@ -372,6 +405,7 @@ export async function openMedia(
   const checkAll = (): void => {
     void check("camera");
     void check("microphone");
+    void check("screen");
   };
   room.on(RoomEvent.Reconnected, checkAll);
   room.on(RoomEvent.LocalTrackUnpublished, checkAll);
@@ -402,24 +436,17 @@ export async function openMedia(
     }
   };
   const publish = async (
-    kind: DeviceKind,
-    track: LocalTrack
+    kind: SharedKind,
+    track: LocalTrack,
+    options?: TrackPublishOptions
   ): Promise<void> => {
     opened.add(track);
-    // LiveKit opens a lost device again by itself, a camera turned off meanwhile
-    // among them.
-    track.on(TrackEvent.Restarted, () => {
-      void check(kind);
-    });
-    track.on(TrackEvent.Muted, () => {
-      void ended(kind);
-    });
     if (left) {
       track.stop();
       return;
     }
     try {
-      await me.publishTrack(track);
+      await me.publishTrack(track, options);
       own.set(kind, track);
     } catch {
       track.stop();
@@ -437,6 +464,14 @@ export async function openMedia(
       );
       await Promise.all(
         tracks.map(async (one) => {
+          // LiveKit opens a lost device again by itself, a camera turned off
+          // meanwhile among them.
+          one.on(TrackEvent.Restarted, () => {
+            void check(kind);
+          });
+          one.on(TrackEvent.Muted, () => {
+            void ended(kind);
+          });
           await publish(kind, one);
         })
       );
@@ -446,6 +481,46 @@ export async function openMedia(
     if (left) {
       track.stop();
     }
+  };
+  const hideScreen = async (track: LocalTrack | undefined): Promise<void> => {
+    if (track === undefined || own.get("screen") !== track) {
+      return;
+    }
+    own.delete("screen");
+    opened.delete(track);
+    track.stop();
+    tell();
+    await me.unpublishTrack(track, true);
+  };
+  const showScreen = async (): Promise<void> => {
+    if (own.has("screen")) {
+      return;
+    }
+    const tracks = await me.createScreenTracks({
+      audio: false,
+      contentHint: "detail",
+      resolution: ScreenSharePresets.h1080fps15.resolution,
+      selfBrowserSurface: "exclude",
+    });
+    await Promise.all(
+      tracks.map(async (one) => {
+        // By the browser's or the system's own button, or the window closed.
+        one.on(TrackEvent.Ended, () => {
+          void hideScreen(one);
+        });
+        await publish("screen", one, SCREEN);
+        if (one.mediaStreamTrack.readyState === "ended") {
+          await hideScreen(one);
+        }
+      })
+    );
+  };
+  const turnIt = async (kind: SharedKind, on: boolean): Promise<void> => {
+    if (kind === "screen") {
+      await (on ? showScreen() : hideScreen(own.get("screen")));
+      return;
+    }
+    await (on ? turnOn(kind) : turnOff(kind));
   };
   tell();
   return {
@@ -458,7 +533,7 @@ export async function openMedia(
     },
     turn: async (kind, on) => {
       await inTurn(kind, async () => {
-        await (on ? turnOn(kind) : turnOff(kind));
+        await turnIt(kind, on);
       });
       tell();
     },

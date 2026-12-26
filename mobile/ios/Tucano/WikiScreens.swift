@@ -254,7 +254,7 @@ struct WikiPageScreen: View {
             failed = nil
         } catch is DecodingError {
             missing = true // the server answered null: no page by that title
-        } catch TucanoCore.Link.Failure.refused(let why) {
+        } catch TucanoCore.Link.Failure.refused(let why, _) {
             if why == String(localized: "vazio", comment: "the server answered nothing") { missing = true } else if page == nil { failed = why }
         } catch {
             if page == nil { failed = String(localized: "Sem conexão com o seu Tucano.") }

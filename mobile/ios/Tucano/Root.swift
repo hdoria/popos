@@ -21,8 +21,9 @@ struct RootView: View {
     @AppStorage(blackKey) private var black = false // dark is black on this phone, for a screen that saves by it
     @AppStorage private var aiConsent: Bool // this person said yes to what goes to the AI providers, for this Tucano
     var switchServer: () -> Void
+    @Binding private var returned: SignInReturn? // back from a service's sign-in in the browser, to be finished once
 
-    init(server: Server, token: String, switchServer: @escaping () -> Void) {
+    init(server: Server, token: String, returned: Binding<SignInReturn?>, switchServer: @escaping () -> Void) {
         self.server = server
         _store = State(initialValue: Store(server: server, token: token))
         // Before the account had a theme, black was one of this phone's looks.
@@ -30,6 +31,7 @@ struct RootView: View {
         if kept.object(forKey: blackKey) == nil { kept.set(kept.string(forKey: "appearance") == "oled", forKey: blackKey) }
         _aiConsent = AppStorage(wrappedValue: false, "ai-consent-\(server.id.uuidString)")
         self.switchServer = switchServer
+        _returned = returned
     }
 
     // Before anything, once per Tucano: the first minutes, with what goes to the AI providers and a
@@ -38,6 +40,7 @@ struct RootView: View {
     // team; nothing goes to the AI before the yes.
     var body: some View {
         opened
+            .onChange(of: returned, initial: true) { finishSignIn() }
             .environment(\.locale, Spoken.shared.locale)
             // The person's own theme and language, wherever they changed them. The language is the one the server confirmed.
             .onChange(of: store.loaded ? store.look(black: black) : nil, initial: true) { _, look in
@@ -48,6 +51,12 @@ struct RootView: View {
                 if account.known { Spoken.shared.follow(account.language, on: server.id) }
             }
             .onDisappear { Spoken.shared.leave(server.id) }
+    }
+
+    private func finishSignIn() {
+        guard let back = returned, store.finishes(back) else { return }
+        returned = nil
+        Task { await store.finishSignIn(back) }
     }
 
     private struct Account: Equatable {
@@ -190,7 +199,7 @@ struct RootView: View {
                 }
             }
             if let title = env["TUCANO_WIKI"] { paths[tab].append(Route.wiki(title)) }
-            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "wikiSources": .wikiSources, "people": .people]
+            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "aiAccounts": .aiAccounts, "wikiSources": .wikiSources, "people": .people]
             if let r = env["TUCANO_ROUTE"].flatMap({ routes[$0] }) { paths[tab].append(r) }
             // A problem to show (the banner over sheets), and a notification tapped, after a few seconds.
             if let p = env["TUCANO_PROBLEM"] { Task { try? await Task.sleep(nanoseconds: 4_000_000_000); store.problem = p } }
@@ -259,9 +268,7 @@ struct RootView: View {
             return .handled
         })
         // What a screen shows is gone: out of the tab it is in, and every other screen stays where it is.
-        .environment(\.closeRoute) { gone in
-            for t in paths.indices where paths[t].contains(gone) { paths[t].removeAll { $0 == gone } }
-        }
+        .environment(\.closeRoute, CloseRoute(paths: $paths))
     }
 
     /// The app's own bar (TabBar.swift), part of each screen's layout so lists end above it and it
@@ -301,6 +308,8 @@ struct RootView: View {
         case .usage: UsageScreen()
         case .wikiReview: WikiReviewScreen()
         case .advanced: AdvancedScreen()
+        case .aiAccounts: AiAccountsScreen()
+        case .aiAccount(let id): AiAccountScreen(id: id)
         case .people: PeopleScreen()
         case .computers: ComputersScreen()
         case .wikiSources: WikiSourcesScreen()
@@ -377,19 +386,24 @@ struct MoreScreen: View {
                     if store.has(.skills) { link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.library.active.count)") }
                     let approvals = store.pendingApprovals.count + store.proposals().count
                     link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", approvals == 0 ? "" : String(localized: "\(approvals) esperando"))
+                    // From when they ran the installation: only there does anyone connect one.
+                    if store.aiReach == .own, let mine = store.ai?.accounts, !mine.isEmpty { link(.aiAccounts, String(localized: "Suas assinaturas"), "sparkles", "\(mine.count)") }
                 }
                 // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.
                 if store.isAdmin {
                     VStack(alignment: .leading, spacing: 8) {
                         GroupLabel(text: String(localized: "O Tucano")).padding(.horizontal, 6)
                         group {
-                            if ConnectorsScreen.offered(by: store) {
-                                link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", "\(store.connectors.filter { $0.status == "connected" }.count)/\(store.connectors.count)")
+                            if store.managesConnections {
+                                link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
+                            }
+                            if store.aiReach == .installation {
+                                link(.aiAccounts, String(localized: "Contas de IA"), "sparkles", store.ai.map { "\($0.accounts.count + $0.keys.count)" } ?? "")
                             }
                             if store.has(.wiki) { link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "") }
                             if store.managesComputers { link(.computers, String(localized: "Computador dos agentes"), "desktopcomputer", "") }
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
-                            if AdvancedSections(store).any { link(.advanced, String(localized: "Contas e integrações"), "key.fill", "") }
+                            if AdvancedSections(store).any { link(.advanced, String(localized: "Integrações"), "key.fill", "") }
                         }
                         if store.serves("pauseAgents") {
                             group {
@@ -468,6 +482,8 @@ struct MoreScreen: View {
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
         }
         .background(Theme.bg)
+        // Only the list says whether there is a link to it here.
+        .onAppear { if store.aiUnread { Task { await store.readAi() } } }
         .navigationTitle("Você")
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $editingMe) { NameSheet() }

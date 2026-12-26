@@ -1,5 +1,6 @@
 import { clip } from "./AgentForm";
 import { type JSON, deepEqual, obj } from "./Models";
+import { asServerKeeps } from "./Names";
 
 interface Pick {
   // What the person wants now, and what is on its way to the server.
@@ -16,6 +17,13 @@ interface Pick {
   landed: boolean;
 }
 
+/** A write whose answer never came: the server may have taken it. */
+interface Doubt {
+  readonly value: JSON;
+  // The server spoke of it since: what it said shows, whichever it is.
+  told: boolean;
+}
+
 /** What the end of a write leaves to do. */
 export interface Ended {
   /** Accepted, and the server's word of it hasn't come: take it as said. */
@@ -26,6 +34,8 @@ export interface Ended {
   readonly own?: boolean;
   /** Refused, with nothing newer: what the server had shows again. */
   readonly failed: boolean;
+  /** No answer, with nothing newer: it stays in view, and only the whole state, read again, says what the server has. */
+  readonly lost?: true;
 }
 
 /**
@@ -35,6 +45,7 @@ export interface Ended {
  */
 export class Picks {
   private readonly picks = new Map<string, Pick>();
+  private readonly doubts = new Map<string, Doubt>();
 
   /** Picked here. True: send it now. False: one is on its way, and this one follows it. */
   pick(key: string, value: JSON, own?: boolean): boolean {
@@ -47,6 +58,7 @@ export class Picks {
       }
       return false;
     }
+    this.doubts.delete(key);
     this.picks.set(key, {
       doubted: false,
       landed: false,
@@ -59,9 +71,9 @@ export class Picks {
     return true;
   }
 
-  /** One of them is on its way. */
+  /** One of them is on its way, or nobody knows how it ended: the same one, picked again, is sent again. */
   going(key: string): boolean {
-    return this.picks.has(key);
+    return this.picks.has(key) || this.doubts.get(key)?.told === false;
   }
 
   /** What goes with the one picked, on this phone only. */
@@ -71,7 +83,11 @@ export class Picks {
 
   /** What to show, over what the server said. */
   shown(key: string, said: JSON): JSON {
-    return this.picks.get(key)?.wanted ?? said;
+    const doubt = this.doubts.get(key);
+    return (
+      this.picks.get(key)?.wanted ??
+      (doubt?.told === false ? doubt.value : said)
+    );
   }
 
   /**
@@ -79,6 +95,7 @@ export class Picks {
    * from another device may come only as the later one, and what is said last is what the server has.
    */
   heard(key: string): void {
+    this.settle(key);
     const going = this.picks.get(key);
     if (going !== undefined) {
       going.told = true;
@@ -88,11 +105,39 @@ export class Picks {
 
   /** The whole state was read: it may be from before what is on its way, until that landed. */
   reread(key: string, said: JSON): void {
+    this.settle(key);
     const going = this.picks.get(key);
     if (going !== undefined) {
       going.told = going.landed || deepEqual(said, going.sending);
       going.doubted = !going.told;
     }
+  }
+
+  /** The whole state was read, with these. One it leaves out is off, as a pause that ended. */
+  opened(said: Readonly<Record<string, JSON>>): void {
+    for (const key of [...this.picks.keys(), ...this.doubts.keys()]) {
+      this.reread(key, said[key] ?? false);
+    }
+  }
+
+  private settle(key: string): void {
+    const doubt = this.doubts.get(key);
+    if (doubt !== undefined) {
+      doubt.told = true;
+    }
+  }
+
+  /**
+   * After the whole state was asked for again: whether to say that nobody knows if the one lost was saved.
+   * Not when the server has it (`said`), nor when another one was picked since.
+   */
+  unsure(key: string, said: JSON | undefined): boolean {
+    const doubt = this.doubts.get(key);
+    if (doubt === undefined || !doubt.told) {
+      return doubt !== undefined;
+    }
+    this.doubts.delete(key);
+    return !deepEqual(said ?? false, doubt.value);
   }
 
   /** The server took what is on its way. True: only the whole state, read again, says what it has now. */
@@ -121,7 +166,11 @@ export class Picks {
     };
     if (deepEqual(going.wanted, going.sending)) {
       this.picks.delete(key);
-      return { ...keep, failed: !accepted };
+      if (accepted || answered) {
+        return { ...keep, failed: !accepted };
+      }
+      this.doubts.set(key, { told: going.told, value: going.sending });
+      return { ...keep, failed: false, lost: true };
     }
     going.sending = going.wanted;
     going.own = going.wantedOwn;
@@ -153,6 +202,24 @@ export const partsOf = (
 /** The account's language, when the app has its words. Null: the phone's. */
 export const appLanguage = (language: JSON | undefined): "en" | "pt" | null =>
   language === "en" || language === "pt" ? language : null;
+
+/** What a person changes of their own profile: only what is sent. */
+export interface ProfileChange {
+  readonly name?: string;
+  readonly about?: string;
+  /** Null takes it off. */
+  readonly picture?: string | null;
+}
+
+/** All that was sent is what the server has now: saved, though no answer said so. */
+export const profileHas = (
+  me: Required<ProfileChange> | null,
+  sent: ProfileChange
+): boolean =>
+  me !== null &&
+  (sent.name === undefined || asServerKeeps(sent.name) === me.name) &&
+  (sent.about === undefined || sent.about === me.about) &&
+  (sent.picture === undefined || sent.picture === me.picture);
 
 const text = (value: JSON | undefined): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;

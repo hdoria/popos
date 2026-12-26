@@ -17,13 +17,13 @@ public struct RoutineSources: Decodable, Equatable, Sendable {
 
     /// The page's words for it (RoutineSources.tsx), and a line under them. `locale`: the language the app is in, for
     /// how a list is written.
-    public func said(shared: Bool, locale: Locale = Self.locale) -> Said {
+    public func said(shared: Bool, locale: Locale = Words.locale) -> Said {
         if review {
             return Said(text: shared
-                ? String(localized: "Quem salvou esta rotina por último não pode mais rodá-la. Um administrador precisa revisar e salvar.", bundle: .main)
-                : String(localized: "Você não tem mais permissão para chamar este agente aqui, e a rotina não roda sem ela.", bundle: .main))
+                ? String(localized: "Quem salvou esta rotina por último não pode mais rodá-la. Um administrador precisa revisar e salvar.", bundle: Words.bundle)
+                : String(localized: "Você não tem mais permissão para chamar este agente aqui, e a rotina não roda sem ela.", bundle: Words.bundle))
         }
-        if kinds.isEmpty { return Said(text: String(localized: "Ela não tem nenhuma fonte para consultar sozinha.", bundle: .main)) }
+        if kinds.isEmpty { return Said(text: String(localized: "Ela não tem nenhuma fonte para consultar sozinha.", bundle: Words.bundle)) }
         var own: [String] = []
         for kind in kinds where kind != "services" {
             let word = Self.word(kind)
@@ -33,7 +33,7 @@ public struct RoutineSources: Decodable, Equatable, Sendable {
         var either = own.isEmpty ? [] : [own.formatted(.list(type: .and).locale(locale))]
         if kinds.contains("services") { either.append(service(locale)) }
         let list = either.formatted(.list(type: .or).locale(locale))
-        return Said(text: String(localized: "Sozinha, ela pode consultar \(list).", bundle: .main), note: String(localized: "Só lê, e o acesso é conferido a cada execução.", bundle: .main))
+        return Said(text: String(localized: "Sozinha, ela pode consultar \(list).", bundle: Words.bundle), note: String(localized: "Só lê, e o acesso é conferido a cada execução.", bundle: Words.bundle))
     }
 
     public struct Said: Equatable, Sendable {
@@ -43,22 +43,20 @@ public struct RoutineSources: Decodable, Equatable, Sendable {
         public var whole: String { [text, note].compactMap { $0 }.joined(separator: " ") }
     }
 
-    public static var locale: Locale { Locale(identifier: Bundle.main.preferredLocalizations.first ?? "pt-BR") }
-
     private static func word(_ kind: String) -> String {
         switch kind {
-        case "wiki": String(localized: "a wiki", bundle: .main)
-        case "documents": String(localized: "documentos", bundle: .main)
-        case "skills": String(localized: "skills", bundle: .main)
-        case "threads": String(localized: "threads anteriores daqui", bundle: .main)
-        default: String(localized: "outra fonte que este app ainda não conhece", bundle: .main)
+        case "wiki": String(localized: "a wiki", bundle: Words.bundle)
+        case "documents": String(localized: "documentos", bundle: Words.bundle)
+        case "skills": String(localized: "skills", bundle: Words.bundle)
+        case "threads": String(localized: "threads anteriores daqui", bundle: Words.bundle)
+        default: String(localized: "outra fonte que este app ainda não conhece", bundle: Words.bundle)
         }
     }
 
     private func service(_ locale: Locale) -> String {
-        guard let services, !services.isEmpty else { return String(localized: "um serviço conectado", bundle: .main) }
+        guard let services, !services.isEmpty else { return String(localized: "um serviço conectado", bundle: Words.bundle) }
         let names = services.formatted(.list(type: .and).locale(locale))
-        return services.count == 1 ? String(localized: "o serviço \(names)", bundle: .main) : String(localized: "um dos serviços \(names)", bundle: .main)
+        return services.count == 1 ? String(localized: "o serviço \(names)", bundle: Words.bundle) : String(localized: "um dos serviços \(names)", bundle: Words.bundle)
     }
 }
 

@@ -22,6 +22,7 @@ import { Calm, PersonFace } from './team/bits'
 import { useMyPicture, useWorkspacePicture } from '../PersonPicture'
 import { WorkspaceMark } from '../Workspaces'
 import { SharedDevicesSheet, deviceName } from './team/SharedDevices'
+import { useSheetFocus } from './use-sheet-focus'
 
 function Row({ icon, color, title, sub, right, onClick }: { icon: IconName; color: string; title: string; sub?: string; right?: ReactNode; onClick?: () => void }): ReactNode {
   const body = (
@@ -304,20 +305,14 @@ function SoloSettings(): ReactNode {
 
 // "Mostrar tudo?": what appears and what stays the same, said before the mode changes.
 function FullSheet({ onClose }: { onClose: () => void }): ReactNode {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [onClose])
+  const box = useSheetFocus(onClose)
   return (
     <div className="lv-sheet" role="presentation" onClick={onClose}>
-      <div className="lv-sheet__box" role="dialog" aria-modal="true" aria-labelledby="lv-full" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="lv-sheet__box" role="dialog" aria-modal="true" aria-labelledby="lv-full" onClick={(e) => e.stopPropagation()}>
         <span className="lv-sheet__icon">
           <Icon name="layers" size={22} />
         </span>
-        <h2 id="lv-full" className="lv-h2">
+        <h2 id="lv-full" className="lv-h2" tabIndex={-1}>
           {L('ui.leve.leveSettings.showEverything')}
         </h2>
         <p className="lv-muted">{L('ui.leve.leveSettings.tucanoSwitchesToComplete')}</p>
