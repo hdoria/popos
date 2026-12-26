@@ -278,7 +278,7 @@ private struct RenameSection: View {
         let next = name.trimmingCharacters(in: .whitespacesAndNewlines)
         Section("Nome aqui") {
             TextField(a.name, text: $name).autocorrectionDisabled()
-                .onChange(of: name) { if $1.count > ACCOUNT_NAME { name = String($1.prefix(ACCOUNT_NAME)) } }
+                .onChange(of: name) { if $1.utf16.count > ACCOUNT_NAME { name = $1.clipped(to: ACCOUNT_NAME) } }
             Button("Mudar nome") { Task { await store.renameAiAccount(a, name) } }
                 .disabled(store.changingAi(a.id) || next.isEmpty || next == a.name)
         }
