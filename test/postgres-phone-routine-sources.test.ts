@@ -1,5 +1,6 @@
 // What a routine can look up by itself (docs/postgres-routines.md, "What its page says"), as the phone reads it: the
-// Android app's own Link and list, against a real server. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+// Android app's own Store, against a real server. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
@@ -20,8 +21,8 @@ import type { Agent, Person, Routine, RoutineInput } from "../src/shared/types";
 import { phoneApp } from "./helpers/phone-app";
 import type {
   PhoneApp,
-  PhoneLink,
   PhoneSourcesShelf,
+  PhoneStore,
 } from "./helpers/phone-app";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
@@ -154,34 +155,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         wiki,
       });
     };
-    // The routine open on this person's phone, read once. The news of the line goes to it, as the app's Store does.
+    // The routine open on this person's phone, once what it can look up came or didn't.
     const opened = async (
       who: Person,
       routine: Routine
-    ): Promise<{ link: PhoneLink; shelf: PhoneSourcesShelf }> => {
-      const link = new app.Link(origin, who.id, null, undefined, app.fetchHttp);
-      const shelf = new app.SourcesShelf(
-        {
-          request: link.call.bind(link),
-          routines: [],
-          servesSources: true,
-        },
-        app.Routine.decode(routine)
+    ): Promise<{ shelf: PhoneSourcesShelf; store: PhoneStore }> => {
+      const store = new app.Store(
+        { id: randomUUID(), origin, pin: null },
+        who.id
       );
-      closing.push(
-        link.incoming(({ event, kind }) => {
-          if (kind === "event") {
-            shelf.heard(event, null);
-          }
-        })
-      );
-      // The app only asks a server that says it answers.
-      await expect(link.call("snapshot")).resolves.toMatchObject({
-        // oxlint-disable-next-line no-unsafe-assignment -- a matcher
-        postgres: { methods: expect.arrayContaining(["routineSources"]) },
+      closing.push(() => {
+        store.stop();
       });
-      await shelf.load();
-      return { link, shelf };
+      store.start();
+      await waitFor("the phone opens", () => store.phase === "live");
+      expect(store.servesSources).toBeTruthy();
+      const shelf = new app.SourcesShelf(store, app.Routine.decode(routine));
+      closing.push(store.showsSources(shelf));
+      await waitFor(
+        "the phone reads them",
+        () => shelf.failed || shelf.sources !== null
+      );
+      return { shelf, store };
     };
 
     it("reads the sources, or that there are none, and again when the server says that they changed", async () => {
@@ -240,12 +235,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const mine = await page(member);
       const dm = await mine.call<string>("openDm", { agentId: agent.id });
       const own = await save(mine, agent.id, dm);
-      const { link, shelf } = await opened(outsider, own);
+      const { shelf, store } = await opened(outsider, own);
       expect(shelf).toMatchObject({ failed: true, sources: null });
       const refused = L("core.index.thatRoutineNoLongerExists");
-      await expect(link.call("routineSources", { id: own.id })).rejects.toThrow(
-        refused
-      );
+      await expect(
+        store.request("routineSources", { id: own.id })
+      ).rejects.toThrow(refused);
       const theirs = await page(outsider);
       await expect(
         theirs.call("routineSources", { id: own.id })

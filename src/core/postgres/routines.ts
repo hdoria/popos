@@ -202,7 +202,7 @@ export class PostgresRoutines {
   private readonly pool: Pool
   private readonly ended: ((replies: Ended[]) => void) | undefined
 
-  // `ended`: once a save committed, ends the calls of the answers that went with it, and tells whoever asked.
+  // `ended`: once a save or a deletion committed, ends the calls of the answers that went with it, and tells whoever asked.
   constructor(pool: Pool, ended?: (replies: Ended[]) => void) {
     this.pool = pool
     this.ended = ended
@@ -227,16 +227,22 @@ export class PostgresRoutines {
     return routine
   }
 
-  remove(personId: string, id: string, now = Date.now()): Promise<boolean> {
-    return this.write(personId, async (c, person, ownerId) => {
+  // Its runs waiting or under way end with it, as in a save that outdates them.
+  async remove(personId: string, id: string, now = Date.now()): Promise<boolean> {
+    const { ended, shared } = await this.write(personId, async (c, person, ownerId) => {
       const { row, conversation } = await lockRoutine(c, personId, id)
       // A person can still delete their own routine by id after losing its destination. Return no details.
       if (row.scope === 'channel' && !(await canManageRoutine(c, person, ownerId, conversation, row))) return gone()
       const db = drizzleOn(c)
+      const replies = await endRuns(db, row, now)
       await db.delete(routines).where(eq(routines.id, id))
       await record(db, personId, now, 'routine.removed', row)
-      return row.scope === 'channel'
+      return { ended: replies, shared: row.scope === 'channel' }
     })
+    if (ended.length > 0) {
+      this.ended?.(ended)
+    }
+    return shared
   }
 
   watch(personId: string, id: string, on: boolean): Promise<void> {

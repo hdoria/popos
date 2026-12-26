@@ -1,6 +1,7 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
 import { AgentAccess } from './AgentAccess'
+import { type Arrival, type FirstSetup, arrivalOf, firstSetupOf } from './Preferences'
 import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
 import { Served } from './Served'
@@ -327,9 +328,6 @@ export class Agent {
   readonly archived: boolean
   /** Deleted for good: always archived too, and it doesn't come back. */
   readonly deleted: boolean
-  readonly computer: boolean
-  readonly computerKind: string | null
-  readonly browser: boolean
   readonly kind: string | null
   /** A drawn character (open-bot-avatar), as its page draws it. */
   readonly avatar: JSON | null
@@ -349,9 +347,6 @@ export class Agent {
     this.used = f.used ?? 0
     this.archived = f.archived ?? false
     this.deleted = f.deleted ?? false
-    this.computer = f.computer ?? false
-    this.computerKind = f.computerKind ?? null
-    this.browser = f.browser ?? false
     this.kind = f.kind ?? null
     this.avatar = f.avatar ?? null
     this.raw = f.raw ?? {}
@@ -391,9 +386,6 @@ export class Agent {
       used: c.dbl('used', 0),
       archived: c.bool('archived', false),
       deleted: c.bool('deleted', false),
-      computer: c.bool('computer', false),
-      computerKind: c.str('computerKind'),
-      browser: c.bool('browser', false),
       kind: c.str('kind'),
       avatar: c.maybe('avatar', Decodable.json),
       raw: c.o,
@@ -553,6 +545,10 @@ export class Message {
   readonly id: string
   /** On a thread's first message: what the thread covered. */
   readonly threadSummary: string | null
+  /** When that summary was written: what a change of it sends back (Summaries.ts). 0: none yet. */
+  readonly threadSummaryAt: number
+  /** Whoever wrote it took it back: only its place in the conversation is left. */
+  readonly deleted: boolean
   readonly conversationId: string
   readonly author: Author
   readonly text: string
@@ -566,6 +562,8 @@ export class Message {
   constructor(f: MessageInit) {
     this.id = f.id
     this.threadSummary = f.threadSummary ?? null
+    this.threadSummaryAt = f.threadSummaryAt ?? 0
+    this.deleted = f.deleted ?? false
     this.conversationId = f.conversationId ?? ''
     this.author = f.author ?? Author.System
     this.text = f.text ?? ''
@@ -579,9 +577,9 @@ export class Message {
     return new Date(Math.trunc(this.at))
   }
 
-  /** What an agent wrote in answer: not a note that it failed, nor a question of its own. */
+  /** What an agent wrote in answer: not a note that it failed, nor a question of its own, nor one taken back. */
   get isAnswer(): boolean {
-    return this.author.kind === 'agent' && !this.failed && !this.asked && this.text.length > 0
+    return this.author.kind === 'agent' && !this.failed && !this.asked && !this.deleted && this.text.length > 0
   }
 
   copy(p: Partial<MessageInit> = {}): Message {
@@ -594,12 +592,17 @@ export class Message {
 
   static decode(json: JSON): Message {
     const c = keyed(json)
+    const summary = obj(c.maybe('threadSummary', Decodable.json))
+    const deleted = c.dbl('deletedAt') !== null
     return new Message({
       id: c.need('id', Decodable.string),
-      threadSummary: plain(at(obj(c.maybe('threadSummary', Decodable.json)), 'text')) ?? null,
+      threadSummary: plain(at(summary, 'text')) ?? null,
+      threadSummaryAt: num(at(summary, 'at')) ?? 0,
+      deleted,
       conversationId: c.str('conversationId', ''),
       author: c.value('author', Author.System, Author),
-      text: c.str('text', ''),
+      // It comes without words: every place that shows a message says so.
+      text: deleted ? L.t('Mensagem apagada') : c.str('text', ''),
       at: c.dbl('at', 0),
       threadId: c.str('threadId'),
       failed: c.bool('failed', false),
@@ -1157,7 +1160,7 @@ export class WikiOp {
   static list: Decodable<WikiOp[]> = (json) => listOf(WikiOp)(json)
 }
 
-export type SettingsInit = Init<Settings, never, 'defaultLimit'>
+export type SettingsInit = Init<Settings, never, 'workspacePicture'>
 
 export class Settings {
   readonly workspaceName: string
@@ -1171,8 +1174,20 @@ export class Settings {
     this.raw = f.raw ?? {}
   }
 
-  get defaultLimit(): number {
-    return num(at(this.raw, 'defaultLimit')) ?? 20_000_000
+  /** The company's picture, a data URL. */
+  get workspacePicture(): string | null {
+    return str(at(this.raw, 'workspacePicture')) ?? null
+  }
+
+  /** A person's own settings come without what is the installation's: that stays as it was. */
+  after(was: Settings): Settings {
+    const kept = Object.fromEntries(['paused', 'workspacePicture'].flatMap((key) => (key in was.raw && !(key in this.raw) ? [[key, was.raw[key]!]] : [])))
+    return this.copy({ raw: { ...this.raw, ...kept } })
+  }
+
+  /** The same, with one of them changed. */
+  having(key: string, value: JSON): Settings {
+    return Settings.decode({ ...this.raw, [key]: value })
   }
 
   copy(p: Partial<SettingsInit> = {}): Settings {
@@ -1204,10 +1219,7 @@ export class Snapshot {
   readonly memories: Memory[]
   readonly connectors: Connector[]
   readonly skills: Skill[]
-  readonly isolatedComputers: boolean
   readonly artifacts: Artifact[]
-  readonly computers: ComputerInfo[]
-  readonly browsers: BrowserView[]
   // People (a Tucano with people: src/core/people.ts snapshotFor). An older server sends none of these.
   readonly people: Person[]
   /** Those who left: their names, for what they wrote before. */
@@ -1224,8 +1236,14 @@ export class Snapshot {
   readonly served: Served
   /** What this person may do with agents. */
   readonly agentAccess: AgentAccess
+  /** What the installation still lacks, for its owner. */
+  readonly firstSetup: FirstSetup | null
+  /** What receives this person, whom an invite just brought. */
+  readonly arrival: Arrival | null
   /** The conversations with a proposal waiting for this person. */
   readonly proposedIn: string[]
+  /** When people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did. */
+  readonly summaryFloor: number
   /** The time zone the server's clock is in, which routines run by. */
   readonly serverZone: string | null
 
@@ -1240,10 +1258,7 @@ export class Snapshot {
     this.memories = f.memories ?? []
     this.connectors = f.connectors ?? []
     this.skills = f.skills ?? []
-    this.isolatedComputers = f.isolatedComputers ?? false
     this.artifacts = f.artifacts ?? []
-    this.computers = f.computers ?? []
-    this.browsers = f.browsers ?? []
     this.people = f.people ?? []
     this.former = f.former ?? []
     this.you = f.you ?? null
@@ -1253,7 +1268,10 @@ export class Snapshot {
     this.atWork = f.atWork ?? []
     this.served = f.served ?? new Served()
     this.agentAccess = f.agentAccess ?? new AgentAccess()
+    this.firstSetup = f.firstSetup ?? null
+    this.arrival = f.arrival ?? null
     this.proposedIn = f.proposedIn ?? []
+    this.summaryFloor = f.summaryFloor ?? 0
     this.serverZone = f.serverZone ?? null
   }
 
@@ -1283,10 +1301,7 @@ export class Snapshot {
       memories: c.value('memories', [], Memory.list),
       connectors: c.value('connectors', [], Connector.list),
       skills: c.value('skills', [], Skill.list),
-      isolatedComputers: c.bool('isolatedComputers', false),
       artifacts: c.value('artifacts', [], Artifact.list),
-      computers: c.value('computers', [], ComputerInfo.list),
-      browsers: c.value('browsers', [], BrowserView.list),
       people: c.value('people', [], Person.list),
       former: c.value('former', [], Person.list),
       you: c.str('you'),
@@ -1296,8 +1311,11 @@ export class Snapshot {
       atWork: atWorkAtOpening(postgres, conversations),
       served: c.maybe('postgres', Served) ?? new Served(),
       agentAccess,
+      firstSetup: firstSetupOf(postgres),
+      arrival: arrivalOf(postgres),
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
-      serverZone: str(at(obj(at(c.o, 'postgres')), 'timeZone')) ?? null,
+      summaryFloor: num(at(obj(postgres), 'summaryFloor')) ?? 0,
+      serverZone: str(at(obj(postgres), 'timeZone')) ?? null,
     })
   }
 
@@ -1321,6 +1339,8 @@ export class Person {
   readonly delegateUntil: number | null
   readonly seenAt: number | null
   readonly devices: number | null
+  /** A data URL. */
+  readonly picture: string | null
   /** A member who sees only what was picked for them (src/shared/access.ts restricted). */
   readonly limited: boolean
 
@@ -1333,6 +1353,7 @@ export class Person {
     this.delegateUntil = f.delegateUntil ?? null
     this.seenAt = f.seenAt ?? null
     this.devices = f.devices ?? null
+    this.picture = f.picture ?? null
     this.limited = f.limited ?? false
   }
 
@@ -1387,6 +1408,7 @@ export class Person {
       delegateUntil: c.dbl('delegateUntil'),
       seenAt: c.dbl('seenAt'),
       devices: c.int('devices'),
+      picture: c.str('picture'),
       limited: c.str('role') === 'member' && at(obj(at(c.o, 'access')) ?? {}, 'mode') === 'picked',
     })
   }
@@ -1734,7 +1756,7 @@ export class WikiHit {
   static list: Decodable<WikiHit[]> = (json) => listOf(WikiHit)(json)
 }
 
-// What agents made, their computers and browsers. These (to the end of the file) read as Swift's
+// What agents made. These (to the end of the file) read as Swift's
 // synthesized Decodable does: the fields without a default must be there, and one that's there
 // must be of its type.
 
@@ -1793,153 +1815,6 @@ export class Artifact {
   }
 
   static list: Decodable<Artifact[]> = (json) => listOf(Artifact)(json)
-}
-
-export type ServiceInit = Init<Service, 'name' | 'port'>
-
-export class Service {
-  readonly name: string
-  readonly command: string | null
-  readonly port: number
-  readonly url: string | null
-  readonly running: boolean | null
-
-  constructor(f: ServiceInit) {
-    this.name = f.name
-    this.command = f.command ?? null
-    this.port = f.port
-    this.url = f.url ?? null
-    this.running = f.running ?? null
-  }
-
-  copy(p: Partial<ServiceInit> = {}): Service {
-    return new Service({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): Service {
-    const c = keyed(json, true)
-    return new Service({ name: c.need('name', Decodable.string), command: c.str('command'), port: c.need('port', Decodable.int), url: c.str('url'), running: c.bool('running') })
-  }
-
-  static list: Decodable<Service[]> = (json) => listOf(Service)(json)
-}
-
-export type ComputerInfoInit = Init<ComputerInfo, 'agentId'>
-
-/** An agent's computer: its state and the services (sites, apps) it has running. */
-export class ComputerInfo {
-  readonly agentId: string
-  readonly state: string | null
-  readonly detail: string | null
-  readonly services: Service[] | null
-  readonly kind: string | null
-
-  constructor(f: ComputerInfoInit) {
-    this.agentId = f.agentId
-    this.state = f.state ?? null
-    this.detail = f.detail ?? null
-    this.services = f.services ?? null
-    this.kind = f.kind ?? null
-  }
-
-  copy(p: Partial<ComputerInfoInit> = {}): ComputerInfo {
-    return new ComputerInfo({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): ComputerInfo {
-    const c = keyed(json, true)
-    return new ComputerInfo({
-      agentId: c.need('agentId', Decodable.string),
-      state: c.str('state'),
-      detail: c.str('detail'),
-      services: c.maybe('services', Service.list),
-      kind: c.str('kind'),
-    })
-  }
-
-  static list: Decodable<ComputerInfo[]> = (json) => listOf(ComputerInfo)(json)
-}
-
-export type BrowserViewInit = Init<BrowserView, 'agentId'>
-
-/** An agent's browser, as the server sees it: its page now (a picture), what it's doing, whether I took it over. */
-export class BrowserView {
-  readonly agentId: string
-  readonly url: string | null
-  readonly title: string | null
-  /** data:image/jpeg */
-  readonly frame: string | null
-  readonly shown: boolean | null
-  readonly doing: BrowserView.Doing | null
-  readonly at: number | null
-
-  constructor(f: BrowserViewInit) {
-    this.agentId = f.agentId
-    this.url = f.url ?? null
-    this.title = f.title ?? null
-    this.frame = f.frame ?? null
-    this.shown = f.shown ?? null
-    this.doing = f.doing ?? null
-    this.at = f.at ?? null
-  }
-
-  copy(p: Partial<BrowserViewInit> = {}): BrowserView {
-    return new BrowserView({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): BrowserView {
-    const c = keyed(json, true)
-    return new BrowserView({
-      agentId: c.need('agentId', Decodable.string),
-      url: c.str('url'),
-      title: c.str('title'),
-      frame: c.str('frame'),
-      shown: c.bool('shown'),
-      doing: c.maybe('doing', BrowserView.Doing),
-      at: c.dbl('at'),
-    })
-  }
-
-  static list: Decodable<BrowserView[]> = (json) => listOf(BrowserView)(json)
-}
-
-export namespace BrowserView {
-  export class Doing {
-    readonly label: string | null
-    readonly detail: string | null
-
-    constructor(f: Init<Doing> = {}) {
-      this.label = f.label ?? null
-      this.detail = f.detail ?? null
-    }
-
-    copy(p: Partial<Init<Doing>> = {}): Doing {
-      return new Doing({ ...this, ...p })
-    }
-
-    equals(other: unknown): boolean {
-      return deepEqual(this, other)
-    }
-
-    static decode(json: JSON): Doing {
-      const c = keyed(json, true)
-      return new Doing({ label: c.str('label'), detail: c.str('detail') })
-    }
-
-    static list: Decodable<Doing[]> = (json) => listOf(Doing)(json)
-  }
 }
 
 // usage
@@ -2240,57 +2115,6 @@ export class WikiReview {
   }
 
   static list: Decodable<WikiReview[]> = (json) => listOf(WikiReview)(json)
-}
-
-// from the server's own Claude Code and Codex
-
-export type HarnessMcpInit = Init<HarnessMcp, 'key' | 'name', 'id'>
-
-export class HarnessMcp {
-  readonly key: string
-  readonly name: string
-  readonly kind: string | null
-  readonly address: string | null
-  readonly harnesses: string[] | null
-  readonly missing: string[] | null
-  readonly added: boolean | null
-
-  constructor(f: HarnessMcpInit) {
-    this.key = f.key
-    this.name = f.name
-    this.kind = f.kind ?? null
-    this.address = f.address ?? null
-    this.harnesses = f.harnesses ?? null
-    this.missing = f.missing ?? null
-    this.added = f.added ?? null
-  }
-
-  get id(): string {
-    return this.key
-  }
-
-  copy(p: Partial<HarnessMcpInit> = {}): HarnessMcp {
-    return new HarnessMcp({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): HarnessMcp {
-    const c = keyed(json, true)
-    return new HarnessMcp({
-      key: c.need('key', Decodable.string),
-      name: c.need('name', Decodable.string),
-      kind: c.str('kind'),
-      address: c.str('address'),
-      harnesses: c.maybe('harnesses', listOf(Decodable.string)),
-      missing: c.maybe('missing', listOf(Decodable.string)),
-      added: c.bool('added'),
-    })
-  }
-
-  static list: Decodable<HarnessMcp[]> = (json) => listOf(HarnessMcp)(json)
 }
 
 export type AccountInit = Init<Account, 'id' | 'engine' | 'name'>

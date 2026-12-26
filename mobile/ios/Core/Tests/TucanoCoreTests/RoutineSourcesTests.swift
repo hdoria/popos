@@ -277,7 +277,7 @@ struct RoutineSourcesAppTests {
         #expect(store.contains("private var onPostgres: Bool { served.methods != nil }"))
         #expect(store.contains(#"var servesSources: Bool { onPostgres && serves("routineSources") }"#))
         #expect(inOrder(store, "var phase", "didSet", "for shelf in sources.allObjects { shelf.forget() }", "conversations = []"))
-        #expect(inOrder(store, "phase = .live", "for shelf in sources.allObjects { Task { await shelf.load() } }", "offline.cache(snap)"))
+        #expect(inOrder(store, "phase = .live", "for shelf in sources.allObjects { Task { await shelf.load() } }", "keepCopy()"))
         #expect(inOrder(store, "private func apply(_ e: Event) {", "for shelf in sources.allObjects { if case .conversation(let c) = e { shelf.heard(e, before: conversation(c.id)) } else { shelf.heard(e, before: nil) } }", "switch e {"))
         #expect(inOrder(store, "func sourcesShelf(", "sources.add(shelf)", "if phase == .live { Task { await shelf.load() } }", "return shelf"))
     }

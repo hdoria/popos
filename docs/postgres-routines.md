@@ -82,22 +82,22 @@ Runs still wait for each other, and an account that answers one call at a time m
 
 ## Changed while it runs
 
-A save ends what the routine is running when someone turns it off, or when the answer being written would no longer be the one it asks for:
+Deleting a routine ends what it is running. So does a save, when someone turns it off or when the answer being written would no longer be the one it asks for:
 
 - its request changed;
 - its agent or its destination changed;
 - someone else saved a shared one, even as it was. A run reads only what [both its people](#what-a-run-looks-up) may have, and now whoever wrote the request is another.
 
-A run that was waiting or under way then posts nothing, looks nothing else up and calls the provider no more. Whoever it ran for reads that the answer was cancelled. The next run, on its schedule or with Run now, asks what the routine says by then. A provider can still charge for the call that was dropped.
+A run that was waiting or under way then posts nothing, looks nothing else up and calls the provider no more. Its place goes to the next one that waits. On the page, whoever it ran for reads that the answer was cancelled because the routine was changed, turned off or deleted. The phone apps still say that access or the source material changed. A run that ends because someone lost access, or because what it read changed, says that instead, and so do the runs that a save had ended before the page told the two apart. The next run, on its schedule or with Run now, asks what the routine says by then. A provider can still charge for the call that was dropped.
 
 - **Any other save ends nothing:** one that changes nothing, or only the name or the times. The request counts as the server keeps it, so spaces around it are no change.
 - **One that was already off** isn't turned off by a save. That includes one that runs only once, which the clock turns off as its run starts: that run goes on when only the name or the date changes, or when the routine is turned on again. Another request still ends it, and so does turning the routine on and then off.
-- **A new attempt** at an answer from before a change that ends the runs is refused, and so is continuing one that was cut. A page that opens the conversation after that offers neither. One under way ends with the runs.
+- **A new attempt** at an answer from before a change that ends the runs is refused, and so is continuing one that was cut. An open page stops offering both once it hears of the change, and one that opens the conversation later doesn't offer them. One under way ends with the runs.
 - **What was already posted** stays.
 - **Nor do these end a run:** watching the routine or not, and another run of the same routine.
 - **When whoever saved it leaves or is suspended,** the routine is turned off without being saved. Their own runs end. One that another administrator started goes on with [its request alone](#what-a-run-looks-up), if it had looked nothing up and taken no other message. Otherwise it ends too.
 
-`outdatesRuns` in `src/core/postgres/routine-runs.ts` decides it for `saveRoutine`. A save that ends the runs adds one to `routines.revision` ([migration 0099](../db/migrations/0099_routine_revisions.sql)) and ends those answers in its own transaction (`endRuns`, in the same file). The request of a run keeps the revision it began with, in `messages.routine_revision`, which no page gets. `stillAsked` compares the two before each call to the provider, each reading and the post, and for a new attempt. A request from before that migration has no revision and counts as 0, which every routine had until its next such save.
+`outdatesRuns` in `src/core/postgres/routine-runs.ts` decides it for `saveRoutine`. A save that ends the runs adds one to `routines.revision` ([migration 0099](../db/migrations/0099_routine_revisions.sql)) and ends those answers in its own transaction (`endRuns`, in the same file), as `removeRoutine` does. They end as `refused` with reason `interrupted`, and those that lost access with `revoked`: the page tells them apart by it (`said` in `src/renderer/src/components/PostgresAgents.tsx`). The request of a run keeps the revision it began with, in `messages.routine_revision`, which no page gets. `stillAsked` compares the two before each call to the provider, each reading and the post, and for a new attempt. A request from before that migration has no revision and counts as 0, which every routine had until its next such save.
 
 ## Dispatch and recovery
 
@@ -109,4 +109,4 @@ While [every agent is paused](postgres-agents.md#pausing-every-agent) the clock 
 
 After downtime only the latest missed time is eligible. A delay over two minutes marks the run late. A slot over 12 hours old passes without posting. A failed permission check pauses the routine. After access returns, review and enable the schedule to resume it. Older records without a schedule also appear paused until someone saves them. A queue failure rolls back the message and deadline together. A provider failure after commit follows the [usual reply rules](postgres-agents.md). The agent's note says what happened and, when another run may help, that the routine runs again at its next time or with Run now. It asks nobody to repeat the request, since nobody is there.
 
-The scheduled agent alone receives the request, including when the prompt mentions someone else. A DM routine sends its prompt without previous messages, personal notes or the DM summary. A channel routine takes the channel's recent messages that [both its people read](#what-a-run-looks-up). [What it looks up](#what-a-run-looks-up) comes on top of that. The server checks access again before dispatch and before posting. Taking the agent out of the channel, or changing or deleting the routine, can prevent an answer. A provider can still charge for work already sent.
+The scheduled agent alone receives the request, including when the prompt mentions someone else. A DM routine sends its prompt without previous messages, personal notes or the DM summary. A channel routine takes the channel's recent messages that [both its people read](#what-a-run-looks-up). [What it looks up](#what-a-run-looks-up) comes on top of that. The server checks access again before dispatch and before posting. Taking the agent out of the channel can prevent an answer, and so can [changing or deleting the routine](#changed-while-it-runs). A provider can still charge for work already sent.

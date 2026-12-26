@@ -30,7 +30,6 @@ import {
   youPaste,
   youWords,
 } from './YouForms';
-import { HarnessMcpsSheet } from './Advanced';
 
 const Mono = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 
@@ -50,7 +49,6 @@ export function ConnectorsScreen() {
   const nav = useNav();
   const T = useTheme();
   const [adding, setAdding] = useState(false);
-  const [importing, setImporting] = useState(false);
   const [shopping, setShopping] = useState(false);
 
   const list = [...store.connectors].sort((a, b) => caseInsensitive(a.name, b.name));
@@ -66,7 +64,6 @@ export function ConnectorsScreen() {
             items={[
               new YouMenuItem(t('Conectar um serviço'), Icons.Apps, false, () => setShopping(true)),
               new YouMenuItem(t('Pelo endereço'), Icons.Link, false, () => setAdding(true)),
-              ...(store.serves('harnessMcps', 'importHarnessMcp') ? [new YouMenuItem(t('Trazer do Claude Code ou Codex'), Icons.Download, false, () => setImporting(true))] : []),
             ]}
             onTap={() => setShopping(true)}
           />
@@ -115,7 +112,6 @@ export function ConnectorsScreen() {
       </Screen>
       {adding ? <AddConnectorSheet onDismiss={() => setAdding(false)} /> : null}
       {shopping ? <ConnectorStoreSheet onDismiss={() => setShopping(false)} /> : null}
-      {importing ? <HarnessMcpsSheet onDismiss={() => setImporting(false)} /> : null}
     </>
   );
 }

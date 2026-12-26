@@ -42,6 +42,9 @@ const proposal = (id: string): AgentReply =>
   AgentReply.list([{ id: `r-${id}`, agentId: 'a', conversationId: 'c', status: 'done', proposal: { id, tool: 'remember', status: 'pending', createdAt: 1, expiresAt: 9, text: `words of ${id}` } }])[0]!
 const paper = (id: string): WaitingDocument => WaitingDocument.decode({ doc: { id, name: `${id}.md`, version: 1 }, folderPath: [] })
 const question = (id: string, more: Record<string, Json> = {}): Question => Question.decode({ id, conversationId: 'c', agentId: 'a', text: 'Which?\n- Red\n- Blue', ...more })
+const PAIR = { question: 'Which?', kind: 'single', options: [{ label: 'Red' }, { label: 'Blue' }] }
+/** All answered and not sent yet: it opens on the review. */
+const ANSWERED = { decisions: [PAIR, PAIR], answers: [{ chosen: [0] }, { chosen: [1] }] }
 const CHOICE = { decisions: [{ question: 'Which?', kind: 'single', options: [{ label: 'Red' }, { label: 'Blue' }] }] }
 
 let waits: { asked: Question[]; proposals: AgentReply[]; documents: WaitingDocument[] }
@@ -139,6 +142,7 @@ describe('in Today, a question that took the place of a proposal', () => {
     ['with one decision', CHOICE, 'Red', [['q', [0]], ['q', 'sent']]],
     ['dismissed', {}, 'Dispensar', [['q', 'dismissed']]],
     ['skipped', CHOICE, 'Pular', [['q', null], ['q', 'sent']]],
+    ['answered before and only to send', ANSWERED, 'Enviar', [['q', 'sent']]],
   ] as const)('%s, takes no answer from a second quick tap', async (_what, more, title, answered) => {
     waits.proposals = [proposal('first')]
     waits.asked = [question('q', more as Record<string, Json>)]
