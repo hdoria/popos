@@ -45,7 +45,8 @@ import { AgentAccess } from '../core/AgentAccess'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import {
-  type Connection, type ConnectionLevel, Connections, ConnectionTool, type ConnectOutcome, type ServiceTarget, type SignInReturn, type Typed,
+  type Connection, type ConnectionLevel, Connections, ConnectionTool, type ConnectOutcome, type RefusedSignIn, type ServiceTarget,
+  type SignInReturn, type Typed,
   connectOutcome, connectParams,
 } from '../core/Connections'
 import type { Event, Incoming } from '../core/Wire'
@@ -152,6 +153,7 @@ export class Store {
     connectors: [] as Connector[],
     connections: null as Connections | null, // the services connected here, for who manages them; null until read
     connectionsUnread: false, // the last read of them failed
+    refusedSignIn: null as RefusedSignIn | null, // the last one the server refused to finish, for the form that waits for it
     changingConnections: new Set<string>() as ReadonlySet<string>, // what is being done to them now
     skills: [] as Skill[],
     artifacts: [] as Artifact[],
@@ -226,6 +228,7 @@ export class Store {
   set connectors(v: Connector[]) { this.set('connectors', v) }
   get connections(): Connections | null { return this.s.connections }
   get connectionsUnread(): boolean { return this.s.connectionsUnread }
+  get refusedSignIn(): RefusedSignIn | null { return this.s.refusedSignIn }
   get skills(): Skill[] { return this.s.skills }
   set skills(v: Skill[]) { this.set('skills', v) }
   get computers(): Record<string, ComputerInfo> { return this.s.computers }
@@ -1172,12 +1175,14 @@ export class Store {
   /** Sees and changes them: an admin, once the app knows who this is. */
   get managesConnections(): boolean { return this.you !== null && this.isAdmin && this.serves('connections') }
 
-  /** A new one with each session and each time the right is lost: an answer to an older one is let go. */
+  /** A new one with each session and each time the right is lost: an answer to an older one is let go, and what it held back is free. */
   private connectionReads = new Reread()
   private forgetConnections(): void {
     this.connectionReads = new Reread()
     this.set('connections', null)
     this.set('connectionsUnread', false)
+    this.set('refusedSignIn', null)
+    this.set('changingConnections', new Set())
   }
 
   /** The services as they are now. The news of them says nothing else. */
@@ -1185,11 +1190,16 @@ export class Store {
     const reads = this.connectionReads
     if (this.phase !== 'live' || !this.managesConnections || !reads.ask()) return
     let read: Connections | null = null
+    let refused = false
     try {
       read = await this.link.call('connections', Connections)
-    } catch { /* What's here stays, and the screen says that it may be old. */ }
+    } catch (e) {
+      // Without an answer, what's here stays, and the screen says that it may be old. A no is about who asks: nothing stays.
+      refused = e instanceof Link.Failure.Refused
+    }
     const { again } = reads.ended()
     if (this.closed || reads !== this.connectionReads) return
+    if (refused) this.set('connections', null)
     this.set('connectionsUnread', read === null)
     if (read !== null) this.set('connections', read)
     if (again) void this.readConnections()
@@ -1210,7 +1220,8 @@ export class Store {
       if (session === this.connectionReads) throw e
       return null
     } finally {
-      this.set('changingConnections', new Set([...this.s.changingConnections].filter((k) => k !== key)))
+      // One of an older session holds nothing back any more, and the same thing may be under way in this one.
+      if (session === this.connectionReads) this.set('changingConnections', new Set([...this.s.changingConnections].filter((k) => k !== key)))
     }
   }
 
@@ -1251,9 +1262,15 @@ export class Store {
     const session = this.managesConnections ? this.connectionReads : null
     const end = await this.link.finishSignIn(back, L10n.isEnglish ? 'en' : 'pt-BR')
     if (this.closed || this.phase === 'signedOut' || (session !== null && session !== this.connectionReads)) return
+    if (end.kind === 'signedOut') {
+      this.phase = 'signedOut'
+      return
+    }
     if (end.kind === 'connected') this.notice = t('%@ foi conectado.', end.name)
-    else if (end.kind === 'refused') this.problem = end.why
-    else this.problem = t('Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.')
+    else if (end.kind === 'refused') {
+      this.problem = end.why
+      this.set('refusedSignIn', { state: back.state, why: end.why })
+    } else this.problem = t('Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.')
     void this.readConnections()
   }
 

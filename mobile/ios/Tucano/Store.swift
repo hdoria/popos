@@ -69,7 +69,8 @@ final class Store {
     var connectors: [Connector] = []
     private(set) var connections: Connections? // the services connected here, for who manages them; nil until read
     private(set) var connectionsUnread = false // the last read of them failed
-    private var changingConnections: Set<String> = [] // what is being done to them now
+    private var connectionWork = ConnectionWork() // what is under way with them now
+    private(set) var refusedSignIn: RefusedSignIn? // the last one the server refused to finish, for the form that waits for it
     var skills: [Skill] = []
     var artifacts: [Artifact] = []
     var computers: [String: ComputerInfo] = [:] // by agent
@@ -87,8 +88,6 @@ final class Store {
     private var replyNews = 0 // goes up with every change to the replies but their words
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxReads = Reread()
-    @ObservationIgnored private var connectionReads = Reread()
-    @ObservationIgnored private var connectionSession = 0 // goes up with each session, and each time the right to them is lost
     var inbox: Inbox? // nil: an older server
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
     // The messages, read only through `revision`: their changes come together at most ten times
@@ -883,38 +882,39 @@ final class Store {
 
     /// Nothing read before this counts any more: an answer to it is let go.
     private func forgetConnections() {
-        connectionSession += 1
-        connectionReads = Reread()
+        connectionWork.forget()
         connections = nil
         connectionsUnread = false
+        refusedSignIn = nil
     }
 
     /// The services as they are now. The news of them says nothing else.
     func readConnections() async {
-        guard phase == .live, managesConnections, connectionReads.ask() else { return }
-        let session = connectionSession
-        // Without an answer, what's here stays, and the screen says that it may be old.
-        let read = try? await link.call("connections", as: Connections.self)
-        guard !stopped, session == connectionSession else { return }
-        let (_, again) = connectionReads.ended()
+        guard phase == .live, managesConnections, connectionWork.read() else { return }
+        let session = connectionWork.session
+        var read: Connections?, refused = false
+        do { read = try await link.call("connections", as: Connections.self) }
+        // A no is about who asks: nothing stays. Without an answer, what's here does, and the screen says that it may be old.
+        catch Link.Failure.refused { refused = true } catch {}
+        // Said to have ended also when the store stopped meanwhile: it may start again.
+        guard let again = connectionWork.ended(in: session), !stopped else { return }
         connectionsUnread = read == nil
-        if let read { connections = read }
+        if read != nil || refused { connections = read }
         if again { await readConnections() }
     }
 
     /// Being changed now: the service itself, or what one agent may do with it.
-    func changingConnection(_ id: String, agent: String? = nil) -> Bool { changingConnections.contains(agent.map { "\(id) \($0)" } ?? id) }
+    func changingConnection(_ id: String, agent: String? = nil) -> Bool { connectionWork.isChanging(agent.map { "\(id) \($0)" } ?? id) }
 
     /// Once at a time for each thing changed. Nil: it is on its way already, or whoever asked has since lost the right or left.
     private func changeConnection<T>(_ key: String, _ change: () async throws -> T) async throws -> T? {
-        guard changingConnections.insert(key).inserted else { return nil }
-        defer { changingConnections.remove(key) }
-        let session = connectionSession
+        guard connectionWork.change(key) else { return nil }
+        let session = connectionWork.session
         do {
             let done = try await change()
-            return session == connectionSession ? done : nil
+            return connectionWork.changed(key, in: session) ? done : nil
         } catch {
-            guard session == connectionSession else { return nil }
+            guard connectionWork.changed(key, in: session) else { return nil }
             throw error
         }
     }
@@ -960,12 +960,17 @@ final class Store {
     func finishes(_ back: SignInReturn) -> Bool { back.isOf(server.origin) }
     /// Ends a sign-in whose page sent the person back to the app (SignInReturn).
     func finishSignIn(_ back: SignInReturn) async {
-        let session = managesConnections ? connectionSession : nil
+        let session = managesConnections ? connectionWork.session : nil
         let end = await link.finishSignIn(back, language: Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true ? "en" : "pt-BR")
-        guard !stopped, phase != .signedOut, session == nil || session == connectionSession else { return }
+        guard !stopped, phase != .signedOut, session == nil || session == connectionWork.session else { return }
         switch end {
         case .connected(let name): notice = String(localized: "\(name) foi conectado.")
-        case .refused(let why): problem = why
+        case .refused(let why):
+            problem = why
+            refusedSignIn = RefusedSignIn(state: back.state, why: why)
+        case .signedOut:
+            phase = .signedOut
+            return
         case .inDoubt: problem = String(localized: "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.")
         }
         await readConnections()

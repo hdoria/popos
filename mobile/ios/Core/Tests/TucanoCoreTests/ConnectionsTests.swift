@@ -37,7 +37,7 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
     }
 
     @Test func isNeverEmptyForAnAnswerThatHasNone() throws {
-        for bad in [JSON.null, .object([:]), .array([]), .object(["connections": .null]), answer([row(["state": .string("other")])]), answer([row(["id": .null])])] {
+        for bad in [JSON.null, .object([:]), .array([]), .object(["connections": .null]), answer([row(["state": .null])]), answer([row(["id": .null])])] {
             #expect(throws: (any Error).self) { try bad.decode(Connections.self) }
         }
         #expect(try answer([]).decode(Connections.self).list.isEmpty)
@@ -54,7 +54,39 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
     }
 }
 
+/// A change or a read of an older session, against what is under way in this one.
+@Suite struct ConnectionWorkTests {
+    @Test func ofAnOlderSessionHoldsNothingBackAndFreesNothing() {
+        var work = ConnectionWork()
+        let old = work.session
+        #expect(work.change("c1") && !work.change("c1") && work.change("c1 a"))
+        #expect(work.read() && !work.read())
+        work.forget()
+        #expect(!work.isChanging("c1") && !work.isChanging("c1 a"))
+        #expect(work.change("c1") && work.read())
+        // The old ones end now: neither counts, and what is under way here still is.
+        #expect(!work.changed("c1", in: old) && work.isChanging("c1") && !work.change("c1"))
+        #expect(work.ended(in: old) == nil && !work.read())
+        #expect(work.changed("c1", in: work.session) && !work.isChanging("c1"))
+        #expect(work.ended(in: work.session) == true)
+    }
+
+    @Test func aReadThatEndedLetsTheNextOneBeAskedFor() {
+        var work = ConnectionWork()
+        #expect(work.read() && work.ended(in: work.session) == false && work.read())
+    }
+}
+
 @Suite struct ConnectionStatusTests {
+    @Test func ofANewerServerWithAWordThisAppHasNotMetKeepsTheRestOfTheList() throws {
+        let list = try answer([row(["state": .string("paused")]), row(["id": .string("c2"), "auth": .string("passkey")]), row(["id": .string("c3")])]).decode(Connections.self).list
+        #expect(list.map(\.id) == ["c1", "c2", "c3"] && list.map(\.state) == [.unknown, .ready, .ready] && list.map(\.auth) == [.oauth, .unknown, .oauth])
+        #expect(list.map(\.status) == [.unknown, .ready, .ready])
+        // How to sign in to it isn't known here, so that is not offered, nor said to be what it needs.
+        #expect(list.map(\.reconnects) == [true, false, true] && list.map(\.checks) == [true, true, true])
+        for state in ["signin", "unreadable"] { #expect(try one(["auth": .string("passkey"), "state": .string(state)]).status == .unknown) }
+    }
+
     @Test func saysHowItIs() throws {
         #expect(try one().status == .ready)
         #expect(try one(["state": .string("review")]).status == .review)
@@ -108,12 +140,12 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         let oauth = ServiceTarget.again(try one(), nil), token = ServiceTarget.again(try one(["auth": .string("token"), "catalog": .null]), nil)
         #expect(oauth.params(["token": "t"]) == ["id": .string("c1")])
         #expect(token.params(["token": "t"]) == ["id": .string("c1"), "token": .string("t")])
-        #expect(oauth.fields.isEmpty && ServiceTarget.address.fields.isEmpty)
+        #expect(oauth.fields().isEmpty && ServiceTarget.address.fields().isEmpty && ServiceTarget.address.fields(["auth": "none"]).isEmpty)
         // Connected by its address, its field has no words of its own.
-        #expect(token.fields == [ServiceField(id: "token", secret: true)])
+        #expect(token.fields() == [ServiceField(id: "token", secret: true)])
         let services = try catalog().services
         let many = try #require(services.first { s in s.fields.count > 1 && s.fields.contains { $0.id == "token" } })
-        #expect(ServiceTarget.again(try one(["auth": .string("token")]), many).fields.map(\.id) == ["token"])
+        #expect(ServiceTarget.again(try one(["auth": .string("token")]), many).fields().map(\.id) == ["token"])
     }
 
     @Test func areAnsweredInOneOfThreeWays() throws {
@@ -126,12 +158,74 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
     }
 
     @Test func openOnlyAPageOnHttpsWithNobodyNamedInIt() {
-        #expect(SignInPage("https://linear.app/oauth?x=1")?.host == "linear.app")
-        #expect(SignInPage("https://auth.example.com:8443")?.host == "auth.example.com:8443")
+        // What is opened is the very address read here, and the place shown is where a browser goes with it.
+        for (page, host, port) in [("https://linear.app/oauth?x=1", "linear.app", nil), ("https://auth.example.com:8443", "auth.example.com:8443", 8443), ("HTTPS://Linear.App/#@evil.example", "linear.app", nil)] as [(String, String, Int?)] {
+            let safe = SignInPage(page)
+            #expect(safe?.host == host && safe?.url.absoluteString == page)
+            #expect(safe?.url.port == port && safe?.url.host()?.lowercased() == host.split(separator: ":").first.map(String.init))
+        }
         for bad in [
             "http://linear.app/oauth", "https://linear.app@evil.example/", "https://a:b@evil.example/", "https://evil.example\\@linear.app/", "javascript:alert(1)",
             "intent://x#Intent;end", "https://", "https:///x", "https://linear.app /x", "https://linear.app/\nx", "https://linear.app/x\n", "",
         ] { #expect(SignInPage(bad) == nil, "\(bad)") }
+    }
+}
+
+@Suite struct ServiceFormTests {
+    private let at = Date(timeIntervalSince1970: 1_000)
+    private let page = ConnectOutcome.page("https://linear.app/oauth?client_id=x&state=st-1&scope=a", signIn: "s9")
+    private func filled() -> ServiceForm {
+        var form = ServiceForm(.address)
+        form.typed = ["token": "key", Typed.appSecret: "other key"]
+        return form
+    }
+
+    @Test func hidesEveryKeyAsItIsTypedAndNothingElse() throws {
+        let c = try catalog(), token = try one(["auth": .string("token")])
+        let all = c.services.flatMap { ServiceTarget.service($0).fields() + ServiceTarget.again(token, $0).fields() }
+            + ServiceTarget.address.fields(["auth": "token"]) + OwnAppGuide.fields(nil) + OwnAppGuide.fields(c.guide("slack", callback: ""))
+        #expect(all.contains { $0.id == Typed.appSecret } && ServiceTarget.address.fields(["auth": "token"]).map(\.id) == ["token"])
+        for f in all { #expect(f.secret == ["token", Typed.appSecret].contains(f.id), "\(f.id)") }
+    }
+
+    @Test func letsGoOfEveryKeyOnceItWentUp() {
+        for out in [ConnectOutcome.connected, page] {
+            var form = filled()
+            form.answered(out, now: at)
+            #expect(form.typed.isEmpty && !"\(form)".contains("key"))
+        }
+    }
+
+    @Test func asksForTheCompanysOwnAppWhenTheServerDoes() throws {
+        var form = filled()
+        form.answered(.needsApp, now: at)
+        #expect(form.asksApp && !form.missingApp && form.typed == filled().typed)
+        form.answered(.needsApp, now: at)
+        #expect(form.missingApp)
+        let entry = try catalog().entry("slack")
+        let slack = try #require(entry)
+        #expect(ServiceForm(.service(slack)).asksApp)
+        // Connecting again asks for it only when it is refused.
+        #expect(try !ServiceForm(.again(one(), slack)).asksApp)
+    }
+
+    @Test func waitsOnlyForItsOwnSignInAndForAsLongAsTheServerKeepsIt() throws {
+        var form = filled()
+        form.answered(page, now: at)
+        let waited = try #require(form.waited)
+        let later = at.addingTimeInterval(600), mine = RefusedSignIn(state: "st-1", why: "No.")
+        #expect(waited.wait(now: later.addingTimeInterval(-1), signedIn: [], refused: nil) == .waiting)
+        #expect(waited.wait(now: at, signedIn: ["s1", "other"], refused: nil) == .waiting)
+        #expect(waited.wait(now: at, signedIn: ["s1", "s9"], refused: nil) == .connected)
+        #expect(waited.wait(now: at, signedIn: [], refused: RefusedSignIn(state: "st-2", why: "No.")) == .waiting)
+        #expect(waited.wait(now: at, signedIn: [], refused: mine) == .over("No."))
+        #expect(waited.wait(now: later, signedIn: [], refused: nil) == .over(nil))
+        // The server's word that it connected is worth more than either.
+        #expect(waited.wait(now: later, signedIn: ["s9"], refused: mine) == .connected)
+        // A page that names no state is nobody's refusal.
+        var bare = filled()
+        bare.answered(.page("https://linear.app/oauth", signIn: "s9"), now: at)
+        #expect(bare.waited?.wait(now: at, signedIn: [], refused: RefusedSignIn(state: "", why: "No.")) == .waiting)
     }
 }
 
@@ -161,14 +255,27 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
     @Test func saysHowItEndedOnlyFromAnAnswerThatSaysSo() throws {
         #expect(SignInEnd(status: 200, body: Data(#"{"name":"Linear"}"#.utf8)) == .connected("Linear"))
         #expect(SignInEnd(status: 400, body: Data(#"{"error":"Not yours."}"#.utf8)) == .refused("Not yours."))
-        for (status, body) in [(200, "{}"), (200, "<html>"), (401, ""), (502, "{}"), (302, #"{"name":"x"}"#)] { #expect(SignInEnd(status: status, body: Data(body.utf8)) == .inDoubt) }
+        for (status, body) in [(200, "{}"), (200, "<html>"), (502, "{}"), (302, #"{"name":"x"}"#)] { #expect(SignInEnd(status: status, body: Data(body.utf8)) == .inDoubt) }
     }
 
-    @Test func isFinishedOnThatServerAlone() async throws {
+    /// The key works no more: nothing was connected, whatever the page that says so.
+    @Test func isSaidToBeOfNobodyWhenTheKeyWorksNoMore() {
+        for body in ["", "<h2>", #"{"name":"Linear"}"#] { #expect(SignInEnd(status: 401, body: Data(body.utf8)) == .signedOut) }
+    }
+
+    @Test func hasItsLinkOpenedByThisAppAsTheSystemIsToldAtBuildTime() throws {
+        let tucano = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Tucano/Info.plist")
+        let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: tucano), format: nil) as? [String: Any]
+        let types = try #require(info?["CFBundleURLTypes"] as? [[String: Any]])
+        let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+        #expect(schemes.contains(try #require(URL(string: good)?.scheme)))
+    }
+
+    @Test func isFinishedOnThatServerAlone() throws {
         let back = try #require(SignInReturn(good))
-        // Another server's: nothing is asked of anyone, so this ends at once.
-        let link = Link(origin: try #require(URL(string: "https://other.example.com")), token: "p_key")
-        #expect(await link.finishSignIn(back, language: "pt-BR") == .inDoubt)
+        // Another server's: no request is made at all, so nothing here waits on a network.
+        let other = try #require(URL(string: "https://other.example.com"))
+        #expect(Link.finishing(back, at: other, token: "p_key", language: "pt-BR") == nil)
         let ana = try #require(URL(string: "https://ana.example.com"))
         let asked = try #require(Link.finishing(back, at: ana, token: "p_key", language: "pt-BR"))
         #expect(asked.url?.absoluteString == "https://ana.example.com/connectors/callback?code=c%2B1%202&state=s1&iss=https%3A%2F%2Flinear.app")

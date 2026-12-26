@@ -466,7 +466,7 @@ export class Link {
         headers: { ...this.signed(), Accept: 'application/json', 'Accept-Language': language },
         timeout: 60_000,
       })
-      return SignInReturn.finished(r.status, parseJSON(r.text))
+      return SignInReturn.finished(r.status, r.text)
     } catch {
       return { kind: 'inDoubt' }
     }
