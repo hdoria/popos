@@ -199,7 +199,7 @@ struct RootView: View {
                 }
             }
             if let title = env["TUCANO_WIKI"] { paths[tab].append(Route.wiki(title)) }
-            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "wikiSources": .wikiSources, "people": .people]
+            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "aiAccounts": .aiAccounts, "wikiSources": .wikiSources, "people": .people]
             if let r = env["TUCANO_ROUTE"].flatMap({ routes[$0] }) { paths[tab].append(r) }
             // A problem to show (the banner over sheets), and a notification tapped, after a few seconds.
             if let p = env["TUCANO_PROBLEM"] { Task { try? await Task.sleep(nanoseconds: 4_000_000_000); store.problem = p } }
@@ -286,6 +286,10 @@ struct RootView: View {
     }
 
     @ViewBuilder private func destination(_ route: Route, _ i: Int) -> some View {
+        if let area = route.area, !store.has(area) { NotServed() } else { screen(route) }
+    }
+
+    @ViewBuilder private func screen(_ route: Route) -> some View {
         switch route {
         case .chat(let id): ChatScreen(conversationId: id)
         case .thread(let id, let root): ChatScreen(conversationId: id, threadRootId: root)
@@ -304,6 +308,8 @@ struct RootView: View {
         case .usage: UsageScreen()
         case .wikiReview: WikiReviewScreen()
         case .advanced: AdvancedScreen()
+        case .aiAccounts: AiAccountsScreen()
+        case .aiAccount(let id): AiAccountScreen(id: id)
         case .people: PeopleScreen()
         case .computers: ComputersScreen()
         case .wikiSources: WikiSourcesScreen()
@@ -338,6 +344,14 @@ private extension View {
     }
 }
 
+/// Where a screen of an area this server doesn't have would be: a link in a conversation still leads to it.
+private struct NotServed: View {
+    var body: some View {
+        ContentUnavailableView("Isso ainda não está disponível neste servidor.", systemImage: "info.circle")
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
+    }
+}
+
 private extension AppLanguage {
     /// In its own words.
     var name: String { self == .pt ? "Português" : "English" }
@@ -367,11 +381,13 @@ struct MoreScreen: View {
                     }
                 }
                 group {
-                    link(.routines, String(localized: "Rotinas"), "clock.arrow.circlepath", String(localized: "\(store.routines.filter(\.enabled).count) ligadas"))
-                    link(.memory, String(localized: "Memória"), "brain.head.profile", "\(store.memories.filter { $0.state == "active" }.count)")
-                    link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.library.active.count)")
+                    if store.has(.routines) { link(.routines, String(localized: "Rotinas"), "clock.arrow.circlepath", String(localized: "\(store.routines.filter(\.enabled).count) ligadas")) }
+                    if store.has(.memory) { link(.memory, String(localized: "Memória"), "brain.head.profile", "\(store.memories.filter { $0.state == "active" }.count)") }
+                    if store.has(.skills) { link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.library.active.count)") }
                     let approvals = store.pendingApprovals.count + store.proposals().count
                     link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", approvals == 0 ? "" : String(localized: "\(approvals) esperando"))
+                    // From when they ran the installation: only there does anyone connect one.
+                    if store.aiReach == .own, let mine = store.ai?.accounts, !mine.isEmpty { link(.aiAccounts, String(localized: "Suas assinaturas"), "sparkles", "\(mine.count)") }
                 }
                 // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.
                 if store.isAdmin {
@@ -381,50 +397,61 @@ struct MoreScreen: View {
                             if store.managesConnections {
                                 link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
                             }
-                            link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")
+                            if store.aiReach == .installation {
+                                link(.aiAccounts, String(localized: "Contas de IA"), "sparkles", store.ai.map { "\($0.accounts.count + $0.keys.count)" } ?? "")
+                            }
+                            if store.has(.wiki) { link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "") }
                             if store.managesComputers { link(.computers, String(localized: "Computador dos agentes"), "desktopcomputer", "") }
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
-                            if AdvancedSections(store).any { link(.advanced, String(localized: "Contas e integrações"), "key.fill", "") }
+                            if AdvancedSections(store).any { link(.advanced, String(localized: "Integrações"), "key.fill", "") }
                         }
-                        group {
-                            Toggle(isOn: Binding(get: { store.paused }, set: { on in Task { await store.setPaused(on) } })) {
-                                HStack(spacing: 14) {
-                                    IconTile(systemImage: "pause.circle.fill", tint: Theme.warn, fill: Theme.accentSoft, size: 34)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Pausar tudo").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.text)
-                                        Text("Nenhum agente começa a trabalhar, nenhuma rotina roda.").font(.system(size: 13)).foregroundStyle(Theme.text3)
-                                            .fixedSize(horizontal: false, vertical: true)
+                        if store.serves("pauseAgents") {
+                            group {
+                                Toggle(isOn: Binding(get: { store.paused }, set: { on in Task { await store.setPaused(on) } })) {
+                                    HStack(spacing: 14) {
+                                        IconTile(systemImage: "pause.circle.fill", tint: Theme.warn, fill: Theme.accentSoft, size: 34)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("Pausar tudo").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.text)
+                                            Text("Nenhum agente começa a trabalhar, nenhuma rotina roda.").font(.system(size: 13)).foregroundStyle(Theme.text3)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
                                     }
                                 }
+                                .tint(Theme.good)
+                                .padding(.horizontal, 14).padding(.vertical, 8)
                             }
-                            .tint(Theme.good)
-                            .padding(.horizontal, 14).padding(.vertical, 8)
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    GroupLabel(text: String(localized: "Preferências")).padding(.horizontal, 6)
-                    group {
-                        Menu {
-                            Picker(selection: Binding(get: { appearance }, set: pick)) {
-                                Text("Igual ao iPhone").tag("system")
-                                Text("Claro").tag("light")
-                                Text("Escuro").tag("dark")
-                                Text("Preto OLED").tag("oled")
-                            } label: { EmptyView() }
-                        } label: {
-                            row(String(localized: "Aparência"), "circle.lefthalf.filled", appearanceName, trailing: "chevron.up.chevron.down")
+                if store.serves("setMyTheme") || store.serves("setMyLanguage") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        GroupLabel(text: String(localized: "Preferências")).padding(.horizontal, 6)
+                        group {
+                            if store.serves("setMyTheme") {
+                                Menu {
+                                    Picker(selection: Binding(get: { appearance }, set: pick)) {
+                                        Text("Igual ao iPhone").tag("system")
+                                        Text("Claro").tag("light")
+                                        Text("Escuro").tag("dark")
+                                        Text("Preto OLED").tag("oled")
+                                    } label: { EmptyView() }
+                                } label: {
+                                    row(String(localized: "Aparência"), "circle.lefthalf.filled", appearanceName, trailing: "chevron.up.chevron.down")
+                                }
+                            }
+                            if store.serves("setMyLanguage") {
+                                Menu {
+                                    Picker(selection: Binding(get: { store.language ?? "" }, set: { code in Task { await store.setLanguage(code) } })) {
+                                        ForEach(AppLanguage.allCases, id: \.self) { Text(verbatim: $0.name).tag($0.rawValue) }
+                                    } label: { EmptyView() }
+                                } label: {
+                                    // One picked on the page that the app has no words in still shows as the one picked.
+                                    row(String(localized: "Idioma"), "globe", store.language.map { AppLanguage(rawValue: $0)?.name ?? $0.uppercased() } ?? "", trailing: "chevron.up.chevron.down")
+                                }
+                            }
                         }
-                        Menu {
-                            Picker(selection: Binding(get: { store.language ?? "" }, set: { code in Task { await store.setLanguage(code) } })) {
-                                ForEach(AppLanguage.allCases, id: \.self) { Text(verbatim: $0.name).tag($0.rawValue) }
-                            } label: { EmptyView() }
-                        } label: {
-                            // One picked on the page that the app has no words in still shows as the one picked.
-                            row(String(localized: "Idioma"), "globe", store.language.map { AppLanguage(rawValue: $0)?.name ?? $0.uppercased() } ?? "", trailing: "chevron.up.chevron.down")
-                        }
+                        footnote("Valem em todos os seus aparelhos e na página. O Preto OLED é só deste aparelho.")
                     }
-                    footnote("Valem em todos os seus aparelhos e na página. O Preto OLED é só deste aparelho.")
                 }
                 if store.serves("setPush") {
                     VStack(alignment: .leading, spacing: 8) {
@@ -455,6 +482,8 @@ struct MoreScreen: View {
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
         }
         .background(Theme.bg)
+        // Only the list says whether there is a link to it here.
+        .onAppear { if store.aiUnread { Task { await store.readAi() } } }
         .navigationTitle("Você")
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $editingMe) { NameSheet() }

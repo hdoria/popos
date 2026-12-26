@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { Reach } from '../core/postgres/page-reach'
 import { ReadersBusy } from '../core/postgres/readers-busy'
 import { Refusal } from '../core/postgres/refusal'
 import type { LinkRead } from '../core/postgres/wiki-sources'
@@ -29,7 +30,8 @@ let processes = 0
 // of its own (`download`), so a slow site keeps nobody else waiting. `waitMs`: how long it waits for all of them
 // before its person is told that the readers are busy.
 export interface ReaderLeave {
-  download: () => Promise<Give>
+  // `who`: the person whose page it is. Without one it counts as nobody else's.
+  download: (who?: string) => Promise<Give>
   // `alone`: whether no other reader has a process now.
   room: (alone: boolean) => boolean
   turn: () => Promise<Give>
@@ -54,12 +56,13 @@ const READING = '(reading)'
 // What a server's readers wait on: `room`, one of the turns its openings take, and for a page first one of the places
 // of `downloads`.
 export const serverReadings = (openings: Turns, o: { downloads: Turns; room: ReaderLeave['room']; turnMs: number; waitMs: number }): ReaderLeave => {
-  let pages = 0
+  let nobodys = 0
   return {
-    // Each under a name of its own, since the places go one at a time for each name.
-    download: async () => {
-      pages += 1
-      return await o.downloads.take(String(pages), o.turnMs)
+    // Under their name, since the places go one at a time for each name and round between them: someone with many slow
+    // links stands in line once, and holds up another person's by one of them at most.
+    download: async (who) => {
+      nobodys += who === undefined ? 1 : 0
+      return await o.downloads.take(who ?? `(page ${nobodys})`, o.turnMs)
     },
     room: o.room,
     turn: async () => await openings.take(READING, o.turnMs),
@@ -193,16 +196,20 @@ async function inTurn<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<
   }
 }
 
+// What a reader is told.
 export type ReadRequest = { name: string; data: Uint8Array } | { url: string; destinations: DestinationRules }
+// What there is to read. A page's `reach` is asked when its place to be downloaded comes, and again when its turn to be
+// opened does.
+type Wanted = Extract<ReadRequest, { name: string }> | { url: string; reach: Reach }
 
 // One reading, as the reader it is given to has it.
 interface Reading {
   entry: string | URL
-  request: ReadRequest
   signal?: AbortSignal | undefined
-  // Whether it may still be read, asked when its turn comes, and for a page also when its place to be downloaded does.
-  stands?: (() => Promise<boolean>) | undefined
   timeout: number
+  wanted: Wanted
+  // The person whose link it is.
+  who?: string | undefined
   // What its person is told when the readers are busy.
   words: string
 }
@@ -281,18 +288,27 @@ function startReader({ entry, signal }: Pick<Reading, 'entry' | 'signal'>): Read
   }
 }
 
-const mayGoOn = async ({ stands }: Reading): Promise<boolean> => stands === undefined || (await stands())
+// What its reader is told now: a page follows the team's list as it is at this moment, and not as it was when it was asked
+// for. Undefined: it may not be read any more.
+async function requestNow({ wanted }: Reading): Promise<ReadRequest | undefined> {
+  if (!('url' in wanted)) {
+    return wanted
+  }
+  const destinations = await wanted.reach()
+  return destinations && { url: wanted.url, destinations }
+}
 
 // From beginning to end, for a reading that has its turn.
 async function readWhole(r: Reading): Promise<unknown> {
-  if (!(await mayGoOn(r))) {
+  const request = await requestNow(r)
+  if (request === undefined) {
     return undefined
   }
   const end = Date.now() + r.timeout
   const reader = startReader(r)
   try {
-    const said = await reader.ask(r.request, r.timeout)
-    return 'url' in r.request && said === FETCHED ? await reader.ask(OPEN, end - Date.now()) : said
+    const said = await reader.ask(request, r.timeout)
+    return 'url' in request && said === FETCHED ? await reader.ask(OPEN, end - Date.now()) : said
   } finally {
     await reader.end()
   }
@@ -314,7 +330,7 @@ async function fileOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
 async function pageOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
   const began = Date.now()
   const last = began + asked.waitMs + r.timeout
-  const place = await admitted(asked, 0, asked.download, () => new ReadersBusy(r.words), began + asked.waitMs, r.signal)
+  const place = await admitted(asked, 0, async () => await asked.download(r.who), () => new ReadersBusy(r.words), began + asked.waitMs, r.signal)
   if (place === undefined) {
     return undefined
   }
@@ -322,11 +338,12 @@ async function pageOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
   let reader: Reader | undefined
   let turn: Give | undefined
   try {
-    if (!(await mayGoOn(r))) {
+    const request = await requestNow(r)
+    if (request === undefined) {
       return undefined
     }
     reader = startReader(r)
-    const said = await reader.ask(r.request, r.timeout)
+    const said = await reader.ask(request, r.timeout)
     if (said !== FETCHED) {
       return said
     }
@@ -339,8 +356,8 @@ async function pageOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
     }
     // From here on it counts as a reading, and the next page may be downloaded.
     place()
-    // Access may have gone while it was downloaded or waited.
-    return (await mayGoOn(r)) ? await reader.ask(OPEN, Math.min(r.timeout, last - Date.now())) : undefined
+    // Access may have gone while it was downloaded or waited, or its place left the team's list.
+    return (await requestNow(r)) ? await reader.ask(OPEN, Math.min(r.timeout, last - Date.now())) : undefined
   } finally {
     // Its memory is free before anyone takes its turn or its place.
     await reader?.end()
@@ -350,17 +367,21 @@ async function pageOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
 }
 
 function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-document.js'), timeout = 20_000) {
-  let active = 0
-  return async (request: ReadRequest, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<unknown> => {
-    const asked = { entry, request, signal, stands, timeout, words: L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy') }
-    if (active >= 2) throw new ReadersBusy(asked.words)
-    active++
+  // How many it has, by person where a server has them wait in line: a link that waits there holds nothing, so one
+  // person's say nothing to another. All together otherwise: a file is held while it waits.
+  const active = new Map<string, number>()
+  return async (wanted: Wanted, signal?: AbortSignal, who?: string): Promise<unknown> => {
+    const asked = { entry, signal, timeout, wanted, who, words: L('url' in wanted ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy') }
+    const whose = leave !== undefined && 'url' in wanted ? who ?? '' : ''
+    const others = active.get(whose) ?? 0
+    if (others >= 2) throw new ReadersBusy(asked.words)
+    active.set(whose, others + 1)
     try {
       if (leave === undefined) {
         return await inTurn(async () => await readWhole(asked), signal)
       }
       // The server's turns are the line here, one reading at a time.
-      return await ('url' in request ? pageOnServer(leave, asked) : fileOnServer(leave, asked))
+      return await ('url' in wanted ? pageOnServer(leave, asked) : fileOnServer(leave, asked))
     } catch (error) {
       // Busy is said to whoever asked, like the other time it is.
       if (error instanceof Refusal) {
@@ -369,7 +390,12 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
       // Starting or stopping the reader can also fail. Keep those details inside the server.
       return undefined
     } finally {
-      active--
+      const left = (active.get(whose) ?? 0) - 1
+      if (left > 0) {
+        active.set(whose, left)
+      } else {
+        active.delete(whose)
+      }
     }
   }
 }
@@ -382,15 +408,23 @@ export function documentReader(entry?: string | URL, timeout?: number) {
   }
 }
 
+const isWay = (led: unknown): led is string[] => Array.isArray(led) && led.every((origin) => typeof origin === 'string' && URL.canParse(origin))
+
 export function linkReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
-  return async (url: string, destinations: DestinationRules, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<LinkRead | undefined> => {
-    const page = await read({ url, destinations }, signal, stands)
+  // `list`: what gives the team's list each time it counts, or one that never changes.
+  return async (url: string, list: DestinationRules | Reach, signal?: AbortSignal, who?: string): Promise<LinkRead | undefined> => {
+    const reach = typeof list === 'function' ? list : async () => await Promise.resolve(list)
+    const page = await read({ url, reach }, signal, who)
     if (typeof page === 'object' && page !== null && 'blocked' in page && typeof page.blocked === 'string') {
       return { blocked: page.blocked }
     }
     if (!page || typeof page !== 'object' || !('title' in page) || !('text' in page)) return undefined
     const { title, text } = page
-    return typeof title === 'string' && typeof text === 'string' ? { title: title.slice(0, MOST.title), text: text.slice(0, MOST.text) } : undefined
+    // A page whose way can't be told is not a page: nobody could say whether the team still allows it.
+    const led = 'led' in page ? page.led : []
+    return typeof title === 'string' && typeof text === 'string' && isWay(led)
+      ? { title: title.slice(0, MOST.title), text: text.slice(0, MOST.text), ...(led.length > 0 ? { led } : {}) }
+      : undefined
   }
 }

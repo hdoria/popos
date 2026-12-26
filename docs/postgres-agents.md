@@ -122,11 +122,11 @@ Whoever holds `manage_agents` changes an agent on its page, at `#/agent/<id>`. T
 The top has the look, the name, the role, the `@handle` and the button to message it. Below are the tabs:
 
 - **Profile**: the instructions, the model and the reasoning effort.
-- **Channels and skills**: its channels, skills and routines. Each row opens the screen where that is set.
+- **Channels and skills**: its channels, skills and routines. Each row opens the screen where that is set, and a switch [puts it in a channel or gives it a skill](#its-channels-and-skills) right there.
 - **Tools and documents**: its connectors, WhatsApp numbers and folders, the switch that lets it read the wiki and, for the owner and administrators, the one that lets it [read web pages](#reading-a-web-page).
 - **People**: who can call it, for the owner and administrators.
 
-Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, when someone else signs in there, or when the page learns that the device was signed out. A tab reloaded before the page learns of it drops it too, as the page to sign in opens. A save the server refuses keeps what was typed and says why.
+Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays, and then each channel and skill that was switched. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, when someone else signs in there, or when the page learns that the device was signed out. A tab reloaded before the page learns of it drops it too, as the page to sign in opens. A save the server refuses keeps what was typed and says why.
 
 The address of an archived agent shows it as it is, with the button to reactivate it.
 
@@ -136,7 +136,18 @@ The page adds no server method. It asks what the other screens ask, so the serve
 - **A member with `manage_agents`** sees the folders, skills, channels and routines they can already see.
 - **Closed channels and other people's routines** are absent for anyone who can't see them, administrators included. The page says so and gives no count.
 
-The code is in `src/renderer/src/components/PostgresAgentPage.tsx` and `AgentProfile.tsx`, and what is not saved in `src/renderer/src/agent-edits.ts`. `test/postgres-agent-page-ui.test.tsx`, `test/postgres-agent-identity-ui.test.tsx` and `test/agent-edits.test.ts` cover them without a database, and `test/postgres-web-agents-ui.test.ts` in Chromium.
+### Its channels and skills
+
+A row has a switch only for whoever may change it on its own screen: a [channel](postgres-channels.md), for whoever may fix its agents, and a [skill](postgres-skills.md), for the owner and administrators. **Other channels** and **Other skills** list what the agent doesn't have and this person may give it. Anyone else sees the list as it is. The server decides each one again, by `setChannelMembers` and `saveSkill`.
+
+- **A skill open to every agent has no switch**, because it can't be taken from one agent. Choose who uses it on the Skills page.
+- **The last agent of a skill stays.** An empty list would open the skill to every agent, so the page explains that instead, and offers the way to the skill, where it can be archived or given to someone else. An agent that was deleted doesn't count as one that is left.
+- **An agent in test** can be given skills that name agents, and goes in no channel before its release. An archived one changes nothing.
+- **What someone else changed stays.** Each list is worked out from what the server said last, right before it is sent. A skill also goes with the revision it came from, so the server refuses it over a newer one, and the page says so. `setChannelMembers` takes no revision: of two people who save the agents of a channel at the same instant, the last one stands, as in the channel's own window.
+- **A switch turned back while its save is on its way stays unsaved**, and so does the page: it doesn't say it was saved, and the next save undoes the first. The same goes when no answer says whether that save got there. If it was refused, or someone else already undid it, nothing is left to save.
+- **One refusal doesn't hold the others.** The page names what was refused and why, and that one stays unsaved. If the network goes, it sends nothing more, and what has no answer stays unsaved too. The same goes for one that wasn't on the page when its turn came, as when the skills are being read again: the page doesn't say it was saved.
+
+The code is in `src/renderer/src/components/PostgresAgentPage.tsx`, `AgentProfile.tsx` and `AgentPicks.tsx`, with what is not saved in `src/renderer/src/agent-edits.ts` and the channels and skills in `agent-picks.ts`. `test/postgres-agent-page-ui.test.tsx`, `test/postgres-agent-picks-ui.test.tsx`, `test/postgres-agent-identity-ui.test.tsx` and `test/agent-edits.test.ts` cover them without a database, and `test/postgres-web-agents-ui.test.ts` in Chromium.
 
 ## Archiving and restoring an agent
 
@@ -229,6 +240,8 @@ The owner and administrators connect Claude, ChatGPT and Grok subscriptions in *
 2. Open the sign-in page, sign in and authorize. The first time, the server fetches the provider's program, Claude Code, Codex or Grok Build, before it shows the page.
 3. For Claude, paste the code the page shows and finish. For ChatGPT and Grok, enter on the page the code the dialog shows. Grok's page may open with it filled in: allow the access only if it is the same one. The dialog closes by itself.
 
+In the phone apps, the same steps are in **You**, under **AI accounts**, with the providers' keys and the default model. The sign-in page opens in the phone's browser, and only at an `https` address. A key or a code goes straight to the server and isn't kept on the phone. The [month's limit](postgres-reports.md#monthly-limit) is set in the browser.
+
 Claude Team and Enterprise accounts work as personal ones. The page says, as such an account is connected and in the list, that the rules its administrator set for Claude may apply, except those that run commands, and that they may have access to the conversations.
 
 The server has one sign-in under way at a time, since each keeps a program running until the person is done. While someone signs in to another subscription, connecting one or signing in again is refused with a note to try later. A sign-in left open ends by itself 10 minutes after its page is shown. The first one with a provider may take up to 15 minutes more, while its program is fetched. Whoever starts a second one leaves their own first one.
@@ -262,7 +275,7 @@ A subscription belongs to the person who signed in to it, and starts out answeri
 | Make it answer only its person | yes | yes |
 | Remove the account | yes | yes |
 
-Someone who is no longer an administrator still finds the accounts they connected in **People and roles**, under **Your subscriptions**, and can remove them.
+Someone who is no longer an administrator still finds the accounts they connected in **People and roles**, under **Your subscriptions**, and can remove them. In the phone apps, **Your subscriptions** is in **You**.
 
 The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, and checks it again after a call waited for its turn, just before anything leaves. For Grok that is just before its program starts with the conversation, because it asks its model at once. Other people's messages may be in the context.
 
@@ -291,7 +304,7 @@ The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `plan-fol
 
 Pictures and files attached to a message stay in the chat. A person can send a message's pictures and PDFs to the agents it calls, in a DM or a channel, by ticking the option above the field, under these rules. The code is in `src/shared/agent-files.ts`, `src/core/postgres/agent-replies.ts` and `src/core/postgres/message-readers.ts`. Migration `0010_agent_reply_files.sql` stores the choice on the reply.
 
-- The option is off by default and applies to one message. The page and the phone apps send it as `shareFiles: true` on `sendMessage`. The composer offers it once a picture or a PDF is attached and the message calls an agent that answers: the DM's own, those named with `@` in a channel, or a channel's one agent where a person works alone. The option names every agent the files go to. Calling another agent, or none, clears it. After the message is sent, the option turns off. A phone keeps the choice with a message that waits for the connection. If that message calls other agents by the time the phone is back, the phone doesn't send it, and the person chooses again.
+- The option is off by default and applies to one message. The page and the phone apps send it as `shareFiles: true` on `sendMessage`. The composer offers it once a picture or a PDF is attached and the message calls an agent that answers: the DM's own, those named with `@` in a channel, or a channel's one agent where a person works alone. The option names every agent the files go to. Calling another agent, or none, clears it. So does an agent archived, restored or taken out of the channel while the message is written; on the page, a screen reader then says why. After the message is sent, the option turns off. A phone keeps the choice with a message that waits for the connection. If that message calls other agents by the time the phone is back, the phone doesn't send it, and the person chooses again.
 - The server accepts the option only on a message that calls an agent, and only with text. That text tells the agent what to do with the files. In a conversation between two people no agent is called, so the option is refused. So is a message that calls nobody, with no text, with no picture or PDF, or over the limits. Nothing is written.
 - In a channel the files go to every agent the message calls, each in its own call. If one of them can't take the files, the whole message is refused and the refusal names it. The files don't go with a later call, by the same person or anyone else.
 - Only pictures (PNG, JPEG, GIF, WebP) and PDFs go, as the server reads them from their bytes. Other files of the message stay in the chat, unless every agent it calls [has a computer](agent-computers.md#in-an-answer): then the option says that it covers any file, the page sends `shareAnyFile: true` with it, and all of them go there. A message sends at most 3 of them, each at most 5 MiB and 8 MiB in all.
@@ -462,7 +475,7 @@ Current limits:
 - `create_channel`, `create_task`, `create_routine`, `create_wiki_page`, `edit_wiki_page`, `create_document` and `remember` are the only tools that change the workspace. A channel takes no agents or other people, a to-do goes only to the board of the person who asked, and a routine answers only in their DM. An agent cannot change, turn off or delete a routine, nor rename or delete a page of the wiki, choose its kind or put back an earlier version. It proposes no change to a document that is there: no new version, name or folder. `ask_question` only asks (see [Questions in a DM](#questions-in-a-dm)).
 - Deciding a proposal does not call the agent. The outcome of a request to a connected service stays on the requester's card. Only knowledge reads and a service's listings and readings return tool results to the model.
 - A refusal records no reason. Nothing is approved for good, and no one decides for someone else.
-- The requester sees pending proposals in the inbox and above the conversation's composer. Once decided, the outcome stays in the conversation. One decided above the composer stays there with how it ended and the link to what it made, also while a newer proposal waits. It goes when they close it, or when a proposal made after it ended ends as well. One that expired, or was decided in the inbox or on another device, shows how it ended only while it is the newest. The page remembers what was closed and decided only while it is open.
+- The requester sees pending proposals in the inbox and above the conversation's composer. Once decided, the outcome stays in the conversation. One decided above the composer stays there with how it ended and the link to what it made, also while a newer proposal waits. It goes when they close it, or when a proposal made after it ended ends as well. One decided in the inbox does the same there, among those that wait, until they close it or go to another screen, and in the conversation as if it had been decided in it. One that expired, or was decided on another device, shows how it ended only in the conversation, and only while it is the newest. The page remembers what was closed and decided only while it is open.
 
 ## Questions in a DM
 
@@ -565,13 +578,36 @@ With its web on, an agent opens a public page or PDF and answers with its text. 
 - **Only an address the person wrote** in the message that called the agent. `web_read` takes an address, and the server opens it only if it is there, in the message as it is now. One the model made or changed, one from another message, from somebody else, from an agent or from a page is refused with `address_not_written`. So is one in a to-do sent from the board or in an answer given on a question's card.
 - **Each address once in an answer**, whatever came back. Asked for again, or with another of its endings (with or without the period after it), it is refused with `already_opened`.
 - **The first five addresses** of the message, and no other: the rest get `too_many_addresses`. An address written again counts once. Which ones the agent opens, and in what order, reaches the sites, so a pasted text with dozens of links can't be used to spell out the conversation.
-- **The same guard as the [wiki's links](postgres-wiki-sources.md#links-públicos)**, at each redirect, with the [allowed destinations](postgres-destinations.md). Two pages at a time for all the agents, in a reader of their own. The rest wait in order.
+- **The same guard as the [wiki's links](postgres-wiki-sources.md#links-públicos)**, at each redirect, with the [allowed destinations](postgres-destinations.md#when-it-is-checked), looked at again before the agent gets the text. Two pages at a time for each person, whichever agents they asked, and the rest of theirs wait in order. The whole server [downloads one page at a time](postgres-wiki-sources.md#o-processo-que-lê), and the place goes round between people.
 - **A source of its own.** Once a page was read, the answer opens only other pages of that message, runs no code and proposes nothing. The person's notes, the conversation's summary and the paths of the folders [a document may go in](#a-document) are out from the first call that may open a page: the answer to a message with an address doesn't have them. Once it read anything else or ran code, it opens no page.
 - **Up to 12,000 characters** of each page go to the model, marked as untrusted. Each page counts as a lookup.
 - **The addresses it read** go with the message (`messages.web_pages`, `Message.webPages`), put there by the server. One that was refused or did not open isn't among them. They go when the message that had them is deleted, and one an edit takes out of it goes too.
 - **Not in a routine**, in another attempt, or in an answer nobody asked for.
 
 Access, the switch and the pause are checked before each page, before each call to the model and before the answer is published. With the web turned off meanwhile, an answer that read a page ends as `revoked`. The [team history](postgres-team-history.md) gets `web.read` with who asked, the agent and the domain, and the receipt only the tool's name.
+
+## Searching the web
+
+With its search on too, an agent looks for pages itself, in the answer to a message sent with the search turned on. The [decision](adr/0018-paginas-da-web.md#pesquisar) says why it works this way.
+
+- **Off by default, twice.** The owner or an administrator puts the installation's own key at the search service, [Exa](https://exa.ai) (`setWebSearchKey`), and turns the search on for an agent that already reads web pages (`updateAgent` with `webSearch`). Without a key it can't be turned on. With the key taken away no agent searches, and the switches stay for when there is one again. Turning `web` off turns the search off.
+- **Only when the person asks**, message by message: `sendMessage` with `searchWeb`. In any other answer the agent has its notes as always, and says how to ask for a search.
+- **`web_search` takes up to 200 characters**, up to three times and all in one round. Once anything was looked up, opened or found, no search goes. Nor does one go in the answer to a message that brings the agent files, or once any message the agent read for this answer was changed or deleted, whoever wrote it. A search with a link in it (`://` or `www.`) is refused, and what can't be seen is taken out.
+- **`web_open` takes the number of a result** of that same answer, up to five, and returns the text that came with the search. Nothing is asked of the site. The page may have changed since the service read it.
+- **What went out is shown** with the message (`messages.web_searches`, `Message.webSearches`), word for word, also when the reply fails. It is written with the reply in the transaction that hands it over (`agent_replies.web_searches`). It stays only there when no message comes. A reply its person stopped shows the words to them and nobody else (`AgentReplyView.webSearches`), over the field, until they put the line away, try again or write another message. While agents are paused, the notice of the pause is there instead. One refused over something that changed after the search went, such as the search turned off, the agent archived or the person's access lost, shows them to nobody. It goes from here when the message that asked is deleted. The results the answer read are among its `webPages`.
+- **The key** is sealed under the server's own key, goes in a header, and is never in a page, the history or the log. Pages get its last four characters (`webSearch`). `checkWebSearchKey` asks the service about it without searching, and `removeWebSearchKey` forgets it. A key the service refuses, one out of credit or over its limit, and a service that doesn't answer each get their own words, and none of them is kept. A [restored copy](postgres-restore.md) waits for a check.
+- **The [allowed destinations](postgres-destinations.md)** hold for the service, checked again as each search is handed over, and for every result.
+
+On the page:
+
+- **The key** is with the connections, for the owner and administrators (`WebSearchKey.tsx`). It is typed in a password field that empties once it is saved, after a line that says what goes to the service and that it may keep it. A change made in another tab shows by itself.
+- **The agent's switch** is under the one for reading pages. With reading off, or no key that works, it can't be turned on, and says why. One already on can be turned off.
+- **The choice in the message** is offered only when it calls an agent that searches (`search-choice.ts`). It holds for one send. It is taken back when the message calls somebody else or when files go to the agent, and doesn't come back by itself. It says that the agent goes without its notes in that answer.
+- **What it searched for** is under the answer, over the pages it opened, and only as text.
+
+The page of whoever writes doesn't know about the key. If it stopped working, the choice is still offered, and the agent is told why it can't search, so it can say so.
+
+The [team history](postgres-team-history.md) gets `web.search` with who asked, the agent and the service, never the words. A search that fails says why to the agent: `search_key_refused`, `search_out_of_credit`, `search_limit` or `search_unavailable`. No word of the service's own is passed on.
 
 ## Several lookups at once
 
@@ -600,7 +636,8 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai?, testing? })` | Makes an agent, [in test](#testing-before-the-team-sees-it) with `testing: true` | `manage_agents` |
 | `releaseAgent({ id })` | Releases an agent in test to the team. On a released one it changes nothing | `manage_agents` |
 | `draftAgent({ job, ai? })` | Writes instructions, a role and suggested accesses from a description, and saves nothing | `manage_agents` |
-| `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, web?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents`; `web`, the owner or an administrator |
+| `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, web?, webSearch?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents`; `web` and `webSearch`, the owner or an administrator |
+| `webSearch({})`, `setWebSearchKey({ key })`, `checkWebSearchKey({})`, `removeWebSearchKey({})` | Reads, puts, checks and takes away the key agents [search the web](#searching-the-web) with | Owner or administrator |
 | `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |
 | `deleteAgent({ id })` | Permanently deletes an archived agent, keeping its authorship | Owner or administrator |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
@@ -615,17 +652,17 @@ Talking to an agent, and answering its question, needs no method of its own. A m
 
 The opening tells each page whether agents answer on this server and whether its person manages agents (`postgres.agents`). Only pages of people who manage agents get the instructions. After a change of roles, `PostgresChatPages.peopleChanged()` sends each open page the agents again, with or without instructions, and an `agent_access` event. A read from before the change never arrives after a newer one.
 
-Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that at the end of the conversation, or of the thread, where the answer will be: the agent's face and name, what it is doing, for how long, and Stop (`ReplyRows.tsx`). While the AI chooses who answers, it says only that, with no face or name. The message takes its place. While its thread isn't open, it shows at the end of the channel, with a way to the thread. Over the field stays what is left to do about a reply: what ended without an answer, an answer that was cut off, a proposal or a question. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, a web page, a connected service by the name the team gave it, or that it runs code. It never carries what was searched or run, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. The [words so far](#an-answer-while-it-is-written) come whole each time in an `agent_draft` event of their own, and in the `draft` of the reply when a page reads it. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
+Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that at the end of the conversation, or of the thread, where the answer will be: the agent's face and name, what it is doing, for how long, and Stop (`ReplyRows.tsx`). While the AI chooses who answers, it says only that, with no face or name. The message takes its place. While its thread isn't open, it shows at the end of the channel, with a way to the thread. Over the field stays what is left to do about a reply: what ended without an answer, an answer that was cut off, a proposal or a question. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, a web page, a web search, a connected service by the name the team gave it, or that it runs code. It never carries what was searched or run, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. The [words so far](#an-answer-while-it-is-written) come whole each time in an `agent_draft` event of their own, and in the `draft` of the reply when a page reads it. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
 
 The server reads its settings and whether any provider is connected at start, and calls `start()` before it listens. Errors from the provider never reach a page or the log.
 
 ## Tests
 
-The web, without a database and with one. No test opens a real page.
+The web, without a database and with one. No test opens a real page or asks the real search service.
 
 ```sh
-npx vitest run test/agent-web.test.ts test/web-pages-ui.test.tsx test/renderer-loads.test.ts
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-web.test.ts
+npx vitest run test/agent-web.test.ts test/web-search.test.ts test/web-pages-ui.test.tsx test/web-search-key-ui.test.tsx test/web-search-choice-ui.test.tsx test/renderer-loads.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-web.test.ts test/postgres-agent-web-search.test.ts test/postgres-web-search-key.test.ts
 ```
 
 The transport in these tests is local. The integration tests inspect what the provider would receive, including changes to access while a call is in flight.

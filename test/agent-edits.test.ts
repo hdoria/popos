@@ -66,12 +66,15 @@ describe("what is not saved on an agent's page", () => {
   it("lasts through a reload, whole", async () => {
     const edits: AgentEdits = {
       ai: { model: "claude-sonnet-5-6", provider: "anthropic" },
+      "channel:c1": true,
       effort: "high",
       handle: "front",
       instructions: "Be brief",
       look: { ...page.fieldsOf(agent).look, color: "teal" },
       name: "Front",
       role: "Greets",
+      "skill:k1": false,
+      webSearch: true,
       wiki: "read",
     };
     page.editAgent(agent, edits);
@@ -152,7 +155,7 @@ describe("what is not saved on an agent's page", () => {
     const sent = page.editsOf("a1");
     page.savingEdits("a1", sent);
     page.editAgent(agent, { wiki: "none" });
-    page.editsUnanswered("a1", sent);
+    page.editsUnanswered(agent, sent);
     expect(page.editsOf("a1")).toStrictEqual({ wiki: "none" });
   });
 
@@ -194,7 +197,7 @@ describe("what is not saved on an agent's page", () => {
     [
       "unanswered",
       (sent) => {
-        page.editsUnanswered("a1", sent);
+        page.editsUnanswered(agent, sent);
       },
     ],
   ])(
@@ -242,7 +245,7 @@ describe("what is not saved on an agent's page", () => {
       KEY,
       written.replace(
         '{"name":"Front"}',
-        '{"effort":"extreme","look":"blue","name":3,"role":"Ok"}'
+        '{"channel:c1":"on","effort":"extreme","look":"blue","name":3,"role":"Ok","skill:k1":null,"webSearch":"on"}'
       )
     );
     await reload();

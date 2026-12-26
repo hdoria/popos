@@ -19,6 +19,8 @@ export interface SentContent {
   // And every other file, to its computer (docs/agent-computers.md).
   shareAnyFile?: boolean
   sharePersonalDocs?: boolean
+  // Let the agent search the web for this answer (src/core/postgres/web-search.ts).
+  searchWeb?: boolean
 }
 
 // A receipt as stored: the message it wrote (none once that message's row is gone) and the digest of what was sent (none
@@ -39,7 +41,7 @@ export function contentHash(p: SentContent): string {
   const text = p.text.replace(/\r\n?/g, '\n').normalize('NFC').trim()
   const files = p.attachments?.map(({ name, kind, mime, data }) => [name, kind, mime, createHash('sha256').update(data).digest('hex')]) ?? []
   // Appended only when asked, so the digest of every send without it stays what earlier receipts hold.
-  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : [])]
+  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : []), ...(p.searchWeb === true ? ['search-web'] : [])]
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 

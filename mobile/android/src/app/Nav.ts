@@ -1,5 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { deepEqual } from '../core/Models'
+import type { Area } from '../core/Served'
 
 /** Where a tap goes, inside a tab. (Route in Screens.swift) */
 export type Route =
@@ -25,6 +26,8 @@ export type Route =
   | { readonly kind: 'wikiSources' }
   | { readonly kind: 'wikiSchema' }
   | { readonly kind: 'advanced' }
+  | { readonly kind: 'aiAccounts' }
+  | { readonly kind: 'aiAccount'; readonly id: string }
   | { readonly kind: 'people' }
   | { readonly kind: 'computers' }
 
@@ -50,12 +53,26 @@ export const Route = {
   WikiSources: { kind: 'wikiSources' } as Route,
   WikiSchema: { kind: 'wikiSchema' } as Route,
   Advanced: { kind: 'advanced' } as Route,
+  AiAccounts: { kind: 'aiAccounts' } as Route,
+  AiAccount: (id: string): Route => ({ kind: 'aiAccount', id }),
   People: { kind: 'people' } as Route,
   Computers: { kind: 'computers' } as Route,
 
   /** A conversation or a thread: their own bottom (the composer), no tab bar. */
   isConversation(r: Route | null | undefined): boolean {
     return r?.kind === 'chat' || r?.kind === 'thread'
+  },
+
+  /** The area the screen belongs to, which this server may not have. null: every server has it, or it asks by itself. */
+  area(r: Route): Area | null {
+    switch (r.kind) {
+      case 'wiki': case 'wikiChange': case 'wikiChanges': case 'wikiHistory': case 'wikiReview': case 'wikiSources': case 'wikiSchema': return 'wiki'
+      case 'memory': return 'memory'
+      case 'skill': case 'skills': return 'skills'
+      case 'routines': return 'routines'
+      case 'chat': case 'thread': case 'agent': case 'connector': case 'connectors': case 'approvals': case 'inbox':
+      case 'usage': case 'advanced': case 'aiAccounts': case 'aiAccount': case 'people': case 'computers': return null
+    }
   },
 
   equals(a: Route, b: Route): boolean {

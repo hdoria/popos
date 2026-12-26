@@ -173,11 +173,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       };
       server = agentChat(pool, {
-        readPage: async (url, rules, signal, stands) => {
+        readPage: async (url, reach, signal, who) => {
           opened.push(url);
           return o.read === undefined
             ? { text: `Ten a month at ${url}`, title: "Plans" }
-            : await o.read(url, rules, signal, stands);
+            : await o.read(url, reach, signal, who);
         },
         revocations: revocationsOf(alpha),
         service,
@@ -711,14 +711,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("asks again whether a page may be opened when its turn comes", async () => {
       const stood: boolean[] = [];
+      const theirs: boolean[] = [];
       const waited = async (
         change: (d: Awaited<ReturnType<typeof setup>>) => Promise<unknown>
       ): Promise<void> => {
         const d = await setup([open(PLANS), says("It didn't open.")], {
-          read: async (_url, _rules, _signal, stands) => {
-            stood.push(await stands());
+          read: async (_url, reach, _signal, who) => {
+            theirs.push(who === d.actor);
+            stood.push((await reach()) !== undefined);
             await change(d);
-            stood.push(await stands());
+            stood.push((await reach()) !== undefined);
             return { text: " ", title: "" };
           },
         });
@@ -738,6 +740,54 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await new PostgresAdministration(pool).removePerson(owner, d.actor);
       });
       expect(stood).toStrictEqual([true, false, true, false, true, false]);
+      // Read as the person's who asked.
+      expect(theirs).toStrictEqual([true, true, true]);
+    }, 90_000);
+
+    it("tells the model nothing of a page that came through a place the team left out meanwhile", async () => {
+      const d = await setup([open(PLANS), quote], {
+        read: async (_url, reach) => {
+          await expect(reach()).resolves.toMatchObject({ restricted: false });
+          await pool.query(
+            `INSERT INTO allowed_destinations (restricted, domains, revision) VALUES (true, '["example.com"]', 1)`
+          );
+          return {
+            led: ["https://example.com", "https://example.org"],
+            text: "Ten a month",
+            title: "Plans",
+          };
+        },
+      });
+      const { said } = await d.ask(`Read ${PLANS}`);
+      await pool.query("DELETE FROM allowed_destinations");
+      expect(said?.text).toContain("destination_not_allowed");
+      expect(said?.pages).toBeNull();
+      expect(JSON.stringify(d.sent)).not.toContain("Ten a month");
+      const { rows } = await pool.query(
+        "SELECT detail::json ->> 'destination' AS place FROM activity WHERE kind = 'destination.refused' AND target = $1",
+        [d.agent.id]
+      );
+      expect(rows).toStrictEqual([{ place: "example.org" }]);
+    }, 90_000);
+
+    it("ends as any answer the database failed, and blames no page for it", async () => {
+      const d = await setup([open(PLANS)], {
+        read: async (_url, reach) => {
+          vi.spyOn(pool, "connect").mockImplementationOnce(() => {
+            throw new Error("no connection");
+          });
+          // A reader keeps why nothing came to itself.
+          try {
+            await reach();
+          } catch {
+            return { text: "", title: "" };
+          }
+          return { text: "Ten a month", title: "Plans" };
+        },
+      });
+      const { reply } = await d.ask(`Read ${PLANS}`);
+      expect(reply).toMatchObject({ reason: "interrupted", status: "failed" });
+      expect(d.sent).toHaveLength(1);
     }, 90_000);
 
     it("opens nothing for what nobody said to it, as a channel's lead", async () => {

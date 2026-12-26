@@ -289,7 +289,7 @@ export class EmailOutbox {
 
   // Nobody here has the address, or whoever does may not come in: nothing goes.
   // The page that asked for a code said the same either way, also when too many
-  // messages went this hour. Only an invite's maker reads that it didn't go.
+  // messages went this hour. Only an invite's maker reads anything of it.
   private async wanted(row: Row): Promise<boolean> {
     return await transaction(this.pool, async (c) => {
       const now = Date.now();

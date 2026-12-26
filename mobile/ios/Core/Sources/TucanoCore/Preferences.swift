@@ -19,8 +19,6 @@ public struct Picks: Sendable {
     }
     private var picks: [String: Pick] = [:]
     private var doubts: [String: Doubt] = [:]
-    /// How many whole states were read.
-    public private(set) var reads = 0
     public init() {}
 
     /// What the end of a write leaves to do.
@@ -84,7 +82,6 @@ public struct Picks: Sendable {
 
     /// The whole state was read, with these. One it leaves out is off, as a pause that ended.
     public mutating func opened(_ said: [String: JSON]) {
-        reads += 1
         for key in Set(picks.keys).union(doubts.keys) { reread(key, said[key] ?? .bool(false)) }
     }
 
@@ -147,8 +144,6 @@ public struct Preferences: Sendable {
         settings = said
         picks.opened(said.raw)
     }
-    /// How many whole states were read under this access.
-    var reads: Int { picks.reads }
 
     /// After a write without an answer, and the whole state asked for again: whether to say that nobody knows if it was saved.
     mutating func unsure(_ key: String) -> Bool { picks.unsure(key, settings.raw[key]) }
@@ -197,8 +192,8 @@ public struct Preferences: Sendable {
     var preferences: Preferences { get set }
     /// Waits for the whole state, when it is on its way.
     func reread() async
-    /// The whole state again, as it is from now on.
-    func reload() async
+    /// The whole state again, as it is from now on, and whether it came.
+    @discardableResult func reload() async -> Bool
 }
 
 extension PreferenceKeeper {
@@ -216,7 +211,7 @@ extension PreferenceKeeper {
         while let sending = next {
             var refused: String?
             do { try await write(sending) } catch {
-                if case Link.Failure.refused(let why) = error { refused = why } else { refused = "" }
+                if case Link.Failure.refused(let why, _) = error { refused = why } else { refused = "" }
             }
             // A state asked for before this answer may be from before the change.
             await reread()
@@ -238,13 +233,11 @@ extension PreferenceKeeper {
         do {
             try await write()
             return .saved
-        } catch Link.Failure.refused(let why) { return .refused(why) } catch {}
+        } catch Link.Failure.refused(let why, _) { return .refused(why) } catch {}
         guard access == preferences.access else { return .left }
-        await reread() // it may be from before the change
-        let reads = preferences.reads
-        await reload()
+        let read = await reload()
         guard access == preferences.access else { return .left }
-        return preferences.reads > reads && has() ? .saved : .unsure
+        return read && has() ? .saved : .unsure
     }
 
     /// Light, dark, or as the phone, on every device. How dark is this phone's, kept with the theme it came with.
@@ -278,24 +271,7 @@ public struct ProfileChange: Sendable {
     /// All that was sent is what the server has now: saved, though no answer said so.
     public func saved(in me: Person?) -> Bool {
         guard let me else { return false }
-        return (name.map(Self.asServerKeeps) ?? me.name) == me.name && (about ?? me.about) == me.about && (picture ?? me.picture) == me.picture
-    }
-
-    /// A name as the server keeps it (src/shared/names.ts): what it has may not be what was typed.
-    private static func asServerKeeps(_ name: String) -> String {
-        let seen = name.precomposedStringWithCompatibilityMapping.unicodeScalars.filter { !invisible($0) }
-        return seen.split(whereSeparator: \.properties.isWhitespace).map { String($0) }.joined(separator: " ")
-    }
-
-    private static func invisible(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.properties.generalCategory {
-        case .format, .control: return true
-        default: break
-        }
-        switch scalar.value {
-        case 0x034F, 0x17B4...0x17B5, 0x180B...0x180F, 0xFE00...0xFE0F, 0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0: return true
-        default: return false
-        }
+        return (name.map(\.asServerKeeps) ?? me.name) == me.name && (about ?? me.about) == me.about && (picture ?? me.picture) == me.picture
     }
 }
 

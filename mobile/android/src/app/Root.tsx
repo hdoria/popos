@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Pressable, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AdvancedScreen } from '../screens/Advanced'
+import { AiAccountScreen, AiAccountsScreen } from '../screens/AiAccounts'
 import { ComputersScreen } from '../screens/Computers'
 import { ApprovalsScreen } from '../screens/Approvals'
 import { ServerPage } from '../screens/Artifacts'
@@ -33,11 +34,11 @@ import { Pairing } from '../core/Pairing'
 import { LocalOpenUrl } from '../ui/Components'
 import { Icon, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
-import { SheetOverlay } from '../ui/Scaffolds'
+import { Empty, Screen, SheetOverlay } from '../ui/Scaffolds'
 import { alpha, body, useTheme } from '../ui/Theme'
 import { useAccountLook } from './Account'
 import { Links } from './Links'
-import { type Entry, LocalNav, LocalTabShown, Nav, Route, useNavState } from './Nav'
+import { type Entry, LocalNav, LocalTabShown, Nav, Route, useNav, useNavState } from './Nav'
 import { Notifications, useOpening } from './Notifications'
 import type { Server } from './Servers'
 import { LocalStore, Store, useStore } from './Store'
@@ -328,9 +329,22 @@ function Layer({ shown, animate, children }: { shown: boolean; animate: boolean;
   )
 }
 
+/** Where a screen of an area this server doesn't have would be: a link in a conversation still leads to it. */
+function NotServed() {
+  const nav = useNav()
+  return (
+    <Screen title="" onBack={() => nav.back()}>
+      <Empty title={t('Isso ainda não está disponível neste servidor.')} icon={Icons.Info} />
+    </Screen>
+  )
+}
+
 /** The screen a route opens, in a tab's stack. */
 function Destination({ entry }: { entry: Entry }) {
+  const store = useStore()
   const route = entry.route
+  const area = Route.area(route)
+  if (area !== null && !store.has(area)) return <NotServed />
   switch (route.kind) {
     case 'chat': return <ChatScreen conversationId={route.id} threadRootId={null} />
     case 'thread': return <ChatScreen conversationId={route.conversationId} threadRootId={route.rootId} />
@@ -349,6 +363,8 @@ function Destination({ entry }: { entry: Entry }) {
     case 'usage': return <UsageScreen />
     case 'wikiReview': return <WikiReviewScreen />
     case 'advanced': return <AdvancedScreen />
+    case 'aiAccounts': return <AiAccountsScreen />
+    case 'aiAccount': return <AiAccountScreen id={route.id} />
     case 'people': return <PeopleScreen />
     case 'wikiSources': return <WikiSourcesScreen />
     case 'wikiSchema': return <WikiSchemaScreen />

@@ -15,18 +15,12 @@ import { describe, expect, it } from 'vitest'
  * absent method fails here, and so does one that no longer belongs: each issue takes its own out.
  */
 const EXCEPTIONS: Record<string, string[]> = {
-  '#492 AI accounts': [
-    'addAccount', 'installEngine', 'loginAccount', 'loginEngine', 'loginInput', 'loginScreen', 'refreshEngines',
-    'removeAccount', 'stopLogin', 'testEngine',
-  ],
   '#495 integrations': ['checkTrigger', 'setGithubToken', 'setJevKey', 'setTelegramToken', 'unpairTelegram'],
   '#150 push notifications': ['setPush'],
 }
 
 /** The exceptions that no `serves` names, by why. Any other has to be asked about in both apps. */
-const UNGATED: Record<string, string[]> = {
-  'in the sign-in sheet, which loginEngine and loginAccount open': ['loginInput', 'loginScreen', 'stopLogin'],
-}
+const UNGATED: Record<string, string[]> = {}
 
 /** The exceptions with a way in from more than one file: each of these files has to ask. */
 const WAYS_IN: Record<string, Record<string, string[]>> = {
@@ -39,19 +33,31 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
 }
 
 /**
- * The calls whose method isn't written there: the wrappers of the Store and the Link, and the
- * sign-ins, which choose between two. A new one hides its names from this test: write the name in
- * the call, or add the place here once you know what goes through it.
+ * The calls whose method isn't written there: the wrappers of the Store and the Link. A new one
+ * hides its names from this test: write the name in the call, or add the place here once you know
+ * what goes through it.
  */
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
-    'Advanced.swift: request(method)', 'Link.swift: call(method)', 'LoginSheet.swift: request(method)', 'Store.swift: act(method)',
-    'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: request(method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
+    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(call.method)',
+    'Store.swift: act(method)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)',
+    'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
+    'Store.swift: request(method)', 'WikiDesk.swift: request(call)',
   ],
   Android: [
-    'Advanced.tsx: request(method)', 'Advanced.tsx: request(method)', 'Store.ts: act(method)', 'Store.ts: call(method)',
-    'Store.ts: call(method)', 'Store.ts: request(method)', 'Store.ts: request(method)',
+    'Store.ts: act(method)', 'Store.ts: call(method)', 'Store.ts: call(method)', 'Store.ts: request(method)', 'Store.ts: request(method)',
   ],
+}
+
+/** Only a server on PostgreSQL answers these, and no `serves` names them: why a Tucano without a list is never asked. */
+const REACHED: Record<string, string[]> = {
+  'in the AI accounts, which open with aiSettings, or with myAiAccounts to who once connected one': [
+    'aiAccountSignIn', 'cancelAiAccount', 'checkAiProvider', 'connectAiAccount', 'connectAiProvider', 'finishAiAccount', 'removeAiAccount',
+    'removeAiProvider', 'renameAiAccount', 'setAiAccountAudience', 'setAiDefault', 'signInAiAccount',
+  ],
+  'in the memories of an agent, which open with agentMemories': ['editAgentMemory', 'removeAgentMemory'],
+  'in the first setup and the arrival, which the server itself opens': ['endArrival', 'putOffFirstSetup'],
+  'read with no button, and nothing is said when it is refused': ['listSkills', 'myAccess'],
 }
 
 /** Asked about and never called: answered only while the server can do something else, by what it says. */
@@ -72,13 +78,16 @@ function sources(folder: string, extension: RegExp): string[] {
 
 const GATE = /\bserves\(([^()]*)\)/g
 const NAME = /(["'`])([A-Za-z][A-Za-z0-9]*)\1/g
-const CALL = /\b(request|call|perform|act)(?:<[^()]*?>)?\(/g
+const CALL = /\b(request|call|perform|act|ServerCall)(?:<[^()]*?>)?\(/g
 /** The first argument, when it is the whole name. */
 const WRITTEN = /^\s*(["'`])([A-Za-z][A-Za-z0-9]*)\1\s*[,)]/
 /** `func call(`, and in TypeScript `call(method: string` or `request(req) {`. */
 const DEFINED = { before: /\bfunc $/, after: /^(?:\w+\??:|\w+\) \{)/ }
-/** Same words, not the server's methods: others' functions, and calls with nothing to name one. */
-const ELSEWHERE = { before: /\b(?:hasOwnProperty|http|Http\.default)\.$/, after: /^\s*\)/ }
+/**
+ * Same words, not the server's methods: others' functions, and calls with nothing to name one. One that starts with a
+ * dot (`request(.leave)`) is one of the iPhone's ServerCall, which names it where it is written.
+ */
+const ELSEWHERE = { before: /\b(?:hasOwnProperty|http|Http\.default)\.$/, after: /^\s*(?:\)|\.\w)/ }
 
 const names = (code: string): string[] => [...code.matchAll(NAME)].map((found) => found[2])
 
@@ -100,11 +109,18 @@ function read(files: string[]) {
       if (written) called.add(written[2])
       else passedOn.push(`${file}: ${call[1]}(${after.trimStart().split(/[,)\n]/, 1)[0]})`)
     }
-    // The name may reach the call through a variable (`method = … ? "loginEngine" : "loginAccount"`).
+    // The name may reach the call through a variable (`method = … ? "one" : "another"`).
     for (const name of names(code)) if (inherited.has(name)) called.add(name)
   }
   return { called, gates, passedOn: passedOn.sort() }
 }
+
+/** What each app says only a server on PostgreSQL answers. */
+const LISTED_ONLY = Object.entries({ iPhone: 'ios/Core/Sources/TucanoCore/Served.swift', Android: 'android/src/core/Served.ts' }).map(([app, path]) => {
+  const list = /\b(?:listedOnly|LISTED_ONLY)\b[^=\n]*= (?:new Set\()?\[([^\]]*)\]/.exec(readFileSync(join(mobile, path), 'utf8'))
+  return [app, names(list?.[1] ?? '')] as const
+})
+const onlyPostgres = new Set([...inventory.forkOnly, ...Object.values(inventory.forkOptional).flat()])
 
 const apps = {
   iPhone: read([...sources(join(mobile, 'ios/Tucano'), /\.swift$/), ...sources(join(mobile, 'ios/Core/Sources'), /\.swift$/)]),
@@ -136,9 +152,26 @@ describe.each(Object.entries(apps))('the methods the %s app calls', (app, { call
     expect(Object.fromEntries(many.map((name) => [name, [...gates.get(name)!].sort()]))).toEqual(WAYS_IN[app])
   })
 
+  it('are asked about when only a server on PostgreSQL has them', () => {
+    expect([...called].filter((name) => onlyPostgres.has(name) && !gates.has(name)).sort()).toEqual(Object.values(REACHED).flat().sort())
+  })
+
   it('are the ones its screens ask about', () => {
     expect([...gates.keys()].filter((name) => !called.has(name))).toEqual(Object.keys(SIGNS))
     expect(Object.keys(SIGNS).filter((name) => !answered.has(name))).toEqual([])
+  })
+})
+
+// Not the other way round: a new method of the server, which no app calls yet, doesn't have to touch the apps.
+describe.each(LISTED_ONLY)('what the %s app keeps from a Tucano without a list', (app, kept) => {
+  it('is what the inventory gives to PostgreSQL alone', () => {
+    expect(kept.length).toBeGreaterThan(60)
+    expect(kept.filter((name) => !onlyPostgres.has(name))).toEqual([])
+  })
+
+  it('has every such method the app calls or asks about', () => {
+    const { called, gates } = apps[app as keyof typeof apps]
+    expect([...called, ...gates.keys()].filter((name) => onlyPostgres.has(name) && !kept.includes(name))).toEqual([])
   })
 })
 
@@ -195,6 +228,14 @@ describe.each([
     expect(Object.keys(WIRED[app]).filter((what) => !WIRED[app][what].test(files[0]))).toEqual([])
     expect(GUESSED.exec(files[0])?.[0]).toBeUndefined()
   })
+})
+
+// What a person types there gives access to their account at the provider.
+it.each([
+  ['iPhone', ['ios/Tucano/AiAccountScreens.swift', 'ios/Core/Sources/TucanoCore/AiAccounts.swift', 'ios/Core/Sources/TucanoCore/SignInDesk.swift'], /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(|UserDefaults|AppStorage|SceneStorage/],
+  ['Android', ['android/src/screens/AiAccounts.tsx', 'android/src/core/AiAccounts.ts', 'android/src/core/SignInDesk.ts'], /\bconsole\s*\.|AsyncStorage|SecureStore/],
+] as const)('the AI accounts, in the %s app, write to no log and keep nothing on the phone', (_, paths, kept) => {
+  expect(paths.filter((path) => kept.test(readFileSync(join(mobile, path), 'utf8')))).toEqual([])
 })
 
 const FILING = ['exportAgents', 'importAgentFile', 'previewAgentFile']
@@ -298,7 +339,23 @@ it('only an admin sees the button that pauses everything, and each step of the o
   expect(readFileSync(join(screens, 'Onboarding.tsx'), 'utf8')).toMatch(/store\.leftStep\(step, later\)/)
   const iphone = (file: string): string => readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')
   expect(iphone('Root.swift')).toMatch(/\n( *)if store\.isAdmin \{(?:(?!\n\1\}\n)[\s\S])*Pausar tudo/)
+  // The Android's is drawn in Paused.test.ts.
+  expect(iphone('Paused.swift')).toMatch(/if store\.isAdmin, store\.serves\("pauseAgents"\) \{\s+Button \{ Task \{ await store\.setPaused\(false\)/)
   expect(iphone('Onboarding.swift')).toMatch(/store\.leftStep\(step, later: later\)/)
+})
+
+// The same: Store.test.ts and Nav.test.ts say when each area is there, and here is that every way in asks.
+it('the ways into the wiki, the memory, the skills and the routines go with them', () => {
+  const [more, team, root, screens] = ['android/src/screens/More.tsx', 'android/src/screens/Team.tsx', 'ios/Tucano/Root.swift', 'ios/Tucano/Screens.swift']
+    .map((path) => readFileSync(join(mobile, path), 'utf8'))
+  for (const [area, route] of [['routines', 'Routines'], ['memory', 'Memory'], ['skills', 'Skills'], ['wiki', 'WikiChanges']]) {
+    expect(more).toMatch(new RegExp(`\\{store\\.has\\('${area}'\\) \\? \\(\\s+<Link(?:(?! : null)[\\s\\S])*nav\\.open\\(Route\\.${route}\\)`))
+    expect(root).toMatch(new RegExp(`if store\\.has\\(\\.${area}\\) \\{ link\\(\\.${route[0].toLowerCase()}${route.slice(1)},`))
+  }
+  expect(team).toMatch(/\.\.\.\(store\.has\('wiki'\) \? \[t\('Wiki'\)\] : \[\]\)/)
+  expect(screens).toMatch(/\(store\.has\(\.wiki\) \? \[String\(localized: "Wiki"\)\] : \[\]\)/)
+  expect(readFileSync(join(mobile, 'android/src/app/Root.tsx'), 'utf8')).toMatch(/if \(area !== null && !store\.has\(area\)\) return <NotServed /)
+  expect(root).toMatch(/if let area = route\.area, !store\.has\(area\) \{ NotServed\(\) \}/)
 })
 
 // What the Core decides has its tests there (PreferencesTests.swift). That the app asks it, and when, is read here.
@@ -313,8 +370,8 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /case \.settings\(let s\):\s+preferences\.heard\(s\)/],
   ],
   'a state asked for again waits for the one on its way': [
-    ['Store.swift', /func reload\(\) async \{\s+await reread\(\)\s+await catchUp\(\)\s+\}/],
-    ['Store.swift', /func reread\(\) async \{ await reloading\?\.value \}/],
+    ['Store.swift', /func reload\(\) async -> Bool \{\s+await reread\(\)\s+return await catchUp\(\)\s+\}/],
+    ['Store.swift', /func reread\(\) async \{ _ = await reloading\?\.value \}/],
   ],
   'a pause, told or accepted, reaches the replies, and what is told the computers too': [
     ['Store.swift', /case \.agentsPaused\(let paused\):\s+preferences\.heard\(paused: paused\)\s+pauseReplies\(\)\s+computers\.doubt\(\)/],

@@ -60,6 +60,8 @@ export type AgentRefusalCode =
   | 'not-allowed' // the person lacks a permission, or is no longer here
   | 'not-found' // no such agent, or not one this person sees
   | 'archive-first' // an active agent cannot be deleted
+  // It may not open pages, or there is no key to search with.
+  | 'no-search'
   | 'invalid' // a name, handle or instructions that make no sense
   | 'name-taken' // the name or handle is taken
   | 'too-long' // a message, name or instructions over the limit
@@ -80,6 +82,7 @@ export const REFUSALS: Record<AgentRefusalCode, string> = {
   'not-allowed': 'You may not do that.',
   'not-found': 'That agent is not available.',
   'archive-first': 'Archive the agent before deleting it.',
+  'no-search': 'Searching takes reading web pages and a search key.',
   invalid: 'That request is not valid.',
   'name-taken': 'That name or handle is already in use.',
   'too-long': 'That is too long.',
@@ -202,7 +205,7 @@ export interface BoardReplyProgress {
 // it is using, by the name the team gave it, code it is running, or a file it is writing. Never what it looked for,
 // found, ran or wrote.
 export type ReplyStep =
-  | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' | 'file' | 'computer' | 'web' }
+  | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' | 'file' | 'computer' | 'web' | 'search' }
   | { kind: 'service'; name: string }
 
 // A reply as whoever asked may follow it.
@@ -229,6 +232,8 @@ export interface AgentReplyView {
   finishedAt?: number
   proposal?: ToolProposalView // the tool its answer proposed, for whoever asked to decide (src/shared/tool-approvals.ts)
   question?: AgentQuestionView // the question its answer asked, for whoever asked to answer (src/shared/agent-questions.ts)
+  // What it had searched the web for when it was stopped. An answer shows its own (Message.webSearches).
+  webSearches?: string[]
   createdAt: number
   // Not a reply this person follows: why the channel's lead, or the AI choosing who answers, left a message there
   // without an answer, whoever wrote it. Only for whoever makes that choice in the channel. `agentId` is empty while
@@ -264,6 +269,8 @@ export interface AgentRecord {
   wiki: AgentWiki
   // It may open web pages its person points to; unset, it doesn't (docs/adr/0018-paginas-da-web.md).
   web?: true
+  // It also searches it, with the installation's key. Never without `web`.
+  webSearch?: true
   // Unset: the installation's default.
   ai?: AiChoice
   archived?: boolean
@@ -304,6 +311,7 @@ export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
     wiki: r.deleted ? 'none' : r.wiki,
     computer: false,
     web: r.deleted !== true && r.web === true,
+    ...(r.deleted !== true && r.webSearch === true ? { webSearch: true as const } : {}),
     browser: false,
     proactive: false,
     archived: !!(r.archived || r.deleted),

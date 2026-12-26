@@ -4,6 +4,7 @@ import { and, eq, isNull, sql, type SQL } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { L } from '../../shared/lang'
 import type { Params, Result } from '../../shared/rpc'
+import { noNewsPhrase } from '../../shared/routine-news'
 import { OK_STATUSES } from '../../shared/types'
 import { adminError, isAdmin } from '../policy-people'
 import { monthlyLimit } from './ai-limit'
@@ -14,6 +15,7 @@ import {
   agentReports, checkExecutionQuery, executionPage, monthlyUsage, otherUsage, PAGE,
   reportWeeks, usageWindow, validId
 } from './report-rules'
+import { quietRun } from './routine-quiet'
 import type { OtherUsageRow, PageResult, UsageRow, WeekRow } from './report-rules'
 import { agentQuestions, agentReplies, agents, aiAccounts, aiUsage, conversationPeople, conversations, messages, people, replyReceipts, toolApprovals } from './schema'
 import { transaction } from './transaction'
@@ -29,6 +31,10 @@ type Reader = { id: string; owner: boolean; floor: number }
 // whoever wrote: `usage` counts it with what nobody sees.
 const silent = sql`r.picked IS NOT NULL AND (r.picked = 'choosing' OR (r.status = 'done' AND r.answer_id IS NULL))`
 
+// A routine's run that found nothing new and said nothing (routine-quiet.ts). Whoever reads the request sees there that
+// it ran, so it is theirs to follow as any other run.
+const quiet = sql`(ask.author_kind = 'routine' AND ${sql.raw(quietRun('r'))})`
+
 // Owners and administrators see every agent in history, including archived
 // authors (visibleAgents). Neither role opens a closed channel or anyone
 // else's DM. Agents cannot participate in conversations between two people.
@@ -41,7 +47,8 @@ function visible({ id, owner, floor }: Reader, select: SQL, now: number) {
     SELECT r.id AS reply_id, coalesce(r.answer_id, r.id) AS id, r.answer_id, r.request_id,
            r.agent_id, r.conversation_id, r.finished_at AS at, ask.author_kind = 'routine' AS routine,
            greatest(0, r.finished_at - coalesce(r.started_at, r.created_at)) AS elapsed,
-           p.status AS approval, coalesce(p.tool <> 'remember', false) OR q.id IS NOT NULL AS no_work,
+           p.status AS approval, coalesce(p.tool <> 'remember', false) OR q.id IS NOT NULL OR ${quiet} AS no_work,
+           ${quiet} AS quiet,
            CASE WHEN r.status IN ('refused', 'cancelled') THEN 'stopped'
                 WHEN r.reason = 'interrupted' THEN 'interrupted'
                 WHEN r.status = 'failed' THEN 'failed'
@@ -61,7 +68,7 @@ function visible({ id, owner, floor }: Reader, select: SQL, now: number) {
       AND q.conversation_id = c.id AND q.agent_id = r.agent_id
     WHERE r.status IN ('done', 'failed', 'refused', 'cancelled') AND r.finished_at IS NOT NULL
       AND (${select}) AND NOT c.pair AND NOT (${silent})
-      AND (answer.id IS NOT NULL OR (r.answer_id IS NULL AND r.requested_by = ${id}))
+      AND (answer.id IS NOT NULL OR (r.answer_id IS NULL AND (r.requested_by = ${id} OR ${quiet})))
       AND (
         (c.kind = 'dm' AND c.name = r.agent_id AND r.requested_by = ${id}
           AND (c.owner = ${id} OR (c.owner IS NULL AND ${owner})))
@@ -201,7 +208,8 @@ export class PostgresReports {
                  'status', s.status, 'model', s.model, 'ms', s.ms, 'tokens', s.tokens, 'tools', s.tools,
                  'account', CASE WHEN s.account IS NOT NULL THEN jsonb_build_object('name', k.name) END,
                  'routine', nullif(s.routine, false), 'noWork', nullif(s.no_work, false),
-                 'preview', coalesce(left(a.text, 400), '')
+                 'ask', CASE WHEN s.quiet THEN s.request_id END,
+                 'preview', coalesce(left(a.text, 400), CASE WHEN s.quiet THEN ${noNewsPhrase()} END, '')
                )) ORDER BY s.at DESC, s.id DESC), '[]')
                  FROM shown s LEFT JOIN ${messages} a ON a.id = s.answer_id
                               LEFT JOIN ${aiAccounts} k ON k.id = s.account) AS page

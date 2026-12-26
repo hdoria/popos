@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { MockInstance } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { type ChatAgents, type ChatDelivery, PostgresChat, type SentMessage } from '../src/core/postgres/chat'
 import { contentHash, isClientId, RECEIPT_RETENTION_MS, resend } from '../src/core/postgres/message-receipts'
@@ -364,6 +365,7 @@ describe.skipIf(!PROOF)('a message sent again on PostgreSQL', () => {
     const old = Date.now() - RECEIPT_RETENTION_MS - 1
     const send = async (clientId: string): Promise<Message | undefined> => await chat.sendMessage({ id: ana }, { clientId, conversationId: id, text: clientId }, old)
     const pages = new PostgresChatPages(pool, revocationsOf(alpha), { installation: { name: alpha.identity.name } })
+    let asked: MockInstance<Pool['query']> | undefined
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
       await send('page-before-start')
@@ -371,10 +373,18 @@ describe.skipIf(!PROOF)('a message sent again on PostgreSQL', () => {
       await expect(receiptsIn(id)).resolves.toBe(0)
       await send('page-while-running')
       await expect(receiptsIn(id)).resolves.toBe(1)
+      // A day at once would ask for 1,440 of the sweeps a server does a minute apart, all before this cleanup. On a slow
+      // machine it then gets no connection in the pool's 5 s and fails, to be tried again only the next day.
+      // oxlint-disable-next-line typescript/dot-notation -- private to the server, and the types still know its name
+      clearInterval(pages['sweep'])
+      asked = vi.spyOn(pool, 'query')
       vi.advanceTimersByTime(24 * 60 * 60_000)
-      // The day also runs every minute's sweep at once, and their queries reach the database before this one.
-      await expect.poll(async () => await receiptsIn(id), { timeout: 30_000 }).toBe(0)
+      await Promise.all(asked.mock.results.map(async (r) => {
+        await r.value
+      }))
+      await expect(receiptsIn(id)).resolves.toBe(0)
     } finally {
+      asked?.mockRestore()
       await pages.stop()
       vi.useRealTimers()
     }

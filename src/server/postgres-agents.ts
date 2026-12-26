@@ -55,6 +55,7 @@ const REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
   'not-allowed': 'server.postgresAgents.notAllowed',
   'not-found': 'server.postgresAgents.notFound',
   'archive-first': 'server.postgresAgents.archiveFirst',
+  'no-search': 'server.postgresAgents.noSearch',
   invalid: 'server.postgresAgents.invalid',
   'name-taken': 'server.postgresAgents.nameTaken',
   'too-long': 'server.postgresAgents.tooLong',
@@ -110,7 +111,7 @@ export class PostgresAgentPages {
         'updateAgent',
         async ({ person, params, now }) => {
           const p = checked('updateAgent', params)
-          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.effort === undefined ? {} : { effort: p.effort }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.web === undefined ? {} : { web: p.web }), ...(p.ai === undefined ? {} : { ai: p.ai }) }, now)
+          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.effort === undefined ? {} : { effort: p.effort }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.web === undefined ? {} : { web: p.web }), ...(p.webSearch === undefined ? {} : { webSearch: p.webSearch }), ...(p.ai === undefined ? {} : { ai: p.ai }) }, now)
         }
       ],
       ['archiveAgent', async ({ person, params, now }) => {

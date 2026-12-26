@@ -77,14 +77,14 @@ describe('an agent as a page reads it', () => {
   })
 
   it('wears the plush when its look was saved with the fur it replaced', () => {
-    const row = { id: record.id, name: record.name, handle: record.handle, role: '', effort: 'low' as const, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, testing: false, web: false, created_at: '1', updated_at: '1', archived_at: null, deleted_at: null }
+    const row = { id: record.id, name: record.name, handle: record.handle, role: '', effort: 'low' as const, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, testing: false, web: false, web_search: false, created_at: '1', updated_at: '1', archived_at: null, deleted_at: null }
     const saved = JSON.parse(JSON.stringify({ avatar: FACE, avatarFinish: 'fluffy', color: 'rose' }))
     expect(toRecord({ ...row, look: saved }).look).toEqual({ avatar: FACE, avatarFinish: 'felt', color: 'rose' })
     expect(toRecord({ ...row, look: { color: 'rose' } }).look).toEqual({ color: 'rose' })
   })
 
   it('keeps the deleted author recognizable and exposes no handle, instructions or wiki access', () => {
-    const row = { id: record.id, name: record.name, handle: null, role: '', look: null, effort: 'low' as const, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, testing: false, web: false, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
+    const row = { id: record.id, name: record.name, handle: null, role: '', look: null, effort: 'low' as const, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, testing: false, web: false, web_search: false, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
     const author = toRecord(row)
     expect(author).toMatchObject({ deleted: true, archived: true, handle: '' })
     const expected = { id: record.id, name: record.name, color: toAgent(record, false).color, deleted: true, archived: true, handle: '', instructions: '', wiki: 'none' }

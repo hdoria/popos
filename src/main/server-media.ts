@@ -1,10 +1,11 @@
 // Asks the person for the camera and the microphone a server's page wants
 // (docs/desktop-client.md): which server it is, and then what the system asks.
-import { dialog, systemPreferences } from "electron";
+import { systemPreferences } from "electron";
 import type { BrowserWindow, InputEvent, WebContents } from "electron";
 
 import { L } from "../shared/lang";
 import type { MediaKind } from "../shared/server-media";
+import { askOver } from "./ask-over";
 
 // The system only knows the app, or, away from a Mac, asks nothing: which
 // server gets the camera is asked here.
@@ -12,7 +13,7 @@ export async function askForCamera(
   window: BrowserWindow,
   server: string
 ): Promise<boolean> {
-  const { response } = await dialog.showMessageBox(window, {
+  const response = await askOver(window, {
     buttons: [L("main.servers.allow"), L("main.servers.dontAllow")],
     cancelId: 1,
     defaultId: 1,

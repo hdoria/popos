@@ -63,7 +63,7 @@ export class InviteRights {
   }
 }
 
-/** The email with an invite: on its way, taken by the mail server, or not sent. */
+/** The email with an invite: on its way, taken by the mail server, or not known to be. */
 export type InviteMail = 'waiting' | 'sent' | 'failed'
 
 function mailOf(v: string | null): InviteMail | null {

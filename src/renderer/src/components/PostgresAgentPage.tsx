@@ -4,6 +4,7 @@
 // here what it leaves out there: a closed channel, a folder or a routine the
 // reader doesn't see. People, connected services and WhatsApp are the owner's
 // and the admins'.
+import { useEffect, useId } from "react";
 import type { ReactNode } from "react";
 
 import { seesAgent, withTeams } from "../../../shared/access";
@@ -15,10 +16,17 @@ import type { DocsTree } from "../../../shared/docs";
 import { L } from "../../../shared/lang";
 import type { PeopleAndRoles } from "../../../shared/people-view";
 import type { Agent, Person } from "../../../shared/types";
+import { SEARCH_SERVICE } from "../../../shared/web-search";
+import type { WebSearchSettings } from "../../../shared/web-search";
 import { ALL_CHATS } from "../../../shared/whatsapp";
 import type { WhatsAppState } from "../../../shared/whatsapp";
-import { agentChannels } from "../agent-card";
-import { editAgent, fieldsOf, useAgentEdits } from "../agent-edits";
+import {
+  dropSettled,
+  editAgent,
+  editsStanding,
+  fieldsOf,
+  useAgentEdits,
+} from "../agent-edits";
 import type { AgentEdits } from "../agent-edits";
 import { useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
@@ -26,6 +34,8 @@ import { serves } from "../served";
 import { agentById, initials, navigate, useStore, youPerson } from "../store";
 import { useAnswer, Waiting } from "./agent-answer";
 import { AgentMemories } from "./AgentMemories";
+import { OpenRow, PickList, usePickRows } from "./AgentPicks";
+import type { AgentPickRows } from "./AgentPicks";
 import {
   AgentHead,
   AgentProfile,
@@ -36,7 +46,6 @@ import { useDocs } from "./docs/useDocs";
 import { Card, Page, Tabs, Toggle, useTab } from "./Pages";
 import { PersonAvatar } from "./PersonPicture";
 import { routineWords } from "./routines-view";
-import { Icon } from "./ui";
 
 import "../postgres-agents.css";
 
@@ -46,6 +55,8 @@ const readServices = async (): Promise<ConnectionsView> =>
   await call("connections");
 const readNumbers = async (): Promise<WhatsAppState> =>
   await call("whatsappState");
+const readSearch = async (): Promise<WebSearchSettings> =>
+  await call("webSearch");
 
 interface Row {
   id: string;
@@ -60,20 +71,14 @@ const Rows = ({ empty, rows }: { empty: string; rows: Row[] }): ReactNode =>
   ) : (
     <div className="table">
       {rows.map((row) => (
-        <button
-          className="table__row table__row--btn"
+        <OpenRow
           key={row.id}
-          onClick={() => {
+          name={row.name}
+          note={row.note}
+          onOpen={() => {
             row.onOpen();
           }}
-          type="button"
-        >
-          <span className="grow">{row.name}</span>
-          {row.note !== undefined && (
-            <span className="muted small">{row.note}</span>
-          )}
-          <Icon name="chevron" size={12} />
-        </button>
+        />
       ))}
     </div>
   );
@@ -305,6 +310,78 @@ const ReadsWiki = ({
   );
 };
 
+// Why the agent can't be let search now.
+const searchTrouble = (
+  web: boolean,
+  settings: WebSearchSettings | undefined
+): string | undefined => {
+  if (!web) {
+    const option = L("ui.agentPage.readWeb");
+    return L("ui.agentPage.searchNeedsWeb", { option });
+  }
+  const place = L("ui.peopleRoles.title");
+  if (settings === undefined) {
+    return L("ui.workspaceManager.loading");
+  }
+  if (settings.key === null) {
+    return L("ui.agentPage.searchNeedsKey", { place });
+  }
+  return settings.key.state === "ready"
+    ? undefined
+    : L("ui.agentPage.searchKeyStopped", { place });
+};
+
+// The search goes with the pages, and takes the installation's key
+// (WebSearchKey.tsx). Locked, it can still be turned off.
+const SearchOfAgent = ({
+  agent,
+  edits,
+  web,
+}: {
+  agent: Agent;
+  edits: AgentEdits;
+  web: boolean;
+}): ReactNode => {
+  const why = useId();
+  const answer = useAnswer(
+    readSearch,
+    useStore((s) => s.connectionsRev)
+  );
+  const on = web
+    ? (edits.webSearch ?? fieldsOf(agent).webSearch)
+    : edits.webSearch === true;
+  const trouble = searchTrouble(web, answer.value);
+  return (
+    <>
+      <div className="agent-page__reads">
+        <span className="grow">{L("ui.agentPage.searchWeb")}</span>
+        <Toggle
+          describedBy={why}
+          disabled={trouble !== undefined && !on}
+          label={L("ui.agentPage.searchWeb")}
+          on={on}
+          onChange={(webSearch) => {
+            editAgent(agent, { webSearch });
+          }}
+        />
+      </div>
+      <div className="agent-page__reads-why small" id={why}>
+        {web && answer.failed ? (
+          <Waiting answer={answer} />
+        ) : (
+          trouble !== undefined && <p>{trouble}</p>
+        )}
+        <p className="muted">
+          {L("ui.agentPage.searchLead", {
+            option: L("ui.postgresAgents.searchWeb"),
+            service: SEARCH_SERVICE,
+          })}
+        </p>
+      </div>
+    </>
+  );
+};
+
 // What leaves the server is decided by the owner and administrators, here as with
 // the connectors.
 const WebOfAgent = ({
@@ -314,24 +391,35 @@ const WebOfAgent = ({
   agent: Agent;
   edits: AgentEdits;
 }): ReactNode => {
-  const on = edits.web ?? fieldsOf(agent).web;
+  const { web: saved, webSearch: searches } = fieldsOf(agent);
+  const on = edits.web ?? saved;
   return (
     <Card lead={L("ui.agentPage.webLead")} title={L("ui.agentPage.web")}>
       {agent.archived ? (
         <p className="small">
-          {L(on ? "ui.agentPage.readsWeb" : "ui.agentPage.noWeb")}
+          {L(on ? "ui.agentPage.readsWeb" : "ui.agentPage.noWeb")}{" "}
+          {serves("webSearch") &&
+            L(searches ? "ui.agentPage.searchesWeb" : "ui.agentPage.noSearch")}
         </p>
       ) : (
-        <div className="agent-page__reads">
-          <span className="grow">{L("ui.agentPage.readWeb")}</span>
-          <Toggle
-            label={L("ui.agentPage.readWeb")}
-            on={on}
-            onChange={(web) => {
-              editAgent(agent, { web });
-            }}
-          />
-        </div>
+        <>
+          <div className="agent-page__reads">
+            <span className="grow">{L("ui.agentPage.readWeb")}</span>
+            <Toggle
+              label={L("ui.agentPage.readWeb")}
+              on={on}
+              onChange={(web) => {
+                // The server takes the search away with it, and refuses one
+                // still to save.
+                const drops = !web && edits.webSearch === true;
+                editAgent(agent, { web, ...(drops && { webSearch: false }) });
+              }}
+            />
+          </div>
+          {serves("webSearch") && (
+            <SearchOfAgent agent={agent} edits={edits} web={on} />
+          )}
+        </>
       )}
     </Card>
   );
@@ -374,60 +462,53 @@ const DocumentsOfAgent = ({
   );
 };
 
-const SkillsOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
-  const skills = useStore((s) => s.skills);
-  const rows = skills
-    .filter(
-      (k) =>
-        k.state === "active" &&
-        (k.agents.length === 0
-          ? agent.testing !== true
-          : k.agents.includes(agent.id))
-    )
-    .map((k) => ({
-      id: k.id,
-      name: k.name,
-      ...(k.agents.length === 0
-        ? { note: L("ui.docs.docAccess.allAgents") }
-        : {}),
-      onOpen: () => {
-        navigate({ id: k.id, kind: "skills" });
-      },
-    }));
-  return (
-    <Card
-      action={
-        <Settle
-          onClick={() => {
-            navigate({ kind: "skills" });
-          }}
-          to="Skills"
-        />
-      }
-      title="Skills"
-    >
-      <Rows empty={L("ui.agentPage.noSkills")} rows={rows} />
-    </Card>
-  );
-};
+interface Picked {
+  agent: Agent;
+  edits: AgentEdits;
+  rows: AgentPickRows;
+}
 
-const ChannelsOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
-  const conversations = useStore((s) => s.conversations);
-  const rows = agentChannels(agent.id, conversations)
-    .filter((c) => c.archived !== true)
-    .map((c) => ({
-      id: c.id,
-      name: `#${c.name}`,
-      onOpen: () => {
-        navigate({ id: c.id, kind: "conversation" });
-      },
-    }));
-  return (
-    <Card title={L("ui.agentCard.channels")}>
-      <Rows empty={L("ui.agentPage.noChannels")} rows={rows} />
-    </Card>
-  );
-};
+const SkillsOfAgent = ({ agent, edits, rows }: Picked): ReactNode => (
+  <Card
+    action={
+      <Settle
+        onClick={() => {
+          navigate({ kind: "skills" });
+        }}
+        to="Skills"
+      />
+    }
+    title="Skills"
+  >
+    <PickList
+      agent={agent}
+      edits={edits}
+      empty={L("ui.agentPage.noSkills")}
+      hint={L("ui.skills.teamSharing")}
+      more={L("ui.agentPage.otherSkills")}
+      onOpen={(id) => {
+        navigate({ id, kind: "skills" });
+      }}
+      rows={rows.skills}
+    />
+  </Card>
+);
+
+const ChannelsOfAgent = ({ agent, edits, rows }: Picked): ReactNode => (
+  <Card title={L("ui.agentCard.channels")}>
+    <PickList
+      agent={agent}
+      edits={edits}
+      empty={L("ui.agentPage.noChannels")}
+      hint={L("ui.dialogs.whoeverIsInTheChannelReads")}
+      more={L("ui.agentPage.otherChannels")}
+      onOpen={(id) => {
+        navigate({ id, kind: "conversation" });
+      }}
+      rows={rows.channels}
+    />
+  </Card>
+);
 
 const RoutinesOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
   const routines = useStore((s) => s.routines);
@@ -481,11 +562,10 @@ const OnlySeen = ({ runs }: { runs: boolean }): ReactNode => (
 const Pane = ({
   agent,
   edits,
+  rows,
   runs,
   tab,
-}: {
-  agent: Agent;
-  edits: AgentEdits;
+}: Picked & {
   runs: boolean;
   tab: string;
 }): ReactNode => {
@@ -497,8 +577,10 @@ const Pane = ({
     return (
       <>
         <OnlySeen runs={runs} />
-        <ChannelsOfAgent agent={agent} />
-        {serves("listSkills", "saveSkill") && <SkillsOfAgent agent={agent} />}
+        <ChannelsOfAgent agent={agent} edits={edits} rows={rows} />
+        {serves("listSkills", "saveSkill") && (
+          <SkillsOfAgent agent={agent} edits={edits} rows={rows} />
+        )}
         {serves("listRoutines") && <RoutinesOfAgent agent={agent} />}
         <MemoriesOfAgent agent={agent} />
       </>
@@ -521,20 +603,26 @@ const Pane = ({
 const Opened = ({ agent }: { agent: Agent }): ReactNode => {
   const role = useStore((s) => youPerson(s)?.role);
   const unsaved = useAgentEdits(agent.id);
+  const rows = usePickRows(agent);
+  const all = [...rows.channels, ...rows.skills];
   // An archived agent is shown as it is, and what was not saved waits for it.
-  const edits = agent.archived ? {} : unsaved;
+  const edits = agent.archived ? {} : editsStanding(agent.id, unsaved, all);
   const runs = role === "owner" || role === "admin";
   const tabs = tabsOf(runs);
   const tab = useTab("agent", tabs);
+  // Changes nothing, and so renders nothing again, unless a pick was settled.
+  useEffect(() => {
+    dropSettled(agent.id, all);
+  });
   return (
     <Page head={<AgentHead agent={agent} edits={edits} />}>
       <Tabs page="agent" tabs={tabs} />
       {agent.archived && <ArchivedNote agent={agent} />}
       <div className="agent-page">
-        <Pane agent={agent} edits={edits} runs={runs} tab={tab} />
+        <Pane agent={agent} edits={edits} rows={rows} runs={runs} tab={tab} />
       </div>
       {/* Outside the tab's box, or it stays under an open look panel. */}
-      {!agent.archived && <SaveEdits agent={agent} edits={edits} />}
+      {!agent.archived && <SaveEdits agent={agent} edits={edits} rows={all} />}
     </Page>
   );
 };

@@ -118,8 +118,8 @@ the server kept when the sign-in started. An app from before this link says that
   connected server's page gets the others' addresses, names and pictures. Main takes a name of up to 80 characters and
   an inline image of up to 32,000, never an image's address, tells the other pages at most four times a
   second, and keeps them in memory only. The page never gets
-  the connection page's bridge. Its session grants notifications, clipboard writes, the microphone, full screen and
-  the camera, and nothing else.
+  the connection page's bridge. Its session grants notifications, clipboard writes, the microphone, full screen,
+  the camera and the screen the person picks, and nothing else.
 - The camera goes only to the page itself, loaded from the server's own address (`/`) in the window's main frame: never
   to a frame inside it, an agent's page or a file (`src/shared/server-media.ts`). Those two always open in a window of
   their own. The first time, the app asks the person in a dialog of its own, with the server's address, whether that
@@ -128,13 +128,29 @@ the server kept when the sign-in started. An app from before this link says that
   they click or type in that page, it is refused without asking. Only one question is open at a time. A server that
   isn't on screen, or whose window is hidden, neither asks nor gets the camera, even one that already may. A camera
   already on stays on, also with another server on screen or the window hidden. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
-  reaches the page as one (`src/main/server-media.ts`). The page can't ask for the screen.
+  reaches the page as one (`src/main/server-media.ts`).
+- The screen goes only to the same page, and only when the person picks it, each time (`src/main/server-screen.ts`).
+  The app shows the screens and windows in a window of its own, without a script (`src/main/screen-picker.ts`). The page
+  gets what was picked, never the list, a window's title or its picture, and never the computer's sound. A server out of
+  sight can't bring that window up, there is only one, and once they cancel it a page has to be clicked or typed in to
+  bring it up again. A click or a key in the first 0.7 s after it comes up picks nothing: it was meant for something
+  else. When what they picked can't be shown, the app says so. On Linux with Wayland the system's own window asks first, and the app's then shows what was picked
+  there. A Mac that doesn't let the app see the screen gets a message with a way to the system's settings, and the app has to open again after it is allowed.
+- What was picked doesn't go to the page itself (`src/main/screen-share.ts`). The app shows it in a window of its own
+  that nobody sees, and the page gets that window, once the sign below is in sight. If the sign doesn't come in ten
+  seconds, nothing is shared and the app says so. While the page takes it, or any copy of it, a small window over all
+  others, another app that fills the screen included, says at which server it is shared and has a button that stops it.
+  That button, the system's own, the shared window closing and the app's window closing all end every copy. So does the
+  sign crashing or going out of sight, as when a Mac's app is hidden. Hiding or minimizing the app's window alone
+  doesn't: it covers what the person wants to show. There is one share at a time over all servers.
+- Chromium has an older way to capture the screen that brings up no choice, and Electron asks for it in the same words.
+  A page that uses it is closed before it gets anything, and the log says so.
 - Closing the app's window during a call turns the camera off, and the voice goes on (`src/main/camera-off.ts`). The app
   tells the pages, and half a second later ends the process in which Chromium has the camera, so it is off whatever a
   page does, and any copy it kept ends. Chromium starts that process again by itself, so the app ends it over and over:
   every 50 to 150 ms for three seconds, and then every 5 to 15 seconds, for as long as there is no window, and five
-  more times in the first half second of the next one. No page was measured sending a picture later than 0.51 seconds after the window closed (163 closings on
-  a Mac and 36 on Linux, with Chromium's test camera). When the window opens again the camera is still off, and a page gets it only after the
+  more times in the first half second of the next one. No page was measured sending a picture later than 0.6 seconds after the app was told to close the window, which is up to 0.51 seconds after
+  the window was gone (with Chromium's test camera, on a Mac and on Linux). When the window opens again the camera is still off, and a page gets it only after the
   person clicks or types there. A page opened again comes back to its call with the camera on only if the app says
   that the window didn't close since that server last got the camera. Where no page has had the camera since the app opened, nothing is ended. Because that
   process may end while a page asks which cameras there are, the app has Chromium keep no list of them.
@@ -176,9 +192,13 @@ the server kept when the sign-in started. An app from before this link says that
 - `test/sign-in-return.test.ts` checks the link of a service's sign-in and what the app does with one.
 - `test/postgres-connector-desktop.test.ts` connects a service from the built app, through a browser no one is signed
   in on. It needs a screen, so CI skips it.
-- `test/server-media.test.ts` checks who gets the camera, when the app asks and when it turns it off. `test/postgres-calls-desktop.test.ts` has
-  a call between the built app and a browser, over a real LiveKit, with Chromium's fake devices. It needs a screen, so CI
-  skips it.
+- `test/server-media.test.ts` checks who gets the camera and the screen, when the app asks and when it turns the camera off.
+  `test/postgres-calls-desktop.test.ts` has a call between the built app and a browser, over a real LiveKit, with
+  Chromium's fake devices and a real window shared. It needs a screen that is on and unlocked, and a Mac has to let the
+  program that runs it see the screen. CI skips it.
+- `test/screen-share.test.ts` checks what ends a shared screen, and `test/screen-share-desktop.test.ts` checks in a real
+  Electron that the sign stays while a page keeps any copy of it, and on a Mac over another app that fills the screen. It
+  needs the same as the call above, and CI skips it. Run one at a time: that other app takes the screen from both.
 - `test/desktop-client.e2e.mjs` drives the built app with Playwright against a stand-in server on `127.0.0.1`, in a
   temporary data folder, with `--use-mock-keychain` so the system's keychain is not touched. It covers start-up without
   a core, pairing and the spent code, the bar, isolation, the sealed key, reconnecting, restart, forgetting, the logs

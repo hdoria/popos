@@ -157,6 +157,7 @@ const answers: Record<string, object> = {
     ],
     roles: [],
   },
+  webSearch: { key: { checkedAt: 1, last4: "cdef", state: "ready" } },
   whatsappState: {
     numbers: [
       {
@@ -190,6 +191,7 @@ const METHODS = [
   "listRoutines",
   "peopleAndRoles",
   "connections",
+  "webSearch",
   "whatsappState",
 ] satisfies Method[];
 
@@ -224,6 +226,7 @@ Object.assign(window, { tucano: { connect: arrive } });
 
 let you = "owner";
 let docsRev = 0;
+let connectionsRev = 0;
 let desk: Partial<Agent> = {};
 const navigate = vi.fn<(view: object) => void>();
 vi.mock(import("../src/renderer/src/store"), async (original) => {
@@ -247,6 +250,7 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
           channel("money", ["a2"]),
           { ...channel("closed", ["a1"]), archived: true },
         ],
+        connectionsRev,
         docsRev,
         people,
         routines: [
@@ -274,7 +278,7 @@ const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { connect } = await import("../src/renderer/src/rpc");
 const { setServed } = await import("../src/renderer/src/served");
 const { setTab } = await import("../src/renderer/src/store");
-const { discardEdits, editsOf } =
+const { discardEdits, editsOf, editsSaved, savingEdits } =
   await import("../src/renderer/src/agent-edits");
 
 const rowsOf = (title: string): (string | null)[] | undefined => {
@@ -314,6 +318,30 @@ const web = (): Element | null =>
   document.querySelector(
     `[role="switch"][aria-label="${L("ui.agentPage.readWeb")}"]`
   );
+const search = (): HTMLButtonElement | null =>
+  document.querySelector(
+    `[role="switch"][aria-label="${L("ui.agentPage.searchWeb")}"]`
+  );
+// On or off, and whether it is locked.
+const searchIs = (): (boolean | string | null | undefined)[] => [
+  search()?.getAttribute("aria-checked"),
+  search()?.disabled,
+];
+const keyIs = (state: string | null): void => {
+  answers.webSearch = {
+    key: state === null ? null : { checkedAt: 1, last4: "cdef", state },
+  };
+  connectionsRev += 1;
+};
+const why = (): string =>
+  document.querySelector(`[id="${search()?.getAttribute("aria-describedby")}"]`)
+    ?.textContent ?? "";
+const flip = async (of: Element | null): Promise<void> => {
+  await act(async () => {
+    of?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await Promise.resolve();
+  });
+};
 // The notice over its conversation, as someone who manages agents or not.
 const over = async (
   root: Root,
@@ -345,6 +373,7 @@ describe("an agent's page", () => {
     broken = new Set();
     you = "owner";
     desk = {};
+    keyIs("ready");
     docsRev += 1;
     navigate.mockClear();
     setServed({ postgres: { methods: METHODS } });
@@ -396,7 +425,7 @@ describe("an agent's page", () => {
     await open("canais");
     expect(rowsOf("Skills")).toStrictEqual([
       `Skill everyone${L("ui.docs.docAccess.allAgents")}`,
-      "Skill mine",
+      `Skill mine${L("ui.agentPage.onlyIt", { name: "Desk" })}`,
     ]);
     expect(rowsOf(L("ui.agentCard.channels"))).toStrictEqual(["#buying"]);
     expect(rowsOf(L("ui.hubs.routines"))).toStrictEqual([
@@ -423,6 +452,106 @@ describe("an agent's page", () => {
     await open("ferramentas");
     expect(web()).toBeNull();
     expect(text()).not.toContain(L("ui.agentPage.web"));
+  });
+
+  it("lets the agent search only once it opens pages and there is a key, and says why not", async () => {
+    const place = L("ui.peopleRoles.title");
+    const reading = L("ui.agentPage.searchNeedsWeb", {
+      option: L("ui.agentPage.readWeb"),
+    });
+    await open("ferramentas");
+    expect(searchIs()).toStrictEqual(["false", true]);
+    expect(why()).toContain(reading);
+    // Said before anyone turns it on, and always.
+    expect(why()).toContain(
+      L("ui.agentPage.searchLead", {
+        option: L("ui.postgresAgents.searchWeb"),
+        service: "Exa",
+      })
+    );
+    await flip(web());
+    expect(searchIs()).toStrictEqual(["false", false]);
+    await flip(search());
+    expect(searchIs()).toStrictEqual(["true", false]);
+    expect(editsOf("a1")).toStrictEqual({ web: true, webSearch: true });
+    // It goes with the pages, or the server would refuse what is left.
+    await flip(web());
+    expect(searchIs()).toStrictEqual(["false", true]);
+    expect(editsOf("a1")).toStrictEqual({});
+
+    // What someone else changes meanwhile shows here.
+    keyIs(null);
+    desk = { web: true };
+    await open("ferramentas");
+    expect(searchIs()).toStrictEqual(["false", true]);
+    expect(why()).toContain(L("ui.agentPage.searchNeedsKey", { place }));
+    expect(why()).not.toContain(reading);
+    // Nor with one that stopped working, but what is on can be turned off.
+    for (const state of ["review", "unreadable"] as const) {
+      keyIs(state);
+      desk = { web: true };
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page after the other
+      await open("ferramentas");
+      expect(searchIs()).toStrictEqual(["false", true]);
+      expect(why()).toContain(L("ui.agentPage.searchKeyStopped", { place }));
+      desk = { web: true, webSearch: true };
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one page after the other
+      await open("ferramentas");
+      expect(searchIs()).toStrictEqual(["true", false]);
+    }
+  });
+
+  it("leaves no search to save without the pages, whatever a save on its way holds", async () => {
+    desk = { web: true, webSearch: true };
+    await open("ferramentas");
+    await flip(search());
+    const sent = editsOf("a1");
+    expect(sent).toStrictEqual({ webSearch: false });
+    savingEdits("a1", sent);
+    await flip(search());
+    await flip(web());
+    expect(editsOf("a1")).toStrictEqual({ web: false, webSearch: false });
+    expect(searchIs()).toStrictEqual(["false", true]);
+    editsSaved({ ...agentOf("a1", "Desk"), ...desk }, sent);
+    discardEdits("a1");
+  });
+
+  it("keeps the search locked while nobody knows of a key, and lets one already on be turned off", async () => {
+    desk = { web: true };
+    broken = new Set(["webSearch"]);
+    await open("ferramentas");
+    expect(searchIs()).toStrictEqual(["false", true]);
+    expect(why()).toContain(L("ui.agentPage.couldntLoad"));
+    broken = new Set();
+    await click(L("ui.peopleRoles.tryAgain"));
+    await open("ferramentas");
+    expect(searchIs()).toStrictEqual(["false", false]);
+
+    keyIs(null);
+    desk = { web: true, webSearch: true };
+    await open("ferramentas");
+    expect(searchIs()).toStrictEqual(["true", false]);
+    await flip(search());
+    expect(editsOf("a1")).toStrictEqual({ webSearch: false });
+    expect(searchIs()).toStrictEqual(["false", true]);
+    discardEdits("a1");
+    // Saved with the pages off, the server turns it off too.
+    await flip(web());
+    expect(editsOf("a1")).toStrictEqual({ web: false });
+    expect(searchIs()).toStrictEqual(["false", true]);
+    discardEdits("a1");
+  });
+
+  it("asks of the search nothing for who is below an administrator, and says how an archived agent was", async () => {
+    you = "quiet";
+    await open("ferramentas");
+    expect(search()).toBeNull();
+    expect(asked).not.toContain("webSearch");
+    you = "owner";
+    desk = { archived: true, web: true, webSearch: true };
+    await open("ferramentas");
+    expect(search()).toBeNull();
+    expect(text()).toContain(L("ui.agentPage.searchesWeb"));
   });
 
   it("opens the screen of each thing", async () => {
@@ -508,7 +637,9 @@ describe("an agent's page", () => {
     await open("ferramentas");
     expect(rowsOf(L("ui.hubs.documents"))).toStrictEqual(["Folder contracts"]);
     await open("canais");
-    expect(rowsOf("Skills")).toStrictEqual(["Skill mine"]);
+    expect(rowsOf("Skills")).toStrictEqual([
+      `Skill mine${L("ui.agentPage.onlyIt", { name: "Desk" })}`,
+    ]);
   });
 
   it("offers the release over its conversation, only to who manages agents", async () => {

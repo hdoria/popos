@@ -97,7 +97,12 @@ export interface PhoneReply {
 }
 
 export interface PhoneMessage {
+  at: number;
+  author: { kind: string };
+  conversationId: string;
   id: string;
+  /** A routine's request whose run found nothing new. */
+  noNews: boolean;
   text: string;
 }
 
@@ -207,6 +212,28 @@ export interface PhoneReleases {
   release: (id: string) => Promise<boolean>;
 }
 
+/** A wiki page as the app read it. */
+export interface PhoneWikiPage {
+  readonly body: string;
+  readonly hash: string;
+}
+
+/** What became of a change of a page: `now` is how the page is, when someone got there first. */
+export type PhoneWikiEnd = "done" | { now: PhoneWikiPage | null } | null;
+
+export interface PhoneWikiDesk {
+  history: (title: string) => Promise<{
+    page: PhoneWikiPage | null;
+    versions: readonly { after: string | null; id: number }[];
+  }>;
+  remove: (seen: PhoneWikiPage) => Promise<PhoneWikiEnd>;
+  restore: (
+    title: string,
+    version: { after: string | null; id: number },
+    seen: PhoneWikiPage | null
+  ) => Promise<PhoneWikiEnd>;
+}
+
 /** What the app holds and shows, live. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
@@ -265,7 +292,7 @@ export interface PhoneStore {
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
   messageById: (id: string) => PhoneMessage | null;
-  messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  messages: ReadonlyMap<string, PhoneMessage>;
   notice: string | null;
   offline: { pending: PhoneSend[] };
   /** This conversation came on screen. */
@@ -309,11 +336,34 @@ export interface PhoneStore {
   team: { id: string; name: string }[];
   tellAbout: (name: string, about: string) => Promise<void>;
   theme: string;
+  updateAgent: (
+    agent: PhoneAgent,
+    was: PhoneAgentFields,
+    now: PhoneAgentFields
+  ) => Promise<void>;
+}
+
+/** The AI accounts connected, as one of the two readings brings them. */
+export interface PhoneAiHere {
+  accounts: { id: string; name: string; state: string }[];
+}
+
+/** A sign-in to a subscription, open on a phone. */
+export interface PhoneSignInDesk {
+  connect: (provider: string, base: string) => Promise<void>;
+  finish: (code: string) => Promise<void>;
+  leave: () => Promise<void>;
+  name: string;
+  step: { kind: string; url?: string; why?: string };
 }
 
 export interface PhoneApp {
   Agent: { decode: (json: unknown) => PhoneAgent };
   AgentReply: { list: (json: unknown) => PhoneReply[] };
+  AiHere: {
+    installation: PhoneDecoder<PhoneAiHere>;
+    own: PhoneDecoder<PhoneAiHere>;
+  };
   AgentReleases: new (
     server: { request: PhoneLink["call"] },
     changed: () => void
@@ -342,6 +392,9 @@ export interface PhoneApp {
     join: (origin: string, invite: string, name: string) => Promise<string>;
     redeem: (origin: string, code: string, name: string) => Promise<string>;
   };
+  SignInDesk: new (line: {
+    request: (method: string, params: object) => Promise<unknown>;
+  }) => PhoneSignInDesk;
   SignInReturn: { parse: (link: string) => object | null };
   SourcesShelf: new (store: PhoneStore, routine: object) => PhoneSourcesShelf;
   OpenSummary: { channel: (id: string, summary: object) => PhoneSummary };
@@ -351,7 +404,11 @@ export interface PhoneApp {
   };
   Snapshot: PhoneDecoder<{
     conversations: { id: string; isChannel: boolean }[];
-    served: { methods: Set<string> | null };
+    served: {
+      all: (...need: string[]) => boolean;
+      has: (area: "memory" | "routines" | "skills" | "wiki") => boolean;
+      methods: Set<string> | null;
+    };
   }>;
   Store: new (
     server: { id: string; origin: string; pin: null },
@@ -370,6 +427,9 @@ export interface PhoneApp {
     fields: PhoneAgentFields,
     handleTyped: boolean
   ) => Record<string, unknown>;
+  WikiDesk: new (server: {
+    request: (method: string, params: object) => Promise<unknown>;
+  }) => PhoneWikiDesk;
   connectOutcome: (json: unknown) => PhoneOutcome;
   connectParams: (
     target: PhoneServiceTarget,
@@ -380,13 +440,16 @@ export interface PhoneApp {
   fetchHttp: PhoneHttp;
   firstAsked: PhoneAgentFields;
   newAgent: Record<string, unknown>;
+  /** What saving would replace that someone else changed: the form asks before it. */
+  overwritten: (
+    was: PhoneAgentFields,
+    now: PhoneAgentFields,
+    current: PhoneAgent,
+    ...known: readonly PhoneAgentFields[]
+  ) => string[];
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
-  withWiki: (
-    fields: PhoneAgentFields,
-    was: PhoneAgentFields,
-    on: boolean
-  ) => PhoneAgentFields;
+  withWiki: (fields: PhoneAgentFields, on: boolean) => PhoneAgentFields;
 }
 
 const FROM = {
@@ -398,9 +461,12 @@ const FROM = {
     "creation",
     "firstAsked",
     "newAgent",
+    "overwritten",
     "withWiki",
   ],
   "core/AgentRelease.ts": ["AgentReleases"],
+  "core/AiAccounts.ts": ["AiHere"],
+  "core/SignInDesk.ts": ["SignInDesk"],
   "core/index.ts": [
     "Agent",
     "AgentReply",
@@ -418,6 +484,7 @@ const FROM = {
     "SignInReturn",
     "Snapshot",
     "SourcesShelf",
+    "WikiDesk",
     "connectOutcome",
     "connectParams",
     "fetchHttp",

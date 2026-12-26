@@ -59,24 +59,26 @@ struct MemberPicker: View {
     @Binding var selected: Set<String>
     @Environment(Store.self) private var store
     var body: some View {
-        Section("Quem participa") {
-            ForEach(store.team) { a in
-                Button {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    if selected.contains(a.id) { selected.remove(a.id) } else { selected.insert(a.id) }
-                } label: {
-                    HStack(spacing: 12) {
-                        AgentFace(agent: a, size: 34)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(a.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                            Text(a.role).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
-                        }
-                        Spacer()
-                        Image(systemName: selected.contains(a.id) ? "checkmark.circle.fill" : "circle").font(.title3)
-                            .foregroundStyle(selected.contains(a.id) ? Theme.accent : Theme.text3)
-                            .contentTransition(.symbolEffect(.replace))
-                    }
+        // One in test isn't offered: the server would leave it out, and say nothing.
+        let team = store.agents.filter(\.isReleased)
+        if !team.isEmpty { Section("Quem participa") { ForEach(team, content: row) } }
+    }
+
+    private func row(_ a: Agent) -> some View {
+        Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            if selected.contains(a.id) { selected.remove(a.id) } else { selected.insert(a.id) }
+        } label: {
+            HStack(spacing: 12) {
+                AgentFace(agent: a, size: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(a.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                    Text(a.role).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
                 }
+                Spacer()
+                Image(systemName: selected.contains(a.id) ? "checkmark.circle.fill" : "circle").font(.title3)
+                    .foregroundStyle(selected.contains(a.id) ? Theme.accent : Theme.text3)
+                    .contentTransition(.symbolEffect(.replace))
             }
         }
     }
@@ -187,7 +189,7 @@ struct NewConversationSheet: View {
         error = nil
         if let c = store.conversations.first(where: { !$0.isChannel && $0.name == a.id }) { dismiss(); opened(c.id); return }
         do {
-            guard let c = try await store.request("openDm", ["agentId": .string(a.id)])?.plain else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
+            guard let c = try await store.request(.openDm(a.id))?.plain else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
             dismiss()
             opened(c)
         } catch { self.error = String(localized: "Não consegui abrir a conversa com \(a.name). \(error.localizedDescription)") }

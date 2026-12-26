@@ -11,9 +11,14 @@ const isAsked = (request: unknown): request is ReadRequest => typeof request ===
 export async function read(request: ReadRequest, turn?: () => Promise<void>): Promise<unknown> {
   if ('url' in request) {
     const { url, destinations } = request
+    const led = new Set<string>()
+    const went = ({ origin }: URL): void => {
+      led.add(origin)
+    }
     try {
       // The same addresses a connector may reach.
-      return await extractPublicPage(url, safeFetch({ blocked: (ip) => !publicAddress(ip), standardPortsOnly: true, destinations }), turn)
+      const page = await extractPublicPage(url, safeFetch({ blocked: (ip) => !publicAddress(ip), standardPortsOnly: true, destinations, went }), turn)
+      return { ...page, led: [...led] }
     } catch (error) {
       if (error instanceof DestinationError) {
         return { blocked: error.place }

@@ -165,7 +165,7 @@ try {
   const exposed = JSON.parse(await inView(app, view, 'JSON.stringify({ app: typeof window.tucano, connect: typeof window.tucanoConnect, desktop: Object.keys(window.tucanoDesktop).sort() })'))
   assert.equal(exposed.app, 'undefined')
   assert.equal(exposed.connect, 'undefined')
-  assert.deepEqual(exposed.desktop, ['camera', 'checkUpdates', 'face', 'go', 'installUpdate', 'notify', 'onOpen', 'onPlaces', 'onUpdate', 'onWindowClosed', 'openLending', 'os', 'own', 'places', 'updateState', 'windowClosed'])
+  assert.deepEqual(exposed.desktop, ['camera', 'checkUpdates', 'face', 'go', 'installUpdate', 'notify', 'onOpen', 'onPlaces', 'onUpdate', 'onWindowClosed', 'openLending', 'os', 'own', 'places', 'screen', 'updateState', 'windowClosed'])
   const picture = 'data:image/png;base64,iVBORw0KGgo='
   /** @type {import('../src/shared/servers').DesktopPlaces[]} */
   const [places, remote] = JSON.parse(await inView(app, view, `(async () => {

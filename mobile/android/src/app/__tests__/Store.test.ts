@@ -4,10 +4,11 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Connection } from '../../core/Connections'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
-import { Conversation, type DecodableLike, type JSON as Json, Routine, decodeWith } from '../../core/Models'
+import { Conversation, type DecodableLike, type JSON as Json, Routine, WikiPage, WikiVersion, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
 import { SourcesShelf } from '../../core/RoutineSources'
+import { SignInDesk } from '../../core/SignInDesk'
 import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
 import { ImportDesk } from '../../core/AgentTransfer'
@@ -22,7 +23,7 @@ const { erased, line, Refused } = vi.hoisted(() => ({
   erased: [] as string[],
   line: { call: (_method: string, _params: unknown): unknown => null, hear: (_: unknown): unknown => null },
   Refused: class {
-    constructor(readonly why: string) {}
+    constructor(readonly why: string, readonly code: string | null = null) {}
   },
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
@@ -378,6 +379,36 @@ describe('a reply while it is written', () => {
     expect(going()).toEqual([])
     await told(reply('r1', 'done'))
     expect(going()).toEqual([])
+  })
+
+  test('leaves the screen with its message, before the server is asked again', async () => {
+    await told(writing())
+    // The messages redraw the screens at most ten times a second: this one takes the turn of the next.
+    await news({ type: 'message', message: { id: 'm3', conversationId: 'c', author: { kind: 'human', id: 'me' }, text: 'Hurry', at: 2 } })
+    const others = line.call
+    line.call = (method, params) => (method === 'agentReplies' ? new Promise(() => {}) : others(method, params))
+    const screens: string[][] = []
+    const stop = store.subscribe(() => { screens.push(going()) })
+    await answer('Good morning')
+    await settled()
+    stop()
+    expect(screens[0]).toEqual([])
+  })
+
+  test('shows the words a read brings, in its row and on the screens', async () => {
+    await told(writing('Good'))
+    await settled()
+    const live = store.live(store.goingReplies('c', null)[0]!)
+    const shown: string[] = []
+    let screens = 0
+    const stops = [live.subscribe(() => { shown.push(live.text) }), store.subscribe(() => { screens++ })]
+    server.replies = [writing('Good morning'), reply('r2', 'pending')]
+    store.opened('c')
+    await settled()
+    for (const stop of stops) stop()
+    expect(shown).toEqual(['Good morning'])
+    expect(screens).toBeGreaterThan(0)
+    expect(going()).toEqual(['r2', 'r1'])
   })
 
   test("goes on when an earlier message of its agent is edited", async () => {
@@ -868,9 +899,6 @@ describe('what goes up', () => {
       ['watchRoutine', { id: 'r1', on: true }],
       ['removeRoutine', { id: 'r1' }],
     ])
-    server.calls = []
-    await store.saveRoutine({ name: 'New' })
-    expect(sent()).toEqual([['saveRoutine', { routine: { name: 'New' } }]])
   })
 
   test('a channel is made, renamed, given a topic and agents, and deleted', async () => {
@@ -1000,8 +1028,8 @@ describe('what goes up', () => {
     await store.addWikiLink('https://example.com')
     await store.addWikiFile('a.txt', 'AA')
     await store.ingestAgain('s1')
-    await store.removeWikiPage('Prices')
-    await store.restoreWikiPage(3)
+    await store.wikiDesk.remove(WikiPage.decode({ title: 'Prices', hash: 'h1' }))
+    await store.wikiDesk.restore('Prices', WikiVersion.decode({ id: 3, at: 1 }), WikiPage.decode({ title: 'Prices', hash: 'h2' }))
     await store.saveWikiSchema('One page for each client')
     await store.undoWikiChange('w1')
     await store.redoWikiChange('w1')
@@ -1013,8 +1041,8 @@ describe('what goes up', () => {
       ['wikiAddLink', { url: 'https://example.com' }],
       ['wikiAddFile', { name: 'a.txt', data: 'AA' }],
       ['wikiIngestAgain', { id: 's1' }],
-      ['wikiRemove', { title: 'Prices' }],
-      ['wikiRestore', { id: 3 }],
+      ['wikiRemove', { title: 'Prices', expectedHash: 'h1' }],
+      ['wikiRestore', { id: 3, expectedHash: 'h2' }],
       ['wikiSaveSchema', { text: 'One page for each client' }],
       ['wikiUndoChange', { id: 'w1' }],
       ['wikiRedoChange', { id: 'w1' }],
@@ -1302,6 +1330,229 @@ describe('the connected services', () => {
     line.call = (method, params) => { const x = others(method, params); return method.startsWith('GET') ? { kind: 'signedOut' } : x }
     expect(await store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })).toEqual({ kind: 'signedOut' })
     expect([store.phase, store.problem, store.notice]).toEqual(['signedOut', null, null])
+  })
+})
+
+describe('the AI accounts', () => {
+  const account = (id: string, more: Record<string, Json> = {}): Json => ({ id, provider: 'anthropic', name: id, state: 'ready', mine: true, owner: 'Me', answers: 'owner', signingIn: false, signedInAt: 1, agents: 0, ...more })
+  const all = (...ids: string[]): Json => ({ accounts: ids.map((id) => account(id)), connections: [{ provider: 'openai', source: 'settings', state: 'ready', agents: 0 }], default: null })
+  const ids = (): string[] | undefined => store.ai?.accounts.map((a) => a.id)
+  const people = (role: string): Promise<void> => news({ type: 'people', people: [{ id: 'me', name: 'Me', role }] })
+  const held = (name: string): { bring: (body: Json) => void; fail: (why: string, code?: string) => void }[] => {
+    const answers: { bring: (body: Json) => void; fail: (why: string, code?: string) => void }[] = []
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === name ? new Promise((bring, no) => answers.push({ bring, fail: (why, code) => no(new Refused(why, code)) })) : answer
+    }
+    return answers
+  }
+  const as = async (role: string, methods = ['aiSettings', 'myAiAccounts']): Promise<void> => {
+    server = { ...server, role, methods, answers: { aiSettings: all('s1'), myAiAccounts: [account('m1')] }, calls: [] }
+    await store.reload()
+    await settled()
+  }
+
+  test('are all there for who runs the installation, and only their own for everyone else', async () => {
+    await as('admin')
+    expect([store.aiReach, ids(), store.ai?.keys.length]).toEqual(['installation', ['s1'], 1])
+    expect(asked('myAiAccounts')).toEqual([])
+    await as('member')
+    expect([store.aiReach, ids(), store.ai?.keys]).toEqual(['own', ['m1'], []])
+    expect(asked('aiSettings')).toEqual([])
+    await as('member', ['aiSettings'])
+    expect([store.aiReach, store.ai]).toEqual([null, null])
+  })
+
+  test('nobody reaches them before the app knows who is here', async () => {
+    await as('admin')
+    store.you = null
+    expect(store.isAdmin).toBe(true)
+    expect(store.aiReach).toBeNull()
+  })
+
+  test('change with the news that they did, without a new line', async () => {
+    await as('owner')
+    const { aiRevision } = store
+    server.answers.aiSettings = all('s1', 's2')
+    await news({ type: 'ai' })
+    await settled()
+    expect(ids()).toEqual(['s1', 's2'])
+    expect(store.aiRevision).toBe(aiRevision + 1)
+    expect(asked('snapshot')).toHaveLength(1)
+  })
+
+  test('are read again when an agent picks another account, and not when only its name changed', async () => {
+    await as('owner')
+    const reads = asked('aiSettings').length
+    await news({ type: 'agent', agent: { id: 'a', name: 'Ana Maria' } })
+    await settled()
+    expect(asked('aiSettings')).toHaveLength(reads)
+    await news({ type: 'agent', agent: { id: 'a', name: 'Ana Maria', ai: { provider: 'anthropic', model: 'x', account: 's1' } } })
+    await settled()
+    expect(asked('aiSettings')).toHaveLength(reads + 1)
+  })
+
+  test('news of the people leaves alone what someone is changing in their own', async () => {
+    await as('member')
+    const removes = held('removeAiAccount')
+    const removed = store.removeAiAccount(store.ai!.accounts[0]!)
+    await people('member')
+    expect(store.changingAi('m1')).toBe(true)
+    removes[0]!.bring(null)
+    expect(await removed).toBe(true)
+    expect(store.changingAi('m1')).toBe(false)
+  })
+
+  test('what an older reach was changing holds nothing back, and its end leaves the newer alone', async () => {
+    await as('admin')
+    const removes = held('removeAiAccount')
+    const old = store.removeAiAccount(store.ai!.accounts[0]!)
+    await people('member')
+    await people('admin')
+    await settled()
+    const now = store.removeAiAccount(store.ai!.accounts[0]!)
+    expect(removes).toHaveLength(2)
+    removes[0]!.bring(null)
+    expect(await old).toBe(false)
+    expect(store.changingAi('s1')).toBe(true)
+    removes[1]!.bring(null)
+    expect(await now).toBe(true)
+  })
+
+  test('two readings end with the newer, and one that fails leaves what is here', async () => {
+    await as('owner')
+    const reads = held('aiSettings')
+    for (let i = 0; i < 4; i++) await news({ type: 'ai' })
+    reads[0]!.bring(all('old'))
+    await settled()
+    reads[1]!.bring(all('new'))
+    await settled()
+    expect([ids(), reads.length]).toEqual([['new'], 2])
+    await news({ type: 'ai' })
+    reads[2]!.bring(null)
+    await settled()
+    expect([ids(), store.aiUnread]).toEqual([['new'], true])
+  })
+
+  test('a reading that is refused takes away what it showed', async () => {
+    await as('admin')
+    const reads = held('aiSettings')
+    await news({ type: 'ai' })
+    reads[0]!.fail('Só quem administra.')
+    await settled()
+    expect([store.ai, store.aiUnread]).toEqual([null, true])
+  })
+
+  test('a role that changed takes away what it showed, and what was on its way', async () => {
+    await as('admin')
+    const reads = held('aiSettings')
+    await news({ type: 'ai' })
+    await people('member')
+    await settled()
+    expect([store.aiReach, ids(), store.ai?.keys]).toEqual(['own', ['m1'], []])
+    reads[0]!.bring(all('late'))
+    await settled()
+    expect(ids()).toEqual(['m1'])
+  })
+
+  test('one asked for before signing out never reaches who signs in next', async () => {
+    await as('admin')
+    const reads = held('aiSettings')
+    await news({ type: 'ai' })
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect(store.ai).toBeNull()
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    reads[1]!.bring(all('mine'))
+    await settled()
+    reads[0]!.bring(all('theirs'))
+    await settled()
+    expect(ids()).toEqual(['mine'])
+  })
+
+  test('each action goes up with what the server asks for', async () => {
+    await as('admin')
+    const a = store.ai!.find('s1')!
+    expect(await store.renameAiAccount(a, ' Novo ')).toBe(true)
+    expect(asked('renameAiAccount')).toEqual([{ id: 's1', name: 'Novo' }])
+    expect(await store.setAiAudience(a, 'everyone')).toBe(true)
+    expect(asked('setAiAccountAudience')).toEqual([{ id: 's1', audience: 'everyone' }])
+    expect(await store.removeAiAccount(a)).toBe(true)
+    expect(asked('removeAiAccount')).toEqual([{ id: 's1' }])
+    expect(await store.checkAiKey('openai', 'OpenAI')).toBe(true)
+    expect(asked('checkAiProvider')).toEqual([{ provider: 'openai' }])
+    expect(store.notice).toContain('OpenAI')
+    expect(await store.removeAiKey('openai')).toBe(true)
+    expect(asked('removeAiProvider')).toEqual([{ provider: 'openai' }])
+    expect(await store.setAiDefault({ provider: 'openai', model: 'm' })).toBe(true)
+    expect(await store.setAiDefault(null)).toBe(true)
+    expect(asked('setAiDefault')).toEqual([{ choice: { provider: 'openai', model: 'm' } }, { choice: null }])
+  })
+
+  test('a key goes up once, however many taps, and stays nowhere', async () => {
+    await as('admin')
+    const answers = held('connectAiProvider')
+    const key = 'chave-de-mentira'
+    const first = store.connectAiKey('gemini', ` ${key} `)
+    expect(await store.connectAiKey('gemini', key)).toBe(false)
+    expect(asked('connectAiProvider')).toEqual([{ provider: 'gemini', key }])
+    answers[0]!.fail('Não aceitou.')
+    await expect(first).rejects.toMatchObject({ why: 'Não aceitou.', offline: false })
+    expect([store.problem, store.notice].join()).not.toContain(key)
+    expect(JSON.stringify(store['s'], (_k, v: unknown) => (v instanceof Set ? [...v] : v))).not.toContain(key)
+    const second = store.connectAiKey('gemini', key)
+    answers[1]!.bring(null)
+    expect(await second).toBe(true)
+  })
+
+  test("one account's change holds back only that account, and its failure frees only it", async () => {
+    await as('admin')
+    server.answers.aiSettings = all('s1', 's2')
+    await store.readAi()
+    const answers = held('removeAiAccount')
+    const [one, two] = store.ai!.accounts
+    const [a, b] = [store.removeAiAccount(one!), store.removeAiAccount(two!)]
+    expect(await store.renameAiAccount(one!, 'x')).toBe(false)
+    expect(asked('renameAiAccount')).toEqual([])
+    answers[0]!.fail('No.')
+    expect(await a).toBe(false)
+    expect(store.problem).toContain('No.')
+    expect([store.changingAi('s1'), store.changingAi('s2')]).toEqual([false, true])
+    answers[1]!.bring(null)
+    expect(await b).toBe(true)
+  })
+
+  test.each([
+    ['signing out', () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })],
+    ['losing the right to it', () => people('member')],
+  ])('the answer to an action says nothing after %s', async (_, leaves) => {
+    await as('admin')
+    const [renames, checks, keys] = [held('renameAiAccount'), held('checkAiProvider'), held('connectAiProvider')]
+    const a = store.ai!.find('s1')!
+    const going = [store.renameAiAccount(a, 'x'), store.checkAiKey('openai', 'OpenAI'), store.connectAiKey('gemini', 'k')]
+    await leaves()
+    await settled()
+    renames[0]!.fail('No.')
+    checks[0]!.bring(null)
+    keys[0]!.fail('No.')
+    expect(await Promise.all(going)).toEqual([false, false, false])
+    expect([store.problem, store.notice]).toEqual([null, null])
+    expect(store.changingAi('s1')).toBe(false)
+  })
+
+  test('a sign-in goes through the Store, which says which refusal it was', async () => {
+    await as('admin')
+    const answers = held('connectAiAccount')
+    const desk = new SignInDesk(store)
+    void desk.connect('anthropic', 'Claude de Me')
+    await settled()
+    answers[0]!.fail('Já existe.', 'name-taken')
+    await settled()
+    answers[1]!.fail('Só quem administra.', 'other')
+    await settled()
+    expect(asked('connectAiAccount')).toEqual([{ provider: 'anthropic', name: 'Claude de Me' }, { provider: 'anthropic', name: 'Claude de Me 2' }])
+    expect(desk.step).toEqual({ kind: 'refused', why: 'Só quem administra.' })
   })
 })
 
@@ -2179,6 +2430,26 @@ describe('the first opening', () => {
     await store.createAgent({ ...newAgent, name: 'Bia' }, false)
     expect(asked('createAgent').map((p) => (p as { first?: boolean }).first)).toEqual([true, undefined])
   })
+
+  test.each([
+    ['taken', null, true],
+    ['taken, though a channel was not', { method: 'setChannelMembers', lost: false }, true],
+    ['whose answer never came', { method: 'updateAgent', lost: true }, true],
+    ['refused', { method: 'updateAgent', lost: false }, false],
+  ])('the change of an agent may be saved, or surely is not: one %s', async (_, fails, saved) => {
+    const { agentFields } = await import('../../core/AgentForm')
+    const others = line.call
+    line.call = (name, params) => {
+      if (name === fails?.method) throw fails.lost ? new Error('the line fell') : new Refused('no')
+      return others(name, params)
+    }
+    const a = store.agent('a')!
+    const was = agentFields(a, store.conversations)
+    const mayBeSaved = vi.fn()
+    const saving = store.updateAgent(a, was, { ...was, role: 'Meu', channels: new Set() }, mayBeSaved)
+    await (fails === null ? saving : expect(saving).rejects.toMatchObject({ offline: fails.lost }))
+    expect(mayBeSaved).toHaveBeenCalledTimes(saved ? 1 : 0)
+  })
 })
 
 describe('the memories a screen shows', () => {
@@ -2301,7 +2572,7 @@ describe('what the routine on screen can look up', () => {
     server.calls = []
     await store.reload()
     await settled()
-    expect([store.serves('routineSources'), store.servesSources]).toEqual([true, false])
+    expect([store.serves('routineSources'), store.servesSources]).toEqual([false, false])
     expect(sources()).toEqual([])
   })
 
@@ -2499,5 +2770,48 @@ describe("the agents' computers", () => {
     server.calls = []
     await store.computers.read()
     expect([store.managesComputers, store.computers.view, asked('agentComputers')]).toEqual([false, null, []])
+  })
+})
+
+describe('the areas a server may not have', () => {
+  const areas = ['memory', 'routines', 'skills', 'wiki'] as const
+  const there = (): string[] => areas.filter((area) => store.has(area))
+  const routine: Json = { id: 'r', agentId: 'a', conversationId: 'c', name: 'Weekly', enabled: true, nextAt: 5 }
+
+  beforeEach(async () => {
+    server.snapshot = { routines: [routine] }
+    server.answers = { listRoutines: [routine], wikiSearch: [{ title: 'Home', snippet: 'hi' }] }
+    server.methods = ['addMemory', 'listRoutines', 'saveSkill', 'wiki', 'wikiSearch', 'pauseAgents']
+    await store.reload()
+    await settled()
+  })
+
+  test('are there while it answers them', async () => {
+    expect(there()).toEqual([...areas])
+    expect(store.upcomingRoutines.map((r) => r.id)).toEqual(['r'])
+    expect((await store.wikiSearch('h')).map((hit) => hit.title)).toEqual(['Home'])
+  })
+
+  test('go from the screen already open when the list changes, and nothing leads to them or asks for them', async () => {
+    server.methods = ['agentReplies']
+    await store.reload()
+    await settled()
+    server.calls = []
+    expect([there(), store.serves('pauseAgents'), store.upcomingRoutines]).toEqual([[], false, []])
+    expect([await store.wikiSearch('h'), asked('wikiSearch')]).toEqual([[], []])
+  })
+
+  test('are all there on a Tucano that lists nothing, without what only PostgreSQL has', async () => {
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'snapshot') return answer
+      const { postgres: _, ...older } = answer as Record<string, Json>
+      return older
+    }
+    await store.reload()
+    await settled()
+    expect([there(), store.upcomingRoutines.length]).toEqual([[...areas], 1])
+    expect([store.serves('wikiSearch', 'postMessage'), store.serves('pauseAgents'), store.serves('setMyLanguage')]).toEqual([true, false, false])
   })
 })

@@ -13,6 +13,8 @@ import { AGENT_EFFORTS } from "../../shared/effort";
 import type { AgentEffort } from "../../shared/effort";
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Agent } from "../../shared/types";
+import { isPick, picksNow, picksOf } from "./agent-picks";
+import type { PickKey, PickRow, Picks } from "./agent-picks";
 import { lookOf } from "./components/AgentIdentityFields";
 import { sessionScope } from "./session";
 import { agentById, getState } from "./store";
@@ -27,9 +29,11 @@ export interface AgentFields {
   name: string;
   role: string;
   web: boolean;
+  webSearch: boolean;
   wiki: "none" | "read";
 }
-export type AgentEdits = Partial<AgentFields>;
+// With the channels and skills it gets or loses, one key each (agent-picks.ts).
+export type AgentEdits = Partial<AgentFields> & Picks;
 
 const KEY = TAB_TEXTS.agentEdits;
 const NONE: AgentEdits = {};
@@ -43,19 +47,35 @@ export const fieldsOf = (agent: Agent): AgentFields => ({
   name: agent.name,
   role: agent.role,
   web: agent.web === true,
+  webSearch: agent.webSearch === true,
   wiki: agent.wiki === "read" ? "read" : "none",
+});
+
+// What the server has, field by field and pick by pick.
+const serverHas = (agent: Agent): AgentEdits => ({
+  ...fieldsOf(agent),
+  ...picksNow(agent),
 });
 
 const same = (a: unknown, b: unknown): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
+export const editsWhere = (
+  edits: AgentEdits,
+  keeps: (field: string, value: unknown) => boolean
+): AgentEdits => {
+  const left = { ...edits };
+  for (const [field, value] of Object.entries(edits)) {
+    if (!keeps(field, value)) {
+      Reflect.deleteProperty(left, field);
+    }
+  }
+  return left;
+};
+
 // The edits that still change something.
 const differing = (edits: AgentEdits, from: AgentEdits): AgentEdits =>
-  Object.fromEntries(
-    Object.entries(edits).filter(
-      ([field, value]) => !same(value, Reflect.get(from, field))
-    )
-  );
+  editsWhere(edits, (field, value) => !same(value, Reflect.get(from, field)));
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -83,7 +103,9 @@ function readEdits(v: unknown): AgentEdits {
     ...(ai === undefined ? {} : { ai }),
     ...(isLook(v.look) ? { look: lookOf(v.look) } : {}),
     ...(typeof v.web === "boolean" ? { web: v.web } : {}),
+    ...(typeof v.webSearch === "boolean" ? { webSearch: v.webSearch } : {}),
     ...(v.wiki === "read" || v.wiki === "none" ? { wiki: v.wiki } : {}),
+    ...Object.fromEntries(picksOf(v)),
   };
 }
 
@@ -94,6 +116,9 @@ let account: string | undefined;
 let edits = new Map<string, AgentEdits>();
 // What is on its way to the server, by agent.
 const sending = new Map<string, AgentEdits>();
+// The picks whose save got no answer, as they were sent, by agent: the server may
+// have them.
+const unanswered = new Map<string, Picks>();
 const listeners = new Set<() => void>();
 // Until this page goes, which is a moment after it hears that this device was
 // signed out. Signing in again opens another page, which starts without this.
@@ -123,6 +148,7 @@ function mine(): Map<string, AgentEdits> {
     account = now;
     edits = restore();
     sending.clear();
+    unanswered.clear();
   }
   return edits;
 }
@@ -171,6 +197,7 @@ export const forgetAgentEdits = (): void => {
   signedOut = true;
   edits.clear();
   sending.clear();
+  unanswered.clear();
   try {
     sessionStorage.removeItem(KEY);
   } catch {
@@ -180,17 +207,67 @@ export const forgetAgentEdits = (): void => {
 
 export const editsOf = (id: string): AgentEdits => mine().get(id) ?? NONE;
 
-// A field put back as the server has it is no longer an edit, unless a save is
-// about to change it there.
+// To send again even when the page already shows them so: it may not have heard
+// yet of the save that got no answer.
+export const unansweredPicks = (id: string): Picks => unanswered.get(id) ?? {};
+
+// Whether a save is about to change the field on the server, or may have.
+const unsure = (id: string, field: string): boolean =>
+  [sending.get(id) ?? NONE, unansweredPicks(id)].some((sent) =>
+    Object.hasOwn(sent, field)
+  );
+
+// The edits that still change something, or may: one put back as the server had
+// it, after it was sent, undoes that save.
+const standing = (id: string, some: AgentEdits, from: AgentEdits): AgentEdits =>
+  editsWhere(
+    some,
+    (field, value) =>
+      unsure(id, field) || !same(value, Reflect.get(from, field))
+  );
+
 export const editAgent = (agent: Agent, change: AgentEdits): void => {
   const next = { ...editsOf(agent.id), ...change };
-  const sent = Object.keys(sending.get(agent.id) ?? NONE);
-  put(agent.id, {
-    ...differing(next, fieldsOf(agent)),
-    ...Object.fromEntries(
-      Object.entries(next).filter(([field]) => sent.includes(field))
-    ),
-  });
+  put(agent.id, standing(agent.id, next, serverHas(agent)));
+};
+
+// Without the picks that change nothing any more, by the `rows` on the page: a
+// channel or a skill that went away, or that someone else settled. One on its
+// way stays, whatever its row says before the answer.
+export const editsStanding = (
+  id: string,
+  some: AgentEdits,
+  rows: PickRow[]
+): AgentEdits =>
+  editsWhere(
+    some,
+    (field, on) =>
+      !isPick(field) ||
+      rows.some(
+        (row) =>
+          row.key === field && row.may && (row.on !== on || unsure(id, field))
+      )
+  );
+
+// A pick someone else settled is done with: it doesn't come back if they undo
+// it later. One whose row is only missing stays, as its list may be on its way
+// again.
+export const dropSettled = (id: string, rows: PickRow[]): void => {
+  const shows = (field: string, on: unknown): boolean =>
+    rows.some((row) => row.key === field && row.on === on);
+  // The server had it after all.
+  unanswered.set(
+    id,
+    editsWhere(unansweredPicks(id), (key, on) => !shows(key, on))
+  );
+  const all = editsOf(id);
+  const left = editsWhere(
+    all,
+    (field, on) => unsure(id, field) || !shows(field, on)
+  );
+  if (Object.keys(left).length < Object.keys(all).length) {
+    put(id, left);
+  }
 };
 
 export const savingEdits = (id: string, sent: AgentEdits): void => {
@@ -206,29 +283,63 @@ const answered = (id: string, sent: AgentEdits): boolean => {
 };
 
 export const discardEdits = (id: string): void => {
+  unanswered.delete(id);
   put(id, NONE);
 };
 
-// What was sent is saved, as the server wrote it. What was typed while it was on
-// its way stays.
-export const editsSaved = (saved: Agent, sent: AgentEdits): void => {
+// Only a pick that is `done` stops being in doubt: one that was refused, or that
+// never left, may still have been saved by the save before.
+const settleDoubt = (id: string, done: AgentEdits): void => {
+  unanswered.set(
+    id,
+    editsWhere(unansweredPicks(id), (key) => !Object.hasOwn(done, key))
+  );
+};
+
+// What was sent is saved, as the server wrote it, or only `done` of it. What was
+// typed while it was on its way stays.
+export const editsSaved = (
+  saved: Agent,
+  sent: AgentEdits,
+  done: AgentEdits = sent
+): void => {
   if (answered(saved.id, sent)) {
-    const typed = differing(editsOf(saved.id), sent);
-    put(saved.id, differing(typed, fieldsOf(saved)));
+    settleDoubt(saved.id, done);
+    const typed = differing(editsOf(saved.id), done);
+    const now = { ...serverHas(saved), ...Object.fromEntries(picksOf(done)) };
+    put(saved.id, standing(saved.id, typed, now));
   }
 };
 
 export const editsRefused = (agent: Agent, sent: AgentEdits): void => {
   if (answered(agent.id, sent)) {
     const now = agentById(getState(), agent.id) ?? agent;
-    put(agent.id, differing(editsOf(agent.id), fieldsOf(now)));
+    put(agent.id, standing(agent.id, editsOf(agent.id), serverHas(now)));
   }
 };
 
-// It may have been saved or not, so every edit stays.
-export const editsUnanswered = (id: string, sent: AgentEdits): void => {
-  if (answered(id, sent)) {
-    tell();
+// It may have been saved or not, so every edit stays but the `done` ones, which
+// were answered before the network went. Of the picks only the `lost` one left,
+// so another that was put back changes nothing.
+export const editsUnanswered = (
+  agent: Agent,
+  sent: AgentEdits,
+  done: AgentEdits = NONE,
+  lost?: PickKey
+): void => {
+  if (answered(agent.id, sent)) {
+    settleDoubt(agent.id, done);
+    if (lost !== undefined) {
+      // One lost twice keeps what was sent first: the page shows the opposite,
+      // and knows more only once it shows that.
+      unanswered.set(agent.id, {
+        [lost]: sent[lost],
+        ...unansweredPicks(agent.id),
+      });
+    }
+    const now = agentById(getState(), agent.id) ?? agent;
+    const typed = differing(editsOf(agent.id), done);
+    put(agent.id, standing(agent.id, typed, picksNow(now)));
   }
 };
 

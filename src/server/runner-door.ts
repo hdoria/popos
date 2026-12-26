@@ -122,8 +122,11 @@ async function ask({ line, link, ms, req, res }: Asking): Promise<void> {
     line.undelivered(jobs);
     return;
   }
+  // Before Node 24.20 and 26.7 an answer cut off midway counts as written too:
+  // only the connection knows that it broke, and the answer has let go of it.
+  const { socket } = req;
   res.once("close", () => {
-    if (!res.writableFinished) {
+    if (!res.writableFinished || socket.errored !== null) {
       line.undelivered(jobs);
     }
   });

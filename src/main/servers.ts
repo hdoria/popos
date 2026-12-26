@@ -15,12 +15,15 @@ import { isOutsideLink } from '../shared/links'
 import { frameMayLeave } from '../shared/mini-app-kit'
 import { CALM_MS, isPreviewOf, isServerFile, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage } from '../shared/servers'
 import type { ServerFace, ServerNote } from '../shared/servers'
-import { isOwnPage, mediaGiven } from '../shared/server-media'
+import { isOwnPage, mayAskForScreen, mediaGiven } from '../shared/server-media'
 import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
 import { CameraOff } from './camera-off'
 import { finishSignIn } from './finish-sign-in'
 import { askForCamera, giveMedia, Refusals } from './server-media'
+import { ScreenShare } from './screen-share'
+import type { SharedFrame } from './screen-share'
+import { chooseScreen, sayNotShared, screenGate } from './server-screen'
 import { redeemCode, thisDevice } from './redeem'
 import { signOut } from './sign-out'
 
@@ -75,21 +78,28 @@ export interface ServersDeps {
 }
 
 // What a server's page may ask for: notifications, writing to the clipboard, the microphone, full
-// screen, and the camera for calls, which only its own page gets, if the person lets this server
-// (server-media.ts). Never the screen, files, devices or the location.
+// screen, and for calls, which only its own page has, the camera, if the person lets this server
+// (server-media.ts), and the screen they pick (server-screen.ts). Never files, devices or the location.
 interface Page {
   gotCamera: () => void
   is: (sender: WebContents) => boolean
   mayUseCamera: () => Promise<boolean>
+  chooseScreen: () => Promise<SharedFrame | undefined>
   seen: () => boolean
 }
 function guard(ses: Session, origin: string, page: Page): void {
+  const askForScreen = screenGate(ses, page.chooseScreen)
   ses.setPermissionRequestHandler((sender, permission, done, details) => {
     const { isMainFrame: mainFrame, requestingUrl: frameUrl } = details
     if (!onServer(frameUrl, origin)) return done(false)
     if (permission === 'media') {
       const types = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
-      void giveMedia(mediaGiven({ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }), { gotCamera: page.gotCamera, mayUseCamera: page.mayUseCamera, seen: page.seen }, done)
+      const [ask, where] = [{ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }]
+      if (mayAskForScreen(ask, where)) {
+        askForScreen(sender, done)
+      } else {
+        void giveMedia(mediaGiven(ask, where), { gotCamera: page.gotCamera, mayUseCamera: page.mayUseCamera, seen: page.seen }, done)
+      }
       return
     }
     done(['notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
@@ -115,6 +125,8 @@ export class Servers {
   private quitting = false
   // The question about a camera that is open now.
   private cameraAsked: { access: string; answer: Promise<boolean> } | undefined
+  private screenAsked = false
+  private readonly share = new ScreenShare()
   private readonly refusals = new Refusals()
   private readonly cameraOff = new CameraOff()
   // The servers that got no camera since the app's window closed.
@@ -380,6 +392,7 @@ export class Servers {
         },
         is: (sender) => this.views.get(s.id)?.webContents === sender && isOwnPage(this.loaded.get(sender) ?? '', s.origin),
         mayUseCamera: async () => await this.mayUseCamera(s.id),
+        chooseScreen: async () => await this.chooseScreen(s),
         seen: () => this.seen(s.id)
       })
       this.follow(ses, s)
@@ -552,7 +565,7 @@ export class Servers {
     // About this access: paired again meanwhile, the yes isn't the new one's. And one question at a time: a server
     // can change its own access, and would have another each time.
     const access = `${id} ${saved.token}`
-    if (this.cameraAsked === undefined ? this.refusals.holds(id) : this.cameraAsked.access !== access) {
+    if (this.asking() ? this.cameraAsked?.access !== access : this.refusals.holds(id)) {
       return false
     }
     this.cameraAsked ??= { access, answer: askForCamera(window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
@@ -565,6 +578,39 @@ export class Servers {
     }
     this.save(this.list().map((s) => (s.id === id ? { ...s, camera: true } : s)))
     return true
+  }
+
+  // Picked each time, and only for the server on screen, then and once it is picked.
+  private async chooseScreen({ id, origin }: Saved): Promise<SharedFrame | undefined> {
+    const window = this.deps.window()
+    if (window === null || !this.seen(id) || this.refusals.holds(id) || this.asking()) {
+      return undefined
+    }
+    this.screenAsked = true
+    try {
+      const picked = await chooseScreen(window, serverName(origin))
+      if (picked === undefined) {
+        this.refusals.hold(id)
+      }
+      if (picked === undefined || !this.seen(id)) {
+        return undefined
+      }
+      try {
+        return await this.share.start(picked, serverName(origin), window)
+      } catch {
+        if (!window.isDestroyed()) {
+          await sayNotShared(window)
+        }
+        return undefined
+      }
+    } finally {
+      this.screenAsked = false
+    }
+  }
+
+  // Whether the person has a question about the camera or the screen in front of them: no other comes over it.
+  private asking(): boolean {
+    return this.cameraAsked !== undefined || this.screenAsked
   }
 
   // The server whose page this is: its main frame, on its own address. Anything else, none.
@@ -728,8 +774,9 @@ export class Servers {
     this.quitting = true
   }
 
-  // The app's window closed: the calls go on, and no camera does. The pages are told, so that they show it off.
+  // The app's window closed: the calls go on, and no screen or camera does. The pages are told, so that they show it off.
   windowClosed(): void {
+    this.share.stop()
     for (const { id } of this.list()) {
       this.refusals.hold(id)
       this.closedSince.add(id)

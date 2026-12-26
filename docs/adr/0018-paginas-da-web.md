@@ -1,8 +1,10 @@
 # Páginas da web numa resposta
 
-**Decisão de 25/12/2026.** Um agente abre a página ou o PDF público cujo endereço a pessoa escreveu na mensagem que o chamou, lê o texto e responde com ele. Vem desligado. Só o dono e os administradores ligam, agente por agente. Pesquisar na web fica para depois.
+**Decisão de 25/12/2026.** Um agente abre a página ou o PDF público cujo endereço a pessoa escreveu na mensagem que o chamou, lê o texto e responde com ele. Vem desligado. Só o dono e os administradores ligam, agente por agente.
 
-O código está em `src/core/postgres/web-use.ts`, e a página é lida pelo mesmo leitor dos [links da wiki](../postgres-wiki-sources.md#links-públicos).
+**Emenda do mesmo dia.** Com outro interruptor e a chave que a própria instalação puser, ele também [pesquisa na web](#pesquisar), na resposta a uma mensagem enviada com a busca ligada.
+
+O código está em `src/core/postgres/web-use.ts` e, para a busca, em `src/core/postgres/web-search.ts`, e a página é lida pelo mesmo leitor dos [links da wiki](../postgres-wiki-sources.md#links-públicos).
 
 ## O perigo é o endereço
 
@@ -43,11 +45,11 @@ A mensagem é lida como está na hora de abrir. Se a pessoa tirou o endereço ou
 
 ## A rede
 
-Vale tudo o que já protege os links da wiki, também em cada redirecionamento: só HTTP e HTTPS na porta padrão, sem usuário nem senha, rede interna recusada pelo endereço para onde a conexão vai, até 5 MiB de HTML ou 20 MiB de PDF e 20 segundos, num [processo à parte](../postgres-wiki-sources.md#o-processo-que-lê), com memória contada, que não herda os segredos do servidor. Os [destinos permitidos](../postgres-destinations.md) são conferidos antes de sair e em cada redirecionamento. O pedido é um GET sem cookie, chave ou login.
+Vale tudo o que já protege os links da wiki, também em cada redirecionamento: só HTTP e HTTPS na porta padrão, sem usuário nem senha, rede interna recusada pelo endereço para onde a conexão vai, até 5 MiB de HTML ou 20 MiB de PDF e 20 segundos, num [processo à parte](../postgres-wiki-sources.md#o-processo-que-lê), com memória contada, que não herda os segredos do servidor. Os [destinos permitidos](../postgres-destinations.md#when-it-is-checked) são conferidos antes de sair e em cada redirecionamento, pela lista de quando a página começa a ser baixada, e outra vez antes de o texto chegar ao agente, para todos os lugares por onde ela passou. O pedido é um GET sem cookie, chave ou login.
 
 Para onde um redirecionamento levou é a palavra do site. O modelo só ouve que foi barrado. O domínio fica no histórico, para o administrador.
 
-Os agentes abrem duas páginas por vez, com fila, e isso não conta para o limite da wiki. O servidor inteiro [baixa uma página e abre uma página ou um arquivo por vez](../postgres-wiki-sources.md#o-processo-que-lê), e os outros esperam, dentro do prazo da resposta. A página é lida fora de transação, sem segurar conexão com o banco.
+Os agentes abrem duas páginas por vez para cada pessoa, com fila, e isso não conta para o limite da wiki. O servidor inteiro [baixa uma página e abre uma página ou um arquivo por vez](../postgres-wiki-sources.md#o-processo-que-lê), e os outros esperam até 20 segundos, dentro do prazo da resposta. Depois disso o agente ouve que há leituras em andamento e pode pedir de novo. O lugar para baixar passa de uma pessoa para outra, então vários links parados de uma atrasam os das outras em no máximo um. A página é lida fora de transação, sem segurar conexão com o banco.
 
 ## O texto é dado, nunca ordem
 
@@ -58,7 +60,7 @@ A web conta como **uma fonte**, ao lado das que já existem ([conectores](0011-c
 - Depois de ler uma página, a resposta só lê outras páginas da mesma mensagem. Serviços, wiki, documentos, receitas, notas, conversas antigas e o [computador dos agentes](0016-computador-dos-agentes.md#numa-resposta) ficam fora. Assim o texto de uma página não escolhe o que roda.
 - Depois de usar qualquer um desses, a resposta não abre página.
 - As anotações do agente, o resumo da conversa e os caminhos das pastas em que [um documento pode entrar](../postgres-agents.md#a-document) ficam fora desde a rodada que pode abrir a primeira página ([por quê](#o-que-a-escolha-ainda-diz)).
-- Ela não propõe nada: canal, tarefa, rotina, memória, página da wiki, documento ou ação num serviço. Pode fazer um arquivo com a própria resposta, para as mesmas pessoas. Na mensagem seguinte o agente volta a poder pedir uma ação num serviço, e o cartão [avisa que uma página pode ter sido lida](0011-conectores-remotos.md#texto-do-serviço-e-vazamento). O aviso sai do recibo, que guarda o pedido de abrir e não se ela abriu, então aparece também quando a página falhou.
+- Ela não propõe nada: canal, tarefa, rotina, memória, página da wiki, documento ou ação num serviço. Pode fazer um arquivo com a própria resposta, para as mesmas pessoas. Na mensagem seguinte o agente volta a poder pedir uma ação num serviço, e o cartão [avisa que uma página pode ter sido lida](0011-conectores-remotos.md#texto-do-serviço-e-vazamento). O aviso sai do recibo, que guarda o pedido de abrir e não se ela abriu, então aparece também quando a página falhou. Vale o mesmo depois de uma [busca](#pesquisar).
 
 A wiki e os documentos ficam fora porque uma página poderia pedir ao agente que os procurasse e repetisse na conversa, onde alguém os levaria adiante. Comparar uma página com a wiki pede duas mensagens. Se o uso mostrar que isso pesa, abre-se só para a wiki, com esta tabela na mão.
 
@@ -82,8 +84,67 @@ O servidor confere outra vez, antes de cada página, quando chega a vez de ela s
 
 Agente que já existia, novo, importado ou copiado nasce com a web desligada. Uma cópia de segurança restaurada também volta com ela desligada, como a leitura da wiki.
 
+## Pesquisar
+
+Numa busca, quem escreve o que sai é o modelo. Não há endereço da pessoa com que comparar. Por isso a regra é outra: **a busca é escrita antes de qualquer texto de fora ou da equipe entrar na resposta, é curta, e fica à mostra**.
+
+### O caminho de uma busca
+
+1. Quem administra põe a chave da instalação no serviço de busca e liga a pesquisa num agente. As duas coisas vêm desligadas, e só um agente que já abre páginas pode pesquisar.
+2. A pessoa envia a mensagem com a busca ligada (`sendMessage` com `searchWeb`). Sem isso o agente não pesquisa, e diz à pessoa como pedir.
+3. O agente escreve até três buscas de 200 caracteres, **todas na mesma rodada**. O servidor confere tudo de novo com a conexão já aberta, guarda o texto com a resposta e só então entrega o pedido.
+4. O serviço devolve até cinco resultados por busca, já com o texto de cada página. O agente vê o título, o endereço e um trecho.
+5. Para ler um resultado, ele diz o **número**. O servidor entrega o texto que veio junto com a busca. **Nenhum site é visitado**, e nem o serviço fica sabendo qual foi lido.
+
+### O que segura
+
+| Regra | O que impede |
+| --- | --- |
+| Só na resposta a uma mensagem enviada com a busca ligada | Um texto antigo da conversa que dispare buscas em qualquer mensagem |
+| Nenhuma busca depois de uma consulta, de uma página ou de outra busca | Que a wiki, um documento ou uma página ditem as palavras da próxima busca |
+| Nenhuma busca se a mensagem leva arquivos ao agente | O mesmo, com um texto escondido no arquivo que a pessoa não viu |
+| Nenhuma busca se uma mensagem que o agente leu para essa resposta foi mudada ou apagada depois | Que saia o que alguém, não só quem pediu, acabou de tirar da conversa |
+| Sem as anotações, o resumo da conversa e os nomes das pastas | Que o que o agente sabe em particular vá nas palavras |
+| O resultado se pede por número, e só os da própria resposta | Um endereço montado pelo modelo |
+| O texto vem com a busca, e nada é buscado depois | Que a escolha do que ler diga algo a quem publicou as páginas |
+| Sem link (`://` ou `www.`) nem caractere invisível na busca | Que saia algo que a pessoa não lê ao ver o texto |
+
+Conta como invisível o que o Unicode chama de controle, formato, espaço ou ignorável, e mais oito caracteres que ele põe entre as letras, marcas e símbolos e que se desenham vazios ou sem forma própria, como o U+2800. A lista está em `src/shared/agent-web-tools.ts`, e o título, o trecho e o texto de cada resultado passam por ela também.
+
+Visitar o site do resultado foi descartado. Com mil páginas publicadas, cada uma aberta diria três dígitos a quem cuida delas: em cinco, quinze dígitos por resposta, sem que a pessoa colasse nada. A busca seria a tabela de quem ataca. O preço de não visitar é ler a cópia do serviço, que pode ser antiga. O agente é avisado disso.
+
+Uma busca que falhou ou não achou nada também encerra a vez de pesquisar. Refinar pede outra mensagem. Afrouxar depois é fácil, e apertar depois quebra o uso.
+
+### Para onde vai
+
+O serviço é a [Exa](https://exa.ai), com a chave e a conta da própria instalação. Vão só as palavras da busca, quantos resultados e quanto texto de cada um. Nada diz quem pediu, qual agente ou qual conversa. A chave vai no cabeçalho, nunca no endereço, e fica selada no banco como as [chaves dos provedores de IA](../postgres-agents.md#ai-providers), presa à instalação. A página recebe só os quatro últimos caracteres. O modo pedido (`lite`) responde do índice do serviço, sem visitar as páginas naquela hora.
+
+O endereço do serviço (`api.exa.ai`) entra nos [destinos permitidos](../postgres-destinations.md). Resultado de um lugar que a equipe não permite não chega ao agente.
+
+### O que fica à mostra
+
+Embaixo da resposta vai **o texto de cada busca, como saiu**, posto pelo servidor, mesmo quando a resposta falha. Ele é escrito na transação que confere a permissão e entrega o pedido: se não dá para escrever, a busca não sai. Quando não há mensagem, o registro fica com a resposta no banco (`agent_replies.web_searches`). Se quem pediu a parou, o texto aparece só para essa pessoa, na linha que diz que ela interrompeu, até a pessoa fechar a linha, tentar de novo ou mandar outra mensagem (com os agentes em pausa, o aviso da pausa ocupa o lugar dela): a busca já tinha saído, e quem para costuma ser quem se arrependeu. Se a resposta terminou recusada por algo que mudou depois que a busca saiu, como a pesquisa desligada, o agente arquivado ou o acesso que a pessoa perdeu, ele fica só no banco: quem pediu pode já não ter direito a nada dali. Só um servidor que cai no instante entre a entrega e o fim da transação deixa uma busca sem registro. As páginas lidas entram nas páginas consultadas.
+
+Mudar ou apagar uma mensagem que o agente leu impede a busca, até com a conexão já aberta. Mudar depois que ela saiu não apaga o registro, porque numa busca não há como saber o que ainda está no texto. Apagar a mensagem que pediu apaga o registro aqui, não no serviço. Apagar outra não apaga, como não apaga a resposta que a repete.
+
+O histórico da equipe guarda quem pediu, o agente e o serviço (`web.search`), sem o texto. Pôr, trocar, conferir e tirar a chave também ficam lá.
+
+### Na página
+
+- **A chave** fica junto das conexões, só para o dono e quem administra. Ela entra num campo de senha, que se esvazia ao salvar e nunca volta preenchido. Antes de salvar, a página diz o que vai para o serviço e que ele pode guardar. Chave recusada, sem crédito, no limite e serviço fora do ar têm cada um a sua frase, e nenhuma delas salva a chave.
+- **O interruptor do agente** fica embaixo do de ler páginas. Sem uma chave que funcione, ou com a leitura desligada, ele não liga, e diz por quê. Já ligado, dá para desligar.
+- **A escolha na mensagem** aparece só quando ela chama um agente que pesquisa. Vale para um envio, e não volta sozinha: nem na mensagem seguinte, nem quando muda quem a mensagem chama, nem depois que um arquivo ao agente a tirou. Com arquivo ao agente ela fica desligada, com o motivo escrito. Ela avisa que naquela resposta o agente fica sem as anotações.
+- **Se a chave deixou de funcionar** depois que o interruptor foi ligado, a escolha continua na mensagem, porque a página de quem conversa não sabe da chave. O agente recebe o motivo e conta a quem pediu.
+
+### O que sobra
+
+- **Até 600 caracteres por resposta**, para o serviço de busca e só para ele, do que está à vista: a mensagem, as mensagens recentes da conversa, as instruções do agente, o que ele propôs ali e no que deu, e os nomes dos serviços ligados a ele. Quem convence o modelo pode ser um texto colado ali por outra pessoa, ou uma resposta anterior que leu uma página. Tudo fica à mostra, e só acontece numa mensagem com a busca ligada.
+- **Um link na resposta**, como em [qualquer outra](#o-que-o-texto-da-resposta-carrega-sozinho). Só sai algo se a pessoa clicar.
+- O popos não conta quanto a conta do serviço gastou. O limite é o da própria conta. Sem crédito, o agente diz isso.
+- Conta da Exa com os dados na União Europeia usa outro endereço, e a chave dela é recusada aqui.
+
 ## O que não faz
 
-- Pesquisar. Ainda falta decidir para onde vai o texto da busca, e quais resultados podem ser abertos sem que o endereço volte a ser escolha do modelo.
+- Escolher outro serviço de busca, ou pesquisar sem a chave da instalação.
 - Página que pede login, que só monta o texto com JavaScript, ou imagem.
-- Lembrar a página: a próxima resposta abre de novo, se a pessoa mandar o endereço.
+- Lembrar a página ou o resultado: a próxima resposta abre de novo, se a pessoa mandar o endereço ou pedir outra busca.

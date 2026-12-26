@@ -1318,7 +1318,7 @@ export class Snapshot {
       inbox: c.maybe('inbox', Inbox),
       replies: { available: agentAccess.answers, paused: at(settings.raw, 'paused') === true },
       atWork: atWorkAtOpening(postgres, conversations),
-      served: c.maybe('postgres', Served) ?? new Served(),
+      served: Served.of(json),
       agentAccess,
       firstSetup: firstSetupOf(postgres),
       arrival: arrivalOf(postgres),
@@ -2124,128 +2124,6 @@ export class WikiReview {
   }
 
   static list: Decodable<WikiReview[]> = (json) => listOf(WikiReview)(json)
-}
-
-export type AccountInit = Init<Account, 'id' | 'engine' | 'name'>
-
-export class Account {
-  readonly id: string
-  readonly engine: string
-  readonly name: string
-  readonly loggedIn: boolean | null
-  readonly detail: string | null
-
-  constructor(f: AccountInit) {
-    this.id = f.id
-    this.engine = f.engine
-    this.name = f.name
-    this.loggedIn = f.loggedIn ?? null
-    this.detail = f.detail ?? null
-  }
-
-  copy(p: Partial<AccountInit> = {}): Account {
-    return new Account({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): Account {
-    const c = keyed(json, true)
-    return new Account({ id: c.need('id', Decodable.string), engine: c.need('engine', Decodable.string), name: c.need('name', Decodable.string), loggedIn: c.bool('loggedIn'), detail: c.str('detail') })
-  }
-
-  static list: Decodable<Account[]> = (json) => listOf(Account)(json)
-}
-
-export type LoginScreenInit = Init<LoginScreen, 'id' | 'engine' | 'lines' | 'state'>
-
-/**
- * A harness's sign-in running in the server's own terminal (loginEngine with screen): its screen as
- * text, the page to open and the code to type there.
- */
-export class LoginScreen {
-  readonly id: string
-  readonly engine: string
-  readonly account: string | null
-  readonly lines: string[]
-  readonly url: string | null
-  readonly code: string | null
-  readonly hint: string | null
-  /** running, done, failed, cancelled */
-  readonly state: string
-  readonly error: string | null
-
-  constructor(f: LoginScreenInit) {
-    this.id = f.id
-    this.engine = f.engine
-    this.account = f.account ?? null
-    this.lines = f.lines
-    this.url = f.url ?? null
-    this.code = f.code ?? null
-    this.hint = f.hint ?? null
-    this.state = f.state
-    this.error = f.error ?? null
-  }
-
-  copy(p: Partial<LoginScreenInit> = {}): LoginScreen {
-    return new LoginScreen({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): LoginScreen {
-    const c = keyed(json, true)
-    return new LoginScreen({
-      id: c.need('id', Decodable.string),
-      engine: c.need('engine', Decodable.string),
-      account: c.str('account'),
-      lines: c.need('lines', listOf(Decodable.string)),
-      url: c.str('url'),
-      code: c.str('code'),
-      hint: c.str('hint'),
-      state: c.need('state', Decodable.string),
-      error: c.str('error'),
-    })
-  }
-
-  static list: Decodable<LoginScreen[]> = (json) => listOf(LoginScreen)(json)
-}
-
-export type EngineStatusInit = Init<EngineStatus>
-
-export class EngineStatus {
-  readonly installed: boolean | null
-  readonly loggedIn: boolean | null
-  readonly version: string | null
-  readonly account: string | null
-  readonly warning: string | null
-
-  constructor(f: EngineStatusInit = {}) {
-    this.installed = f.installed ?? null
-    this.loggedIn = f.loggedIn ?? null
-    this.version = f.version ?? null
-    this.account = f.account ?? null
-    this.warning = f.warning ?? null
-  }
-
-  copy(p: Partial<EngineStatusInit> = {}): EngineStatus {
-    return new EngineStatus({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): EngineStatus {
-    const c = keyed(json, true)
-    return new EngineStatus({ installed: c.bool('installed'), loggedIn: c.bool('loggedIn'), version: c.str('version'), account: c.str('account'), warning: c.str('warning') })
-  }
-
-  static list: Decodable<EngineStatus[]> = (json) => listOf(EngineStatus)(json)
 }
 
 // Percent-encoding, as Foundation's addingPercentEncoding(withAllowedCharacters:).

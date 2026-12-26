@@ -240,7 +240,7 @@ describe("the app's window", () => {
     expect(off).toHaveBeenCalledOnce();
   });
 
-  it("says whether it closed since the camera to a server's own page, and to nothing else", () => {
+  it("says whether it closed since the camera to a server's own page, and never a no to another", () => {
     fake.closedSince = true;
     const askedBy = (url: string): unknown => {
       const mainFrame = { url };
@@ -250,9 +250,9 @@ describe("the app's window", () => {
       });
     };
     expect(askedBy("https://ana.example.com/")).toBeTruthy();
-    expect(askedBy("https://elsewhere.example.com/")).toBeFalsy();
     fake.closedSince = false;
     expect(askedBy("https://ana.example.com/")).toBeFalsy();
+    expect(askedBy("https://elsewhere.example.com/")).toBeTruthy();
   });
 
   it("lets a server's page ask that, and says nothing of it unasked", async () => {

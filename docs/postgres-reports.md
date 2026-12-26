@@ -9,7 +9,7 @@ All four views use the same [visibility checks](../src/core/postgres/operations-
 - In a channel, the reader must be able to read both the request and any answer. Only the owner can see history before the first invitation.
 - A closed channel requires current membership, even for the owner. New members see attempts after their entry. For messages in the same millisecond, the saved sequence decides. If the sequence is missing, the server excludes ties. A reader who kept access when the channel closed keeps that history.
 - Only the participant sees a DM with its agent. Private conversations between two people never contribute.
-- Only the requester sees attempts without an answer and decisions on their own proposals. A published answer in a shared channel can count for another reader. That reader cannot see the requester’s decision.
+- Only the requester sees attempts without an answer and decisions on their own proposals. A routine's run [with nothing new](postgres-routines.md#a-run-with-nothing-new) also counts for whoever else reads its request, which says so. A published answer in a shared channel can count for another reader. That reader cannot see the requester’s decision.
 - After a removal or demotion commits, the next call uses the new access. A page already returned may still reflect the earlier snapshot.
 
 Each completed attempt counts separately, including retries and continuations. The time is `agent_replies.finished_at`, in milliseconds. Pending and running attempts stay out. Calendar boundaries use the server’s local time zone.
