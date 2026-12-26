@@ -19116,6 +19116,31 @@ button.agent-card__now:hover {
   .phead__actions {
     flex-wrap: wrap;
   }
+  /* The menu's button stays over the page's top, so the tabs stop below it, and a band of the page's
+     own color hides what scrolls by beside it. In a hub and in Leve, a page starts below the button. */
+  .main > .page > .page__scroll:has(> .page-body > .tabs) {
+    --under-menu: calc(env(safe-area-inset-top) + 48px);
+    scroll-padding-top: var(--under-menu);
+  }
+  .main > .page > .page__scroll:has(> .page-body > .tabs)::before {
+    content: '';
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    height: var(--under-menu);
+    margin-bottom: calc(-1 * var(--under-menu));
+    background: var(--panel);
+  }
+  .main > .page > .page__scroll > .page-body > .tabs {
+    top: var(--under-menu);
+  }
+}
+/* Four tabs side by side on the narrowest phones. */
+@media (max-width: 360px) {
+  .page-body > .tabs button {
+    padding-inline: 7px;
+  }
 }
 
 /* A small panel under its button (the look of an agent, the "always allow" rules). */
