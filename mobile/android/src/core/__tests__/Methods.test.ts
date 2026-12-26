@@ -318,6 +318,17 @@ it('the iPhone hears that the invites or the people changed', () => {
   expect(store).toMatch(/case \.people\(let list, let gone\):\s+people = list\s+peopleRevision \+= 1/)
 })
 
+// Android's are run (Store.test.ts and Asked.test.ts).
+it.each([
+  ['Store.swift', 'neither how it ended nor its refusal reaches the next session',
+    /func dismiss\(_ q: Question\) async throws -> Bool \{\s+let visit = visit\s+do \{ try await request\(\.cancelQuestion\(q\)\) \} catch \{\s+guard visit == self\.visit else \{ return false \}\s+throw error\s+\}\s+guard visit == self\.visit else \{ return false \}\s+inboxBook\.dismissed\(q\.id\)/],
+  ['Today.swift', 'signed out, no card waits for it', /\.onChange\(of: store\.phase\) \{ if \$1 == \.signedOut \{ busy = nil \} \}/],
+  ['Today.swift', 'and its end lets go of no card of the next session', /guard try await store\.dismiss\(q\) else \{ return \} \} catch \{ store\.problem = error\.localizedDescription \}\s+busy = nil/],
+  ['People.swift', 'nor closes its sheet', /if try await store\.dismiss\(question\) \{ dismiss\(\) \}/],
+])('a question dismissed before signing out, on the iPhone (%s): %s', (file, _what, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
 // The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's
 // test/postgres-mobile-preferences.test.ts). The iPhone's isn't, so what it writes in the call is read here.
 const PREFERENCES = {

@@ -85,8 +85,7 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
     setBusy(true);
     store.launch(async () => {
       try {
-        await store.dismissQuestion(question);
-        onDismiss();
+        if (await store.dismissQuestion(question)) onDismiss();
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
         setProblem(e.why);
