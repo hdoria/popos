@@ -735,9 +735,20 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     }
     const restore = (): void => { el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - back.offset }
     restore()
-    // Chromium replaces content-visibility estimates during the next layout. Its own scroll
-    // anchoring runs after the first frame and can move the saved row a second time.
-    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(restore) })
+    // Chromium replaces content-visibility estimates a few frames later: a row above that takes its real
+    // height pushes this one down, and scroll anchoring can move it too. Held until they are done.
+    let left = 10
+    const hold = (): void => {
+      if (!row.isConnected) {
+        return
+      }
+      restore()
+      left -= 1
+      if (left > 0) {
+        frame = requestAnimationFrame(hold)
+      }
+    }
+    let frame = requestAnimationFrame(hold)
     const cancel = (): void => cancelAnimationFrame(frame)
     el.addEventListener('wheel', cancel, { once: true, passive: true })
     el.addEventListener('pointerdown', cancel, { once: true })
