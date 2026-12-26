@@ -199,7 +199,7 @@ struct RootView: View {
                 }
             }
             if let title = env["TUCANO_WIKI"] { paths[tab].append(Route.wiki(title)) }
-            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "wikiSources": .wikiSources, "people": .people]
+            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "aiAccounts": .aiAccounts, "wikiSources": .wikiSources, "people": .people]
             if let r = env["TUCANO_ROUTE"].flatMap({ routes[$0] }) { paths[tab].append(r) }
             // A problem to show (the banner over sheets), and a notification tapped, after a few seconds.
             if let p = env["TUCANO_PROBLEM"] { Task { try? await Task.sleep(nanoseconds: 4_000_000_000); store.problem = p } }
@@ -304,6 +304,8 @@ struct RootView: View {
         case .usage: UsageScreen()
         case .wikiReview: WikiReviewScreen()
         case .advanced: AdvancedScreen()
+        case .aiAccounts: AiAccountsScreen()
+        case .aiAccount(let id): AiAccountScreen(id: id)
         case .people: PeopleScreen()
         case .computers: ComputersScreen()
         case .wikiSources: WikiSourcesScreen()
@@ -372,6 +374,8 @@ struct MoreScreen: View {
                     link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.library.active.count)")
                     let approvals = store.pendingApprovals.count + store.proposals().count
                     link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", approvals == 0 ? "" : String(localized: "\(approvals) esperando"))
+                    // From when they ran the installation: only there does anyone connect one.
+                    if store.aiReach == .own, let mine = store.ai?.accounts, !mine.isEmpty { link(.aiAccounts, String(localized: "Suas assinaturas"), "sparkles", "\(mine.count)") }
                 }
                 // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.
                 if store.isAdmin {
@@ -381,10 +385,13 @@ struct MoreScreen: View {
                             if store.managesConnections {
                                 link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
                             }
+                            if store.aiReach == .installation {
+                                link(.aiAccounts, String(localized: "Contas de IA"), "sparkles", store.ai.map { "\($0.accounts.count + $0.keys.count)" } ?? "")
+                            }
                             link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")
                             if store.managesComputers { link(.computers, String(localized: "Computador dos agentes"), "desktopcomputer", "") }
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
-                            if AdvancedSections(store).any { link(.advanced, String(localized: "Contas e integrações"), "key.fill", "") }
+                            if AdvancedSections(store).any { link(.advanced, String(localized: "Integrações"), "key.fill", "") }
                         }
                         group {
                             Toggle(isOn: Binding(get: { store.paused }, set: { on in Task { await store.setPaused(on) } })) {
@@ -455,6 +462,8 @@ struct MoreScreen: View {
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
         }
         .background(Theme.bg)
+        // Only the list says whether there is a link to it here.
+        .onAppear { if store.aiUnread { Task { await store.readAi() } } }
         .navigationTitle("Você")
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $editingMe) { NameSheet() }

@@ -36,6 +36,12 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
   const [full, setFull] = useState(false)
   const [editingMe, setEditingMe] = useState(false)
 
+  // The tab stays alive when another is in front. Only the list says whether there is a link to it here.
+  const shown = nav.tab === 3 && nav.current.length === 0
+  useEffect(() => {
+    if (shown && store.aiUnread) store.launch(() => store.readAi())
+  }, [shown, store])
+
   const out = Icons.AutoMirrored.Rounded.OpenInNew
   const approvals = store.pendingApprovals.length + store.proposals().length
 
@@ -64,6 +70,10 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
           />
           <Link title={t('Skills')} icon={Icons.AutoFixHigh} detail={`${store.library.active.length}`} onClick={() => nav.open(Route.Skills)} />
           <Link title={t('Aprovações')} icon={Icons.VerifiedUser} detail={approvals === 0 ? '' : t('%lld esperando', approvals)} onClick={() => nav.open(Route.Approvals)} />
+          {/* From when they ran the installation: only there does anyone connect one. */}
+          {store.aiReach === 'own' && store.ai !== null && store.ai.accounts.length > 0 ? (
+            <Link title={t('Suas assinaturas')} icon={Icons.AutoAwesome} detail={`${store.ai.accounts.length}`} onClick={() => nav.open(Route.AiAccounts)} />
+          ) : null}
         </Group>
         {/* The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'. */}
         {store.isAdmin ? (
@@ -78,10 +88,18 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
                   onClick={() => nav.open(Route.Connectors)}
                 />
               ) : null}
+              {store.aiReach === 'installation' ? (
+                <Link
+                  title={t('Contas de IA')}
+                  icon={Icons.AutoAwesome}
+                  detail={store.ai === null ? '' : `${store.ai.accounts.length + store.ai.keys.length}`}
+                  onClick={() => nav.open(Route.AiAccounts)}
+                />
+              ) : null}
               <Link title={t('Mudanças na wiki')} icon={Icons.Inbox} detail="" onClick={() => nav.open(Route.WikiChanges)} />
               {store.managesComputers ? <Link title={t('Computador dos agentes')} icon={Icons.DesktopWindows} detail="" onClick={() => nav.open(Route.Computers)} /> : null}
               <Link title={t('Uso')} icon={Icons.BarChart} detail="" onClick={() => nav.open(Route.Usage)} />
-              {advancedSections(store).any ? <Link title={t('Contas e integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}
+              {advancedSections(store).any ? <Link title={t('Integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}
             </Group>
             <Group>
               <YouToggle

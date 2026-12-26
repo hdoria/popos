@@ -91,9 +91,9 @@ public struct Connections: Decodable, Equatable, Sendable {
     public func find(_ id: String) -> Connection? { list.first { $0.id == id } }
 }
 
-/// What is under way with the services: one read at a time, and one change at a time to each thing. It starts over
-/// with each session and each time the right to them is lost: an answer to something older is let go, and holds
-/// nothing back.
+/// What is under way with the services, or with the AI accounts: one read at a time, and one change at a time to each
+/// thing. It starts over with each session and each time the right to them is lost: an answer to something older is
+/// let go, and holds nothing back.
 public struct ConnectionWork: Sendable {
     public private(set) var session = 0
     private var reads = Reread()

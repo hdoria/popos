@@ -818,7 +818,8 @@ enum Route: Hashable {
     case wikiHistory(String)
     case connector(String)
     case skill(String)
-    case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, advanced, people, computers
+    case aiAccount(String)
+    case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, advanced, aiAccounts, people, computers
 
     /// A conversation or a thread: their own bottom (the composer), no tab bar.
     var isConversation: Bool {

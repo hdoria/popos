@@ -104,7 +104,7 @@ export type YouSectionOptions = { header?: string | null; footer?: string | null
  *
  *     <YouList>
  *       {youSection(<YouToggle … />)}
- *       {youSection({ header: t('Contas'), footer: … }, <>…rows…</>)}
+ *       {youSection({ header: t('Time'), footer: … }, <>…rows…</>)}
  *     </YouList>
  */
 export function youSection(content: ReactNode): ReactNode
@@ -608,7 +608,7 @@ export function YouSearchField({
   )
 }
 
-/** A small round button on a row ("Entrar", "Testar"), the iPhone's bordered small one. */
+/** A small round button on a row ("Conectar", "Trocar"), the iPhone's bordered small one. */
 export function YouSmallButton({ title, enabled = true, icon = null, color, onClick }: { title: string; enabled?: boolean; icon?: IconName | null; color?: Color; onClick: () => void }) {
   const T = useTheme()
   return <PillButton title={title} icon={icon} fill={T.chip} text={enabled ? (color ?? T.actionText) : T.text3} enabled={enabled} onClick={onClick} />
