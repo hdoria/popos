@@ -46,7 +46,8 @@ import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../co
 import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
 import type { MemoryShelf } from '../core/AgentMemories'
-import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
+import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, newAgent } from '../core/AgentForm'
+import { AgentReleases } from '../core/AgentRelease'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
@@ -189,6 +190,10 @@ export class Store {
       this.pushJob?.abort()
       this.registeredToken = null
       this.s.inbox = null
+      this.s.agentAccess = new AgentAccess()
+      this.lostCreation = null
+      this.sessions++
+      this.agentReleases.forget()
       this.s.approvals = []
       this.s.agents = []
       this.s.conversations = []
@@ -644,6 +649,7 @@ export class Store {
         break
       case 'agentAccess':
         this.s.agentAccess = e.access
+        if (!e.access.manage) this.leaveTests()
         this.replyBook.available(e.access.answers)
         this.changed()
         this.loadOpenReplies()
@@ -1118,19 +1124,39 @@ export class Store {
   get draftsAgents(): boolean { return this.managesAgents && this.s.agentAccess.answers && this.serves('draftAgent') }
   /** What may be done to this agent: its form, bringing it back, or nothing. */
   offers(a: Agent): 'edit' | 'restore' | null { return this.managesAgents ? this.s.agentAccess.offers(a) : null }
+  /** A new agent may start in test, seen only by who manages agents. */
+  get testsAgents(): boolean { return this.managesAgents && this.serves('releaseAgent') && this.s.agentAccess.testsFirst(this.me, this.people) }
+  private readonly agentReleases = new AgentReleases(this, () => this.changed())
+  /** May give this agent in test to the team. */
+  releases(a: Agent): boolean { return this.serves('releaseAgent') && this.s.agentAccess.releases(a) }
+  releasing(id: string): boolean { return this.agentReleases.going(id) }
+  /** True once the team has it; false when there is nothing to say. */
+  releaseAgent(id: string): Promise<boolean> { return this.agentReleases.release(id) }
+  /** Agents in test go with the right to manage agents, and the conversations with them too. The server sends no news of it. */
+  private leaveTests(): void {
+    const tested = new Set(this.agents.filter(inTest).map((a) => a.id))
+    if (tested.size === 0) return
+    for (const c of this.conversations) if (!c.isChannel && tested.has(c.name)) this.apply({ kind: 'conversationRemoved', id: c.id })
+    this.agents = this.agents.filter((a) => !tested.has(a.id))
+  }
   editsChannel(c: Conversation): boolean { return editsChannel(c, this.you, this.people) }
   /**
    * Makes the agent and puts it in its channels: its id, or null when this person doesn't see it.
    * Made, it stays, even when a channel doesn't take it.
    */
-  async createAgent(f: AgentFields, handleTyped: boolean): Promise<string | null> {
+  async createAgent(form: AgentFields, handleTyped: boolean): Promise<string | null> {
+    const { sessions } = this
+    const f = { ...form, testing: form.testing && this.testsAgents }
     const id = await this.makeAgent(f, handleTyped)
-    if (this.agent(id) === null) await this.reload()
+    if (this.agent(id) === null && sessions === this.sessions) await this.reload()
+    if (sessions !== this.sessions) return null
     if (this.agent(id) === null) {
       // The server would leave it out of the channels too, and say nothing.
       this.problem = t('%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.', f.name.trim())
       return null
     }
+    if (inTest(this.agent(id)!)) return id
+    if (f.testing) this.problem = t('%@ já está disponível para a equipe.', f.name.trim())
     const left: string[] = []
     for (const c of channelChanges(id, newAgent, f, this.conversations)) {
       try { await this.setMembers(c.id, c.agentIds) } catch { left.push(`#${this.conversation(c.id)?.name ?? ''}`) }
@@ -1139,6 +1165,8 @@ export class Store {
     return id
   }
   private lostCreation: LostCreation | null = null
+  /** Goes up when this phone is signed out: what was asked before says nothing after. */
+  private sessions = 0
   /** The agent with this name that a creation made though its answer never came. */
   madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
   /** Makes the agent; asked again after an answer that never came, goes on with the one it made. */
@@ -1149,14 +1177,19 @@ export class Store {
     if (lost !== null && made !== null) {
       const p = changes(made.id, { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }, f)
       if (p !== null) await this.request('updateAgent', p)
+      if (lost.asked.testing && !f.testing) {
+        await this.request('releaseAgent', { id: made.id })
+        await this.reload()
+      }
       this.lostCreation = null
       return made.id
     }
+    const { sessions } = this
     const before = new Set(this.agents.map((a) => a.id))
     try {
       return (await this.request('createAgent', creation(f, handleTyped), Agent)).id
     } catch (e) {
-      if (e instanceof Refusal && e.offline) this.lostCreation = { asked: f, before }
+      if (e instanceof Refusal && e.offline && sessions === this.sessions) this.lostCreation = { asked: f, before }
       throw e
     }
   }

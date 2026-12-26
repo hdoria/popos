@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, Text, View, useWindowDimensio
 import { Image } from 'expo-image';
 import { Refusal, useStore } from '../app/Store';
 import {
-  type AgentFields, AgentLimits, JobDraft, agentFields, askDraft, clip, dropDraft, formProblem, handleFrom, inTest, newAgent, openForm, overwrites, savesForm, takeDraft, withAvatar, withColor,
+  type AgentFields, AgentLimits, JobDraft, agentFields, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, openForm, overwrites, readsWiki, savesForm, takeDraft, wikiKnown, withAvatar, withColor, withWiki,
 } from '../core/AgentForm';
 import { type AiEntry, type AiNote, type AiOptions, choiceKey } from '../core/AiOptions';
 import { at, deepEqual, obj, plain, type Agent, type JSON } from '../core/Models';
@@ -14,6 +14,7 @@ import { Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Confirm, Notice, Sheet } from '../ui/Scaffolds';
 import { Theme, alpha, body, useTheme, type Color } from '../ui/Theme';
+import { TestFirst } from './AgentTest';
 import { FormButton, FormColumn, FormField, FormPicker, FormSection, FormSheet, FormToggle, rememberHaptics } from './TeamKit';
 
 /** The team's colors, each by its name. */
@@ -83,7 +84,7 @@ export function AgentEditor({
   const T = useTheme();
   const haptics = rememberHaptics();
 
-  const [was] = useState<AgentFields>(() => (existing === null ? newAgent : agentFields(existing, store.conversations))); // as it opened, to know what changed
+  const [was] = useState<AgentFields>(() => (existing === null ? firstAsked : agentFields(existing, store.conversations))); // as it opened, to know what changed
   const [form, setForm] = useState(() => openForm(was));
   const { fields: f, draft } = form;
   const drafting = form.asked !== null;
@@ -98,6 +99,7 @@ export function AgentEditor({
   const [archiving, setArchiving] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const alive = useRef(true);
+  const sending = useRef(false); // at once, before the next drawing: two quick taps save it once
 
   const writeDraft = () => {
     if (drafting || !JobDraft.takes(job)) return;
@@ -119,6 +121,12 @@ export function AgentEditor({
     if (store.draftsAgents) writeDraft();
     return () => { alive.current = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Who may no longer do this, or was signed out, stops seeing the form.
+  const allowed = existing === null ? store.managesAgents : store.offers(existing) === 'edit';
+  useEffect(() => {
+    if (!allowed) onDismiss();
+  }, [allowed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Without them the model stays as it is: the rest of the form doesn't wait.
   useEffect(() => {
@@ -148,27 +156,32 @@ export function AgentEditor({
     : wrong === 'handle-taken' ? t('@%@ já existe.', f.handle)
     : t('Escolha um apelido com 2 a 32 letras minúsculas, números, - ou _.');
   const canSave = savesForm(form, was, id, store.agents);
-  const testing = existing !== null && inTest(existing);
+  const testing = existing === null ? store.testsAgents && f.testing : inTest(existing);
 
   const save = (replace = false) => {
     if (!replace && existing !== null && overwrites(was, f, existing)) {
       setReplacing(true);
       return;
     }
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     store.launch(async () => {
       try {
         let made: string | null = null;
         if (existing === null) made = await store.createAgent(f, handleTyped);
         else await store.updateAgent(existing, was, f);
+        // Closed meanwhile: the person stays where they are.
+        if (!alive.current) return;
         haptics.success();
-        setBusy(false);
         onDismiss();
         if (existing === null) created(made);
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
-        setBusy(false);
         setError(e.why);
+      } finally {
+        sending.current = false;
+        setBusy(false);
       }
     });
   };
@@ -181,6 +194,8 @@ export function AgentEditor({
     ? store.conversations.filter((c) => store.editsChannel(c)).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))
     : [];
   const drafts = existing === null && store.draftsAgents;
+  // Everything the form has open goes with it.
+  if (!allowed) return null;
   const needed = draft?.access.map((a) => needs(a.kind, a.what)) ?? [];
 
   return (
@@ -299,18 +314,25 @@ export function AgentEditor({
               <Text style={[body(15), { color: T.text2, paddingVertical: 12 }]}>{t('Não consegui carregar os modelos. O agente continua com o que tem.')}</Text>
             </FormSection>
           ) : null}
-          {existing !== null && store.isAdmin ? (
-            <FormSection header={t('O que pode usar')}>
-              <FormToggle title={t('Abrir páginas da web')} checked={f.web} onChange={(web) => set({ web })} />
+          {store.serves('wiki') || (existing !== null && store.isAdmin) ? (
+            <FormSection
+              header={t('O que pode usar')}
+              footer={store.serves('wiki') && !wikiKnown(f) ? t('O app não conhece a escolha atual deste agente sobre a wiki. Ela fica como está até você mudar aqui.') : null}
+            >
+              {store.serves('wiki') ? (
+                <FormToggle title={t('Permitir que este agente consulte a wiki da equipe pelo serviço de IA')} checked={readsWiki(f)} onChange={(on) => setForm((s) => ({ ...s, fields: withWiki(s.fields, was, on) }))} />
+              ) : null}
+              {existing !== null && store.isAdmin ? <FormToggle title={t('Abrir páginas da web')} checked={f.web} onChange={(web) => set({ web })} /> : null}
             </FormSection>
           ) : null}
+          {existing === null && store.testsAgents ? <TestFirst testing={f.testing} onChange={(on) => set({ testing: on })} /> : null}
           {channels.length > 0 ? (
-            <FormSection header={t('Canais')} footer={testing ? t('Este agente está em teste. Ele só entra em canais depois de liberado para o time, na página do agente no computador.') : null}>
+            <FormSection header={t('Canais')} footer={testing ? t('Este agente está em teste. Ele só entra em canais depois de liberado para a equipe.') : null}>
               {channels.map((c) => (
                 <FormToggle
                   key={c.id}
                   title={`# ${c.name}`}
-                  checked={f.channels.has(c.id)}
+                  checked={!testing && f.channels.has(c.id)}
                   enabled={!testing}
                   onChange={(on: boolean) => { const channels = new Set(f.channels); if (on) channels.add(c.id); else channels.delete(c.id); set({ channels }); }}
                 />

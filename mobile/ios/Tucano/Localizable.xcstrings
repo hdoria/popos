@@ -1157,18 +1157,162 @@
         }
       }
     },
-    "Este agente está em teste. Ele só entra em canais depois de liberado para o time, na página do agente no computador.": {
+    "Este agente está em teste. Ele só entra em canais depois de liberado para a equipe.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This agent is in test. It only joins channels once released to the team, on its page on the computer."
+            "value": "This agent is in test. It only joins channels once released to the team."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Este agente está em teste. Ele só entra em canais depois de liberado para o time, na página do agente no computador."
+            "value": "Este agente está em teste. Ele só entra em canais depois de liberado para a equipe."
+          }
+        }
+      }
+    },
+    "Em teste": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In test"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em teste"
+          }
+        }
+      }
+    },
+    "Em teste. Só quem gerencia agentes vê %@, e só em conversa privada.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In test. Only people who manage agents see %@, and only in private conversations."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em teste. Só quem gerencia agentes vê %@, e só em conversa privada."
+          }
+        }
+      }
+    },
+    "Até ser liberado, não lê o que está aberto a todos os agentes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until its release, it can't read what is open to every agent."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Até ser liberado, não lê o que está aberto a todos os agentes."
+          }
+        }
+      }
+    },
+    "Liberar para a equipe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to the team"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Liberar para a equipe"
+          }
+        }
+      }
+    },
+    "%@ já está disponível para a equipe.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is now available to the team."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ já está disponível para a equipe."
+          }
+        }
+      }
+    },
+    "Testar antes de liberar para a equipe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test it before releasing it to the team"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Testar antes de liberar para a equipe"
+          }
+        }
+      }
+    },
+    "Até você liberar, só quem gerencia agentes vê este agente, e ele não lê o que está aberto a todos os agentes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until you release it, only people who manage agents see it, and it can't read what is open to every agent."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Até você liberar, só quem gerencia agentes vê este agente, e ele não lê o que está aberto a todos os agentes."
+          }
+        }
+      }
+    },
+    "Permitir que este agente consulte a wiki da equipe pelo serviço de IA": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let this agent consult the team wiki through the AI service"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permitir que este agente consulte a wiki da equipe pelo serviço de IA"
+          }
+        }
+      }
+    },
+    "O app não conhece a escolha atual deste agente sobre a wiki. Ela fica como está até você mudar aqui.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app doesn't know this agent's current wiki choice. It stays as it is until you change it here."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O app não conhece a escolha atual deste agente sobre a wiki. Ela fica como está até você mudar aqui."
           }
         }
       }

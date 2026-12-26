@@ -218,7 +218,7 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
             case 'you':
               return <YouStep back={back} step={dot('you')} of={dots} next={next} />;
             case 'firstAgent':
-              return <FirstAgentFlow done={finish} />;
+              return <FirstAgentFlow done={finish} gone={() => { if (store.phase !== 'signedOut') finish(); }} />;
             case 'team':
               return <TeamStep step={dot('team')} of={dots} done={finish} />;
           }

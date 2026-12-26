@@ -2,9 +2,9 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import type { Server } from '../../app/Servers'
 import { Refusal, Store } from '../../app/Store'
 import { AgentAccess } from '../AgentAccess'
-import { type AgentFields, agentFields, newAgent } from '../AgentForm'
+import { type AgentFields, agentFields, firstAsked, newAgent } from '../AgentForm'
 import { Link } from '../Link'
-import { Agent, type JSON, Snapshot } from '../Models'
+import { Agent, type JSON, Person, Snapshot } from '../Models'
 import { Event } from '../Wire'
 
 const { call } = vi.hoisted(() => ({ call: vi.fn() }))
@@ -12,6 +12,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => [x, ...args].join('|') }))
 vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null } }))
 vi.mock('../../app/Offline', () => ({
+  eraseOffline: () => {},
   Offline: class {
     pending = []
     chatPins = () => new Set<string>()
@@ -19,6 +20,7 @@ vi.mock('../../app/Offline', () => ({
     muted = () => []
     recent = () => null
     cache() {}
+    reset() {}
   },
 }))
 vi.mock('../Link', () => ({
@@ -194,4 +196,93 @@ test('news about the AI services makes the models be read again', async () => {
   const before = store.aiRevision
   ;(store as unknown as { apply(e: Event | null): void }).apply(Event.decode({ type: 'ai' }))
   expect(store.aiRevision).toBe(before + 1)
+})
+
+const TESTS = [...ALL, 'releaseAgent']
+const hear = (store: Store, json: JSON) => (store as unknown as { apply(e: Event | null): void }).apply(Event.decode(json))
+
+test('starting in test is offered as on the page: to who manages agents, sees them all and has someone here to keep it from', async () => {
+  const me = (f: object = {}) => new Person({ id: 'me', role: 'member', ...f })
+  const access = new AgentAccess(true)
+  const owner = new Person({ id: 'o', role: 'owner' })
+  expect(access.testsFirst(me(), [owner, me()])).toBe(true)
+  expect(access.testsFirst(owner, [owner])).toBe(false)
+  expect(access.testsFirst(me({ limited: true }), [owner, me()])).toBe(false)
+  expect(new AgentAccess().testsFirst(me(), [owner, me()])).toBe(false)
+  // Not before the app knows who this person is.
+  expect(access.testsFirst(null, [owner, me()])).toBe(false)
+  expect((await open(team(manager, TESTS))).store.testsAgents).toBe(true)
+  expect((await open(team(manager))).store.testsAgents).toBe(false)
+})
+
+test('an agent in test goes to the team by who manages agents, on a server that takes it', async () => {
+  const agent = (f: object) => Agent.decode({ id: 'a', testing: true, ...f })
+  const access = new AgentAccess(true)
+  expect([{}, { archived: true }, { archived: true, deleted: true }, { testing: false }].map((f) => access.releases(agent(f)))).toEqual([true, false, false, false])
+  expect(new AgentAccess().releases(agent({}))).toBe(false)
+  const { store, sent } = await open(joined({ id: 't', name: 'Teo', testing: true }, team(manager, TESTS)))
+  expect(store.releases(store.agent('t')!)).toBe(true)
+  expect(await store.releaseAgent('t')).toBe(true)
+  expect(sent).toEqual([['releaseAgent', { id: 't' }]])
+  const { store: older } = await open(joined({ id: 't', name: 'Teo', testing: true }))
+  expect(older.releases(older.agent('t')!)).toBe(false)
+})
+
+test('an agent made in test says so, and is asked into no channel', async () => {
+  const made = { id: 'novo', name: 'Ana', testing: true }
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: () => made }, joined(made, team(manager, TESTS)))
+  const f: AgentFields = { ...firstAsked, name: 'Ana', wiki: 'read', channels: new Set(['c2']) }
+  expect(await store.createAgent(f, false)).toBe('novo')
+  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '', wiki: 'read', testing: true }]])
+})
+
+test('where test is not offered, the agent is made for the team', async () => {
+  const { store, sent } = await open(team(manager), { createAgent: () => ({ id: 'novo', name: 'Ana' }) }, joined({ id: 'novo', name: 'Ana' }))
+  await store.createAgent({ ...firstAsked, name: 'Ana' }, false)
+  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '' }]])
+})
+
+test('asked again without the test after an answer that never came, the agent goes to the team', async () => {
+  const made = { id: 'novo', name: 'Ana', instructions: '', testing: true }
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: () => { throw new Error('offline') } }, joined(made, team(manager, TESTS)))
+  const f: AgentFields = { ...firstAsked, name: 'Ana' }
+  await expect(store.createAgent(f, false)).rejects.toMatchObject({ offline: true })
+  expect(await store.createAgent({ ...f, testing: false }, false)).toBe('novo')
+  expect(sent.slice(1)).toEqual([['releaseAgent', { id: 'novo' }]])
+})
+
+test('asked again in test when it was already made for the team, that is said', async () => {
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: () => { throw new Error('offline') } }, joined({ id: 'novo', name: 'Ana', instructions: '' }, team(manager, TESTS)))
+  await expect(store.createAgent({ ...newAgent, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
+  expect(await store.createAgent({ ...firstAsked, name: 'Ana' }, false)).toBe('novo')
+  expect(sent.map(([method]) => method)).toEqual(['createAgent'])
+  expect(store.problem).toBe('%@ já está disponível para a equipe.|Ana')
+})
+
+test('who stops managing agents loses the ones in test, and the conversation with them', async () => {
+  const seen = joined({ id: 't', name: 'Teo', testing: true }, team(manager, TESTS))
+  const dm = team(manager, TESTS).conversations[0].copy({ id: 'dm', kind: 'dm', name: 't', members: [] })
+  const { store } = await open({ ...seen, conversations: [...seen.conversations, dm] } as Snapshot)
+  hear(store, { type: 'agent_access', access: { service: 'available', manage: true } })
+  expect([store.agent('t') !== null, store.conversation('dm') !== null]).toEqual([true, true])
+  hear(store, { type: 'agent_access', access: { service: 'available', manage: false } })
+  expect(store.agents.map((a) => a.id)).toEqual(['a1'])
+  expect(store.conversations.map((c) => c.id)).toEqual(['c1', 'c2'])
+})
+
+test('signed out, nothing of making agents stays: not the right, nor an answer still on its way', async () => {
+  let answer = (_: JSON) => {}
+  let calls = 0
+  const { store } = await open(team(manager, TESTS), { createAgent: () => { if (calls++ === 0) throw new Error('offline'); return new Promise((done) => { answer = done }) as unknown as JSON } })
+  await expect(store.createAgent({ ...firstAsked, name: 'Ana' }, false)).rejects.toMatchObject({ offline: true })
+  const late = store.createAgent({ ...firstAsked, name: 'Bia' }, false)
+  await vi.waitFor(() => expect(calls).toBe(2))
+  store.phase = 'signedOut'
+  expect([store.managesAgents, store.testsAgents]).toEqual([false, false])
+  answer({ id: 'novo', name: 'Bia' })
+  expect(await late).toBeNull()
+  expect(store.problem).toBeNull()
+  // Someone else's agent with that name isn't the one the last session asked for.
+  store.agents = [Agent.decode({ id: 'x', name: 'Ana', instructions: '' })]
+  expect(store.madeBefore('Ana')).toBeNull()
 })

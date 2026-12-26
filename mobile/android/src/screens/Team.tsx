@@ -16,6 +16,7 @@ import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { delay } from '../core/L';
 import { Author, at, obj, plain, type Agent, type Connector, type Routine } from '../core/Models';
+import { shownInTest } from '../core/AgentForm';
 import { decodeChoice, modelOf } from '../core/AiOptions';
 import aiCatalog from '../generated/ai-catalog.json';
 import { AgentFace } from '../ui/Components';
@@ -28,6 +29,7 @@ import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AgentEditor } from './AgentEditor';
 import { AgentMemoriesOf } from './AgentMemories';
+import { AgentInTest, TestBadge } from './AgentTest';
 import { BrowserCard, ComputerCard } from './AgentPanels';
 import { startsInvites } from './Invites';
 import { PeopleContent } from './People';
@@ -135,7 +137,10 @@ function AgentCard({ store, a }: { store: Store; a: Agent }) {
       style={{ alignSelf: 'stretch', minHeight: 196, borderRadius: 28, overflow: 'hidden', backgroundColor: T.agentSoft(a.color, a.customColor), padding: 16, justifyContent: 'space-between' }}
     >
       <View>
-        <AgentFace agent={a} size={64} working={Presence.isWorking(presence)} />
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <AgentFace agent={a} size={64} working={Presence.isWorking(presence)} />
+          <TestBadge agent={a} />
+        </View>
         <Text numberOfLines={1} ellipsizeMode="tail" style={[display(22, 'black'), { color: T.text, marginTop: 14 }]}>{a.name}</Text>
         <Text numberOfLines={2} ellipsizeMode="tail" style={[body(13, 'semibold'), { color: T.agentText(a.color, a.customColor) }]}>{a.role}</Text>
         <View style={{ height: 8 }} />
@@ -250,6 +255,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
       <ScrollView style={{ flex: 1 }}>
         <AgentHero store={store} a={a} />
         <View style={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 28, gap: 22 }}>
+          <AgentInTest agent={a} />
           {latest && <Pressable accessibilityRole="button" onPress={()=>store.openResult(latest)} style={{backgroundColor:T.panel,borderRadius:20,padding:16,gap:8}}>
             <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Última entrega')} · {When.ago(latest.at)}</Text>
             <Text numberOfLines={3} style={[body(15),{color:T.text2}]}>{latest.text}</Text>
@@ -362,6 +368,7 @@ function AgentHero({ store, a }: { store: Store; a: Agent }) {
       {status.length > 0 ? (
         <Text style={[body(15, 'semibold'), { color: T.agentText(a.color, a.customColor), textAlign: 'center', marginTop: 2 }]}>{status}</Text>
       ) : null}
+      {shownInTest(a) ? <View style={{ marginTop: 8 }}><TestBadge agent={a} /></View> : null}
       <Pressable
         onPress={() => {
           haptics.impact();

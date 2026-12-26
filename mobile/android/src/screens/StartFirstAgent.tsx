@@ -2,13 +2,14 @@ import { createContext, useContext, useEffect, useRef, useState, type ComponentR
 import { Animated, BackHandler, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Svg, { Rect } from 'react-native-svg';
-import { AgentLimits, clip, freeHandle, formProblem, handleFrom, newAgent } from '../core/AgentForm';
+import { AgentLimits, clip, firstAsked, freeHandle, formProblem, handleFrom, newAgent } from '../core/AgentForm';
 import type { Agent } from '../core/Models';
 import { useStore } from '../app/Store';
 import { BigButton, Field, Icon, Icons, QuietButton, type IconName } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { alpha, body, display, lerp, useTheme, type Color, type Palette } from '../ui/Theme';
 import { AgentEditor } from './AgentEditor';
+import { TestFirst } from './AgentTest';
 import { AnimatedContent, ToucanTile, animate, shadow, type ContentTransform, type Motion } from './StartPieces';
 import { rememberDictation, type Dictation } from './TalkDictation';
 
@@ -62,9 +63,9 @@ export const FirstAgentBack = createContext<((back: (() => void) | null) => void
 /**
  * An owner with an empty team (or anyone making one more agent): the first agent, chosen with the
  * Tuca by picking what it should take off their hands, not by filling a form. Calls `done` once the
- * agent exists (or the owner chose to do it later). (FirstAgent.swift)
+ * agent exists (or the owner chose to do it later), and `gone` when this person may no longer make one. (FirstAgent.swift)
  */
-export function FirstAgentFlow({ done }: { done: () => void }) {
+export function FirstAgentFlow({ done, gone = done }: { done: () => void; gone?: () => void }) {
   const store = useStore();
   const T = useTheme();
   const [born, setBorn] = useState<AgentPlan | null>(null); // a template, ready: the agent being born
@@ -83,6 +84,12 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
       dictation.problem = null;
     }
   }, [dictation.problem]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Who may no longer make agents, or was signed out, stops seeing this.
+  const allowed = store.managesAgents;
+  useEffect(() => {
+    if (!allowed) gone();
+  }, [allowed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** What doesn't fit a template goes to the form, where a draft is made of what was said. */
   const openForm = (job: string) => {
@@ -112,6 +119,7 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
   const transition = (_initial: AgentPlan | null, target: AgentPlan | null): ContentTransform =>
     target != null ? { enter: { slide: { by: 1, motion: birthSpring }, fade }, exit: { fade } } : { enter: { fade }, exit: { fade } };
 
+  if (!allowed) return null;
   return (
     <>
       <AnimatedContent targetState={born} contentKey={(b) => (b != null ? 'birth' : 'choosing')} transitionSpec={transition} style={{ backgroundColor: T.bg }}>
@@ -465,6 +473,8 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
   const store = useStore();
   const T = useTheme();
   const [naming, setNaming] = useState(false);
+  const [testing, setTesting] = useState(firstAsked.testing);
+  const calling = useRef(false); // at once, before the next drawing: two quick taps make one agent
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const nameFocus = useRef<ComponentRef<typeof TextInput>>(null);
@@ -486,10 +496,12 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
 
   /** The agent, with the template's job. What isn't said here is the server's to fill in. */
   const call = () => {
+    if (calling.current) return;
+    calling.current = true;
     setBusy(true);
     void (async () => {
       try {
-        await store.createAgent({ ...newAgent, name, handle, role: tpl.role, look: { color: plan.color }, instructions: tpl.instructions }, true);
+        await store.createAgent({ ...newAgent, name, handle, role: tpl.role, look: { color: plan.color }, instructions: tpl.instructions, testing }, true);
         if (!alive.current) return;
         haptic('confirm');
         done();
@@ -497,6 +509,8 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
         if (!alive.current) return;
         setProblem(e instanceof Error ? e.message : null);
         haptic('reject');
+      } finally {
+        calling.current = false;
       }
       setBusy(false);
     })();
@@ -524,11 +538,16 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
           />
         </View>
         <BirthCard plan={plan} change={change} naming={naming} setNaming={setNaming} nameFocus={nameFocus} style={{ marginTop: 20 }} />
+        {store.testsAgents ? (
+          <View style={{ alignSelf: 'stretch', marginTop: 14, marginHorizontal: -16 }}>
+            <TestFirst testing={testing} onChange={setTesting} />
+          </View>
+        ) : null}
         {told != null ? <Text style={[body(13), { color: T.danger, marginTop: 12, alignSelf: 'stretch' }]}>{told}</Text> : null}
       </ScrollView>
       <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 6, gap: 4 }}>
         <BigButton
-          title={tpl.feminine ? t('Chamar a %@ pro time', name) : t('Chamar o %@ pro time', name)}
+          title={store.testsAgents && testing ? t('Criar') : tpl.feminine ? t('Chamar a %@ pro time', name) : t('Chamar o %@ pro time', name)}
           enabled={!busy && name.length > 0 && wrong === null}
           busy={busy}
           onClick={call}

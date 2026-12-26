@@ -36,6 +36,10 @@ final class Store {
                 pushTask?.cancel()
                 pushReady = false
                 inbox = nil
+                agentAccess = AgentAccess()
+                lostCreation = nil
+                sessions += 1
+                agentReleases.forget()
                 approvals = []
                 memories = []
                 people = []
@@ -96,6 +100,9 @@ final class Store {
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
     private var lostCreation: LostCreation?
+    /// Goes up when this phone is signed out: what was asked before says nothing after.
+    @ObservationIgnored private var sessions = 0
+    @ObservationIgnored private lazy var agentReleases = AgentReleases(self)
     var wikiRevision = 0 // goes up when the wiki changed
     var peopleRevision = 0 // goes up when the server tells of the people, the same ones too (a permission changed)
     var invitesRevision = 0 // goes up when the open invites changed, or may have (a new snapshot)
@@ -391,6 +398,7 @@ final class Store {
         case .agentDraft(let id, let replyId, let draft): if replyBook.wrote(id, replyId, draft) { showWords(id) }
         case .agentAccess(let access):
             agentAccess = access
+            if !access.manage { leaveTests() }
             replyBook.access.available = access.answers
             replyNews += 1
             loadOpenReplies()
@@ -426,6 +434,11 @@ final class Store {
     var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
     /// What may be done to this agent: its form, bringing it back, or nothing.
     func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
+    /// A new agent may start in test, seen only by who manages agents.
+    var testsAgents: Bool { managesAgents && serves("releaseAgent") && agentAccess.testsFirst(me, among: people) }
+    /// May give this agent in test to the team.
+    func releases(_ a: Agent) -> Bool { serves("releaseAgent") && agentAccess.releases(a) }
+    func releasing(_ id: String) -> Bool { agentReleases.going(id) }
     func editsChannel(_ c: Conversation) -> Bool { c.edited(by: you, among: people) }
 
     /// Written by this phone's person.
@@ -828,15 +841,21 @@ final class Store {
     // agents
     /// Makes the agent and puts it in its channels: its id, or nil when this person doesn't see it.
     /// Made, it stays, even when a channel doesn't take it.
-    func createAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String? {
+    func createAgent(_ form: AgentFields, handleTyped: Bool) async throws -> String? {
+        let session = sessions
+        var f = form
+        f.testing = form.testing && testsAgents
         let id = try await makeAgent(f, handleTyped: handleTyped)
         let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if agent(id) == nil { await reload() }
-        guard agent(id) != nil else {
+        if agent(id) == nil, session == sessions { await reload() }
+        guard session == sessions else { return nil }
+        guard let made = agent(id) else {
             // The server would leave it out of the channels too, and say nothing.
             problem = String(localized: "\(name) foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.")
             return nil
         }
+        if made.inTest { return id }
+        if f.testing { problem = String(localized: "\(name) já está disponível para a equipe.") }
         var left: [String] = []
         for c in f.channelChanges(id, since: AgentFields(), in: conversations) {
             do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
@@ -854,17 +873,31 @@ final class Store {
                 var was = lost.asked
                 was.name = made.name; was.handle = handleTyped ? made.handle : f.handle
                 if let p = f.changes(made.id, since: was) { try await request("updateAgent", p) }
+                if lost.asked.testing, !f.testing {
+                    try await request("releaseAgent", ["id": .string(made.id)])
+                    await reload()
+                }
                 lostCreation = nil
                 return made.id
             }
         }
+        let session = sessions
         let before = Set(agents.map(\.id))
         do {
             return try await request("createAgent", f.creation(handleTyped: handleTyped), as: Agent.self).id
         } catch let r as Refusal where r.offline {
-            lostCreation = LostCreation(asked: f, before: before)
+            if session == sessions { lostCreation = LostCreation(asked: f, before: before) }
             throw r
         }
+    }
+    /// Gives an agent in test to the team: true once it has it, false when there is nothing to say.
+    func releaseAgent(_ id: String) async throws -> Bool { try await agentReleases.release(id) }
+    /// Agents in test go with the right to manage agents, and the conversations with them too. The server sends no news of it.
+    private func leaveTests() {
+        let tested = Set(agents.filter(\.inTest).map(\.id))
+        guard !tested.isEmpty else { return }
+        for c in conversations where !c.isChannel && tested.contains(c.name) { apply(.conversationRemoved(c.id)) }
+        agents.removeAll { tested.contains($0.id) }
     }
     /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves.
     func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields) async throws {

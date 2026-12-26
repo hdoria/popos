@@ -59,7 +59,7 @@ struct OnboardingFlow: View {
         case .you:
             YouStep(back: back, step: dot(of: .you), of: dots, next: next)
         case .firstAgent:
-            FirstAgentFlow(done: finish)
+            FirstAgentFlow(done: finish, gone: { if store.phase != .signedOut { finish() } })
         case .team:
             TeamStep(step: dot(of: .team), of: dots, done: finish)
         }
