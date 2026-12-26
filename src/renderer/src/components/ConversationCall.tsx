@@ -4,9 +4,11 @@ import type { ReactNode } from "react";
 
 import { L, locale } from "../../../shared/lang";
 import type { Conversation } from "../../../shared/types";
+import { useAgentsOff } from "../agents-off";
 import { useMine } from "../call-room";
 import { isIn, isRung, offersCalls, useCallIn } from "../calls";
 import { initials, openDialog, personName, useStore } from "../store";
+import { useAgentOf } from "./CallAgent";
 import { PersonAvatar } from "./PersonPicture";
 import { Icon } from "./ui";
 
@@ -19,19 +21,30 @@ export const CallButton = ({
 }: {
   conversation: Conversation;
 }): ReactNode => {
-  const { id, pair } = conversation;
+  const { id, kind, pair } = conversation;
   const call = useCallIn(id);
-  return call !== undefined || !offersCalls(conversation) ? null : (
+  const agent = useAgentOf(id);
+  const off = useAgentsOff();
+  // With one person or one agent it is a call, and in a channel a meeting.
+  const toOne = pair === true || kind === "dm";
+  let title = L("ui.calls.startHere");
+  if (toOne) {
+    title = pair === true ? L("ui.calls.callThem") : L("ui.calls.callAgent");
+  }
+  const answers = agent?.archived !== true && off === undefined;
+  return call !== undefined ||
+    (kind === "dm" && !answers) ||
+    !offersCalls(conversation) ? null : (
     <button
       className="btn btn--ghost topbar__call"
       onClick={() => {
         openDialog({ id, kind: "call" });
       }}
-      title={pair === true ? L("ui.calls.callThem") : L("ui.calls.startHere")}
+      title={title}
       type="button"
     >
-      <Icon name={pair === true ? "call" : "camera"} size={14} />{" "}
-      {pair === true ? L("ui.calls.call") : L("ui.calls.meeting")}
+      <Icon name={toOne ? "call" : "camera"} size={14} />{" "}
+      {toOne ? L("ui.calls.call") : L("ui.calls.meeting")}
     </button>
   );
 };

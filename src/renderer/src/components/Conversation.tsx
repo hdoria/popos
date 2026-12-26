@@ -166,6 +166,7 @@ import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
 import { PickedReason, useAnswersHint, useGoesOn } from './ChannelAnswers'
 import { StarterQuestions } from './StarterQuestions'
+import { SpokenMark } from './CallAgent'
 import { CallButton, CallCard } from './ConversationCall'
 import { ArrivalCard, useArrivalHere } from './ArrivalCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
@@ -445,7 +446,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           : <SummaryPanel conv={conv} messages={timeline} onClose={() => setSummaryFor(null)} />
         )}
 
-        {pgChannel && <CallCard conversationId={id} />}
+        {onPostgres() && <CallCard conversationId={id} />}
         {pgChannel && <ArrivalCard conversationId={id} />}
         <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
@@ -874,6 +875,8 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
           // Why an agent spoke is said beside its name.
           m.picked === prev.picked &&
           m.pickedWhy === prev.pickedWhy &&
+          // So is that it was said in a call.
+          m.spoken === prev.spoken &&
           !m.run &&
           m.author.kind !== 'system' &&
           m.author.kind !== 'routine'
@@ -1147,6 +1150,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             </div>
           )}
           {reacts ? <LeveReactions message={message} end>{ownTools}</LeveReactions> : ownTools}
+          <SpokenMark message={message} />
           {!resending && <Edited message={message} />}
           {replies && <LeveReplyLink message={message} replies={replies} />}
         </div>
@@ -1179,6 +1183,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
             {words}
           </MessageWords>
+          <SpokenMark message={message} />
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.reach && <ReachNote message={message} />}
           {run?.result && <ResultCard message={message} />}
@@ -1281,6 +1286,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             )}
             {ask && <RoutineTag ask={ask} open={showAsk} onToggle={() => setShowAsk(!showAsk)} />}
             <span className="msg__time">{time(saidAt(message))}</span>
+            {!isMe && <SpokenMark message={message} />}
             <PickedReason message={message} />
           </div>
         )}
@@ -1332,6 +1338,8 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {message.webPages !== undefined && <WebPages pages={message.webPages} />}
         {message.run?.reach && <ReachNote message={message} />}
         {!resending && <Edited message={message} />}
+        {/* A message of mine shows no head, nor does one that follows another of its author. */}
+        {(isMe || grouped) && <SpokenMark message={message} />}
         {message.run?.result && <ResultCard message={message} />}
         {message.run?.appId && <MiniAppCard appId={message.run.appId} />}
         {attached.length > 0 && (

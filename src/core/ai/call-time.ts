@@ -61,6 +61,13 @@ export class CallTime {
     this.within(this.own());
   };
 
+  // What `own` says changed. While it waits for its turn, that counts later.
+  again(): void {
+    if (this.own !== undefined && this.since === undefined) {
+      this.within(this.own());
+    }
+  }
+
   end(): void {
     const took = (this.since ?? Date.now()) - this.waited - this.began;
     this.slowest = Math.max(this.slowest, took);
@@ -77,13 +84,22 @@ export class CallTime {
   }
 }
 
-// One question to a model, and its answer or its end in time. Whoever asks only
-// once asks here, so that no call has a limit without a wait of its own.
-export async function askOnce(
+type Question = Omit<ReplyRequest, "waits">;
+
+// `said`: its first word came. `late`: its own time ended before the answer.
+interface Asked {
+  late: boolean;
+  outcome: ReplyOutcome;
+  said: boolean;
+}
+
+// `firstWordMs`: how much of its own time it has until its first word.
+async function ask(
   service: AgentService,
-  request: Omit<ReplyRequest, "waits">,
-  signal?: AbortSignal
-): Promise<ReplyOutcome> {
+  request: Question,
+  signal?: AbortSignal,
+  firstWordMs?: number
+): Promise<Asked> {
   const { timeoutMs } = AGENT_LIMITS;
   const late = new AbortController();
   const time = new CallTime(waitLimit(AGENT_LIMITS), () => {
@@ -96,14 +112,91 @@ export async function askOnce(
     await once(over, "abort");
     return { ok: false, reason: "timeout" };
   };
+  let said = false;
+  const wrote = (text: string): void => {
+    if (!said) {
+      said = true;
+      time.again();
+    }
+    request.wrote?.(text);
+  };
   const from = Date.now();
-  time.start(() => from + time.waited + timeoutMs - Date.now());
+  time.start(() => {
+    const most = said ? timeoutMs : (firstWordMs ?? timeoutMs);
+    return from + time.waited + most - Date.now();
+  });
   try {
-    return await Promise.race([
-      service.reply({ ...request, waits: time.waits }, over),
+    const outcome = await Promise.race([
+      service.reply(
+        {
+          ...request,
+          waits: time.waits,
+          ...(request.wrote === undefined ? {} : { wrote }),
+        },
+        over
+      ),
       stopped(),
     ]);
+    return { late: late.signal.aborted, outcome, said };
   } finally {
     time.end();
+  }
+}
+
+// One question to a model, and its answer or its end in time. Whoever asks only
+// once asks here, so that no call has a limit without a wait of its own.
+export async function askOnce(
+  service: AgentService,
+  request: Question,
+  signal?: AbortSignal
+): Promise<ReplyOutcome> {
+  const { outcome } = await ask(service, request, signal);
+  return outcome;
+}
+
+// How long a call has of its own time for its first word, and how long whoever
+// listens waits for one in all, its turn and another try included.
+export interface Listening {
+  firstWordMs: number;
+  silenceMs: number;
+}
+
+// The same for someone who listens for the answer. One that doesn't start in its
+// own time is asked once more. A subscription starts its program for each call,
+// and Codex was seen to take 12 seconds to its first word: asked again it would only
+// start over, so it has all the time whoever listens waits.
+export async function askAloud(
+  service: AgentService,
+  request: Question & Required<Pick<ReplyRequest, "wrote">>,
+  limits: Listening,
+  signal: AbortSignal
+): Promise<Omit<Asked, "late">> {
+  const silence = new AbortController();
+  const timer = setTimeout(() => {
+    silence.abort();
+  }, limits.silenceMs);
+  const over = AbortSignal.any([signal, silence.signal]);
+  const heard: Question = {
+    ...request,
+    wrote: (text) => {
+      clearTimeout(timer);
+      request.wrote(text);
+    },
+  };
+  const firstWordMs =
+    service.account === undefined ? limits.firstWordMs : undefined;
+  const attempt = async (): Promise<Asked> =>
+    await ask(service, heard, over, firstWordMs);
+  try {
+    const first = await attempt();
+    const again =
+      first.late && !first.said && !first.outcome.ok && !over.aborted;
+    const { late, outcome, said } = again ? await attempt() : first;
+    // Ended here, whatever the service calls it.
+    return !outcome.ok && (late || silence.signal.aborted)
+      ? { outcome: { ...outcome, reason: "timeout" }, said }
+      : { outcome, said };
+  } finally {
+    clearTimeout(timer);
   }
 }
