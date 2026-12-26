@@ -347,6 +347,102 @@ describe('the inbox, with a channel that comes', () => {
   })
 })
 
+describe('what an agent proposed in a conversation this person lost', () => {
+  const proposing = (id: string, conversationId: string, status = 'pending'): Json => ({
+    id: `r${id}`, agentId: 'a', conversationId, requestId: 'm', status: 'done',
+    proposal: { id, tool: 'remember', status, state: status, text: `words of ${id}`, createdAt: 1, expiresAt: 9 },
+  })
+  let replies: Record<string, Json[]>
+  let decide: () => unknown
+  const waits = (): (string | undefined)[] => store.proposals().map((r) => r.proposal?.id)
+  const ended = (): (string | undefined)[] => [store.endedProposal('c', null), ...store.endedProposals()].flatMap((r) => (r === null ? [] : [r.proposal?.id]))
+  const read = async (): Promise<void> => {
+    store.opened('c')
+    store.opened('d')
+    await settled()
+  }
+  const lost = { type: 'conversation_removed', id: 'c' }
+
+  beforeEach(async () => {
+    replies = { c: [proposing('p1', 'c')], d: [proposing('p2', 'd')] }
+    decide = () => null
+    const postgres = state.postgres as { methods: string[] }
+    state = { ...state, postgres: { ...postgres, methods: [...postgres.methods, 'decideApproval'] } }
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === 'agentReplies' ? (replies[String(params.conversationId)] ?? []) : method === 'decideApproval' ? decide() : answer
+    }
+    await store.reload()
+    await read()
+    for (const id of ['p1', 'p2']) {
+      store.writeOver(id, { text: 'Mine' })
+      store.typeOver(id, { text: 'Half a' })
+    }
+    expect(waits().sort()).toEqual(['p1', 'p2'])
+  })
+
+  const onlyTheOther = (): void => {
+    expect(waits()).toEqual(['p2'])
+    expect([store.wordsOver('p1'), store.wordsTyped('p1')]).toEqual([null, null])
+    expect([store.wordsOver('p2'), store.wordsTyped('p2')]).toEqual([{ text: 'Mine' }, { text: 'Half a' }])
+  }
+
+  test('goes with it, and so does what was being written over it', async () => {
+    await news(lost)
+    onlyTheOther()
+  })
+
+  test('goes too when it went while there was no line', async () => {
+    state = { ...state, conversations: [channel('d')], messages: [], since: { d: 10 } }
+    delete replies.c
+    await store.reload()
+    await settled()
+    onlyTheOther()
+  })
+
+  test('is not brought back by a read from before, nor asked for again', async () => {
+    const others = line.call
+    const bring = held('agentReplies')
+    await news({ type: 'agent_access', access: { service: 'available', manage: true } })
+    await news(lost)
+    bring[0]!([proposing('p1', 'c')])
+    bring[1]!(replies.d!)
+    await settled()
+    onlyTheOther()
+    line.call = others
+    calls = []
+    await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p1', 'c')] })
+    await news({ type: 'agent_access', access: { service: 'available', manage: true } })
+    await settled()
+    onlyTheOther()
+    expect(asked('agentReplies')).toEqual([{ conversationId: 'd' }])
+  })
+
+  test('no longer says how it ended, not even once the conversation is back', async () => {
+    replies.c = [proposing('p1', 'c', 'done')]
+    await news({ type: 'agent_replies', conversationId: 'c', replies: replies.c })
+    expect(ended()).toEqual(['p1', 'p1'])
+    await news(lost)
+    expect(ended()).toEqual([])
+    await news({ type: 'conversation', conversation: channel('c') })
+    await settled()
+    expect(store.endedProposal('c', null)).toBeNull()
+    expect(store.wordsOver('p1')).toBeNull()
+  })
+
+  test.each([['took', () => null], ['refused', () => { throw new Error('gone') }]])('says nothing of a decision that was on its way and the server %s', async (_, answer) => {
+    let bring = (): void => {}
+    decide = () => new Promise((done, fail) => { bring = () => { try { done(answer()) } catch (e) { fail(e) } } })
+    const going = store.decideProposal(store.proposals().find((r) => r.proposal?.id === 'p1')!, true)
+    await settled()
+    await news(lost)
+    bring()
+    expect(await going).toBeNull()
+    onlyTheOther()
+  })
+})
+
 describe('an agent deleted for good', () => {
   test('is not brought back by news of it that comes late', async () => {
     await news({ type: 'agent', agent: { id: 'a', name: 'Ana', archived: true, deleted: true } })

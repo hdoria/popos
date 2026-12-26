@@ -727,15 +727,18 @@ export class Store {
     const files = filesWithout(this.artifacts, id, messages)
     for (const a of this.artifacts) if (!files.includes(a)) this.fetched.delete(a.path)
     this.artifacts = files
-    this.replyBook.forget(id)
+    this.clearPhone(id)
     this.showWords(id)
     for (const [reply, l] of this.lives) if (l.conversationId === id) this.lives.delete(reply)
-    this.clearPhone(id)
     this.bumpRevision()
   }
 
-  /** …nor on the phone: what a screen read of its memories, what was being written there, what waited to go, and its notifications. */
+  /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there, what waited to go, and its notifications. */
   private clearPhone(id: string): void {
+    for (const proposal of this.replyBook.forget(id)) {
+      this.ownWords.delete(proposal)
+      this.typedWords.delete(proposal)
+    }
     if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(id)
     let had = false
     for (const key of [...this.drafts.keys()]) if (key.startsWith(`${id}|`)) had = this.drafts.delete(key)
@@ -982,7 +985,7 @@ export class Store {
 
   /** False when they couldn't be read. */
   private async loadReplies(conversationId: string): Promise<boolean> {
-    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies')) return false
+    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies') || this.history.gone(conversationId)) return false
     const since = this.replyBook.reading()
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
@@ -1140,13 +1143,14 @@ export class Store {
   /**
    * Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
    * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it, or may have, but this phone
-   * couldn't read how it ended, or null when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
-   * what the server refused.
+   * couldn't read how it ended, or null when there is nothing to say: it was already deciding it, or was signed out or
+   * lost the conversation meanwhile. Throws what the server refused.
    */
   async decideProposal(reply: AgentReply, approve: boolean, texts: OwnTexts | null = null): Promise<ToolProposal | 'unconfirmed' | null> {
     const p = reply.proposal
     if (p === null || !p.decidable) return null
-    const visit = this.visit
+    const { visit } = this
+    const left = (): boolean => visit !== this.visit || this.history.gone(reply.conversationId)
     try {
       return await this.deciding.run(p.id, async () => {
         this.changed()
@@ -1158,10 +1162,10 @@ export class Store {
         } catch (e) {
           failed = e
         }
-        if (visit !== this.visit) return null
+        if (left()) return null
         this.replyBook.decided(reply.conversationId, failed === null ? reply.id : null)
         const read = await this.loadReplies(reply.conversationId)
-        if (visit !== this.visit) return null
+        if (left()) return null
         const now = this.replyBook.proposal(reply.conversationId, p.id)
         // Its answer was lost, and it may have been decided: how it is now says so, when it could be read.
         const lost = failed instanceof Refusal && failed.offline && (!read || now?.waits !== true)

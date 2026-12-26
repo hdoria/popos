@@ -469,15 +469,18 @@ final class Store {
         let files = Access.files(artifacts, without: id, messages)
         for a in artifacts where !files.contains(a) { fetched[a.path] = nil }
         artifacts = files
-        replyBook.forget(id)
+        clearPhone(id, messages)
         repliesChanged(id)
         lives = lives.filter { $0.value.conversationId != id }
-        clearPhone(id, messages)
         revision += 1
     }
 
-    /// …nor on the phone: what a screen read of its memories, what was being written there, what waited to go, and its notifications.
+    /// …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there, what waited to go, and its notifications.
     private func clearPhone(_ id: String, _ messages: Set<String>) {
+        for proposal in replyBook.forget(id) {
+            ownWords[proposal] = nil
+            typedWords[proposal] = nil
+        }
         if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
         let typed = Access.drafts(drafts.keys, of: id)
         for key in Access.drafts(openDrafts.keys, of: id) {
@@ -733,7 +736,7 @@ final class Store {
     /// False when they couldn't be read.
     @discardableResult
     private func loadReplies(_ conversationId: String) async -> Bool {
-        guard phase == .live, replyBook.access.available, serves("agentReplies") else { return false }
+        guard phase == .live, replyBook.access.available, serves("agentReplies"), !lost(conversationId) else { return false }
         let since = replyBook.reading()
         // Without it, the news of each reply still comes down the stream.
         guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return false }
@@ -869,19 +872,19 @@ final class Store {
 
     /// Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
     /// showed them. Returns the proposal as it ended, unconfirmed when the server took it, or may have, but this phone
-    /// couldn't read how it ended, or nil when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
-    /// what the server refused.
+    /// couldn't read how it ended, or nil when there is nothing to say: it was already deciding it, or was signed out or
+    /// lost the conversation meanwhile. Throws what the server refused.
     func decide(_ reply: AgentReply, approve: Bool, texts: [String: String] = [:]) async throws -> Decided? {
         guard let p = reply.proposal, let decision = p.decision(approve: approve, texts: texts) else { return nil }
         let visit = visit
         let ended = try await deciding.run(p.id) { () async throws -> Decided? in
             var refused: Error?
             do { try await request("decideApproval", decision) } catch { refused = error }
-            guard visit == self.visit else { return nil }
+            guard visit == self.visit, !self.lost(reply.conversationId) else { return nil }
             replyBook.decided(reply.conversationId, reply: refused == nil ? reply.id : nil)
             repliesChanged(reply.conversationId)
             let read = await loadReplies(reply.conversationId)
-            guard visit == self.visit else { return nil }
+            guard visit == self.visit, !self.lost(reply.conversationId) else { return nil }
             let now = replyBook.proposal(reply.conversationId, p.id)
             // Its answer was lost, and it may have been decided: how it is now says so, when it could be read.
             let lost = (refused as? Refusal)?.offline == true && (!read || now?.waits != true)
