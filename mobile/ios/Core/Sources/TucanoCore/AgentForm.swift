@@ -28,8 +28,10 @@ extension String {
 }
 
 extension Agent {
-    /// In test, until the page releases it to the team: the server leaves it out of any channel, and says nothing.
+    /// In test, until it is released to the team: the server leaves it out of any channel, and says nothing.
     public var inTest: Bool { raw["testing"] == .bool(true) }
+    /// Said to be in test: one in the archive is only archived.
+    public var shownInTest: Bool { inTest && !archived }
 }
 
 /// How an agent looks: sent whole, as the server takes it. A finish only goes with a drawn character.
@@ -78,11 +80,18 @@ public struct AgentFields: Equatable, Sendable {
     public var look = AgentLook(color: "teal")
     public var effort = "low" // low | medium | high
     public var web = false
+    /// none | read: what it reads of the team's wiki. Another, from a newer server, stays until the person chooses.
+    public var wiki = "none"
+    /// Seen only by who manages agents. Said when it is made; from then on only `releaseAgent` changes it.
+    public var testing = false
     public var ai: AiChoice? // nil: the installation's default
     public var channels = Set<String>()
 
     /// A new agent, before anything is typed: what the server gives one that says nothing.
     public init() {}
+
+    /// What the form of a new agent opens with: in test first, as on the page.
+    public static var firstAsked: AgentFields { var f = AgentFields(); f.testing = true; return f }
 
     public init(_ a: Agent, in conversations: [Conversation]) {
         name = a.name; handle = a.handle; role = a.role
@@ -90,9 +99,17 @@ public struct AgentFields: Equatable, Sendable {
         look = AgentLook(color: a.color, customColor: a.customColor, avatar: a.avatar, avatarFinish: a.raw["avatarFinish"]?.text)
         effort = a.raw["effort"]?.text ?? effort
         web = a.raw["web"] == .bool(true)
+        wiki = a.raw["wiki"]?.text ?? wiki
+        testing = a.inTest
         ai = AiChoice(a.raw["ai"])
         channels = Set(conversations.filter { $0.isChannel && $0.members.contains(a.id) }.map(\.id))
     }
+
+    public var readsWiki: Bool { wiki == "read" }
+    /// This app can say what the agent reads of the wiki.
+    public var wikiKnown: Bool { readsWiki || wiki == AgentFields().wiki }
+    /// Reading the wiki, or not. Not reading it again leaves one this app doesn't know as it was.
+    public mutating func take(wiki on: Bool, since was: AgentFields) { wiki = on ? "read" : was.readsWiki ? AgentFields().wiki : was.wiki }
 
     private var trimmedName: String { name.trimmed }
 
@@ -103,6 +120,8 @@ public struct AgentFields: Equatable, Sendable {
         if !role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p["role"] = .string(role) }
         if let ai { p["ai"] = ai.json }
         if effort != AgentFields().effort { p["effort"] = .string(effort) }
+        if wiki != AgentFields().wiki { p["wiki"] = .string(wiki) }
+        if testing { p["testing"] = .bool(true) }
         return p
     }
 
@@ -116,6 +135,7 @@ public struct AgentFields: Equatable, Sendable {
         if look != was.look { p["look"] = look.json }
         if effort != was.effort { p["effort"] = .string(effort) }
         if web != was.web { p["web"] = .bool(web) }
+        if wiki != was.wiki { p["wiki"] = .string(wiki) }
         if ai != was.ai { p["ai"] = ai?.json ?? .null }
         guard !p.isEmpty else { return nil }
         p["id"] = .string(id)

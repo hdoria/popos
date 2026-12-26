@@ -10795,7 +10795,7 @@
       "count": 7
     },
     "typescript/promise-function-async": {
-      "count": 6
+      "count": 5
     },
     "typescript/return-await": {
       "count": 1
@@ -20226,10 +20226,10 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-non-null-assertion": {
-      "count": 8
+      "count": 5
     },
     "typescript/strict-boolean-expressions": {
       "count": 1
@@ -28140,7 +28140,7 @@
       "count": 1
     },
     "curly": {
-      "count": 69
+      "count": 67
     },
     "import/consistent-type-specifier-style": {
       "count": 9
@@ -29111,7 +29111,7 @@
       "count": 1
     },
     "no-inline-comments": {
-      "count": 39
+      "count": 38
     },
     "require-unicode-regexp": {
       "count": 6
@@ -47913,7 +47913,7 @@
   },
   "test/postgres-message-attachments-web.test.ts": {
     "curly": {
-      "count": 9
+      "count": 8
     },
     "import/consistent-type-specifier-style": {
       "count": 4
@@ -61508,7 +61508,7 @@
       "count": 18
     },
     "typescript/no-unsafe-assignment": {
-      "count": 5
+      "count": 4
     },
     "typescript/no-unsafe-call": {
       "count": 18

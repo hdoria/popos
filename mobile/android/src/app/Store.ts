@@ -3,7 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
-import { MessageIndex } from '../core/MessageIndex'
+import { comesBack, contentOf, conversationOf, filesWithout, revives, withoutManaging } from '../core/Access'
+import { History } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { Outgoing } from '../core/Outgoing'
 import {
@@ -12,8 +13,6 @@ import {
   WaitingDocument,
   Artifact,
   Author,
-  BrowserView,
-  ComputerInfo,
   Connector,
   Conversation,
   type DecodableLike,
@@ -37,16 +36,22 @@ import {
   num,
   obj,
   plain,
+  str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
+import type { OwnTexts, ToolProposal } from '../core/Proposals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
+import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, lacksFirstAgent, lookOf, openingLeaves, partsOf } from '../core/Preferences'
+import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
+import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
 import { Turns } from '../core/Turns'
 import { AgentAccess } from '../core/AgentAccess'
 import type { MemoryShelf } from '../core/AgentMemories'
-import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
+import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, newAgent } from '../core/AgentForm'
+import { AgentReleases } from '../core/AgentRelease'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
@@ -144,6 +149,8 @@ export class Store {
     settings: new Settings({}),
     served: new Served(), // the methods this Tucano answers
     agentAccess: new AgentAccess(), // what this person may do with agents
+    firstSetup: null as FirstSetup | null, // what the installation still lacks, for its owner
+    arrival: null as Arrival | null, // what receives who an invite just brought
     agents: [] as Agent[],
     conversations: [] as Conversation[],
     approvals: [] as Approval[],
@@ -151,9 +158,6 @@ export class Store {
     memories: [] as Memory[],
     connectors: [] as Connector[],
     artifacts: [] as Artifact[],
-    computers: {} as Record<string, ComputerInfo>, // by agent
-    browsers: {} as Record<string, BrowserView>, // by agent
-    isolatedComputers: false,
     // People: who has access, who this phone is, and what waits on them. An older server sends none of this.
     people: [] as Person[],
     former: [] as Person[],
@@ -167,7 +171,6 @@ export class Store {
     problem: null as string | null, // an action that didn't go through, for a banner
     notice: null as string | null, // something that went well, for a moment
     page: null as string | null, // a page of the server's to open in the app
-    wholeHistory: new Set<string>() as ReadonlySet<string>,
     revision: 0,
   }
 
@@ -188,26 +191,49 @@ export class Store {
       this.muted = []
       this.pushJob?.abort()
       this.registeredToken = null
+      this.s.settings = new Settings({})
+      this.picks = new Picks()
+      this.s.firstSetup = null
+      this.s.arrival = null
+      this.s.needsName = false
+      this.s.former = []
       this.s.inbox = null
+      this.s.agentAccess = new AgentAccess()
+      this.lostCreation = null
+      this.agentReleases.forget()
       this.s.approvals = []
       this.s.agents = []
       this.s.conversations = []
       this.s.routines = []
       this.s.memories = []
       this.skillBook.left()
+      this.computers.left()
       this.s.people = []
       this.s.connectors = []
       this.s.artifacts = []
       this.s.revision++
       this.replyBook.open({ available: false, paused: false })
+      this.ownWords.clear()
+      this.typedWords.clear()
+      this.visit++
       for (const shelf of this.shelves) shelf.forget()
       this.loaded = false
-      this.index=new MessageIndex()
+      this.history.clear()
       this.drafts.clear()
     }
   }
   get settings(): Settings { return this.s.settings }
   set settings(v: Settings) { this.set('settings', v) }
+  /** What the person picked here and the server hasn't confirmed yet. */
+  private picks = new Picks()
+  get theme(): string { return str(this.picks.shown('theme', this.settings.theme)) ?? 'system' }
+  get language(): string | null { return str(this.picks.shown('language', this.settings.raw.language ?? null)) ?? null }
+  /** No agent starts to work, for the whole installation. */
+  get paused(): boolean { return this.picks.shown('paused', this.settings.raw.paused ?? false) === true }
+  get firstSetup(): FirstSetup | null { return this.s.firstSetup }
+  get arrival(): Arrival | null { return this.s.arrival }
+  /** The installation's first agent is still to be made, by this person. */
+  get lacksFirstAgent(): boolean { return lacksFirstAgent(this.firstSetup, this.team) }
   get agents(): Agent[] { return this.s.agents }
   set agents(v: Agent[]) { this.set('agents', v) }
   get conversations(): Conversation[] { return this.s.conversations }
@@ -220,12 +246,6 @@ export class Store {
   set memories(v: Memory[]) { this.set('memories', v) }
   get connectors(): Connector[] { return this.s.connectors }
   set connectors(v: Connector[]) { this.set('connectors', v) }
-  get computers(): Record<string, ComputerInfo> { return this.s.computers }
-  set computers(v: Record<string, ComputerInfo>) { this.set('computers', v) }
-  get browsers(): Record<string, BrowserView> { return this.s.browsers }
-  set browsers(v: Record<string, BrowserView>) { this.set('browsers', v) }
-  get isolatedComputers(): boolean { return this.s.isolatedComputers }
-  set isolatedComputers(v: boolean) { this.set('isolatedComputers', v) }
   get people(): Person[] { return this.s.people }
   set people(v: Person[]) { this.set('people', v) }
   get former(): Person[] { return this.s.former }
@@ -250,8 +270,7 @@ export class Store {
   get page(): string | null { return this.s.page }
   set page(v: string | null) { this.set('page', v) }
   /** Conversations whose whole history is here (the snapshot brings only the latest). */
-  private cursors = new Map<string, number>()
-  get wholeHistory(): ReadonlySet<string> { return this.s.wholeHistory }
+  get wholeHistory(): ReadonlySet<string> { return this.history.whole }
   /** Bumped when messages change (not while a reply is written: that's its LiveText). */
   get revision(): number { return this.s.revision }
   private bumpRevision(): void { this.set('revision', this.s.revision + 1) }
@@ -259,8 +278,9 @@ export class Store {
   // The messages, read only through `revision`: a reply being written changes its own
   // LiveText, not every screen that lists messages; the other changes come together at most ten
   // times a second (bump). The screens stay still while agents write.
-  private index = new MessageIndex()
-  private get stored(): ReadonlyMap<string, Message> { return this.index.messages }
+  private readonly history = new History()
+  private get index(): History['here'] { return this.history.here }
+  private get stored(): ReadonlyMap<string, Message> { return this.history.messages }
   get messages(): ReadonlyMap<string, Message> { return this.stored }
   private lives = new Map<string, { readonly conversationId: string; readonly words: LiveText }>()
   private bumping = false
@@ -291,7 +311,7 @@ export class Store {
       this.s.people = cached.people
       this.s.you = cached.you
       this.s.served = cached.served
-      this.index = new MessageIndex(new Map(cached.messages.map(m => [m.id, m])))
+      this.history.restore(cached.messages)
     }
     this.prefsKey = `store-${server.id}`
     void this.loadDrafts()
@@ -300,7 +320,7 @@ export class Store {
   readonly offline: Offline
   private flushingQueue = false
   enqueue(chat:string,thread:string|null,text:string,media:MediaDraft):boolean {
-    if (this.phase === 'signedOut') return false
+    if (this.phase === 'signedOut' || this.history.gone(chat)) return false
     try {
       this.offline.enqueue(chat,thread,text,media)
       this.changed()
@@ -339,7 +359,7 @@ export class Store {
         const ok=await this.send(item.text,item.conversation,item.thread,
           item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})))
         if(this.closed || !this.offline.pending.includes(item)) return
-        if(ok) this.offline.discard(item)
+        if(ok || this.history.gone(item.conversation)) this.offline.discard(item)
         else this.offline.setState(item,'failed')
         this.changed()
       }
@@ -348,12 +368,21 @@ export class Store {
   }
 
   draftsLoaded = false
+  /** Lost before the drafts were read, also one that came back. */
+  private readonly lostUnread = new Set<string>()
   private async loadDrafts(): Promise<void> {
     try {
       const text = await AsyncStorage.getItem(`${this.prefsKey}:drafts`)
       if (!text || this.closed || this.phase === 'signedOut') return
       const saved = JSON.parse(text) as Record<string, string>
-      for (const [k, v] of Object.entries(saved)) if (!this.drafts.has(k)) this.drafts.set(k, v)
+      let lost = false
+      for (const [k, v] of Object.entries(saved)) {
+        const id = conversationOf(k)
+        // Lost while these were being read, or while the app was closed.
+        if (this.lostUnread.has(id) || (this.loaded && this.conversation(id) === null)) lost = true
+        else if (!this.drafts.has(k)) this.drafts.set(k, v)
+      }
+      if (lost) this.saveDrafts()
     } catch {} finally {
       this.draftsLoaded = true
       this.changed()
@@ -364,12 +393,20 @@ export class Store {
     return this.drafts.get(`${conversationId}|${thread ?? ''}`) ?? ''
   }
   keepDraft(text: string, conversationId: string, thread: string | null): void {
-    if (this.closed || this.phase === 'signedOut') return
+    if (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId)) return
     const key = `${conversationId}|${thread ?? ''}`
     const value = text.trim().length > 0 ? text : null
     if ((this.drafts.get(key) ?? null) === value) return
     if (value === null) this.drafts.delete(key)
     else this.drafts.set(key, value)
+    this.saveDrafts()
+  }
+  /** The photos and files of a draft. */
+  keepMedia(conversationId: string, thread: string | null, media: MediaDraft): void {
+    if (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId)) return
+    try { this.offline.saveDraft(conversationId, thread, media) } catch { this.problem = t('Não consegui guardar os anexos neste aparelho.') }
+  }
+  private saveDrafts(): void {
     void AsyncStorage.setItem(`${this.prefsKey}:drafts`, JSON.stringify(Object.fromEntries(this.drafts))).catch(() => {})
   }
 
@@ -481,7 +518,7 @@ export class Store {
           return
         }
         if (!this.foreground && this.registeredToken != null) return
-        if (incoming.conversationId && this.muted.includes(incoming.conversationId)) return
+        if (incoming.conversationId && (this.muted.includes(incoming.conversationId) || this.history.gone(incoming.conversationId))) return
         void Notifications.post(this.server, incoming.title, incoming.body, incoming.conversationId, this.openConversation, this.foreground)
         break
       case 'response':
@@ -509,57 +546,67 @@ export class Store {
   }
 
   private async takeSnapshot(): Promise<void> {
+    this.newsMeanwhile = false
+    this.accessMeanwhile = null
+    this.withdrawn.clear()
+    const asked = this.history.asking()
     try {
       const snap = await this.link.call('snapshot', Snapshot)
       if (this.closed || this.phase === 'signedOut') return
       this.s.settings = snap.settings
+      for (const [key, value] of Object.entries(snap.settings.raw)) this.picks.reread(key, value)
+      this.s.firstSetup = snap.firstSetup
+      this.s.arrival = snap.arrival
       this.s.served = snap.served
-      this.s.agentAccess = snap.agentAccess
+      this.history.open(snap, asked, this.loaded)
+      this.s.agentAccess = this.accessMeanwhile ?? snap.agentAccess
       this.s.agents = snap.agents
-      this.s.conversations = snap.conversations
+      const before = this.conversations
+      this.s.conversations = snap.conversations.filter((c) => !this.history.gone(c.id))
       this.s.approvals = snap.approvals
-      this.s.routines = snap.routines
       this.s.memories = snap.memories
       this.s.connectors = snap.connectors
       this.skillBook.opened(snap.skills)
-      this.s.isolatedComputers = snap.isolatedComputers
-      this.s.artifacts = snap.artifacts
-      this.s.computers = Object.fromEntries(snap.computers.map((c) => [c.agentId, c]))
-      this.s.browsers = Object.fromEntries(snap.browsers.map((b) => [b.agentId, b]))
-      const fresh = new Map<string, Message>()
-      for (const m of snap.messages) fresh.set(m.id, m)
-      // Only the continuous window is a cursor. Older active threads are outliers.
-      const bounds = new Map(Object.entries(snap.since ?? {}))
-      if (!snap.since) for (const m of snap.messages) bounds.set(m.conversationId, Math.min(bounds.get(m.conversationId) ?? Infinity, m.at))
-      if (this.loaded) for (const m of this.stored.values()) if (!fresh.has(m.id) && m.at < (bounds.get(m.conversationId) ?? -Infinity)) fresh.set(m.id, m)
-      const complete = new Set(snap.since ? snap.conversations.map(c => c.id).filter(id => !bounds.has(id)) : [])
-      // Preserve previously loaded pages only with evidence that both continuous windows overlap.
-      if (this.loaded && snap.since) for (const m of snap.messages) {
-        const chat = m.conversationId
-        const start = bounds.get(chat)
-        if (start == null || m.at < start || !this.stored.has(m.id)) continue
-        const prior = this.cursors.get(chat)
-        if (this.wholeHistory.has(chat)) complete.add(chat)
-        else if (prior != null && m.at >= prior) bounds.set(chat, Math.min(start,prior))
-      }
-      this.cursors = bounds
-      this.s.wholeHistory = complete
-      this.index = new MessageIndex(fresh)
+      this.s.artifacts = snap.artifacts.filter((a) => !this.history.gone(a.conversationId))
       this.s.people = snap.people
       this.s.former = snap.former
       this.s.you = snap.you
       this.s.needsName = snap.needsName
       this.inboxReads.told()
-      this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
-      this.replyBook.open(snap.replies, snap.atWork)
+      this.serverZone = snap.serverZone
+      this.routineReads.told()
+      // What an access took while this was on its way stays out: this may be from before it.
+      if (!this.withdrawn.has(this.inboxReads)) {
+        this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
+        this.unsure.delete(this.inboxReads)
+      }
+      if (!this.withdrawn.has(this.routineReads)) {
+        this.s.routines = snap.routines
+        this.unsure.delete(this.routineReads)
+      }
+      this.replyBook.open({ ...snap.replies, available: this.s.agentAccess.answers }, snap.atWork.filter((w) => !this.history.gone(w.conversationId)))
       this.lives.clear()
+      // What an access took goes from the phone too: while this was on its way, while there was no line, or with the app
+      // closed, when all that says so is what was left here.
+      for (const id of new Set([...before.map((c) => c.id), ...[...this.drafts.keys()].map(conversationOf), ...this.offline.conversations()])) {
+        if (this.conversation(id) !== null) continue
+        this.history.leave(id)
+        this.clearPhone(id)
+      }
+      void Notifications.leave(this.server, (id) => this.conversation(id) === null)
+      if (this.accessMeanwhile !== null && !this.s.agentAccess.manage) this.stopManaging()
       this.s.revision++
       this.s.invitesRevision++
       this.loaded = true
       this.s.phase = 'live'
       this.changed()
+      this.computers.doubt()
       this.loadOpenReplies(snap.proposedIn)
-      try { this.offline.cache(snap) } catch { /* The connection remains usable without disk space. */ }
+      if (this.newsMeanwhile) {
+        void this.readInbox()
+        void this.readRoutines()
+      }
+      this.keepCopy()
       void this.flushQueue()
       this.registerPush()
     } catch (e) {
@@ -573,58 +620,98 @@ export class Store {
   }
 
   private apply(e: Event): void {
+    // Late news: neither an agent deleted for good nor what is in a conversation this person lost comes back.
+    if (this.history.gone(contentOf(e)) || (e.kind === 'agent' && this.onPostgres && revives(this.agent(e.agent.id), e.agent))) return
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
     switch (e.kind) {
       case 'message': {
         const m = e.message
-        this.index.put(m)
-        this.bump()
+        this.take(m)
         if (this.replyBook.answered(m)) {
           this.repliesChanged(m.conversationId)
           void this.loadReplies(m.conversationId)
         }
         break
       }
+      case 'messageChanged': {
+        const m = e.message
+        // What an agent asked for on a message taken back is nobody's to decide any more.
+        if (m.deleted) {
+          this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
+          void this.readInbox()
+        }
+        if (this.history.changed(m)) this.bump()
+        break
+      }
+      case 'threadSummary': if (this.history.summed(e.rootId, e.text, e.at)) this.bump(); break
       case 'agent': {
         const before = this.agent(e.agent.id)
         this.agents = upsert(this.agents, e.agent, (x) => x.id)
+        // Deleted, it leaves its channels, and nothing else says so.
+        if (e.agent.deleted) this.conversations = this.conversations.map((c) => (c.isChannel && c.members.includes(e.agent.id) ? c.copy({ members: c.members.filter((id) => id !== e.agent.id) }) : c))
+        if (before === null || before.archived !== e.agent.archived || before.deleted !== e.agent.deleted) {
+          if (e.agent.archived || e.agent.deleted) this.withdrawRoutines((r) => r.agentId === e.agent.id)
+          else void this.readRoutines()
+        }
         if (before !== null && before.archived !== e.agent.archived) this.loadOpenReplies()
         break
       }
       case 'conversation': {
         const before = this.conversation(e.conversation.id)
+        this.history.told(e.conversation)
         this.conversations = upsert(this.conversations, e.conversation, (x) => x.id)
+        if (comesBack(before, e.conversation)) {
+          void this.readInbox()
+          void this.loadOlder(e.conversation.id) // its messages went with it, and only the conversation comes back
+        }
         // This comes with every message and every read: only a change in who answers is worth another read.
         if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
+        if (before?.audienceLike(e.conversation) !== true) this.withdrawRoutines((r) => r.conversationId === e.conversation.id)
         break
       }
       case 'conversationRemoved':
-        this.conversations = this.conversations.filter((c) => c.id !== e.id)
-        this.replyBook.forget(e.id)
-        if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(e.id)
+        this.lose(e.id)
+        this.keepCopy()
+        this.withdrawRoutines((r) => r.conversationId === e.id)
+        this.withdrawInbox()
         break
       case 'messagesRemoved':
-        this.index.remove(e.ids)
+        this.history.removed(e.ids)
         this.bump()
         break
       case 'approval': this.approvals = upsert(this.approvals, e.approval, (x) => x.id); break
       case 'routine': this.routines = upsert(this.routines, e.routine, (x) => x.id); break
       case 'routineRemoved': this.routines = this.routines.filter((r) => r.id !== e.id); break
+      case 'routinesChanged': void this.readRoutines(); break
       case 'memory': this.memories = upsert(this.memories, e.memory, (x) => x.id); break
       case 'memoryRemoved': this.memories = this.memories.filter((m) => m.id !== e.id); break
       case 'connector': this.connectors = upsert(this.connectors, e.connector, (x) => x.id); break
       case 'connectorRemoved': this.connectors = this.connectors.filter((c) => c.id !== e.id); break
       case 'artifact': this.s.artifacts = upsert(this.s.artifacts, e.artifact, (x) => x.id); this.changed(); break
-      case 'computer': this.computers = { ...this.computers, [e.computer.agentId]: e.computer }; break
-      case 'browser': this.browsers = { ...this.browsers, [e.view.agentId]: e.view }; break
-      case 'settings': this.settings = e.settings; break
+      case 'agentComputers': this.computers.news(); break
+      case 'settings':
+        for (const key of Object.keys(e.settings.raw)) this.picks.heard(key)
+        this.settings = e.settings.after(this.settings)
+        break
+      case 'workspacePicture': this.settings = this.settings.having('workspacePicture', e.picture); break
+      case 'docs': void this.readInbox(); break
       case 'wiki': this.wikiRevision = this.wikiRevision + 1; break
-      case 'invites': this.set('invitesRevision', this.s.invitesRevision + 1); break
+      case 'invites':
+        if (e.summaryFloor !== null) {
+          this.history.invited(e.summaryFloor)
+          this.bump()
+        }
+        this.set('invitesRevision', this.s.invitesRevision + 1)
+        break
       case 'people':
         this.people = e.people
         if (e.former.length > 0) this.former = e.former
         if ((this.me?.name ?? '').length > 0) this.needsName = false
+        this.withdrawRoutines(() => true)
+        this.withdrawInbox()
+        this.computers.doubt()
         break
+      case 'personPicture': this.people = this.people.map((p) => (p.id === e.id ? p.copy({ picture: e.picture }) : p)); break
       case 'inbox':
         if (e.inbox === null) void this.readInbox()
         else {
@@ -643,15 +730,77 @@ export class Store {
         if (this.replyBook.wrote(e.conversationId, e.replyId, e.draft)) this.showWords(e.conversationId)
         break
       case 'agentAccess':
+        this.accessMeanwhile = e.access
         this.s.agentAccess = e.access
+        if (!e.access.manage) {
+          this.stopManaging()
+          this.keepCopy()
+        }
         this.replyBook.available(e.access.answers)
         this.changed()
         this.loadOpenReplies()
+        this.withdrawRoutines(() => true)
+        this.withdrawInbox()
         break
-      case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); break
+      case 'agentsPaused':
+        this.picks.heard('paused')
+        this.settle('paused', e.paused)
+        this.computers.doubt()
+        break
       case 'skillsChanged': break // the SkillBook heard it
       case 'other': break
     }
+  }
+
+  private take(m: Message): void {
+    this.history.heard(m)
+    this.bump()
+  }
+
+  /** What an access took while a snapshot was on its way, which may be from before it. */
+  private accessMeanwhile: AgentAccess | null = null
+
+  /** This person no longer reads a conversation: nothing of it stays on the screens. */
+  private lose(id: string): void {
+    const messages = this.history.leave(id)
+    this.conversations = this.conversations.filter((c) => c.id !== id)
+    const files = filesWithout(this.artifacts, id, messages)
+    for (const a of this.artifacts) if (!files.includes(a)) this.fetched.delete(a.path)
+    this.artifacts = files
+    this.clearPhone(id)
+    void Notifications.leave(this.server, (shown) => shown === id)
+    this.showWords(id)
+    for (const [reply, l] of this.lives) if (l.conversationId === id) this.lives.delete(reply)
+    this.bumpRevision()
+  }
+
+  /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go. */
+  private clearPhone(id: string): void {
+    for (const proposal of this.replyBook.forget(id)) {
+      this.ownWords.delete(proposal)
+      this.typedWords.delete(proposal)
+    }
+    if (this.serves('agentMemories')) for (const shelf of this.shelves) void shelf.left(id)
+    if (!this.draftsLoaded) this.lostUnread.add(id)
+    let had = false
+    for (const key of [...this.drafts.keys()]) if (conversationOf(key) === id) had = this.drafts.delete(key)
+    if (had) this.saveDrafts()
+    try { this.offline.leave(id) } catch { this.problem = t('Não consegui remover o envio.') }
+  }
+
+  /** Without managing agents: the ones in test go, and of the others what only a manager reads. */
+  private stopManaging(): void {
+    if (!this.onPostgres) return
+    const { agents, lost } = withoutManaging(this.agents, this.conversations)
+    this.agents = agents
+    for (const id of lost) this.lose(id)
+  }
+
+  /** What is here now, for the next time the app opens without a line. */
+  private keepCopy(): void {
+    try {
+      this.offline.cache({ you: this.you, people: this.people, agents: this.agents, conversations: this.conversations, served: this.s.served, messages: this.stored.values() })
+    } catch { /* The connection remains usable without the disk. */ }
   }
 
   // MARK: what the screens read
@@ -670,6 +819,9 @@ export class Store {
 
   /** This Tucano answers every one of these methods: an entry that leads to another isn't shown. */
   serves(...need: string[]): boolean { return this.s.served.all(...need) }
+
+  /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
+  private get onPostgres(): boolean { return this.s.served.methods !== null }
 
   /** Written by this phone's person. */
   isMine(a: Author): boolean {
@@ -758,7 +910,7 @@ export class Store {
   }
 
   /** Everything that waits on this person. */
-  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length + this.proposedMemories().length }
+  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length + this.proposals().length }
 
   /** Who is at work on what this person asked. Without the line, nobody knows. */
   get working(): AtWork[] {
@@ -810,22 +962,19 @@ export class Store {
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
   async loadOlder(conversationId: string, through?: string): Promise<boolean> {
-    if (this.wholeHistory.has(conversationId)) return false
-    const before = this.cursors.get(conversationId) ?? Date.now()
+    const asked = this.history.older(conversationId)
+    if (asked === null) return false
     try {
-      const o = obj(await this.link.call('olderMessages', { conversationId, before, ...(through ? { through } : {}) }))
+      const o = obj(await this.link.call('olderMessages', { conversationId, before: asked.before, ...(through ? { through } : {}) }))
+      if (!this.history.counts(asked)) return false
       if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
       const page = Message.list(o.messages)
-      const next = num(o.since) ?? (page.length ? page.reduce((a, m) => Math.min(a, m.at), before) : 0)
-      if (next === 0) this.s.wholeHistory = new Set([...this.wholeHistory, conversationId])
-      else if (next < before) this.cursors.set(conversationId, next)
-      else throw new Error('Invalid cursor')
-      for (const m of page) if (!this.stored.has(m.id)) this.index.put(m)
+      this.history.join(asked, page, num(o.since) ?? null)
       this.bumpRevision()
       return page.length > 0
     } catch (e) {
       if (isCancel(e)) throw e
-      this.problem = t('Não consegui trazer as mensagens anteriores.')
+      if (this.history.counts(asked)) this.problem = t('Não consegui trazer as mensagens anteriores.')
       return false
     }
   }
@@ -875,13 +1024,17 @@ export class Store {
     this.changed()
   }
 
-  private async loadReplies(conversationId: string): Promise<void> {
-    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies')) return
+  /** False when they couldn't be read. */
+  private async loadReplies(conversationId: string): Promise<boolean> {
+    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies') || this.history.gone(conversationId)) return false
     const since = this.replyBook.reading()
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
       if (this.replyBook.read(conversationId, since, list)) this.repliesChanged(conversationId)
-    } catch { /* The news of each reply still comes down the stream. */ }
+      return true
+    } catch { // The news of each reply still comes down the stream.
+      return false
+    }
   }
 
   private loadOpenReplies(others: readonly string[] = []): void {
@@ -889,9 +1042,17 @@ export class Store {
   }
 
   private readonly inboxReads = new Reread()
+  private readonly routineReads = new Reread()
+  /** What an access that changed may have taken from this person, until it is read again. */
+  private readonly unsure = new Set<Reread>()
+  /** What an access took since the last snapshot was asked for. */
+  private readonly withdrawn = new Set<Reread>()
+  /** The server said something changed while a snapshot was on its way, which may be from before it. */
+  private newsMeanwhile = false
 
   /** The inbox again, when the server only says it changed. */
   private async readInbox(): Promise<void> {
+    this.newsMeanwhile = true
     if (this.phase !== 'live' || this.inbox === null || !this.serves('inbox') || !this.inboxReads.ask()) return
     let read: Inbox | null = null
     try {
@@ -899,8 +1060,53 @@ export class Store {
     } catch { /* What's here stays: the next news, or the next snapshot, brings it. */ }
     const { keep, again } = this.inboxReads.ended()
     if (this.closed || this.phase !== 'live') return
-    if (read !== null && keep) this.inbox = read
+    if (read !== null && keep) {
+      this.unsure.delete(this.inboxReads)
+      this.inbox = read
+    }
     if (again) void this.readInbox()
+    else if (this.unsure.has(this.inboxReads)) void this.reload()
+  }
+
+  /** What's in the inbox is what this person may see now. False: an access changed, and it is empty until it is read again. */
+  get inboxKnown(): boolean { return !this.unsure.has(this.inboxReads) }
+
+  /** An access changed: the inbox empties now, as on the page, and is read again. */
+  private withdrawInbox(): void {
+    if (!this.onPostgres || this.inbox === null || !this.serves('inbox')) return
+    this.unsure.add(this.inboxReads)
+    this.withdrawn.add(this.inboxReads)
+    this.inbox = new Inbox({})
+    this.inboxReads.told()
+    void this.readInbox()
+  }
+
+  /** The routines again: the server only says they changed. */
+  private async readRoutines(): Promise<void> {
+    this.newsMeanwhile = true
+    if (this.phase !== 'live' || !this.onPostgres || !this.serves('listRoutines') || !this.routineReads.ask()) return
+    let read: Routine[] | null = null
+    try {
+      read = await this.link.call('listRoutines', Routine.list)
+    } catch { /* What's here stays: the next news, or the next snapshot, brings them. */ }
+    const { keep, again } = this.routineReads.ended()
+    if (this.closed || this.phase !== 'live') return
+    if (read !== null && keep) {
+      this.routines = read
+      this.unsure.delete(this.routineReads)
+    }
+    if (again) void this.readRoutines()
+    else if (this.unsure.has(this.routineReads)) void this.reload()
+  }
+
+  /** An access changed: the routines it may have taken leave now, as on the page, and all are read again. */
+  private withdrawRoutines(lost: (r: Routine) => boolean): void {
+    if (!this.onPostgres || !this.serves('listRoutines')) return
+    if (this.routines.some(lost)) this.routines = this.routines.filter((r) => !lost(r))
+    this.unsure.add(this.routineReads)
+    this.withdrawn.add(this.routineReads)
+    this.routineReads.told()
+    void this.readRoutines()
   }
 
   async stopReply(reply: AgentReply): Promise<void> {
@@ -919,6 +1125,51 @@ export class Store {
     }
   }
 
+  /** The time zone a proposed routine's times are in. */
+  serverZone: string | null = null
+
+  private get showsProposals(): boolean { return this.phase === 'live' && this.serves('decideApproval') }
+
+  /** What agents propose, waiting for this person: in a conversation, in a thread, or everywhere. */
+  proposals(conversationId: string | null = null, threadId: string | null = null): AgentReply[] {
+    return this.showsProposals ? this.replyBook.proposed(conversationId, threadId) : []
+  }
+
+  waitsOver(messageId: string): boolean { return this.showsProposals && this.replyBook.waitsOver(messageId) }
+
+  /** The latest one in a conversation that ended while this phone had it waiting, until it is closed. */
+  endedProposal(conversationId: string, threadId: string | null): AgentReply | null {
+    return this.showsProposals ? this.replyBook.ended(conversationId, threadId) : null
+  }
+
+  closeProposal(id: string): void {
+    this.replyBook.close(id)
+    this.changed()
+  }
+
+  /** How the ones of the conversations read so far ended, the newest first. */
+  endedProposals(): AgentReply[] {
+    return this.showsProposals ? this.replyBook.allEnded() : []
+  }
+
+  // What this person wrote over a proposal and hasn't approved, by proposal: every card of it shows the same.
+  private readonly ownWords = new Map<string, OwnTexts>()
+  wordsOver(id: string): OwnTexts | null { return this.ownWords.get(id) ?? null }
+  writeOver(id: string, texts: OwnTexts | null): void {
+    if (texts === null) this.ownWords.delete(id)
+    else this.ownWords.set(id, texts)
+    this.changed()
+  }
+
+  // What is still in the editor of each: the card, and the editor with it, go while the line is down.
+  private readonly typedWords = new Map<string, OwnTexts>()
+  wordsTyped(id: string): OwnTexts | null { return this.typedWords.get(id) ?? null }
+  /** Redraws nothing: only the editor, which knows it already, shows it. */
+  typeOver(id: string, texts: OwnTexts | null): void {
+    if (texts === null) this.typedWords.delete(id)
+    else this.typedWords.set(id, texts)
+  }
+
   private readonly shelves = new Set<MemoryShelf>()
   /** A screen with agents' memories: what it read goes when this person may no longer read it. Returns how to end it. */
   shows(shelf: MemoryShelf): () => void {
@@ -926,34 +1177,43 @@ export class Store {
     return () => { this.shelves.delete(shelf) }
   }
 
-  /** The memories agents propose to keep, waiting for this person: of a conversation, of a thread, or everywhere. */
-  proposedMemories(conversationId: string | null = null, threadId: string | null = null): AgentReply[] {
-    return this.phase === 'live' ? this.replyBook.proposed(conversationId, threadId) : []
-  }
-
   private readonly deciding = new Turns()
+  private visit = 0 // goes up when this phone is signed out
   isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
 
   /**
-   * Approves or refuses what an agent proposed. Returns the status it ended with, 'unconfirmed' when the server
-   * took it but this phone couldn't read how it ended, or null when it was already deciding it. Throws what the server
-   * refused.
+   * Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
+   * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it, or may have, but this phone
+   * couldn't read how it ended, or null when there is nothing to say: it was already deciding it, or was signed out or
+   * lost the conversation meanwhile. Throws what the server refused.
    */
-  async decideProposal(reply: AgentReply, approve: boolean): Promise<string | null> {
-    const id = reply.proposal?.id
-    if (id === undefined) return null
+  async decideProposal(reply: AgentReply, approve: boolean, texts: OwnTexts | null = null): Promise<ToolProposal | 'unconfirmed' | null> {
+    const p = reply.proposal
+    if (p === null || !p.decidable) return null
+    const { visit } = this
+    const left = (): boolean => visit !== this.visit || this.history.gone(reply.conversationId)
     try {
-      return await this.deciding.run(id, async () => {
+      return await this.deciding.run(p.id, async () => {
         this.changed()
-        let decided = false
+        const params: Record<string, JSON> = { id: p.id, decision: approve ? 'approved' : 'refused' }
+        if (approve && texts !== null && Object.keys(texts).length > 0) params.texts = { ...texts }
+        let failed: unknown = null
         try {
-          await this.request('decideApproval', { id, decision: approve ? 'approved' : 'refused' })
-          decided = true
-        } finally {
-          this.replyBook.decided(reply.conversationId, decided ? reply.id : null)
-          await this.loadReplies(reply.conversationId)
+          await this.request('decideApproval', params)
+        } catch (e) {
+          failed = e
         }
-        return this.replyBook.proposal(reply.conversationId, id)?.status ?? 'unconfirmed'
+        if (left()) return null
+        this.replyBook.decided(reply.conversationId, failed === null ? reply.id : null)
+        const read = await this.loadReplies(reply.conversationId)
+        if (left()) return null
+        const now = this.replyBook.proposal(reply.conversationId, p.id)
+        // Its answer was lost, and it may have been decided: how it is now says so, when it could be read.
+        const lost = failed instanceof Refusal && failed.offline && (!read || now?.waits !== true)
+        if (failed !== null && !lost) throw failed
+        const ended = now?.waits === false ? now : null
+        if (failed === null || ended !== null) this.ownWords.delete(p.id)
+        return ended ?? 'unconfirmed'
       })
     } finally {
       this.changed()
@@ -999,12 +1259,18 @@ export class Store {
     return this.act('answerDecision', { messageId, index, answer: answer?.json ?? null }, t('Não consegui guardar a resposta.'))
   }
   submitDecisions(messageId: string): Promise<void> { return this.act('submitDecisions', { messageId }, t('Não consegui enviar as respostas.')) }
-  async setMyName(name: string, about: string): Promise<void> {
-    await this.request('setMyName', { name, about })
+  /** Without `about`, what they said they do stays as it is. */
+  async setMyName(name: string, about?: string): Promise<void> {
+    await this.request('setMyName', { name, ...(about !== undefined && { about }) })
     this.needsName = false
   }
+  /** What someone said they do when they joined, saved behind the screens: a banner when it fails. */
+  tellAbout(name: string, about: string): Promise<void> { return this.act('setMyName', { name, about }, t('Não consegui salvar o que você faz.')) }
+  /** Null takes it off. */
+  async setMyPicture(picture: string | null): Promise<void> { await this.request('setMyPicture', { picture }) }
   /** Leaving this Tucano for good. */
   async leave(): Promise<void> { await this.request('leave') }
+  async removePerson(id: string): Promise<void> { await this.request('removePerson', { id }) }
   watch(r: Routine, on: boolean): Promise<void> { return this.act('watchRoutine', { id: r.id, on }, t('Não consegui mudar o aviso.')) }
   /** May change this routine: admins any; a member their own. */
   canEdit(r: Routine): boolean { return this.isAdmin || (!r.isTeams && (r.owner === null || r.owner === this.you)) }
@@ -1061,17 +1327,6 @@ export class Store {
     }
   }
 
-  /** A page an agent serves on the server (http://127.0.0.1:<port>/…), at the address the phone reaches it by. */
-  reachable(url: string): string | null {
-    let u: URL
-    try { u = new URL(url) } catch { return null }
-    const port = Number(u.port)
-    if (u.protocol !== 'http:' || (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') || !(port > 0)) return null
-    let path = u.pathname.length === 0 ? '/' : u.pathname
-    if (u.search.length > 0) path += u.search
-    return this.server.origin.replace(/\/+$/, '') + `/preview/${port}${path}`
-  }
-
   // MARK: what the "Tucano completo" did, now here: the same calls its page makes
 
   /** A call whose refusal the form shows: it throws the server's own words. */
@@ -1110,30 +1365,65 @@ export class Store {
     if (expectedHash) p.expectedHash = expectedHash
     return this.request('wikiSave', p, WikiPage)
   }
+  undoWikiChange(id: string): Promise<void> { return this.act('wikiUndoChange', { id }, t('Não consegui desfazer.')) }
+  async redoWikiChange(id: string): Promise<void> { await this.request('wikiRedoChange', { id }) }
+
+  // the wiki's pages, what it is made from and its review
+  removeWikiPage(title: string): Promise<void> { return this.act('wikiRemove', { title }, t('Não consegui apagar.')) }
+  /** A page as it was in one of its versions. */
+  async restoreWikiPage(version: number): Promise<void> { await this.request('wikiRestore', { id: version }) }
+  async saveWikiSchema(text: string): Promise<void> { await this.request('wikiSaveSchema', { text }) }
+  async addWikiNote(text: string, title: string): Promise<void> { await this.request('wikiAddNote', { text, ...(title.length > 0 && { title }) }) }
+  async addWikiLink(url: string): Promise<void> { await this.request('wikiAddLink', { url }) }
+  async addWikiFile(name: string, data: string): Promise<void> { await this.request('wikiAddFile', { name, data }) }
+  ingestAgain(source: string): Promise<void> { return this.act('wikiIngestAgain', { id: source }, t('Não consegui.')) }
+  runWikiReview(): Promise<void> { return this.act('wikiRunReview', {}, t('Não consegui começar a revisão.')) }
+  dismissFinding(id: string): Promise<void> { return this.act('wikiDismissFinding', { id }, t('Não consegui.')) }
+  /** Hands a message to the wiki's curator: how many changes came of it. */
+  async keepInWiki(messageId: string): Promise<string | null> { return plain(await this.request('wikiKeepMessage', { messageId })) ?? null }
 
   // agents
   /** May create agents and change them: the server says who, whatever their role. */
   get managesAgents(): boolean { return this.s.agentAccess.manage && this.serves('createAgent', 'updateAgent') }
+  /** May take agents out in a file, and bring them in from one: who manages them, as the page has it. */
+  get exportsAgents(): boolean { return this.s.agentAccess.manage && this.serves('exportAgents') }
+  get importsAgents(): boolean { return this.s.agentAccess.manage && this.serves('previewAgentFile', 'importAgentFile') }
   /** An AI service can write what a new agent does, from a few words. */
   get draftsAgents(): boolean { return this.managesAgents && this.s.agentAccess.answers && this.serves('draftAgent') }
   /** What may be done to this agent: its form, bringing it back, or nothing. */
   offers(a: Agent): 'edit' | 'restore' | null { return this.managesAgents ? this.s.agentAccess.offers(a) : null }
+  /** A new agent may start in test, seen only by who manages agents. `first`: the first of all, which never does. */
+  testsAgents(first = false): boolean { return this.managesAgents && this.serves('releaseAgent') && this.s.agentAccess.testsFirst(this.me, this.people, first) }
+  private readonly agentReleases = new AgentReleases(this, () => this.changed())
+  /** May give this agent in test to the team. */
+  releases(a: Agent): boolean { return this.serves('releaseAgent') && this.s.agentAccess.releases(a) }
+  releasing(id: string): boolean { return this.agentReleases.going(id) }
+  /** True once the team has it; false when there is nothing to say. */
+  releaseAgent(id: string): Promise<boolean> { return this.agentReleases.release(id) }
   editsChannel(c: Conversation): boolean { return editsChannel(c, this.you, this.people) }
   /**
    * Makes the agent and puts it in its channels: its id, or null when this person doesn't see it.
    * Made, it stays, even when a channel doesn't take it.
    */
-  async createAgent(f: AgentFields, handleTyped: boolean): Promise<string | null> {
-    const id = await this.makeAgent(f, handleTyped)
+  async createAgent(form: AgentFields, handleTyped: boolean, first = false): Promise<string | null> {
+    const { visit } = this
+    const f = { ...form, testing: form.testing && this.testsAgents(first) }
+    const id = await this.makeAgent(f, handleTyped, first)
+    if (id === null || visit !== this.visit) return null
+    if (first) this.set('firstSetup', { agentId: id, later: false })
     if (this.agent(id) === null) await this.reload()
+    if (visit !== this.visit) return null
     if (this.agent(id) === null) {
       // The server would leave it out of the channels too, and say nothing.
       this.problem = t('%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.', f.name.trim())
       return null
     }
+    if (inTest(this.agent(id)!)) return id
+    if (f.testing) this.problem = t('%@ já está disponível para a equipe.', f.name.trim())
     const left: string[] = []
     for (const c of channelChanges(id, newAgent, f, this.conversations)) {
       try { await this.setMembers(c.id, c.agentIds) } catch { left.push(`#${this.conversation(c.id)?.name ?? ''}`) }
+      if (visit !== this.visit) return null
     }
     if (left.length > 0) this.problem = t('%@ foi criado, mas não entrou em %@.', f.name.trim(), left.join(', '))
     return id
@@ -1141,22 +1431,33 @@ export class Store {
   private lostCreation: LostCreation | null = null
   /** The agent with this name that a creation made though its answer never came. */
   madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
-  /** Makes the agent; asked again after an answer that never came, goes on with the one it made. */
-  private async makeAgent(f: AgentFields, handleTyped: boolean): Promise<string> {
+  /**
+   * Makes the agent; asked again after an answer that never came, goes on with the one it made. Null when this phone was
+   * signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
+   */
+  private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean): Promise<string | null> {
+    const { visit } = this
     const lost = this.lostCreation
     if (lost !== null && this.madeBefore(f.name) === null) await this.reload()
+    if (visit !== this.visit) return null
     const made = this.madeBefore(f.name)
     if (lost !== null && made !== null) {
       const p = changes(made.id, { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }, f)
       if (p !== null) await this.request('updateAgent', p)
+      if (visit !== this.visit) return null
+      if (lost.asked.testing && !f.testing) {
+        await this.request('releaseAgent', { id: made.id })
+        await this.reload()
+        if (visit !== this.visit) return null
+      }
       this.lostCreation = null
       return made.id
     }
     const before = new Set(this.agents.map((a) => a.id))
     try {
-      return (await this.request('createAgent', creation(f, handleTyped), Agent)).id
+      return (await this.request('createAgent', { ...creation(f, handleTyped), ...(first && { first }) }, Agent)).id
     } catch (e) {
-      if (e instanceof Refusal && e.offline) this.lostCreation = { asked: f, before }
+      if (e instanceof Refusal && e.offline && visit === this.visit) this.lostCreation = { asked: f, before }
       throw e
     }
   }
@@ -1191,6 +1492,31 @@ export class Store {
   async setMembers(id: string, agents: string[]): Promise<void> { await this.request('setChannelMembers', { id, agentIds: agents }) }
   async deleteConversation(id: string): Promise<void> { await this.request('deleteConversation', { id }) }
 
+  // summaries
+  /** A thread's summary isn't this person's to read: what it covers is from before people came in. */
+  hidesSummary(rootId: string): boolean {
+    const root = this.messageById(rootId)
+    return root !== null && this.history.hidesSummary(root)
+  }
+  /** What the agents remember of a conversation's older part, or of a thread's, as it is now. */
+  async openSummary(conversationId: string, root: Message | null): Promise<OpenSummary> {
+    if (root !== null) {
+      const now = this.messageById(root.id) ?? root
+      return OpenSummary.thread(now.id, now.threadSummary ?? '', now.threadSummaryAt)
+    }
+    const c = this.conversation(conversationId)
+    if (c?.isChannel && this.onPostgres && this.serves('channelSummary')) return OpenSummary.channel(conversationId, await this.request('channelSummary', { conversationId }, ChannelSummary))
+    return OpenSummary.direct(conversationId, c?.summary ?? '')
+  }
+  async saveSummary(s: OpenSummary, text: string): Promise<void> {
+    if (s.isThread) await this.request('editThreadSummary', s.changed(text))
+    else await this.request('editSummary', s.changed(text))
+  }
+  async redoSummary(s: OpenSummary): Promise<void> {
+    if (s.isThread) await this.request('summarizeThreadNow', s.redone)
+    else await this.request('summarizeNow', s.redone)
+  }
+
   // routines
   async saveRoutine(routine: Record<string, JSON>): Promise<void> { await this.request('saveRoutine', { routine }) }
   async removeRoutine(id: string): Promise<void> { await this.request('removeRoutine', { id }) }
@@ -1216,14 +1542,74 @@ export class Store {
   removeSkill(s: Skill): Promise<boolean> { return this.said(this.skillBook.remove(s), t('Não consegui apagar.')) }
   restoreSkill(s: Skill, v: SkillVersion): Promise<boolean> { return this.said(this.skillBook.restore(s, v), t('Não consegui voltar.')) }
   /** Whether it went through; what the server refused goes to the banner. */
-  private async said(change: Promise<SkillChange>, failed: string): Promise<boolean> {
+  private async said(change: Promise<SkillChange | ComputerChange>, failed: string): Promise<boolean> {
     const end = await change
     if (end.kind === 'failed') this.problem = end.error instanceof Refusal && !end.error.offline ? `${failed} ${end.error.why}` : failed
     return end.kind === 'done'
   }
 
+  // the agents' computers
+  readonly computers = new ComputerBook(this, () => this.changed())
+  /** Shows the computers, and changes which agents may use one. */
+  get managesComputers(): boolean { return this.isAdmin && this.serves('agentComputers', 'setComputerAccess') }
+  allowComputer(agentId: string, allowed: boolean): Promise<boolean> { return this.said(this.computers.allow(agentId, allowed), t('Não consegui mudar o acesso.')) }
+
   // settings
-  updateSettings(patch: Record<string, JSON>): Promise<void> { return this.act('updateSettings', { patch }, t('Não consegui salvar a configuração.')) }
+  /** The account's theme, as this phone draws it. `black`: how dark it was so far. */
+  look(black: boolean): Look { return lookOf(this.theme, this.picks.own('theme') ?? black) }
+  /** Light, dark, or as the phone, on every device. How dark is this phone's, kept with the theme it came with. */
+  async setLook(look: Look, keepBlack: (black: boolean) => void): Promise<void> {
+    const { black, theme } = partsOf(look)
+    if (theme !== this.theme || this.picks.going('theme')) return this.choose('theme', theme, (value) => this.link.call('setMyTheme', { theme: value }), { own: black, keep: keepBlack })
+    if (black !== undefined) keepBlack(black)
+    this.changed()
+  }
+  setLanguage(language: string): Promise<void> { return this.choose('language', language, (value) => this.link.call('setMyLanguage', { language: value })) }
+  setPaused(paused: boolean): Promise<void> { return this.choose('paused', paused, (value) => this.link.call('pauseAgents', { paused: value })) }
+
+  /** A preference picked here: it shows at once, the last pick stays, and one refused gives way to what was there. */
+  private async choose(key: string, value: JSON, write: (value: JSON) => Promise<unknown>, here?: { own: boolean | undefined; keep: (own: boolean) => void }): Promise<void> {
+    const picks = this.picks
+    const now = picks.pick(key, value, here?.own)
+    this.changed()
+    let next: JSON | undefined = now ? value : undefined
+    while (next !== undefined) {
+      let refused: string | null = null
+      try {
+        await write(next)
+      } catch (e) {
+        refused = e instanceof Link.Failure.Refused ? e.why : ''
+      }
+      // A state asked for before this answer may be from before the change.
+      await this.reloading
+      if (picks === this.picks && !this.closed && refused === null && picks.landed(key)) await this.reload()
+      if (picks !== this.picks || this.closed) return
+      const end = picks.ended(key, refused === null, refused !== '')
+      if (end.own !== undefined) here?.keep(end.own)
+      if (end.keep !== undefined) this.settle(key, end.keep)
+      if (end.failed) this.problem = `${t('Não consegui salvar a configuração.')} ${refused ?? ''}`.trim()
+      this.changed()
+      next = end.next
+    }
+  }
+
+  /** The server's word on one of the settings. */
+  private settle(key: string, value: JSON): void {
+    this.settings = this.settings.having(key, value)
+    if (key === 'paused') this.replyBook.paused(value === true)
+    this.changed()
+  }
+
+  /** The app opens without what is missing. A failure is only said: nothing waits on it. */
+  putOffFirstSetup(): Promise<void> { return this.act('putOffFirstSetup', { later: true }, t('Não consegui salvar a configuração.')) }
+  /** The team was met: nothing receives this person again. */
+  endArrival(): Promise<void> { return this.act('endArrival', {}, t('Não consegui salvar a configuração.')) }
+
+  /** A step of the first opening was left: what the server has to know of it. */
+  async leftStep(step: OpeningStep, later = false): Promise<void> {
+    const tells = openingLeaves(step, { lacksAgent: this.lacksFirstAgent, later })
+    if (tells !== null) await this[tells]()
+  }
 
   private async act(method: string, params: Record<string, JSON>, failed: string): Promise<void> {
     try {

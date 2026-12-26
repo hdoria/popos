@@ -27,6 +27,52 @@ struct AgentFormTests {
         #expect(f.look == AgentLook(color: "teal", customColor: "#112233", avatar: controller, avatarFinish: "felt"))
         #expect(f.ai == AiChoice(provider: "openai", model: "gpt-6-luna", account: "c1"))
         #expect(f.channels == ["geral"])
+        #expect([f.wiki, "\(f.testing)"] == ["none", "false"])
+        let trial = AgentFields(try read(#"{"id":"a","testing":true,"wiki":"read"}"#), in: [])
+        #expect(trial.testing)
+        #expect(trial.readsWiki)
+    }
+
+    @Test func aNewAgentStartsInTestAndEachChoiceIsSentOnlyWhenMade() throws {
+        var f = AgentFields.firstAsked
+        #expect(f.testing)
+        #expect(!f.readsWiki)
+        f.name = "Ana"; f.instructions = "Escreva."
+        let plain: [String: JSON] = ["name": .string("Ana"), "look": .object(["color": .string("teal")]), "instructions": .string("Escreva.")]
+        #expect(f.creation(handleTyped: false) == plain.merging(["testing": .bool(true)]) { $1 })
+        f.testing = false
+        #expect(f.creation(handleTyped: false) == plain)
+        f.wiki = "read"
+        #expect(f.creation(handleTyped: false) == plain.merging(["wiki": .string("read")]) { $1 })
+        f = AgentFields()
+        #expect(!f.testing)
+    }
+
+    @Test func whatAnAgentReadsOfTheWikiChangesOnlyWhenThePersonChangesIt() throws {
+        func reading(_ wiki: String) throws -> AgentFields { AgentFields(try read(#"{"id":"a","wiki":"\#(wiki)"}"#), in: []) }
+        let none = try reading("none"), reads = try reading("read"), newer = try reading("write")
+        #expect([none, reads, newer].map(\.readsWiki) == [false, true, false])
+        #expect([none, reads, newer].map(\.wikiKnown) == [true, true, false])
+        var now = reads
+        now.take(wiki: false, since: reads)
+        #expect(now.changes("a", since: reads) == ["id": .string("a"), "wiki": .string("none")])
+        now = none
+        now.take(wiki: true, since: none)
+        #expect(now.changes("a", since: none) == ["id": .string("a"), "wiki": .string("read")])
+        // One this app doesn't know goes with nothing else, and comes back when the person changes their mind.
+        now = newer
+        now.role = "Outra"
+        #expect(now.changes("a", since: newer) == ["id": .string("a"), "role": .string("Outra")])
+        now = newer
+        now.take(wiki: true, since: newer)
+        #expect(now.changes("a", since: newer) == ["id": .string("a"), "wiki": .string("read")])
+        now.take(wiki: false, since: newer)
+        #expect(now.changes("a", since: newer) == nil)
+    }
+
+    @Test func anAgentInTestIsShownSoWhileItIsOnTheTeamNotInTheArchive() throws {
+        let shown = try ["\"testing\":true", "\"testing\":true,\"archived\":true", "\"archived\":false"].map { try read("{\"id\":\"a\",\($0)}", Agent.self).shownInTest }
+        #expect(shown == [true, false, false])
     }
 
     @Test func nothingChangedNothingSent() throws {
@@ -50,6 +96,7 @@ struct AgentFormTests {
         #expect(sent { $0.instructions = "Outra coisa." } == ["id": .string("a1"), "instructions": .string("Outra coisa.")])
         #expect(sent { $0.effort = "high" } == ["id": .string("a1"), "effort": .string("high")])
         #expect(sent { $0.web = false } == ["id": .string("a1"), "web": .bool(false)])
+        #expect(sent { $0.wiki = "read" } == ["id": .string("a1"), "wiki": .string("read")])
         #expect(sent { $0.ai = nil } == ["id": .string("a1"), "ai": .null])
         #expect(sent { $0.ai = AiChoice(provider: "openai", model: "gpt-6-luna") } == ["id": .string("a1"), "ai": .object(["provider": .string("openai"), "model": .string("gpt-6-luna")])])
         #expect(sent { $0.look.take(color: "rose") } == ["id": .string("a1"), "look": .object(["color": .string("rose"), "avatar": controller, "avatarFinish": .string("felt")])])

@@ -1,0 +1,62 @@
+# Agents with a voice in the calls (docs/adr/0019-voz-dos-agentes.md): beside deploy/calls.yaml, only for an installation
+# that asked for it (ops/calls-host.ts, --agents). The same image as the voice service, in a second program that enters
+# each call, sends what the person says to Deepgram and speaks with ElevenLabs. It publishes no port.
+services:
+  voice:
+    environment:
+      # It picks each agent's voice from the ones of the account.
+      ELEVENLABS_API_KEY: ${POPOS_CALLS_ELEVENLABS_KEY:?Run ops/calls-host.ts}
+
+  agents:
+    image: ${POPOS_CALLS_VOICE_IMAGE:?Run ops/calls-host.ts}
+    pull_policy: never
+    command: [agentes-voice-worker, start]
+    init: true
+    restart: unless-stopped
+    user: "57880:57880"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [calls]
+    # Told to stop, it waits for the calls it is in.
+    stop_grace_period: 10s
+    depends_on:
+      livekit:
+        condition: service_healthy
+      voice:
+        condition: service_started
+    environment:
+      API_URL: http://voice:7890
+      # PopOS's own address: what was said and each answer go through it.
+      BRIDGE_TOKEN: ${POPOS_CALLS_BRIDGE_TOKEN:?Run ops/calls-host.ts}
+      BRIDGE_URL: ${POPOS_CALLS_AGENTS_URL:?Run ops/calls-host.ts}/voice-bridge
+      CALL_LANGUAGE: ${POPOS_CALLS_AGENTS_LANGUAGE:-}
+      DEEPGRAM_API_KEY: ${POPOS_CALLS_DEEPGRAM_KEY:?Run ops/calls-host.ts}
+      ELEVENLABS_API_KEY: ${POPOS_CALLS_ELEVENLABS_KEY}
+      HOME: /tmp
+      LIVEKIT_API_KEY: ${POPOS_CALLS_LIVEKIT_KEY}
+      LIVEKIT_API_SECRET: ${POPOS_CALLS_LIVEKIT_SECRET}
+      LIVEKIT_URL: ws://livekit:7880
+      SERVICE_TOKEN: ${POPOS_CALLS_VOICE_TOKEN}
+    healthcheck:
+      # It answers once LiveKit has it as whoever takes the calls.
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as r; r.urlopen("http://127.0.0.1:8081/", timeout=4)
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cpus: ${POPOS_CALLS_AGENTS_CPUS:-2}
+    mem_limit: ${POPOS_CALLS_AGENTS_MEMORY:-2g}
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

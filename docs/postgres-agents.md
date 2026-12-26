@@ -101,7 +101,7 @@ The agent's conversation opens next. If the person may not write to agents, the 
 
 ### Testing before the team sees it
 
-When there is more than one person, and whoever makes the agent sees every agent, the second step also offers **Test it before releasing it to the team**, already checked. An agent made that way stays in test until someone chooses **Release to the team**, in its conversation or on its page.
+When there is more than one person, and whoever makes the agent sees every agent, the second step also offers **Test it before releasing it to the team**, already checked. An agent made that way stays in test until someone chooses **Release to the team**, in its conversation or on its page. The iPhone and Android apps offer the same choice and the same release.
 
 While it is in test:
 

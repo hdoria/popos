@@ -1,6 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import * as Application from 'expo-application'
-import * as IntentLauncher from 'expo-intent-launcher'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useKeyboardHeight } from '../ui/Scaffolds'
 import { AppState, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { Image } from 'expo-image'
@@ -12,15 +10,16 @@ import { Route, useNav } from '../app/Nav'
 import { Secrets } from '../app/Secrets'
 import type { Server } from '../app/Servers'
 import { type Store, useStore } from '../app/Store'
-import { PersonFace } from '../ui/Components'
+import { PersonFace, pictureOf } from '../ui/Components'
 import { GroupLabel, Icon, IconTile, Icons, type IconName } from '../ui/Design'
-import { L10n, t } from '../ui/L10n'
+import { t } from '../ui/L10n'
 import { BarAction, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { advancedSections } from './Advanced'
 import { offersConnectors } from './Connectors'
+import { NameSheet } from './Join'
 import { ServerWebView, shareFiles } from './WebView'
-import { YouDropdownItem, YouMenuAnchor, youOpenOutside } from './YouForms'
+import { YouDropdownItem, YouMenuAnchor, YouToggle, youOpenOutside } from './YouForms'
 
 const toucan = require('../../assets/toucan.png')
 
@@ -36,22 +35,10 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
   const T = useTheme()
   const [diagnostics, setDiagnostics] = useState(false)
   const [full, setFull] = useState(false)
-  // The app's language may have changed in the system's settings while away: read the phone's again.
-  const [, setLanguageSeen] = useState(0)
-  const wentToSettings = useRef(false)
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && wentToSettings.current) {
-        wentToSettings.current = false
-        L10n.refresh()
-        setLanguageSeen((n) => n + 1)
-      }
-    })
-    return () => sub.remove()
-  }, [])
+  const [editingMe, setEditingMe] = useState(false)
 
   const out = Icons.AutoMirrored.Rounded.OpenInNew
-  const approvals = store.pendingApprovals.length + store.proposedMemories().length
+  const approvals = store.pendingApprovals.length + store.proposals().length
 
   return (
     <>
@@ -62,7 +49,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
         <View style={{ minHeight: 44, justifyContent: 'center' }}>
           <Text accessibilityRole="header" style={[display(34, 'black'), { color: T.text }]}>{t('Você')}</Text>
         </View>
-        <Header store={store} />
+        <Header store={store} edit={() => setEditingMe(true)} />
         {store.you != null ? (
           <Group>
             <Link title={t('Pessoas')} icon={Icons.Group} detail={store.isShared ? `${store.people.length}` : t('só você')} onClick={() => nav.open(Route.People)} />
@@ -93,33 +80,38 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
                 />
               ) : null}
               <Link title={t('Mudanças na wiki')} icon={Icons.Inbox} detail="" onClick={() => nav.open(Route.WikiChanges)} />
+              {store.managesComputers ? <Link title={t('Computador dos agentes')} icon={Icons.DesktopWindows} detail="" onClick={() => nav.open(Route.Computers)} /> : null}
               <Link title={t('Uso')} icon={Icons.BarChart} detail="" onClick={() => nav.open(Route.Usage)} />
-              {store.serves('updateSettings') ? <Link title={t('Configurações')} icon={Icons.Settings} detail="" onClick={() => nav.open(Route.Settings)} /> : null}
               {advancedSections(store).any ? <Link title={t('Contas e integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}
+            </Group>
+            <Group>
+              <YouToggle
+                title={t('Pausar tudo')}
+                checked={store.paused}
+                onChange={(on) => store.launch(() => store.setPaused(on))}
+                subtitle={t('Nenhum agente começa a trabalhar, nenhuma rotina roda.')}
+                icon={Icons.PauseCircle}
+                iconTint={T.warn}
+              />
             </Group>
           </View>
         ) : null}
         <View style={{ gap: 8 }}>
-          <GroupLabel text={t('Este celular')} style={{ paddingHorizontal: 6 }} />
+          <GroupLabel text={t('Preferências')} style={{ paddingHorizontal: 6 }} />
           <Group>
-            <AppearanceRow />
-            {store.serves('setPush') ? (
-              <Line title={t('Notificações')} icon={Icons.Notifications} detail={store.pushReady ? t('Registrado') : t('Sem registro')} trailing={Icons.ChevronRight} onClick={() => setDiagnostics(true)} />
-            ) : null}
-            {/* English or Portuguese: Android 13+ keeps each app's language in the system's settings. */}
-            <Line
-              title={t('Idioma do app')}
-              icon={Icons.Language}
-              detail={appLanguage()}
-              trailing={out}
-              onClick={() => {
-                wentToSettings.current = true
-                openAppLanguageSettings()
-              }}
-            />
+            <AppearanceRow store={store} />
+            <LanguageRow store={store} />
           </Group>
-          <Footnote text={t('O idioma muda nas configurações do Android, na página do Tucano. Os agentes respondem no idioma do Tucano.')} />
+          <Footnote text={t('Valem em todos os seus aparelhos e na página. O Preto OLED é só deste aparelho.')} />
         </View>
+        {store.serves('setPush') ? (
+          <View style={{ gap: 8 }}>
+            <GroupLabel text={t('Este celular')} style={{ paddingHorizontal: 6 }} />
+            <Group>
+              <Line title={t('Notificações')} icon={Icons.Notifications} detail={store.pushReady ? t('Registrado') : t('Sem registro')} trailing={Icons.ChevronRight} onClick={() => setDiagnostics(true)} />
+            </Group>
+          </View>
+        ) : null}
         <View style={{ gap: 8 }}>
           <Group>
             <Line title={t('Ajuda e suporte')} icon={Icons.AutoMirrored.Rounded.Help} detail="" trailing={out} onClick={() => youOpenOutside(Help.support)} />
@@ -139,21 +131,29 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
         <View style={{ minHeight: 8 }} />
       </ScrollView>
 
+      {editingMe ? <NameSheet onDismiss={() => setEditingMe(false)} /> : null}
       {diagnostics && <PushDetails close={() => setDiagnostics(false)} />}
       {full ? <FullTucano server={store.server} onClose={() => setFull(false)} /> : null}
     </>
   )
 }
 
-/** Who you are here: your face, your name, your role, and which Tucano (live or not). */
-function Header({ store }: { store: Store }) {
+/** Who you are here: your face, your name, your role, and which Tucano (live or not). A tap changes the first two. */
+function Header({ store, edit }: { store: Store; edit: () => void }) {
   const T = useTheme()
   const me = store.me
   const workspace = store.settings.workspaceName.length > 0 ? store.settings.workspaceName : 'Tucano'
   const line = me != null ? [role(me.role), me.about.length > 0 ? me.about : null].filter((x): x is string => x != null).join(' · ') : ''
   const tucano = tucanoLine(store)
+  const company = pictureOf(store.settings.workspacePicture)
   return (
-    <View style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 16, backgroundColor: T.panel, borderRadius: 30, padding: 18 }}>
+    <Pressable
+      onPress={edit}
+      disabled={me == null}
+      accessibilityRole={me != null ? 'button' : undefined}
+      accessibilityHint={me != null ? t('Seu perfil') : undefined}
+      style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 16, backgroundColor: T.panel, borderRadius: 30, padding: 18 }}
+    >
       {me != null ? (
         <PersonFace person={me} size={64} />
       ) : (
@@ -168,10 +168,12 @@ function Header({ store }: { store: Store }) {
         ) : null}
         <View accessible accessibilityLabel={tucano} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: store.phase === 'live' ? T.good : T.warn }} />
+          {company !== null ? <Image source={{ uri: company }} contentFit="cover" style={{ width: 20, height: 20, borderRadius: 6 }} accessible={false} /> : null}
           <Text numberOfLines={1} ellipsizeMode="tail" style={[body(14, 'semibold'), { color: T.text3, flexShrink: 1 }]}>{tucano}</Text>
         </View>
       </View>
-    </View>
+      {me != null ? <Icon name={Icons.ChevronRight} size={16} color={T.text3} /> : null}
+    </Pressable>
   )
 }
 
@@ -192,22 +194,44 @@ function role(r: string): string | null {
   }
 }
 
-/** The language the app is in, in its own words: "Português", "English". */
-function appLanguage(): string {
-  const tag = L10n.locale
-  const language = tag.split(/[-_]/)[0] ?? tag
-  let name: string | undefined
-  try {
-    name = new Intl.DisplayNames([tag], { type: 'language' }).of(language)
-  } catch {
-    name = undefined
-  }
-  if (name == null || name.length === 0 || name === language) name = language === 'pt' ? 'português' : language === 'en' ? 'English' : language
-  return name.charAt(0).toLocaleUpperCase(tag) + name.slice(1)
+/** The languages the app has words in, each by its own name. */
+const LANGUAGES: readonly [string, string][] = [
+  ['pt', 'Português'],
+  ['en', 'English'],
+]
+
+/** The person's language, on every device: the app, the page and what agents write to them. */
+function LanguageRow({ store }: { store: Store }) {
+  const T = useTheme()
+  const [open, setOpen] = useState(false)
+  const chosen = store.language
+  // One picked on the page that the app has no words in still shows as the one picked.
+  const name = LANGUAGES.find(([code]) => code === chosen)?.[1] ?? chosen?.toUpperCase() ?? ''
+  return (
+    <YouMenuAnchor
+      expanded={open}
+      onDismiss={() => setOpen(false)}
+      containerColor={T.raised}
+      menu={LANGUAGES.map(([code, label]) => (
+        <YouDropdownItem
+          key={code}
+          text={label}
+          trailingIcon={code === chosen ? Icons.Check : null}
+          trailingColor={T.actionText}
+          onClick={() => {
+            setOpen(false)
+            store.launch(() => store.setLanguage(code))
+          }}
+        />
+      ))}
+    >
+      <Line title={t('Idioma')} icon={Icons.Language} detail={name} trailing={Icons.UnfoldMore} onClick={() => setOpen(true)} />
+    </YouMenuAnchor>
+  )
 }
 
-/** Light, dark, or as the phone: this phone's, not the Tucano's. */
-function AppearanceRow() {
+/** Light, dark, or as the phone: the person's, on every device. Black is this phone's way of dark. */
+function AppearanceRow({ store }: { store: Store }) {
   const T = useTheme()
   const [open, setOpen] = useState(false)
   const options: [Appearance, string][] = [
@@ -230,7 +254,7 @@ function AppearanceRow() {
           trailingColor={T.actionText}
           onClick={() => {
             setOpen(false)
-            Links.setAppearance(value)
+            store.launch(() => store.setLook(value, Links.setBlack))
           }}
         />
       ))}
@@ -331,20 +355,6 @@ function CoverBar({ title, close }: { title: string; close: () => void }) {
       </View>
     </View>
   )
-}
-
-/**
- * The app's language page in the system's settings (Android 13+), or the app's page before that,
- * as the Kotlin's intents. Not awaited: the promise ends only when the person comes back.
- */
-function openAppLanguageSettings() {
-  const data = `package:${Application.applicationId ?? 'sh.tucano.android'}`
-  const action = typeof Platform.Version === 'number' && Platform.Version >= 33
-    ? 'android.settings.APP_LOCALE_SETTINGS'
-    : IntentLauncher.ActivityAction.APPLICATION_DETAILS_SETTINGS
-  IntentLauncher.startActivityAsync(action, { data }).catch(() => {
-    void Linking.openSettings().catch(() => {})
-  })
 }
 
 function PushDetails({close}:{close:()=>void}) {

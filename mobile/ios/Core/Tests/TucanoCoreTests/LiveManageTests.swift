@@ -13,7 +13,7 @@ struct LiveManageTests {
         var events = await link.incoming().makeAsyncIterator()
         guard case .hello = await events.next() else { Issue.record("no hello"); return }
         let snap = try await link.call("snapshot", as: Snapshot.self)
-        print("skills: \(snap.skills.count), isolated computers: \(snap.isolatedComputers), settings fields: \(snap.settings.raw.count)")
+        print("skills: \(snap.skills.count), settings fields: \(snap.settings.raw.count)")
         #expect(!snap.agents.first!.raw.isEmpty)
 
         // the wiki's pending changes, read only
@@ -51,7 +51,7 @@ struct LiveManageTests {
         if snap.agentAccess.manage { try await link.call("updateAgent", ["id": .string(agent.id), "role": .string(agent.role)]) }
 
         // a setting set to what it already is
-        if let ttl = snap.settings.raw["approvalTtlHours"] { try await link.call("updateSettings", ["patch": .object(["approvalTtlHours": ttl])]) }
+        try await link.call("setMyTheme", ["theme": .string(snap.settings.theme)])
 
         // a connector's tool list decodes
         print("connectors: " + snap.connectors.map { "\($0.name)(\($0.auth), \($0.tools.count))" }.joined(separator: ", "))

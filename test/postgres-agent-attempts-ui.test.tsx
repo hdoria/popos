@@ -3,7 +3,7 @@ import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentReplyView } from '../src/shared/agents'
-import { L } from '../src/shared/lang'
+import { L, setLang } from '../src/shared/lang'
 import type { Method } from '../src/shared/rpc'
 import type { State } from '../src/renderer/src/store'
 
@@ -62,6 +62,7 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
   })
   afterEach(() => {
     act(() => root.unmount())
+    setLang('pt')
     setServed({})
     setAgentAccess(undefined)
   })
@@ -116,6 +117,21 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     await open([reply('r1', 'failed', { picked: 'choosing', reason })])
     expect(document.body.textContent).toContain(L('ui.channelAnswers.notChosen'))
     expect(document.body.textContent).not.toContain('Desk')
+  })
+
+  it.each([
+    { code: 'en', said: "Desk's answer was cancelled because the routine was changed, turned off or deleted." },
+    { code: 'pt', said: 'A resposta de Desk foi cancelada porque a rotina mudou, foi desligada ou foi apagada.' },
+    { code: 'tr', said: 'Desk yanıtını tamamlamadı: rutin değiştirildi, kapatıldı ya da silindi.' }
+  ])('says that the routine is what changed, and not the access, in $code', async ({ code, said }) => {
+    setLang(code)
+    await open([reply('r1', 'refused', { reason: 'interrupted' })])
+    expect(document.querySelector('.agent-status')?.textContent).toBe(said)
+    expect(retry()).toBeUndefined()
+    // Whoever lost access, and every run that ended before the page told the two apart.
+    await news(reply('r2', 'refused', { reason: 'revoked' }))
+    expect(document.querySelector('.agent-status')?.textContent).toBe(L('ui.postgresAgents.cancelled', { name: 'Desk' }))
+    expect(retry()).toBeUndefined()
   })
 
   it('drops a cancelled draft and allows dismissing the action without a send', async () => {
