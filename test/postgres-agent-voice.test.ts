@@ -10,6 +10,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { Pool } from "pg";
 import {
@@ -28,6 +29,7 @@ import type {
   ReplyOutcome,
   ReplyRequest,
 } from "../src/core/ai/service";
+import { limited } from "../src/core/postgres/ai-limit";
 import { aiServices } from "../src/core/postgres/ai-services";
 import { deviceIdFromHash } from "../src/core/postgres/devices";
 import { startCalls } from "../src/server/calls";
@@ -57,6 +59,8 @@ import {
 import type { ProofInstallation } from "./helpers/postgres-proof";
 
 const BRIDGE = "b".repeat(40);
+// Long enough for a call to the database to be none of it.
+const LISTENING = { firstWordMs: 1000, silenceMs: 3000 };
 const SOME_TEXT: unknown = expect.any(String);
 const owner: Person = {
   about: "",
@@ -100,6 +104,15 @@ const question = (which: string): ReplyOutcome => ({
   text: "",
 });
 
+// What the person hears in place of an answer that never started.
+const note = (reason: Parameters<typeof failureNote>[0]): string =>
+  `${JSON.stringify({ delta: failureNote(reason) })}\n{"done":true}\n`;
+
+const stalls: AgentService["reply"] = async (_request, signal) => {
+  await once(signal, "abort");
+  return { ok: false, reason: "unavailable" };
+};
+
 const refusal = async (answer: Response): Promise<unknown> => [
   answer.status,
   await answer.json(),
@@ -126,6 +139,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let model: AgentService["reply"];
     let spent: { personId: string; purpose: string }[];
 
+    // Whether no AI service is set up.
+    let noService = false;
+
     const serve = async (bridge: string | undefined): Promise<void> => {
       const service: AgentService = {
         model: "test-model",
@@ -147,8 +163,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ...(bridge === undefined ? {} : { bridge }),
         },
         installation: { id: "installation-1", name: "Pomar" },
+        listening: LISTENING,
         services: {
-          ...aiServices(service),
+          ...aiServices(noService ? undefined : limited(service, pool)),
           spent: async ({ personId, purpose }) => {
             spent.push({ personId, purpose });
             await Promise.resolve();
@@ -298,7 +315,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     afterEach(async () => {
+      noService = false;
       await stop();
+      await sql.query("DELETE FROM ai_limit");
       await sql.query("DELETE FROM calls");
       await sql.query("DELETE FROM agent_pause");
     }, 60_000);
@@ -483,28 +502,92 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     });
 
-    it("asks once more a model that doesn't start, and says why no answer came", async () => {
+    it("asks once more a model that doesn't start", async () => {
       const call = await start();
-      model = async (_request, signal) => {
-        if (asked.length === 1) {
-          await once(signal, "abort");
-          return { ok: false, reason: "timeout" };
-        }
-        return { cut: false, ok: true, text: "Bom dia." };
-      };
+      model = async (request, signal) =>
+        asked.length === 1
+          ? await stalls(request, signal)
+          : { cut: false, ok: true, text: "Bom dia." };
       const slow = await reply(call.id);
       await expect(slow.text()).resolves.toBe(
         '{"delta":"Bom dia."}\n{"done":true}\n'
       );
       expect(asked).toHaveLength(2);
+    });
+
+    it("says once why no answer came", async () => {
+      const call = await start();
+      model = stalls;
+      const none = await reply(call.id);
+      await expect(none.text()).resolves.toBe(note("timeout"));
+      expect(asked).toHaveLength(2);
       model = async () =>
         await Promise.resolve({ ok: false, reason: "network" });
-      const none = await reply(call.id);
-      await expect(none.text()).resolves.toBe(
-        `${JSON.stringify({ delta: failureNote("network") })}\n{"done":true}\n`
-      );
+      const failed = await reply(call.id);
+      await expect(failed.text()).resolves.toBe(note("network"));
       expect(asked).toHaveLength(3);
-    }, 30_000);
+    });
+
+    it("says why the agent can't answer at all, and asks nothing", async () => {
+      const call = await start();
+      await sql.query("INSERT INTO ai_limit (tokens) VALUES (1)");
+      const spentAll = await reply(call.id);
+      await expect(spentAll.text()).resolves.toBe(note("spending-limit"));
+      await sql.query("DELETE FROM ai_limit");
+      await stop();
+      voice = new FakeVoiceService();
+      noService = true;
+      await serve(BRIDGE);
+      const again = await start();
+      const nobody = await reply(again.id);
+      await expect(nobody.text()).resolves.toBe(note("not-configured"));
+      expect(asked).toHaveLength(0);
+    });
+
+    it("asks once a model that waits for its turn, and says its answer", async () => {
+      const call = await start();
+      model = async ({ waits }) => {
+        waits?.(true);
+        await delay(2 * LISTENING.firstWordMs);
+        waits?.(false);
+        return { cut: false, ok: true, text: "Bom dia." };
+      };
+      const late = await reply(call.id);
+      await expect(late.text()).resolves.toBe(
+        '{"delta":"Bom dia."}\n{"done":true}\n'
+      );
+      expect(asked).toHaveLength(1);
+    });
+
+    it("says nothing of an answer the person spoke over before it started", async () => {
+      const call = await start();
+      model = stalls;
+      const over = reply(call.id);
+      await waitFor("the second try", () => asked.length === 2);
+      model = async () =>
+        await Promise.resolve({ cut: false, ok: true, text: "Diga." });
+      const next = await reply(call.id);
+      await expect(next.text()).resolves.toContain("Diga.");
+      const silent = await over;
+      await expect(refusal(silent)).resolves.toStrictEqual([
+        503,
+        { error: { code: "provider_error" } },
+      ]);
+      expect(asked).toHaveLength(3);
+    });
+
+    it("leaves an answer that broke where it broke", async () => {
+      const call = await start();
+      model = async ({ wrote }) => {
+        wrote?.("Bom");
+        return await Promise.resolve({ ok: false, reason: "network" });
+      };
+      const broken = await reply(call.id);
+      await expect(broken.text()).resolves.toBe(
+        '{"delta":"Bom"}\n{"error":"reply_failed"}\n'
+      );
+      expect(asked).toHaveLength(1);
+    });
 
     it("stops an answer once another is asked for, and once the call is over", async () => {
       const call = await start();

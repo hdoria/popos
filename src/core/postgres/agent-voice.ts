@@ -17,13 +17,9 @@ import { failureNote } from "../../shared/agents";
 import type { AgentRecord } from "../../shared/agents";
 import { L } from "../../shared/lang";
 import type { Conversation, Message, Person } from "../../shared/types";
-import { askOnce } from "../ai/call-time";
-import type {
-  AgentService,
-  ReplyOutcome,
-  ReplyRequest,
-  ReplyTurn,
-} from "../ai/service";
+import { askAloud } from "../ai/call-time";
+import type { Listening } from "../ai/call-time";
+import type { AgentService, ReplyOutcome, ReplyTurn } from "../ai/service";
 import { withoutGoal } from "../job-goal";
 import { replyThread } from "../message-routing";
 import type { NewMessage } from "../message-routing";
@@ -48,9 +44,8 @@ const LONGEST = 4000;
 // How long after a call its last words may still come, however long its room
 // takes to close.
 const LAST_WORDS_MS = 60_000;
-// How long someone in a call waits for the first word before the model is asked
-// once more, and then told that no answer came.
-const FIRST_WORD_MS = 8000;
+// The voice service gives up on an answer that is silent for 30 seconds.
+const LISTENING: Listening = { firstWordMs: 8000, silenceMs: 25_000 };
 // Work is asked for with the words just said: the same ones said long before
 // were another request, or none.
 const JUST_SAID_MS = 60_000;
@@ -86,6 +81,8 @@ export interface VoiceContext {
 interface Options {
   // The name of the installation and its id.
   installation: { id: string; name: string };
+  // How long someone waits for the agent to speak. Unset: LISTENING.
+  listening?: Listening;
   // What the voice service could not be told.
   failed?: (error: unknown) => void;
   // Has the agent say this in the call. Without words, it only stops looking
@@ -161,48 +158,32 @@ const unnamed = (turn: ReplyTurn, name: string): ReplyTurn =>
       }
     : turn;
 
-// Nobody is left in silence: a model that doesn't start is asked once more, and
-// what kept an answer from coming is said in its place.
-async function askAloud(
+// Nobody is left in silence: what kept an answer from starting is said in its
+// place.
+const inPlace = (
+  ...why: Parameters<typeof failureNote>
+): ReplyOutcome & { ok: true } => ({
+  cut: false,
+  ok: true,
+  text: failureNote(...why),
+});
+
+async function answerAloud(
   service: AgentService,
-  request: Omit<ReplyRequest, "waits">,
+  request: Parameters<typeof askAloud>[1],
+  listening: Listening,
   signal: AbortSignal
 ): Promise<ReplyOutcome> {
-  let begun = false;
-  const once = async (): Promise<{ late: boolean; outcome: ReplyOutcome }> => {
-    const late = new AbortController();
-    const timer = setTimeout(() => {
-      late.abort();
-    }, FIRST_WORD_MS);
-    try {
-      const outcome = await askOnce(
-        service,
-        {
-          ...request,
-          wrote: (text) => {
-            clearTimeout(timer);
-            begun = true;
-            request.wrote?.(text);
-          },
-        },
-        AbortSignal.any([signal, late.signal])
-      );
-      return { late: late.signal.aborted, outcome };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-  const first = await once();
-  const { outcome } = first.late && !signal.aborted ? await once() : first;
+  const { outcome, said } = await askAloud(service, request, listening, signal);
   if (
     outcome.ok ||
-    begun ||
+    said ||
     signal.aborted ||
     (await request.still?.()) !== true
   ) {
     return outcome;
   }
-  return { cut: false, ok: true, text: failureNote(outcome.reason) };
+  return inPlace(outcome.reason, outcome.until);
 }
 
 // Who is in this call with whom, while both may be. `closing`: also in the
@@ -375,13 +356,13 @@ export class AgentVoice {
       }
     );
     if (typeof service === "string") {
-      throw new VoiceRefusalError("call.no_model");
+      return inPlace(service);
     }
     const mine = new AbortController();
     this.answering.get(callId)?.abort();
     this.answering.set(callId, mine);
     try {
-      return await askAloud(
+      return await answerAloud(
         service,
         {
           asker: person.name,
@@ -396,6 +377,7 @@ export class AgentVoice {
           }),
           wrote,
         },
+        this.o.listening ?? LISTENING,
         AbortSignal.any([signal, mine.signal])
       );
     } finally {
