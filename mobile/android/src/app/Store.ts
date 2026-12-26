@@ -1257,15 +1257,15 @@ export class Store {
   setConnectionAccess(c: Connection, agentId: string, level: ConnectionLevel): Promise<boolean> {
     return this.tryChange(`${c.id} ${agentId}`, t('Não consegui mudar o acesso.'), () => this.request('setConnectionAccess', { id: c.id, agentId, level }))
   }
-  /** Ends a sign-in whose page sent the person back to the app (SignInReturn). Whether the server answered: if not, it may be tried again. */
+  /** Ends a sign-in whose page sent the person back to the app (SignInReturn). Whether it is over: if not, the server may not have taken the code, and the link may be tried again. */
   async finishSignIn(back: SignInReturn): Promise<boolean> {
     const session = this.managesConnections ? this.connectionReads : null
     const end = await this.link.finishSignIn(back, L10n.isEnglish ? 'en' : 'pt-BR')
-    const answered = end.kind !== 'inDoubt'
-    if (this.closed || this.phase === 'signedOut' || (session !== null && session !== this.connectionReads)) return answered
+    const over = end.kind === 'connected' || end.kind === 'refused'
+    if (this.closed || this.phase === 'signedOut' || (session !== null && session !== this.connectionReads)) return over
     if (end.kind === 'signedOut') {
       this.phase = 'signedOut'
-      return answered
+      return over
     }
     if (end.kind === 'connected') this.notice = t('%@ foi conectado.', end.name)
     else if (end.kind === 'refused') {
@@ -1273,7 +1273,7 @@ export class Store {
       this.set('refusedSignIn', { state: back.state, why: end.why })
     } else this.problem = t('Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.')
     void this.readConnections()
-    return answered
+    return over
   }
 
   // skills

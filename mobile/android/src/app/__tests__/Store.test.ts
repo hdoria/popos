@@ -676,7 +676,8 @@ describe('the connected services', () => {
     store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
     const others = line.call
     line.call = (method, params) => { const x = others(method, params); return method.startsWith('GET') ? { kind: 'signedOut' } : x }
-    await store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })
+    // The server didn't take the code: once this phone is connected again, the same link may still end it.
+    expect(await store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })).toBe(false)
     expect([store.phase, store.problem, store.notice]).toEqual(['signedOut', null, null])
   })
 })
