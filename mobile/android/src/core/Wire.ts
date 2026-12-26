@@ -24,7 +24,6 @@ import {
   plain,
   Routine as RoutineModel,
   Settings as SettingsModel,
-  Skill as SkillModel,
   str,
 } from './Models'
 import { isSpaceSeparator } from './Markdown'
@@ -147,11 +146,11 @@ export type Event =
   | { readonly kind: 'memoryRemoved'; readonly id: string }
   | { readonly kind: 'connector'; readonly connector: ConnectorModel }
   | { readonly kind: 'connectorRemoved'; readonly id: string }
-  | { readonly kind: 'skill'; readonly skill: SkillModel }
+  /** The library changed. It says no more: each person reads their own again (`listSkills`). */
+  | { readonly kind: 'skillsChanged' }
   | { readonly kind: 'artifact'; readonly artifact: ArtifactModel }
   | { readonly kind: 'computer'; readonly computer: ComputerInfo }
   | { readonly kind: 'browser'; readonly view: BrowserView }
-  | { readonly kind: 'skillRemoved'; readonly id: string }
   | { readonly kind: 'settings'; readonly settings: SettingsModel }
   | { readonly kind: 'wiki' }
   /** Someone joined, left or changed their name. */
@@ -233,10 +232,8 @@ export const Event = {
       }
       case 'connector_removed':
         return { kind: 'connectorRemoved', id: id() }
-      case 'skill': {
-        const skill = field('skill', SkillModel)
-        return skill === null ? null : { kind: 'skill', skill }
-      }
+      case 'skills_changed':
+        return { kind: 'skillsChanged' }
       case 'artifact': {
         const artifact = field('artifact', ArtifactModel)
         return artifact === null ? null : { kind: 'artifact', artifact }
@@ -249,8 +246,6 @@ export const Event = {
         const view = field('view', BrowserView)
         return view === null ? null : { kind: 'browser', view }
       }
-      case 'skill_removed':
-        return { kind: 'skillRemoved', id: id() }
       case 'settings': {
         const settings = field('settings', SettingsModel)
         return settings === null ? null : { kind: 'settings', settings }

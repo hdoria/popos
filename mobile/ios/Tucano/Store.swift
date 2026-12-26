@@ -49,7 +49,7 @@ final class Store {
                 routines = []
                 artifacts = []
                 connectors = []
-                skills = []
+                skillBook.left()
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
@@ -77,7 +77,6 @@ final class Store {
     var routines: [Routine] = []
     var memories: [Memory] = []
     var connectors: [Connector] = []
-    var skills: [Skill] = []
     var artifacts: [Artifact] = []
     var computers: [String: ComputerInfo] = [:] // by agent
     var browsers: [String: BrowserView] = [:] // by agent
@@ -290,7 +289,7 @@ final class Store {
             routines = snap.routines
             memories = snap.memories
             connectors = snap.connectors
-            skills = snap.skills
+            skillBook.opened(snap.skills)
             isolatedComputers = snap.isolatedComputers
             artifacts = snap.artifacts
             computers = Dictionary(snap.computers.map { ($0.agentId, $0) }, uniquingKeysWith: { $1 })
@@ -344,6 +343,7 @@ final class Store {
     }
 
     private func apply(_ e: Event) {
+        if case .agent(let a) = e { skillBook.heard(e, was: agent(a.id)) } else { skillBook.heard(e) }
         switch e {
         case .message(let m):
             index.put(m)
@@ -377,8 +377,6 @@ final class Store {
         case .memoryRemoved(let id): memories.removeAll { $0.id == id }
         case .connector(let c): upsert(&connectors, c)
         case .connectorRemoved(let id): connectors.removeAll { $0.id == id }
-        case .skill(let k): upsert(&skills, k)
-        case .skillRemoved(let id): skills.removeAll { $0.id == id }
         case .artifact(let a): upsert(&artifacts, a)
         case .computer(let c): computers[c.agentId] = c
         case .browser(let b): browsers[b.agentId] = b
@@ -412,7 +410,8 @@ final class Store {
             loadOpenReplies()
         case .agentsPaused(let paused):
             picks.heard("paused", .bool(paused))
-            said("paused", .bool(paused))
+            settle("paused", .bool(paused))
+        case .skillsChanged: break // the SkillBook heard it
         case .other: break
         }
     }
@@ -905,8 +904,26 @@ final class Store {
     func updateTool(_ connector: String, _ tool: String, _ patch: [String: JSON]) async { await act("updateTool", ["connectorId": .string(connector), "name": .string(tool), "patch": .object(patch)], failed: String(localized: "Não consegui mudar a ferramenta.")) }
 
     // skills
-    func saveSkill(_ skill: [String: JSON]) async throws { try await request("saveSkill", ["skill": .object(skill)]) }
-    func skillVersions(_ id: String) async throws -> [SkillVersion] { try await request("skillVersions", ["skillId": .string(id)], as: [SkillVersion].self) }
+    @ObservationIgnored private lazy var skillBook = SkillBook { [weak self] method, params in try await self?.request(method, params) }
+    /// The skills as this person may see and change them.
+    var library: SkillLibrary { SkillLibrary(skillBook.skills, admin: isAdmin) }
+    func readSkills() async { await skillBook.read() }
+    /// Throws the server's words, for the form.
+    func saveSkill(_ form: SkillForm) async throws { try await skillBook.save(form) }
+    func skillVersions(_ id: String) async throws -> [SkillVersion] { try await skillBook.versions(id, admin: isAdmin) }
+    func archiveSkill(_ s: Skill, _ archived: Bool) async -> Bool { said(await skillBook.archive(s, archived), failed: String(localized: "Não consegui arquivar.")) }
+    func removeSkill(_ s: Skill) async -> Bool { said(await skillBook.remove(s), failed: String(localized: "Não consegui apagar.")) }
+    func restoreSkill(_ s: Skill, _ v: SkillVersion) async -> Bool { said(await skillBook.restore(s, v), failed: String(localized: "Não consegui voltar.")) }
+    /// Whether it went through; what the server refused goes to the banner.
+    private func said(_ end: SkillChange, failed: String) -> Bool {
+        switch end {
+        case .done: return true
+        case .busy: return false
+        case .failed(let error):
+            if let no = error as? Refusal, !no.offline { problem = "\(failed) \(no.why)" } else { problem = failed }
+            return false
+        }
+    }
 
     // settings
     var theme: String { if case .string(let s)? = picks.shown("theme", .string(settings.theme)) { s } else { "system" } }
@@ -931,14 +948,14 @@ final class Store {
             await reloading?.value
             guard session == sessions else { return }
             let end = picks.ended(key, accepted: refused == nil)
-            if let keep = end.keep { said(key, keep) }
+            if let keep = end.keep { settle(key, keep) }
             if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
             next = end.next
         }
     }
 
     /// The server's word on one of the settings.
-    private func said(_ key: String, _ value: JSON) {
+    private func settle(_ key: String, _ value: JSON) {
         settings = settings.having(key, value)
         if key == "paused" { replyBook.access.paused = value == .bool(true); replyNews += 1 }
     }
