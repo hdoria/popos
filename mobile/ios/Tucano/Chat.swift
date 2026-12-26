@@ -36,6 +36,7 @@ struct ChatScreen: View {
                 }
                 if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) { AgentInTest(agent: a).padding(.horizontal, 12).padding(.bottom, 8) }
                 ChatProposal(conversationId: conversationId, thread: threadRootId)
+                PausedOver(conversationId: conversationId, thread: threadRootId)
                 ReplyAttempts(conversationId: conversationId, thread: threadRootId)
                 Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId))
             }
@@ -522,6 +523,7 @@ struct Composer: View {
                 let options = store.team.filter { q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.handle.lowercased().hasPrefix(q) }.prefix(6)
                 // Someone of the team too, with a server shared by several people: @ana asks Ana.
                 let people = store.people.filter { $0.id != store.you && !$0.handle.isEmpty && (q.isEmpty || $0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }.prefix(4)
+                if !options.isEmpty { PausedMention(conversationId: conversationId, thread: thread) }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(options)) { a in

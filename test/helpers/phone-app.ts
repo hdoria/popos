@@ -186,7 +186,7 @@ export interface PhoneStore {
       runners: readonly { name: string; ready: number; standing: string }[];
     } | null;
   };
-  conversations: { id: string }[];
+  conversations: { id: string; isChannel: boolean; name: string }[];
   createAgent: (
     fields: Record<string, unknown>,
     handleTyped: boolean,
@@ -211,6 +211,7 @@ export interface PhoneStore {
     files: readonly PhoneFile[]
   ) => { leave: PhoneLeave | null } | null;
   firstSetup: { agentId: string | null; later: boolean } | null;
+  isAdmin: boolean;
   keepDraft: (
     text: string,
     conversationId: string,
@@ -230,10 +231,12 @@ export interface PhoneStore {
   notice: string | null;
   offline: { pending: PhoneSend[] };
   paused: boolean;
+  pausedOver: (conversationId: string, thread: string | null) => boolean;
   phase: string;
   problem: string | null;
   proposals: (conversationId?: string) => PhoneReply[];
   putOffFirstSetup: () => Promise<void>;
+  reload: () => Promise<void>;
   removeSkill: (skill: PhoneSkill) => Promise<boolean>;
   request: (
     method: string,

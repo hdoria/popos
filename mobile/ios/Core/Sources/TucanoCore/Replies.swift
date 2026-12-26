@@ -258,6 +258,14 @@ public struct ReplyBook: Sendable {
         return own.filter { $0.requestId == last?.requestId && $0.attempt != nil && ($0.choosing || !archived($0.agentId)) && (thread == nil || $0.threadId == thread) }
     }
 
+    /// While agents are paused, whether to say it over the field, by the page's rule (PostgresAgents.tsx ReplyLines):
+    /// always to who talks to an agent alone, and in a channel only to who has a reply that the pause stopped there.
+    public func pausedOver(_ conversationId: String, thread: String?, alone: Bool) -> Bool {
+        guard access.paused, !alone else { return access.paused }
+        let own = (lists[conversationId] ?? []).filter { !$0.leadOut }
+        return access.available && own.contains { $0.requestId == own.first?.requestId && $0.attempt != nil && (thread == nil || $0.threadId == thread) }
+    }
+
     /// What agents propose and this person hasn't decided, the oldest first: of a conversation, of a thread, or everywhere.
     /// Agents paused or not, each can still be refused.
     public func proposed(_ conversationId: String? = nil, thread: String? = nil) -> [AgentReply] {

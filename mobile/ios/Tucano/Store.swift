@@ -773,6 +773,13 @@ final class Store: PreferenceKeeper {
         return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
     }
 
+    /// Agents are paused, and this conversation says so over its field.
+    func pausedOver(_ conversationId: String, thread: String?) -> Bool {
+        _ = replyNews
+        let c = conversation(conversationId)
+        return replyBook.pausedOver(conversationId, thread: thread, alone: c?.isChannel == false && agent(c?.name) != nil)
+    }
+
     /// Another go at it would be refused: it was repeated already, here or on another device.
     func attemptGone(_ reply: AgentReply) -> Bool {
         _ = replyNews
@@ -1035,13 +1042,31 @@ final class Store: PreferenceKeeper {
     func setMyName(_ name: String, about: String? = nil) async throws {
         var p: [String: JSON] = ["name": .string(name)]
         if let about { p["about"] = .string(about) }
-        try await request("setMyName", p)
+        try await save(ProfileChange(name: name, about: about)) { try await self.link.call("setMyName", p) }
         needsName = false
     }
     /// What someone said they do when they joined, saved behind the screens: a banner when it fails.
-    func tellAbout(_ name: String, _ about: String) async { await act("setMyName", ["name": .string(name), "about": .string(about)], failed: String(localized: "Não consegui salvar o que você faz.")) }
+    func tellAbout(_ name: String, _ about: String) async {
+        let access = preferences.access
+        do {
+            try await save(ProfileChange(name: name, about: about)) { try await self.link.call("setMyName", ["name": .string(name), "about": .string(about)]) }
+        } catch {
+            guard access == preferences.access, let no = error as? Refusal else { return }
+            problem = no.offline ? no.why : String(localized: "Não consegui salvar o que você faz.") + " " + no.why
+        }
+    }
     /// Nil takes it off.
-    func setMyPicture(_ picture: String?) async throws { try await request("setMyPicture", ["picture": picture.map(JSON.string) ?? .null]) }
+    func setMyPicture(_ picture: String?) async throws {
+        try await save(ProfileChange(picture: picture)) { try await self.link.call("setMyPicture", ["picture": picture.map(JSON.string) ?? .null]) }
+    }
+    private func save(_ sent: ProfileChange, write: @MainActor () async throws -> Void) async throws {
+        switch await change(write, has: { sent.saved(in: self.me) }) {
+        case .saved: return
+        case .refused(let why): throw Refusal(why)
+        case .left: throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true)
+        case .unsure: throw Refusal(String(localized: "A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar."), offline: true)
+        }
+    }
     /// Leaving this Tucano for good: access ends, and what was mine alone (DMs, memories, my routines) goes now.
     func leave() async throws { try await request("leave") }
     func watch(_ r: Routine, _ on: Bool) async { await act("watchRoutine", ["id": .string(r.id), "on": .bool(on)], failed: String(localized: "Não consegui mudar o aviso.")) }
@@ -1324,9 +1349,11 @@ final class Store: PreferenceKeeper {
         })
     }
 
-    /// A preference refused with nothing newer: the one before is back, and why goes to the banner.
+    /// A preference refused with nothing newer: the one before is back, and why goes to the banner. So does that
+    /// nobody knows of one without an answer.
     private func said(_ end: Picks.Ended, _ refused: String?) {
         if end.failed { problem = [String(localized: "Não consegui salvar a configuração."), refused ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
+        if end.unsure { problem = String(localized: "A resposta do servidor não chegou, e não deu para saber se a configuração foi salva. Confira quando a conexão voltar.") }
     }
 
     /// The replies follow the pause the server confirmed.

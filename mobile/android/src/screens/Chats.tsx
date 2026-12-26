@@ -13,6 +13,7 @@ import { alpha, body, display, useTheme } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AnimatedVisibility } from './Chat';
 import { TestBadge } from './AgentTest';
+import { AgentsPaused } from './Paused';
 import { NewChannelSheet, NewConversationSheet } from './Channels';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, rememberHaptics } from './TeamKit';
 
@@ -51,6 +52,7 @@ export function ChatsScreen() {
           </DropdownMenu>
         </View>
       </View>
+      {store.paused ? <View style={{ paddingHorizontal: 20, paddingTop: 14 }}><AgentsPaused /></View> : null}
       {/* Edge to edge: the chips scroll under the screen's sides. */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 16 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
         {filters.map((f) => (
