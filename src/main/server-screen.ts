@@ -4,7 +4,6 @@
 import {
   BrowserWindow,
   desktopCapturer,
-  dialog,
   session,
   shell,
   systemPreferences,
@@ -13,6 +12,7 @@ import type { DesktopCapturerSource, Session, WebContents } from "electron";
 
 import { L } from "../shared/lang";
 import { PRODUCT } from "../shared/product";
+import { askOver } from "./ask-over";
 import { pickerPage, pickOf } from "./screen-picker";
 import type { SharedFrame } from "./screen-share";
 
@@ -35,7 +35,7 @@ async function systemLets(window: BrowserWindow): Promise<boolean> {
   ) {
     return true;
   }
-  const { response } = await dialog.showMessageBox(window, {
+  const response = await askOver(window, {
     buttons: [L("main.servers.openSettings"), L("main.servers.cancel")],
     cancelId: 1,
     defaultId: 0,
@@ -137,7 +137,7 @@ async function pick(
 
 // The page is only told that it got nothing, as when the person cancels.
 export async function sayNotShared(window: BrowserWindow): Promise<void> {
-  await dialog.showMessageBox(window, {
+  await askOver(window, {
     detail: L("main.servers.pickAnother"),
     message: L("main.servers.couldntShareIt"),
     type: "warning",
@@ -155,6 +155,10 @@ export async function chooseScreen(
     thumbnailSize: { height: 200, width: 320 },
     types: ["screen", "window"],
   });
+  // Closed meanwhile, the choice would come up by itself, with nobody to close it.
+  if (window.isDestroyed()) {
+    return undefined;
+  }
   // Also on Wayland, where the system's own window asked already: whether it did
   // can't be told, and the first of a list nobody saw may be the whole screen.
   return await pick(window, server, sources);

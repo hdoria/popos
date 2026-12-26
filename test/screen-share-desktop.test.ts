@@ -49,6 +49,13 @@ describe.skipIf(!ready)("a window shared in a call", () => {
     const shown = { inSight: [true], windows: 2 };
     const none = { inSight: [], windows: 0 };
     expect(said).toMatchObject({
+      // The app's window closed under each question, and the next can be asked.
+      closed: {
+        camera: { left: 0, said: "false" },
+        choice: { left: 0, said: "undefined" },
+        choiceUp: { left: 0, said: "undefined" },
+        notShared: { left: 0, said: "undefined" },
+      },
       copyKept: { ...shown, copy: "live" },
       letGo: none,
       // Right after they come up, neither a click nor a key picks anything.

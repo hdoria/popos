@@ -1,6 +1,7 @@
 // The camera, the microphone and the screen in the desktop app: only the
 // server's own page gets the camera, after the person let that server, once, and
 // the screen, which they pick each time.
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -85,6 +86,8 @@ const fake = vi.hoisted(() => ({
   picker: undefined as unknown,
   // How long the choices are up before the person follows one.
   thinksMs: 1000,
+  // Until when the system makes the list of what there is to show.
+  listing: Promise.resolve(),
   switches: new Map<string, string>(),
   system: true,
   systemAnswering: Promise.resolve(),
@@ -189,7 +192,10 @@ vi.mock(import("electron"), () => {
       }
     },
     desktopCapturer: {
-      getSources: async () => await Promise.resolve(fake.screens),
+      getSources: async () => {
+        await fake.listing;
+        return fake.screens;
+      },
     },
     dialog: {
       showMessageBox: async (
@@ -258,15 +264,20 @@ const { Servers } = await import("../src/main/servers");
 
 const ANA = "https://ana.example.com";
 const BIA = "https://bia.example.com";
+// oxlint-disable-next-line unicorn/prefer-event-target -- as Electron's own window is
+const ofWindow = new EventEmitter();
 const window = Object.assign(new BrowserWindow(), {
   contentView: {
     addChildView: vi.fn<() => void>(),
     removeChildView: vi.fn<() => void>(),
   },
   getContentBounds: () => ({ height: 800, width: 1000 }),
-  isDestroyed: () => false,
+  isDestroyed: vi.fn<() => boolean>(),
   isMinimized: vi.fn<() => boolean>(),
   isVisible: vi.fn<() => boolean>(),
+  on: ofWindow.on.bind(ofWindow),
+  once: ofWindow.once.bind(ofWindow),
+  removeListener: ofWindow.removeListener.bind(ofWindow),
   setTitle: vi.fn<() => void>(),
   setWindowButtonPosition: vi.fn<() => void>(),
 });
@@ -300,6 +311,17 @@ const say = (page: Contents, said: string, ...details: unknown[]): void => {
 // The person does something in the page on screen, or only moves over it.
 const input = (type: string): void => {
   say(fake.views.at(-1), "input-event", { type });
+};
+// As the app does (src/main/index.ts), and opens it again after.
+const closeWindow = (): void => {
+  window.isDestroyed.mockReturnValue(true);
+  ofWindow.emit("closed");
+  servers.windowClosed();
+};
+const openWindow = (): void => {
+  window.isDestroyed.mockReturnValue(false);
+  servers.windowOpening();
+  input("mouseDown");
 };
 const pageOf = (id: string): Contents => fake.views[id === "bia" ? 0 : 1];
 
@@ -385,6 +407,8 @@ beforeEach(async () => {
   fake.stopped.mockReset();
   fake.shows = true;
   fake.thinksMs = 1000;
+  fake.listing = Promise.resolve();
+  window.isDestroyed.mockReturnValue(false);
   fake.screens = [
     source("screen:1:0", "Entire screen"),
     source("window:7:0", "Payroll & <b>pay</b>"),
@@ -522,6 +546,23 @@ describe("the question about a server's camera", () => {
     input("mouseDown");
     await expect(ask("ana", ["video"], { sender })).resolves.toBeTruthy();
     expect(fake.asked).toHaveLength(2);
+  });
+
+  it("is a no when the window closes under it, and is asked again in the next", async () => {
+    // Electron never says that a question went with its window.
+    fake.answering = latch().opened;
+    const asked = ask("ana", ["video"]);
+    await vi.waitFor(() => {
+      expect(fake.asked).toHaveLength(1);
+    });
+    closeWindow();
+    await expect(asked).resolves.toBeFalsy();
+    expect(ofWindow.listenerCount("closed")).toBe(0);
+    openWindow();
+    fake.answering = Promise.resolve();
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(2);
+    expect(ofWindow.listenerCount("closed")).toBe(0);
   });
 
   it("answered no for one server, is asked still for another", async () => {
@@ -877,6 +918,46 @@ describe("the screen a server's page shows", () => {
     expect(fake.asked).toStrictEqual(["Couldn't share what you picked"]);
     // Nothing to do there first: they didn't cancel.
     fake.shows = true;
+    await expect(askForScreen("ana", { sender })).resolves.not.toBeNull();
+  });
+
+  it.each([
+    ["couldn't be shown", "linux", "Couldn't share what you picked"],
+    ["is hidden by the Mac", "darwin", "The Mac doesn't let"],
+  ])(
+    "can be asked for again when the window closes as they are told that it %s",
+    async (_what, system, told) => {
+      on(system);
+      fake.shows = false;
+      fake.sees = "denied";
+      const sender = page("ana");
+      // Electron never says that a question went with its window.
+      fake.answering = latch().opened;
+      const asked = askForScreen("ana", { sender });
+      await vi.waitFor(() => {
+        expect(fake.asked).toStrictEqual([expect.stringContaining(told)]);
+      });
+      closeWindow();
+      await expect(asked).resolves.toBeNull();
+      expect(fake.opened).toStrictEqual([]);
+      expect(ofWindow.listenerCount("closed")).toBe(0);
+      openWindow();
+      fake.shows = true;
+      fake.sees = "granted";
+      await expect(askForScreen("ana", { sender })).resolves.not.toBeNull();
+    }
+  );
+
+  it("brings up no choice once the window closed as the list was made", async () => {
+    const list = latch();
+    fake.listing = list.opened;
+    const sender = page("ana");
+    const asked = askForScreen("ana", { sender });
+    closeWindow();
+    list.open();
+    await expect(asked).resolves.toBeNull();
+    expect(fake.choices).toStrictEqual([]);
+    openWindow();
     await expect(askForScreen("ana", { sender })).resolves.not.toBeNull();
   });
 

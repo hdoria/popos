@@ -16,7 +16,8 @@ import {
 } from "electron";
 
 import { ScreenShare } from "../../src/main/screen-share";
-import { chooseScreen } from "../../src/main/server-screen";
+import { askForCamera } from "../../src/main/server-media";
+import { chooseScreen, sayNotShared } from "../../src/main/server-screen";
 import { IDENTITY } from "../../src/shared/identity";
 
 const SHEET = "Planilha de teste";
@@ -67,6 +68,24 @@ const picking = async (
   });
   const picked = await chooseScreen(parent, SIGN);
   return { picked: picked !== undefined, stayed };
+};
+// What becomes of a question when its window closes under it, and how many
+// windows are left of it.
+const closedUnder = async (
+  asks: (window: BrowserWindow) => Promise<unknown>,
+  waitMs: number
+): Promise<{ left: number; said: unknown }> => {
+  const window = new BrowserWindow({ height: 500, width: 600 });
+  await window.loadURL("data:text/html,<h1>app");
+  const before = BrowserWindow.getAllWindows().length;
+  const answer = (async () => String(await asks(window)))();
+  if (waitMs > 0) {
+    await setTimeout(waitMs);
+  }
+  window.close();
+  const said = await Promise.race([answer, setTimeout(5000, "never")]);
+  await setTimeout(500);
+  return { left: BrowserWindow.getAllWindows().length - before + 1, said };
 };
 const click = ({ webContents }: Electron.BrowserWindow): void => {
   for (const type of ["mouseDown", "mouseUp"] as const) {
@@ -140,6 +159,18 @@ const run = async (): Promise<object> => {
       give(frame === undefined ? null : { video: frame });
     })();
   });
+  // The windows there are for what is shared, and whether the sign is in sight.
+  const shared = (): object => {
+    const others = BrowserWindow.getAllWindows().filter(
+      (one) => one !== sheet && one !== page
+    );
+    return {
+      inSight: others
+        .filter((one) => one.isVisible() && seen.get(one.id) === true)
+        .map((one) => one.getTitle().includes(SIGN)),
+      windows: others.length,
+    };
+  };
   const inPage = async (script: string): Promise<unknown> => {
     const said: unknown = await page.webContents.executeJavaScript(
       script,
@@ -159,18 +190,6 @@ const run = async (): Promise<object> => {
       await video.play();
       return [video.videoWidth, video.videoHeight];
     })()`);
-  // The windows there are for what is shared, and whether the sign is in sight.
-  const shared = (): object => {
-    const others = BrowserWindow.getAllWindows().filter(
-      (one) => one !== sheet && one !== page
-    );
-    return {
-      inSight: others
-        .filter((one) => one.isVisible() && seen.get(one.id) === true)
-        .map((one) => one.getTitle().includes(SIGN)),
-      windows: others.length,
-    };
-  };
 
   const size = await take();
   await setTimeout(3000);
@@ -200,7 +219,31 @@ const run = async (): Promise<object> => {
     keys: await picking(page, 1000, tabAndEnter),
     keysAtOnce: await picking(page, 50, tabAndEnter),
   };
-  const all = { copyKept, letGo, picks, signCrashed, size, stopped, taken };
+  const closed = {
+    camera: await closedUnder(
+      async (window) => await askForCamera(window, SIGN),
+      1000
+    ),
+    choice: await closedUnder(
+      async (window) => await chooseScreen(window, SIGN),
+      0
+    ),
+    choiceUp: await closedUnder(
+      async (window) => await chooseScreen(window, SIGN),
+      2000
+    ),
+    notShared: await closedUnder(sayNotShared, 1000),
+  };
+  const all = {
+    closed,
+    copyKept,
+    letGo,
+    picks,
+    signCrashed,
+    size,
+    stopped,
+    taken,
+  };
   if (process.platform !== "darwin") {
     return all;
   }
