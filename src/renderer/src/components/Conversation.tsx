@@ -157,6 +157,7 @@ import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
+import { useReturn } from '../return-place'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
@@ -658,16 +659,23 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const remember = (): void => rememberReading(readingKey, el)
+    const remember = (): void => {
+      // Not back there yet: what is on the screen is not where they stopped.
+      if (saved && rootId === undefined && !restored.current) {
+        return
+      }
+      rememberReading(readingKey, el, (id) => messageById(getState(), lineRun(id), conversationId)?.at)
+    }
     window.addEventListener('pagehide', remember)
     return () => {
       remember()
       window.removeEventListener('pagehide', remember)
     }
-  }, [readingKey, !!messages.length])
-  useEffect(() => {
-    if (saved && !rootId && older && !restored.current) void loadOlder(conversationId, lineRun(saved.id))
-  }, [saved, rootId, conversationId, older])
+  }, [readingKey, saved, rootId, conversationId, !!messages.length])
+  // A thread is here whole: its place is there or it isn't. A row that draws nothing is no place to go back to.
+  const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
+  const found = useReturn(drawn, rootId ? undefined : saved, { conversationId, older: !!older })
+  const back = rootId ? saved : found
   const [farFromBottom, setFarFromBottom] = useState(false)
   const [loading, setLoading] = useState(false)
   const before = useRef<{ height: number; top: number; row?: HTMLElement; y?: number } | null>(null) // the list as it was, while older messages come
@@ -693,7 +701,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const position = anchor && !focus && !lead ? shown.findIndex((row) => rowKey(row) === anchor) : 0
   const start = Math.max(0, Math.min(position, shown.length - MESSAGE_BATCH))
   const keys = useMemo(() => shown.map(rowKey), [shown])
-  const windowed = useVirtualRows(ref, keys, start, focusAt, focusKey, saved?.id, stick)
+  const windowed = useVirtualRows(ref, keys, start, focusAt, focusKey, back === 'end' ? undefined : (back?.id ?? saved?.id), stick)
   const visible = shown.slice(windowed.from, windowed.to)
   const first = keys[start]
   useEffect(() => {
@@ -715,15 +723,18 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
 
   useLayoutEffect(() => {
     const el = ref.current
-    if (!saved || !el || restored.current || focus) return
-    const row = el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(saved.id)}"]`)
-    if (!row) {
-      if (!older && !rootId) el.scrollTop = el.scrollHeight
+    if (!back || !el || restored.current || focus) return
+    if (back === 'end') {
+      restored.current = true
+      stick.current = true
+      el.scrollTop = el.scrollHeight
       return
     }
+    const row = el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(back.id)}"]`)
+    if (!row) return
     restored.current = true
     stick.current = false
-    const restore = (): void => { el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.offset }
+    const restore = (): void => { el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - back.offset }
     restore()
     // Chromium replaces content-visibility estimates during the next layout. Its own scroll
     // anchoring runs after the first frame and can move the saved row a second time.
@@ -736,7 +747,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       el.removeEventListener('wheel', cancel)
       el.removeEventListener('pointerdown', cancel)
     }
-  }, [saved, shown, older, focus, rootId])
+  }, [back, shown, focus])
 
   // To the end when a message arrives or changes there; the rows growing on their own (a reply
   // streaming, an image loading) are watched below, so a word streamed doesn't lay the list out again.

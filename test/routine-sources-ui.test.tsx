@@ -74,9 +74,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 }));
 vi.mock(import("../src/renderer/src/store"), async (original) => ({
   ...(await original()),
-  loadOlder: async () => {
-    await Promise.resolve();
-  },
+  loadOlder: async () => await Promise.resolve(true),
   navigate: vi.fn<() => void>(),
   useStore: <T,>(select: (s: State) => T): T => select(state),
 }));

@@ -17139,7 +17139,7 @@
       "count": 18
     },
     "curly": {
-      "count": 163
+      "count": 162
     },
     "eqeqeq": {
       "count": 17
@@ -17256,7 +17256,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 157
+      "count": 156
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -26974,7 +26974,7 @@
       "count": 7
     },
     "curly": {
-      "count": 215
+      "count": 214
     },
     "default-case": {
       "count": 1
@@ -26995,7 +26995,7 @@
       "count": 1
     },
     "no-empty-function": {
-      "count": 8
+      "count": 7
     },
     "no-inline-comments": {
       "count": 77
@@ -27031,7 +27031,7 @@
       "count": 2
     },
     "promise/always-return": {
-      "count": 5
+      "count": 3
     },
     "promise/prefer-catch": {
       "count": 7
@@ -27046,7 +27046,7 @@
       "count": 5
     },
     "typescript/consistent-return": {
-      "count": 2
+      "count": 1
     },
     "typescript/consistent-type-definitions": {
       "count": 3

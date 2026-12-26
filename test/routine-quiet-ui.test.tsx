@@ -44,9 +44,7 @@ let state: State;
 vi.mock(import("../src/renderer/src/store"), async (original) => ({
   ...(await original()),
   getState: () => state,
-  loadOlder: async () => {
-    await Promise.resolve();
-  },
+  loadOlder: async () => await Promise.resolve(true),
   navigate: vi.fn<() => void>(),
   openThread: vi.fn<() => void>(),
   useStore: <T,>(select: (s: State) => T): T => select(state),
