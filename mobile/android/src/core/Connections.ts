@@ -1,6 +1,6 @@
 import { type JSON, DecodingError, arr, at, listOf, num, obj, parseJSON, str } from './Models'
+import { asServerKeeps } from './Names'
 import { Pairing } from './Pairing'
-import { asServerKeeps } from './Preferences'
 import { Reread } from './Reread'
 import { type URI, parseURI } from './URI'
 

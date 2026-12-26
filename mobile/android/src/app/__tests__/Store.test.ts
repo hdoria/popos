@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { type Connection, Connections } from '../../core/Connections'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
-import { Conversation, type DecodableLike, type JSON as Json, Routine, decodeWith } from '../../core/Models'
+import { Conversation, type DecodableLike, type JSON as Json, Routine, WikiPage, WikiVersion, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
 import { SourcesShelf } from '../../core/RoutineSources'
@@ -380,6 +380,36 @@ describe('a reply while it is written', () => {
     expect(going()).toEqual([])
     await told(reply('r1', 'done'))
     expect(going()).toEqual([])
+  })
+
+  test('leaves the screen with its message, before the server is asked again', async () => {
+    await told(writing())
+    // The messages redraw the screens at most ten times a second: this one takes the turn of the next.
+    await news({ type: 'message', message: { id: 'm3', conversationId: 'c', author: { kind: 'human', id: 'me' }, text: 'Hurry', at: 2 } })
+    const others = line.call
+    line.call = (method, params) => (method === 'agentReplies' ? new Promise(() => {}) : others(method, params))
+    const screens: string[][] = []
+    const stop = store.subscribe(() => { screens.push(going()) })
+    await answer('Good morning')
+    await settled()
+    stop()
+    expect(screens[0]).toEqual([])
+  })
+
+  test('shows the words a read brings, in its row and on the screens', async () => {
+    await told(writing('Good'))
+    await settled()
+    const live = store.live(store.goingReplies('c', null)[0]!)
+    const shown: string[] = []
+    let screens = 0
+    const stops = [live.subscribe(() => { shown.push(live.text) }), store.subscribe(() => { screens++ })]
+    server.replies = [writing('Good morning'), reply('r2', 'pending')]
+    store.opened('c')
+    await settled()
+    for (const stop of stops) stop()
+    expect(shown).toEqual(['Good morning'])
+    expect(screens).toBeGreaterThan(0)
+    expect(going()).toEqual(['r2', 'r1'])
   })
 
   test("goes on when an earlier message of its agent is edited", async () => {
@@ -870,9 +900,6 @@ describe('what goes up', () => {
       ['watchRoutine', { id: 'r1', on: true }],
       ['removeRoutine', { id: 'r1' }],
     ])
-    server.calls = []
-    await store.saveRoutine({ name: 'New' })
-    expect(sent()).toEqual([['saveRoutine', { routine: { name: 'New' } }]])
   })
 
   test('a channel is made, renamed, given a topic and agents, and deleted', async () => {
@@ -1002,8 +1029,8 @@ describe('what goes up', () => {
     await store.addWikiLink('https://example.com')
     await store.addWikiFile('a.txt', 'AA')
     await store.ingestAgain('s1')
-    await store.removeWikiPage('Prices')
-    await store.restoreWikiPage(3)
+    await store.wikiDesk.remove(WikiPage.decode({ title: 'Prices', hash: 'h1' }))
+    await store.wikiDesk.restore('Prices', WikiVersion.decode({ id: 3, at: 1 }), WikiPage.decode({ title: 'Prices', hash: 'h2' }))
     await store.saveWikiSchema('One page for each client')
     await store.undoWikiChange('w1')
     await store.redoWikiChange('w1')
@@ -1015,8 +1042,8 @@ describe('what goes up', () => {
       ['wikiAddLink', { url: 'https://example.com' }],
       ['wikiAddFile', { name: 'a.txt', data: 'AA' }],
       ['wikiIngestAgain', { id: 's1' }],
-      ['wikiRemove', { title: 'Prices' }],
-      ['wikiRestore', { id: 3 }],
+      ['wikiRemove', { title: 'Prices', expectedHash: 'h1' }],
+      ['wikiRestore', { id: 3, expectedHash: 'h2' }],
       ['wikiSaveSchema', { text: 'One page for each client' }],
       ['wikiUndoChange', { id: 'w1' }],
       ['wikiRedoChange', { id: 'w1' }],
@@ -2550,6 +2577,26 @@ describe('the first opening', () => {
     await store.createAgent({ ...newAgent, name: 'Bia' }, false)
     expect(asked('createAgent').map((p) => (p as { first?: boolean }).first)).toEqual([true, undefined])
   })
+
+  test.each([
+    ['taken', null, true],
+    ['taken, though a channel was not', { method: 'setChannelMembers', lost: false }, true],
+    ['whose answer never came', { method: 'updateAgent', lost: true }, true],
+    ['refused', { method: 'updateAgent', lost: false }, false],
+  ])('the change of an agent may be saved, or surely is not: one %s', async (_, fails, saved) => {
+    const { agentFields } = await import('../../core/AgentForm')
+    const others = line.call
+    line.call = (name, params) => {
+      if (name === fails?.method) throw fails.lost ? new Error('the line fell') : new Refused('no')
+      return others(name, params)
+    }
+    const a = store.agent('a')!
+    const was = agentFields(a, store.conversations)
+    const mayBeSaved = vi.fn()
+    const saving = store.updateAgent(a, was, { ...was, role: 'Meu', channels: new Set() }, mayBeSaved)
+    await (fails === null ? saving : expect(saving).rejects.toMatchObject({ offline: fails.lost }))
+    expect(mayBeSaved).toHaveBeenCalledTimes(saved ? 1 : 0)
+  })
 })
 
 describe('the memories a screen shows', () => {
@@ -2672,7 +2719,7 @@ describe('what the routine on screen can look up', () => {
     server.calls = []
     await store.reload()
     await settled()
-    expect([store.serves('routineSources'), store.servesSources]).toEqual([true, false])
+    expect([store.serves('routineSources'), store.servesSources]).toEqual([false, false])
     expect(sources()).toEqual([])
   })
 
@@ -2870,5 +2917,48 @@ describe("the agents' computers", () => {
     server.calls = []
     await store.computers.read()
     expect([store.managesComputers, store.computers.view, asked('agentComputers')]).toEqual([false, null, []])
+  })
+})
+
+describe('the areas a server may not have', () => {
+  const areas = ['memory', 'routines', 'skills', 'wiki'] as const
+  const there = (): string[] => areas.filter((area) => store.has(area))
+  const routine: Json = { id: 'r', agentId: 'a', conversationId: 'c', name: 'Weekly', enabled: true, nextAt: 5 }
+
+  beforeEach(async () => {
+    server.snapshot = { routines: [routine] }
+    server.answers = { listRoutines: [routine], wikiSearch: [{ title: 'Home', snippet: 'hi' }] }
+    server.methods = ['addMemory', 'listRoutines', 'saveSkill', 'wiki', 'wikiSearch', 'pauseAgents']
+    await store.reload()
+    await settled()
+  })
+
+  test('are there while it answers them', async () => {
+    expect(there()).toEqual([...areas])
+    expect(store.upcomingRoutines.map((r) => r.id)).toEqual(['r'])
+    expect((await store.wikiSearch('h')).map((hit) => hit.title)).toEqual(['Home'])
+  })
+
+  test('go from the screen already open when the list changes, and nothing leads to them or asks for them', async () => {
+    server.methods = ['agentReplies']
+    await store.reload()
+    await settled()
+    server.calls = []
+    expect([there(), store.serves('pauseAgents'), store.upcomingRoutines]).toEqual([[], false, []])
+    expect([await store.wikiSearch('h'), asked('wikiSearch')]).toEqual([[], []])
+  })
+
+  test('are all there on a Tucano that lists nothing, without what only PostgreSQL has', async () => {
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'snapshot') return answer
+      const { postgres: _, ...older } = answer as Record<string, Json>
+      return older
+    }
+    await store.reload()
+    await settled()
+    expect([there(), store.upcomingRoutines.length]).toEqual([[...areas], 1])
+    expect([store.serves('wikiSearch', 'postMessage'), store.serves('pauseAgents'), store.serves('setMyLanguage')]).toEqual([true, false, false])
   })
 })

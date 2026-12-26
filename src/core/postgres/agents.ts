@@ -148,7 +148,7 @@ export interface NewAgent extends Identity {
 async function webAsked(c: PoolClient, p: { web?: unknown; webSearch?: unknown }, old: { web?: boolean; webSearch?: boolean }): Promise<{ web: boolean; webSearch: boolean }> {
   const web = (p.web ?? old.web) === true
   if (p.webSearch === true && !(web && (await hasSearchKey(drizzleOn(c))))) {
-    refuseAgent('invalid')
+    refuseAgent('no-search')
   }
   return { web, webSearch: web && (p.webSearch ?? old.webSearch) === true }
 }

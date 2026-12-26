@@ -175,7 +175,7 @@ public enum AskedOfConnections: Equatable, Sendable {
             return c.checkedAt > since ? .done : .unknown
         case .rename(let id, let name):
             guard let c = has.find(id) else { return .undone }
-            return c.name == ProfileChange.asServerKeeps(name) ? .done : .unknown
+            return c.name == name.asServerKeeps ? .done : .unknown
         case .remove(let id): return has.find(id) == nil ? .done : .unknown
         case .access(let id, let agent, let level):
             guard let c = has.find(id) else { return .undone }

@@ -308,6 +308,10 @@
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
+/* Words that take several lines, as on a phone, keep off the edges. One line is as tall as before. */
+.agent-status__line > .grow {
+  padding-block: 6px;
+}
 .agent-status__line.is-fail {
   border-left: 3px solid var(--danger);
 }
@@ -347,6 +351,13 @@
   /* The card starts 10px down. */
   top: 14px;
   right: 4px;
+}
+/* In "For you" (components/Pages.tsx), as wide as the cards there, which start at the top. */
+.stack-list .tool-proposals__item {
+  max-width: 640px;
+}
+.stack-list .tool-proposals__close {
+  top: 4px;
 }
 /* The lines of a wiki page that go and those that come in their place (components/ProposedPage.tsx). */
 .approval__passage {
@@ -599,4 +610,27 @@
 }
 .web-pages a {
   color: var(--text-2);
+}
+/* What was searched shows whole, however long, and each apart from the next. With little room beside whom it went to, as
+   on a phone, it goes under. */
+.web-pages--searches {
+  flex-wrap: wrap;
+}
+.web-pages--searches .web-pages__label {
+  flex-shrink: 1;
+}
+.web-pages--searches ul {
+  flex: 1 1 240px;
+}
+.web-pages--searches li {
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  white-space: normal;
+}
+.web-pages--searches li + li {
+  margin-top: 4px;
+}
+/* What a switch does, or why it is locked, under it. */
+.agent-page__reads-why {
+  margin: -8px 0 12px;
 }

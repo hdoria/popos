@@ -249,7 +249,7 @@ struct GroupFace: View {
 /// The team: its agents as cards of their color, the people, and what the team knows (the wiki).
 struct TeamScreen: View {
     @Environment(Store.self) private var store
-    @State private var part = 0 // 0 Agentes, 1 Pessoas, 2 Wiki
+    @State private var picked = 0 // 0 Agentes, 1 Pessoas, 2 Wiki
     @State private var creating = false
     @State private var importing = false
     @State private var meeting = false // the Tuca making a new agent with you
@@ -285,7 +285,8 @@ struct TeamScreen: View {
         .sheet(isPresented: $meeting) { FirstAgentFlow(done: { meeting = false }).environment(store) }
     }
 
-    private var parts: [String] { [String(localized: "Agentes"), String(localized: "Pessoas"), String(localized: "Wiki")] }
+    private var part: Int { picked == 2 && !store.has(.wiki) ? 0 : picked }
+    private var parts: [String] { [String(localized: "Agentes"), String(localized: "Pessoas")] + (store.has(.wiki) ? [String(localized: "Wiki")] : []) }
 
     /// Agentes · Pessoas · Wiki: a track, the chosen one a light capsule.
     private var picker: some View {
@@ -294,7 +295,7 @@ struct TeamScreen: View {
                 Button {
                     guard part != i else { return }
                     UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(.spring(duration: 0.3)) { part = i }
+                    withAnimation(.spring(duration: 0.3)) { picked = i }
                 } label: {
                     Text(title).font(.system(size: 14, weight: part == i ? .bold : .semibold))
                         .foregroundStyle(part == i ? Theme.text : Theme.text2)
@@ -385,7 +386,7 @@ struct TeamScreen: View {
             Image("Toucan").resizable().scaledToFill().frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
             VStack(spacing: 4) {
                 Text("Novo agente").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
-                Text("A Tuca monta com você").font(.system(size: 13)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                Text("Você diz o que ele faz e como trabalha").font(.system(size: 13)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
             }
         }
         .padding(16)
@@ -619,6 +620,7 @@ struct AgentScreen: View {
         }()
         let teal = Theme.agentText("teal"), tealSoft = Theme.agentSoft("teal")
         let computer = store.computers.standing(a)
+        let wiki = a.wikiReading
         return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Pode usar"))
             VStack(spacing: 0) {
@@ -626,11 +628,14 @@ struct AgentScreen: View {
                 if let computer {
                     tool("desktopcomputer", teal, tealSoft, String(localized: "Computador"), computer.word, computer == .ready ? teal : Theme.warn)
                 }
+                if let wiki {
+                    tool("book.closed", teal, tealSoft, String(localized: "Wiki"), wiki == .read ? String(localized: "Só lê") : String(localized: "Acesso desconhecido"), wiki == .read ? teal : Theme.warn)
+                }
                 ForEach(grants, id: \.0.id) { c, level in
                     let writes = level == "read_write"
                     tool(Self.icon(c.name), Theme.actionText, Theme.accentSoft, c.name, writes ? String(localized: "Lê e escreve") : String(localized: "Só lê"), writes ? Theme.actionText : teal)
                 }
-                if !web && computer == nil && grants.isEmpty {
+                if !web && computer == nil && wiki == nil && grants.isEmpty {
                     Text("Só conversa: não usa ferramentas.").font(.system(size: 15)).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                 }
@@ -667,7 +672,7 @@ struct AgentScreen: View {
     /// Faz sozinha: its routines, and when each runs next.
     @ViewBuilder private func routines(_ a: Agent) -> some View {
         let mine = store.routines.filter { $0.agentId == a.id }.sorted { ($0.nextAt ?? .infinity) < ($1.nextAt ?? .infinity) }
-        if !mine.isEmpty {
+        if !mine.isEmpty, store.has(.routines) {
             VStack(alignment: .leading, spacing: 10) {
                 GroupLabel(text: a.feminine ? String(localized: "Faz sozinha") : String(localized: "Faz sozinho"))
                 VStack(spacing: 8) {
@@ -820,6 +825,17 @@ enum Route: Hashable {
     case skill(String)
     case aiAccount(String)
     case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, advanced, aiAccounts, people, computers
+
+    /// The area the screen belongs to, which this server may not have. nil: every server has it, or it asks by itself.
+    var area: Served.Area? {
+        switch self {
+        case .wiki, .wikiChange, .wikiChanges, .wikiHistory, .wikiReview, .wikiSources, .wikiSchema: .wiki
+        case .memory: .memory
+        case .skill, .skills: .skills
+        case .routines: .routines
+        case .chat, .thread, .agent, .connector, .connectors, .approvals, .inbox, .usage, .advanced, .aiAccounts, .aiAccount, .people, .computers: nil
+        }
+    }
 
     /// A conversation or a thread: their own bottom (the composer), no tab bar.
     var isConversation: Bool {

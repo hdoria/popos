@@ -201,6 +201,22 @@
         }
       }
     },
+    "Isso ainda não está disponível neste servidor.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This isn't available on this server yet."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Isso ainda não está disponível neste servidor."
+          }
+        }
+      }
+    },
     "Nenhum computador está conectado ainda.": {
       "localizations": {
         "en": {
@@ -246,6 +262,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "O programa não está rodando ou não alcança este servidor."
+          }
+        }
+      }
+    },
+    "Pedido de %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request from %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pedido de %@"
           }
         }
       }
@@ -1869,34 +1901,194 @@
         }
       }
     },
-    "Alguém mudou as instruções deste agente enquanto você editava. Salvar troca o texto da outra pessoa pelo seu.": {
+    "%@ foi criado, mas o app perdeu contato com o servidor e ainda não mostra esse agente. Confira a lista quando a conexão voltar.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Someone changed this agent's instructions while you were editing. Saving replaces their text with yours."
+            "value": "%@ was made, but the app lost touch with the server and doesn’t show it yet. Check the list when the connection is back."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Alguém mudou as instruções deste agente enquanto você editava. Salvar troca o texto da outra pessoa pelo seu."
+            "value": "%@ foi criado, mas o app perdeu contato com o servidor e ainda não mostra esse agente. Confira a lista quando a conexão voltar."
           }
         }
       }
     },
-    "As instruções mudaram": {
+    "Ele ainda não entrou nos canais que você escolheu.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The instructions changed"
+            "value": "It isn’t in the channels you picked yet."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "As instruções mudaram"
+            "value": "Ele ainda não entrou nos canais que você escolheu."
+          }
+        }
+      }
+    },
+    "Esse nome já está em uso, talvez pelo agente que você acabou de criar e ainda não vê. Confirme com o dono ou um administrador antes de criar outro.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That name is already in use, maybe by the agent you just made and can’t see yet. Check with the owner or an administrator before making another."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esse nome já está em uso, talvez pelo agente que você acabou de criar e ainda não vê. Confirme com o dono ou um administrador antes de criar outro."
+          }
+        }
+      }
+    },
+    "Este agente mudou": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This agent changed"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este agente mudou"
+          }
+        }
+      }
+    },
+    "Alguém mudou isto enquanto você editava: %@. Salvar troca o da outra pessoa pelo seu.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Someone changed this while you were editing: %@. Saving replaces theirs with yours."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alguém mudou isto enquanto você editava: %@. Salvar troca o da outra pessoa pelo seu."
+          }
+        }
+      }
+    },
+    "Apelido": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handle"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apelido"
+          }
+        }
+      }
+    },
+    "Parar de esperar": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop waiting"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parar de esperar"
+          }
+        }
+      }
+    },
+    "Wiki da equipe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Team wiki"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wiki da equipe"
+          }
+        }
+      }
+    },
+    "Fica como está": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave as it is"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fica como está"
+          }
+        }
+      }
+    },
+    "Não consulta": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doesn’t consult it"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não consulta"
+          }
+        }
+      }
+    },
+    "Consulta": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consults it"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consulta"
+          }
+        }
+      }
+    },
+    "Acesso desconhecido": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown access"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acesso desconhecido"
           }
         }
       }
@@ -3648,18 +3840,18 @@
         }
       }
     },
-    "A Tuca monta com você": {
+    "Você diz o que ele faz e como trabalha": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tuca builds it with you"
+            "value": "You say what it does and how it works"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A Tuca monta com você"
+            "value": "Você diz o que ele faz e como trabalha"
           }
         }
       }
@@ -4204,6 +4396,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Alto"
+          }
+        }
+      }
+    },
+    "Antes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antes"
           }
         }
       }
@@ -9642,6 +9850,166 @@
         }
       }
     },
+    "A página mudou": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page changed"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A página mudou"
+          }
+        }
+      }
+    },
+    "A página foi apagada": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page was deleted"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A página foi apagada"
+          }
+        }
+      }
+    },
+    "Esta página recebeu uma mudança depois que você a abriu. Se apagar, essa mudança sai junto. Tudo fica no histórico.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page got a change after you opened it. If you delete it, that change goes too. Everything stays in the history."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta página recebeu uma mudança depois que você a abriu. Se apagar, essa mudança sai junto. Tudo fica no histórico."
+          }
+        }
+      }
+    },
+    "Esta página recebeu uma mudança depois que você abriu o histórico. Se voltar a esta versão, o texto de agora sai da página e fica no histórico.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page got a change after you opened the history. If you go back to this version, the current text leaves the page and stays in the history."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta página recebeu uma mudança depois que você abriu o histórico. Se voltar a esta versão, o texto de agora sai da página e fica no histórico."
+          }
+        }
+      }
+    },
+    "Ela foi apagada depois que você abriu o histórico. Se voltar a esta versão, a página é criada de novo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It was deleted after you opened the history. If you go back to this version, the page is created again."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ela foi apagada depois que você abriu o histórico. Se voltar a esta versão, a página é criada de novo."
+          }
+        }
+      }
+    },
+    "Apagar mesmo assim": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete anyway"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar mesmo assim"
+          }
+        }
+      }
+    },
+    "Voltar mesmo assim": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go back anyway"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voltar mesmo assim"
+          }
+        }
+      }
+    },
+    "Ver a página": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See the page"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ver a página"
+          }
+        }
+      }
+    },
+    "Já há outra mudança desta página a caminho. Espere ela terminar e tente de novo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another change to this page is already on its way. Wait for it to finish and try again."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já há outra mudança desta página a caminho. Espere ela terminar e tente de novo."
+          }
+        }
+      }
+    },
+    "Não consegui apagar %@. A página mudou depois que você a abriu.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I couldn't delete %@. The page changed after you opened it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não consegui apagar %@. A página mudou depois que você a abriu."
+          }
+        }
+      }
+    },
     "Não consegui voltar a esta versão. %@": {
       "localizations": {
         "en": {
@@ -14022,22 +14390,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Você entra como membro"
-          }
-        }
-      }
-    },
-    "Você escolhe o que ele faz, a Tuca monta": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You pick what it does, Tuca sets it up"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Você escolhe o que ele faz, a Tuca monta"
           }
         }
       }

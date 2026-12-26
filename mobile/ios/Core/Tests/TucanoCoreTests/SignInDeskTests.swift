@@ -9,6 +9,13 @@ private struct NoWithCode: CodedFailure, LocalizedError {
     var errorDescription: String? { "não" }
 }
 
+@Test("a name in use is known by the server's code, and by nothing else it says") func nameInUse() {
+    #expect(nameTaken(NoWithCode(offline: false, code: "name-taken")))
+    #expect(!nameTaken(NoWithCode(offline: false, code: "not-allowed")))
+    #expect(!nameTaken(NoWithCode(offline: false)))
+    #expect(!nameTaken(NoWithCode(offline: true, code: "name-taken")))
+}
+
 /// A server whose answers wait until the test gives them.
 @MainActor private final class Server: InviteLine {
     struct Asked { let method: String; let params: [String: JSON] }

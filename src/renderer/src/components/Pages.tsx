@@ -118,7 +118,7 @@ import { ruleTool } from '../../../shared/classify'
 import { perCallTool } from '../../../shared/composio'
 import { onPostgres, serves as answers } from '../served'
 import { Popover } from './Popover'
-import { ToolProposalCard } from './PostgresToolApprovals'
+import { ProposalForYou, useProposalsForYou } from './PostgresToolApprovals'
 import { NoticesToRead } from './InboxNotices'
 import { accountLabel, ApprovalCard, QuestionCard, questionDrafts, toolWords } from './Conversation'
 import { ProposalCard } from './Tuca'
@@ -2082,7 +2082,7 @@ export function InboxPage(): ReactNode {
   // One answered by someone else while I was typing stays, with what I typed and who answered.
   const gone = (inbox.answered ?? []).filter((q) => questionDrafts.get(q.id)?.trim() && !inbox.questions.some((x) => x.id === q.id))
   const questions = [...inbox.questions.map((q) => ({ q, done: false })), ...gone.map((q) => ({ q, done: true }))]
-  const tools = inbox.toolProposals ?? []
+  const { close, decide, shown: tools, waits } = useProposalsForYou(inbox.toolProposals ?? [])
   const nothing = tools.length + inbox.approvals.length + questions.length + proposals.length + (inbox.harness?.length ?? 0) + docsWaiting.length + docDates.length + toRead === 0
   const where = (conversationId: string | undefined, agentId: string): string => {
     const conv = conversations.find((c) => c.id === conversationId)
@@ -2107,12 +2107,12 @@ export function InboxPage(): ReactNode {
       <HarnessNotices />
       {tools.length > 0 && (
         <>
-          <div className="caps-title">{L('ui.pages.approvalsApprovalscount', { approvalsCount: tools.length })}</div>
+          <div className="caps-title">{waits > 0 ? L('ui.pages.approvalsApprovalscount', { approvalsCount: waits }) : L('ui.pages.approvals')}</div>
           <div className="stack-list">
-            {tools.map(({ proposal, agentId, conversationId }) => (
-              <div key={proposal.id}>
-                {meta(conversationId, agentId, proposal.createdAt)}
-                <ToolProposalCard proposal={proposal} agentId={agentId} />
+            {tools.map((item) => (
+              <div key={item.proposal.id}>
+                {meta(item.conversationId, item.agentId, item.proposal.createdAt)}
+                <ProposalForYou item={item} onClose={close} onDecide={decide} />
               </div>
             ))}
           </div>
@@ -3263,8 +3263,8 @@ export function ModelSelect(p: { value: string; onChange: (v: string) => void; j
 }
 
 // `label` names it for a screen reader when no text sits next to it (a card's action, say).
-export function Toggle({ on, onChange, disabled, label }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string }): ReactNode {
-  return <button className={`toggle ${on ? 'is-on' : ''}`} role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />
+export function Toggle({ on, onChange, disabled, label, describedBy }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string; describedBy?: string }): ReactNode {
+  return <button className={`toggle ${on ? 'is-on' : ''}`} role="switch" aria-checked={on} aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={() => onChange(!on)} />
 }
 
 // ---------- Settings ----------

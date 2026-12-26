@@ -30,6 +30,14 @@ const call = (
   offered: WebTool[] = ["web_open", "web_search"]
 ) => webCall([{ arguments: JSON.stringify(args), name }], offered);
 
+// The way to a service whose connection ends as the search is handed over.
+const closes: FakeSearch["fetch"] = async (_url, init) => {
+  await init?.leave?.(() => {
+    throw new Error("the connection closed");
+  });
+  throw new Error("no answer");
+};
+
 describe("the words of a search", () => {
   it("go as they are shown, with nothing that can't be seen", () => {
     expect(searchText("  prices\n of   teams\t")).toBe("prices of teams");
@@ -201,6 +209,20 @@ describe("a request to the search service", () => {
     expect(searches(service)).toStrictEqual([]);
   });
 
+  it("throws what went wrong here before it went, and not what the service did", async () => {
+    service = await fakeSearch();
+    const ours = new Error("the database went away");
+    await expect(
+      search(async () => {
+        await Promise.reject(ours);
+      })
+    ).rejects.toBe(ours);
+    // The connection ended as it was being handed over: that is the service's.
+    service.fetch = closes;
+    await expect(search()).resolves.toStrictEqual({ problem: "unavailable" });
+    expect(searches(service)).toStrictEqual([]);
+  });
+
   it("has the page without what can't be seen, line by line", () => {
     const [found] =
       hitsIn({
@@ -261,8 +283,9 @@ describe("a key asked about", () => {
     // It may search and not ask this.
     [403, "ok"],
     [401, "refused"],
-    [429, "unreachable"],
-    [500, "unreachable"],
+    [402, "credit"],
+    [429, "limit"],
+    [500, "unavailable"],
   ])("with %i is %s", async (status, said) => {
     service = await fakeSearch();
     service.status = status;
@@ -291,6 +314,9 @@ describe("what the agent is told of searching", () => {
     expect(webRule(none)).not.toContain("search");
     expect(webRule({ ...none, noSearch: "unasked" })).toContain("turned on");
     expect(webRule({ ...none, noSearch: "files" })).toContain("files");
+    expect(webRule({ ...none, noSearch: "unready" })).toContain(
+      "no search key that works"
+    );
     expect(
       webRule({ noSearch: "files", offered: [], opened: true })
     ).not.toContain("brings you files");

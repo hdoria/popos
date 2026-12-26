@@ -30,8 +30,10 @@ const said = (node: ReactElement): unknown[] =>
 describe("the pause, as each one sees it", () => {
   let over: boolean;
   let asked: unknown[];
+  let lacks: string | null;
   beforeEach(() => {
     over = false;
+    lacks = null;
     asked = [];
     phone.store = {
       agent: (id: string) => (id === "a" ? { name: "Clara" } : null),
@@ -44,6 +46,7 @@ describe("the pause, as each one sees it", () => {
       launch: (work: () => unknown) => work(),
       paused: true,
       pausedOver: () => over,
+      serves: (method: string) => method !== lacks,
       setPaused: (on: boolean) => asked.push(on),
     };
   });
@@ -61,6 +64,12 @@ describe("the pause, as each one sees it", () => {
     expect(asked).toStrictEqual([false]);
     phone.store.paused = false;
     expect(said(h(AgentsPaused))).toStrictEqual([]);
+  });
+
+  it("offers no way to end it where the server has none", () => {
+    phone.store.isAdmin = true;
+    lacks = "pauseAgents";
+    expect(said(h(AgentsPaused))).toStrictEqual(["Agentes pausados"]);
   });
 
   it("names the agent in a conversation with one, and is said once", () => {
