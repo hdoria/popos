@@ -25,7 +25,7 @@ Nobody else's reply ends with theirs, not even in the same conversation. The exc
 - The person's conversations with agents, including messages, attachments, question drafts, replies, approvals and routines in those conversations.
 - Personal document folders and files, including trash. Moving a file to a team folder can leave [private versions and events](postgres-documents.md) on the shared file. A purge deletes those rows and the person's individual folder grants.
 - Personal routines, including those that target a channel. A shared channel routine stays.
-- Personal notes and tasks, read positions, unread counts, message receipts and private instructions for retrying an agent reply.
+- Personal notes and tasks, read positions, unread counts, message receipts, the [receipts of what they imported](agent-transfer.md#importing) and private instructions for retrying an agent reply.
 - What agents [keep](postgres-agent-memories.md) of those conversations, and what was proposed to them to keep, wherever they asked for it.
 - Requests to change something in a [connected service](postgres-connectors.md#approve-a-change), with their arguments, including those asked in channels.
 - The [pages of the wiki](postgres-agents.md#a-page-of-the-wiki) an agent proposed to them, wherever they asked for them. The ones they approved stay in the wiki.

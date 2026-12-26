@@ -1,4 +1,5 @@
 import { L } from '../../shared/lang'
+import { FAILED } from '../../shared/rpc'
 import type { CoreEvent, Method, Params, Request, Result, Wire } from '../../shared/rpc'
 import type { UpdateState } from '../../shared/types'
 import type { OmarchyState } from '../../shared/omarchy'
@@ -113,7 +114,7 @@ export function connect(onEvent: (e: CoreEvent) => void): Promise<void> {
         if (!p) return
         pending.delete(data.id)
         if ('transport' in data) p.reject(data.transport === 413 ? new Error(L('ui.rpc.tooLarge')) : new NoAnswer(L('ui.rpc.noConfirmation')))
-        else if (data.error !== undefined) p.reject(data.code ? new Refused(data.error, data.code) : new Error(data.error))
+        else if (data.error !== undefined) p.reject(data.code && data.code !== FAILED ? new Refused(data.error, data.code) : new Error(data.error))
         else p.resolve(data.result)
       }
       resolve()
