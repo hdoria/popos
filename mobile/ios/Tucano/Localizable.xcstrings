@@ -806,6 +806,22 @@
         }
       }
     },
+    "A IA que escolhe quem responde": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The AI that chooses who answers"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A IA que escolhe quem responde"
+          }
+        }
+      }
+    },
     "%@ não conseguiu responder.": {
       "localizations": {
         "en": {
@@ -1170,6 +1186,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui carregar os modelos. O agente continua com o que tem."
+          }
+        }
+      }
+    },
+    "Não deu para escolher quem responde. Marque um agente com @.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't tell which agent should answer. Mention one with @."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não deu para escolher quem responde. Marque um agente com @."
           }
         }
       }
