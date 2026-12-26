@@ -19112,13 +19112,14 @@ button.agent-card__now:hover {
   .phead__actions {
     flex-wrap: wrap;
   }
-  /* The menu's button stays over the page's top, so the tabs stop below it, and a band of the page's
-     own color hides what scrolls by beside it. In a hub and in Leve, a page starts below the button. */
-  .main > .page > .page__scroll:has(> .page-body > .tabs) {
+  /* The menu's button stays over the page's top, so the tabs, and the groups of the settings, stop below it,
+     and a band of the page's own color hides what scrolls by beside it. In a hub and in Leve, a page starts
+     below the button. */
+  .main > .page > .page__scroll:has(> .page-body > :is(.tabs, .settings-page)) {
     --under-menu: calc(env(safe-area-inset-top) + 48px);
     scroll-padding-top: var(--under-menu);
   }
-  .main > .page > .page__scroll:has(> .page-body > .tabs)::before {
+  .main > .page > .page__scroll:has(> .page-body > :is(.tabs, .settings-page))::before {
     content: '';
     display: block;
     position: sticky;
@@ -19131,8 +19132,16 @@ button.agent-card__now:hover {
   .main > .page > .page__scroll > .page-body > .tabs {
     top: var(--under-menu);
   }
+  /* The groups have 8px of their own above them. */
+  .main > .page > .page__scroll > .page-body > .settings-page > .settings-sticky {
+    top: max(0px, var(--under-menu) - 8px);
+  }
+  /* A Mac's window: never beneath the strip that drags it. */
+  :root[data-os='mac'] .main > .page > .page__scroll > .page-body > .settings-page > .settings-sticky {
+    top: max(28px, var(--under-menu) - 8px);
+  }
   /* With a call or a notice above the page, the button is over that. */
-  .main > :is(.call-stage, .email-banner, .server-wait:has(> p)) ~ .page > .page__scroll:has(> .page-body > .tabs) {
+  .main > :is(.call-stage, .email-banner, .server-wait:has(> p)) ~ .page > .page__scroll:has(> .page-body > :is(.tabs, .settings-page)) {
     --under-menu: 0px;
   }
 }
