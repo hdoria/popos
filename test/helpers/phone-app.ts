@@ -20,6 +20,18 @@ export interface PhoneLink {
 export interface PhoneProposal {
   decidable: boolean;
   id: string;
+  status: string;
+}
+
+export interface PhoneReply {
+  conversationId: string;
+  id: string;
+  proposal: PhoneProposal | null;
+}
+
+export interface PhoneMessage {
+  id: string;
+  text: string;
 }
 
 export interface PhoneShelf {
@@ -78,16 +90,25 @@ export interface PhoneStore {
     handleTyped: boolean,
     first: boolean
   ) => Promise<string | null>;
+  decideProposal: (
+    reply: PhoneReply,
+    approve: boolean
+  ) => Promise<PhoneProposal | "unconfirmed" | null>;
   endArrival: () => Promise<void>;
   firstSetup: { agentId: string | null; later: boolean } | null;
+  keepInWiki: (message: PhoneMessage) => Promise<boolean>;
+  keepsInWiki: (message: PhoneMessage) => boolean;
   lacksFirstAgent: boolean;
   language: string | null;
   leftStep: (step: string, later?: boolean) => Promise<void>;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
+  messageById: (id: string) => PhoneMessage | null;
+  notice: string | null;
   paused: boolean;
   phase: string;
   problem: string | null;
+  proposals: (conversationId?: string) => PhoneReply[];
   putOffFirstSetup: () => Promise<void>;
   request: (
     method: string,
@@ -107,7 +128,7 @@ export interface PhoneStore {
 }
 
 export interface PhoneApp {
-  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  AgentReply: { list: (json: unknown) => PhoneReply[] };
   ExportDesk: new (team: PhoneTeam, first: string) => PhoneExport;
   ImportDesk: new (team: PhoneTeam) => PhoneImport;
   Link: {
@@ -135,6 +156,7 @@ export interface PhoneApp {
 // By the name the Store asks for each.
 const EMPTY: Record<string, string> = {
   "../ui/L10n": "export const t = (text) => text",
+  "./L10n": "export const t = (text) => text",
   "./Notifications":
     "export const Notifications = { liveServer: null, token: async () => null, watchToken: () => () => {} }",
   "./Offline": `export const eraseOffline = () => {}
