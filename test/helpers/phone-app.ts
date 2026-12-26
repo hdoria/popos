@@ -314,6 +314,11 @@ export interface PhoneStore {
   team: { id: string; name: string }[];
   tellAbout: (name: string, about: string) => Promise<void>;
   theme: string;
+  updateAgent: (
+    agent: PhoneAgent,
+    was: PhoneAgentFields,
+    now: PhoneAgentFields
+  ) => Promise<void>;
 }
 
 /** The AI accounts connected, as one of the two readings brings them. */
@@ -406,13 +411,16 @@ export interface PhoneApp {
   fetchHttp: PhoneHttp;
   firstAsked: PhoneAgentFields;
   newAgent: Record<string, unknown>;
+  /** What saving would replace that someone else changed: the form asks before it. */
+  overwritten: (
+    was: PhoneAgentFields,
+    now: PhoneAgentFields,
+    current: PhoneAgent,
+    ...known: readonly PhoneAgentFields[]
+  ) => string[];
   /** What it keeps outside the files: the texts not sent yet. */
   storage: Map<string, string>;
-  withWiki: (
-    fields: PhoneAgentFields,
-    was: PhoneAgentFields,
-    on: boolean
-  ) => PhoneAgentFields;
+  withWiki: (fields: PhoneAgentFields, on: boolean) => PhoneAgentFields;
 }
 
 const FROM = {
@@ -424,6 +432,7 @@ const FROM = {
     "creation",
     "firstAsked",
     "newAgent",
+    "overwritten",
     "withWiki",
   ],
   "core/AgentRelease.ts": ["AgentReleases"],

@@ -36,7 +36,8 @@ public enum SignInStep: Equatable, Sendable {
     case connected(plan: String?)
 }
 
-private func nameTaken(_ e: any Error) -> Bool { refused(e) && (e as? any CodedFailure)?.code == "name-taken" }
+/// The refusal of a name in use, by the server's code: its words change with the language.
+public func nameTaken(_ e: any Error) -> Bool { refused(e) && (e as? any CodedFailure)?.code == "name-taken" }
 /// Only what the Store throws has words for the person.
 private func words(_ e: any Error) -> String { e is any InviteFailure ? e.localizedDescription : String(localized: "Resposta inesperada do servidor.", bundle: Words.bundle) }
 

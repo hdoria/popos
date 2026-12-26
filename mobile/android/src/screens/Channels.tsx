@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
+import { isReleased } from '../core/AgentForm';
 import { plain, type Agent } from '../core/Models';
 import { Refusal, useStore } from '../app/Store';
 import { AgentFace } from '../ui/Components';
@@ -86,9 +87,12 @@ export function MemberPicker({ selected, onChange }: { selected: ReadonlySet<str
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
+  // One in test isn't offered: the server would leave it out, and say nothing.
+  const team = store.agents.filter(isReleased);
+  if (team.length === 0) return null;
   return (
     <FormSection header={t('Quem participa')}>
-      {store.team.map((a) => {
+      {team.map((a) => {
         const on = selected.has(a.id);
         return (
           <Pressable
