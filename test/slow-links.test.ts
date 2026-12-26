@@ -243,7 +243,6 @@ describe("a page that came", () => {
         page({ log: first.log, open: 4000 }),
         ANY_DESTINATION,
         undefined,
-        undefined,
         "caio"
       );
       await until(() => first.steps().includes("asked"));
@@ -258,7 +257,6 @@ describe("a page that came", () => {
       const next = linkReader(entry)(
         page({ log: second.log }),
         ANY_DESTINATION,
-        undefined,
         undefined,
         "caio"
       );
@@ -399,13 +397,11 @@ describe("a page that came", () => {
     async () => {
       const { seen } = server();
       const one = told();
-      const said = [true, false];
+      const said = [ANY_DESTINATION, undefined];
       await expect(
         linkReader(entry)(
           page({ log: one.log }),
-          ANY_DESTINATION,
-          undefined,
-          async () => await Promise.resolve(said.shift() ?? true)
+          async () => await Promise.resolve(said.shift())
         )
       ).resolves.toBeUndefined();
       expect(said).toStrictEqual([]);
@@ -426,17 +422,11 @@ describe("someone with several slow links", () => {
       const slow = [linkReader(entry, 1500), linkReader(entry, 1500)];
       const theirs = [...slow, ...slow].map(
         async (read) =>
-          await read(
-            page({ site: LONG }),
-            ANY_DESTINATION,
-            undefined,
-            undefined,
-            "ana"
-          )
+          await read(page({ site: LONG }), ANY_DESTINATION, undefined, "ana")
       );
       await until(() => seen.downloads === 1);
       await expect(
-        linkReader(entry)(page(), ANY_DESTINATION, undefined, undefined, "bia")
+        linkReader(entry)(page(), ANY_DESTINATION, undefined, "bia")
       ).resolves.toStrictEqual(OPENED);
       await expect(Promise.all(theirs)).resolves.toStrictEqual(
         Array.from({ length: theirs.length })
@@ -454,7 +444,7 @@ describe("someone with several slow links", () => {
       const read = linkReader(entry);
       const asker = new AbortController();
       const link = async (who: string, site = 0, signal?: AbortSignal) =>
-        await read(page({ site }), ANY_DESTINATION, signal, undefined, who);
+        await read(page({ site }), ANY_DESTINATION, signal, who);
       const theirs = [
         link("ana", LONG, asker.signal),
         link("ana", LONG, asker.signal),
@@ -514,9 +504,7 @@ test(
     await expect(
       linkReader(entry)(
         page({ log: one.log }),
-        ANY_DESTINATION,
-        undefined,
-        async () => await Promise.resolve(false)
+        async () => await Promise.resolve([ANY_DESTINATION].at(1))
       )
     ).resolves.toBeUndefined();
     expect(one.steps()).toStrictEqual([]);

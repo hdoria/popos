@@ -1,5 +1,8 @@
 // What reads a link for the wiki (src/server/read-document.ts), run here in place of its process: it goes only where it
 // is told it may, and never to an address that isn't the public internet's.
+import { once } from "node:events";
+import { createServer } from "node:http";
+
 import { expect, test, vi } from "vitest";
 
 import { safeFetch } from "../src/core/safe-fetch";
@@ -61,6 +64,48 @@ test("says only where a link would have gone when the team leaves it out", async
     url: "https://other.invalid/private-path?token=private",
   });
   await expect(asked).resolves.toStrictEqual({ blocked: "other.invalid" });
+});
+
+test("says each place it was led through for a page, and never the whole address", async () => {
+  const site = createServer((request, response) => {
+    if (request.url?.startsWith("/from") === true) {
+      response.writeHead(302, { location: `http://second.example:${port}/to` });
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/plain" }).end("Notes");
+  }).listen(0, "127.0.0.1");
+  await once(site, "listening");
+  const at = site.address();
+  const port = typeof at === "object" && at !== null ? at.port : 0;
+  const real = await vi.importActual<typeof import("../src/core/safe-fetch")>(
+    "../src/core/safe-fetch"
+  );
+  // The same, but for where the site of the test is.
+  vi.mocked(safeFetch).mockImplementation((given) =>
+    real.safeFetch({
+      ...given,
+      blocked: () => false,
+      resolve: async () =>
+        await Promise.resolve([{ address: "127.0.0.1", family: 4 }]),
+      standardPortsOnly: false,
+    })
+  );
+  const from = `first.example:${port}`;
+  const to = `second.example:${port}`;
+  const asked = async (domains: string[]): Promise<unknown> =>
+    await read({
+      destinations: { domains, restricted: true, revision: 1 },
+      url: `http://${from}/from?token=private`,
+    });
+  await expect(asked([from, to])).resolves.toStrictEqual({
+    led: [`http://${from}`, `http://${to}`],
+    text: "Notes",
+    title: "to",
+  });
+  await expect(asked([from])).resolves.toStrictEqual({ blocked: to });
+  vi.mocked(safeFetch).mockImplementation(real.safeFetch);
+  site.close();
 });
 
 // The last six pass for public in blockedAddress, which the desktop app keeps.

@@ -166,7 +166,12 @@ interface Told {
 
 // The pool of one conversation: what the person's message says, the allowed destinations, and what the history got.
 const databaseWith = (
-  o: { domains?: string[]; text?: () => string } = {}
+  o: {
+    domains?: () => string[];
+    // Whether the database can't be reached now.
+    lost?: () => boolean;
+    text?: () => string;
+  } = {}
 ): { begun: () => number; pool: Pool; told: Told[] } => {
   const told: Told[] = [];
   let begun = 0;
@@ -195,12 +200,19 @@ const databaseWith = (
     return {
       rows:
         text.includes("allowed_destinations") && o.domains !== undefined
-          ? [[o.domains, true, 1]]
+          ? [[o.domains(), true, 1]]
           : [],
     };
   };
   const client = { query, release: vi.fn<() => void>() };
-  const pool = { connect: async () => await Promise.resolve(client) };
+  const connect = async (): Promise<unknown> => {
+    await Promise.resolve();
+    if (o.lost?.() === true) {
+      throw new Error("no connection");
+    }
+    return client;
+  };
+  const pool = { connect };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- all of a pool that a transaction uses
   return { begun: () => begun, pool: pool as unknown as Pool, told };
 };
@@ -213,6 +225,13 @@ const asked = (web = true): Asked =>
   }) as unknown as Asked;
 
 const page = (text: string, title = "Plans"): LinkRead => ({ text, title });
+// One that came after two redirects.
+const THROUGH = ["example.com", "first.example", "second.example"];
+const led: LinkRead = {
+  led: THROUGH.map((place) => `https://${place}`),
+  text: "Ten a month",
+  title: "Plans",
+};
 
 const setup = (
   o: Parameters<typeof databaseWith>[0] & {
@@ -222,15 +241,12 @@ const setup = (
 ) => {
   const database = databaseWith(o);
   const opened: string[] = [];
-  const use = new WebUse(
-    database.pool,
-    async (url, rules, signal, stands, who) => {
-      opened.push(url);
-      return await (
-        o.read ?? (async () => await Promise.resolve(page("Ten a month")))
-      )(url, rules, signal, stands, who);
-    }
-  );
+  const use = new WebUse(database.pool, async (url, reach, signal, who) => {
+    opened.push(url);
+    return await (
+      o.read ?? (async () => await Promise.resolve(page("Ten a month")))
+    )(url, reach, signal, who);
+  });
   const open = async (
     url: string,
     signal = new AbortController().signal,
@@ -392,7 +408,7 @@ describe("a page an agent asks to open", () => {
   });
 
   it("goes only where the team lets its agents, and the refusal is in the history", async () => {
-    const d = setup({ domains: ["example.org"] });
+    const d = setup({ domains: () => ["example.org"] });
     const refused = await d.open(PLANS);
     expect(refused?.output).toContain("destination_not_allowed");
     expect(d.opened).toStrictEqual([]);
@@ -420,6 +436,93 @@ describe("a page an agent asks to open", () => {
         kind: "destination.refused",
       },
     ]);
+  });
+
+  it("follows the team's list as it is when its turn comes", async () => {
+    let domains = ["example.com", "first.example"];
+    const followed: unknown[] = [];
+    const d = setup({
+      domains: () => domains,
+      read: async (_url, reach) => {
+        domains = ["example.com", "second.example"];
+        followed.push(await reach());
+        domains = ["second.example"];
+        followed.push(await reach());
+        // As a reader says that nothing came.
+        return page("");
+      },
+    });
+    const refused = await d.open(PLANS);
+    expect(followed).toStrictEqual([
+      {
+        domains: ["example.com", "second.example"],
+        restricted: true,
+        revision: 1,
+      },
+      undefined,
+    ]);
+    // Said as what it is, and not as a page that did not open.
+    expect(refused?.output).toContain("destination_not_allowed");
+  });
+
+  it("opens where every place it was led through is allowed", async () => {
+    const d = setup({
+      domains: () => THROUGH,
+      read: async () => await Promise.resolve(led),
+    });
+    await expect(d.open(PLANS)).resolves.toHaveProperty("page", PLANS);
+  });
+
+  it.each([
+    { left: "example.com", what: "the place that was asked for" },
+    { left: "first.example", what: "a place it was led through" },
+    { left: "second.example", what: "the place it came from" },
+  ])(
+    "tells the model nothing of a page when the team left out $what meanwhile",
+    async ({ left }) => {
+      let domains = THROUGH;
+      const d = setup({
+        domains: () => domains,
+        read: async (_url, reach) => {
+          await reach();
+          domains = THROUGH.filter((place) => place !== left);
+          return led;
+        },
+      });
+      const refused = await d.open(PLANS);
+      expect(refused?.output).toContain("destination_not_allowed");
+      expect(refused?.output).not.toContain("Ten a month");
+      expect(refused?.output).not.toContain(left);
+      expect(refused).not.toHaveProperty("page");
+      expect(d.told).toStrictEqual([
+        {
+          detail: '{"agent":"Kai","destination":"example.com"}',
+          kind: "web.read",
+        },
+        {
+          detail: `{"agent":"Kai","destination":"${left}"}`,
+          kind: "destination.refused",
+        },
+      ]);
+    }
+  );
+
+  it("is not said to be at fault when the server could not ask whether it may be read", async () => {
+    let lost = false;
+    const d = setup({
+      lost: () => lost,
+      // A reader keeps why nothing came to itself.
+      read: async (_url, reach) => {
+        lost = true;
+        try {
+          await reach();
+        } catch {
+          lost = false;
+        }
+        return page("");
+      },
+    });
+    await expect(d.open(PLANS)).rejects.toThrow("no connection");
   });
 
   it.each<{ read: ReadPage; when: string }>([
@@ -527,7 +630,7 @@ describe("a page an agent asks to open", () => {
 test("someone's slow pages keep nobody else's from being read", async () => {
   const read: { come: (value: LinkRead) => void; who: string }[] = [];
   const d = setup({
-    read: async (_url, _rules, _signal, _stands, who) =>
+    read: async (_url, _reach, _signal, who) =>
       // oxlint-disable-next-line promise/avoid-new -- the test says when each page comes
       await new Promise<LinkRead>((resolve) => {
         read.push({ come: resolve, who });
@@ -550,6 +653,8 @@ test("someone's slow pages keep nobody else's from being read", async () => {
   read[1]?.come(page("two"));
   read[3]?.come(page("three"));
   await expect(Promise.all(theirs)).resolves.toHaveLength(3);
+  // Nothing is kept of who has no page any more.
+  expect(Reflect.get(d.use, "lines")).toStrictEqual(new Map());
 });
 
 const wrote = async (text: string): Promise<PoolClient> =>

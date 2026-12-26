@@ -102,7 +102,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
         events.push(event)
         committed.push(sql.query('SELECT id FROM wiki_sources WHERE url = $1', [url]).then(q => q.rowCount))
       }
-    }, pool, { readLink: async (address, _destinations, _signal, _stands, who) => {
+    }, pool, { readLink: async (address, _reach, _signal, who) => {
       expect(pool.totalCount - pool.idleCount).toBe(0)
       expect(who).toBe(member)
       urls.push(address)
@@ -183,9 +183,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
   })
 
   it('reads a page only from where the team allows, and keeps where it was stopped', async () => {
-    const seen: DestinationRules[] = []
-    const store = new PostgresWikiSources(pool, { readLink: async (_, destinations) => {
-      seen.push(destinations)
+    const seen: (DestinationRules | undefined)[] = []
+    const store = new PostgresWikiSources(pool, { readLink: async (_, reach) => {
+      seen.push(await reach())
       return { blocked: 'other.example' }
     } })
     const link = { url: 'https://example.com/private-path?token=private-token' }

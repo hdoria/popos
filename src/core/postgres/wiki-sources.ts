@@ -3,8 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { and, count, desc, eq, or, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
-import type { DestinationRules } from '../../shared/destinations'
-import { mayReach, placeOf } from '../../shared/destinations'
+import { leftOut } from '../../shared/destinations'
 import { L } from '../../shared/lang'
 import { blockedAddress } from '../../shared/net'
 import type { Params, Result } from '../../shared/rpc'
@@ -13,6 +12,8 @@ import { adminError, isAdmin } from '../policy-people'
 import { blockedRefusal, destinationRules, tellBlocked } from './destinations'
 import { bodyOf, cleanFileName, decodeUpload, DOC_LIMITS, fileKind } from './documents-rules'
 import type { Tx } from './drizzle'
+import type { Reach } from './page-reach'
+import { readWithin } from './page-reach'
 import { Refusal } from './refusal'
 import { activity } from './schema'
 import { PostgresWiki, WIKI_LOCK } from './wiki'
@@ -23,19 +24,18 @@ import { cleanTitle, clip, invalid, refuse, WIKI_LIMITS } from './wiki-rules'
 import { wikiInstructions, wikiSources as sources } from './wiki-sources-schema'
 
 type Extract = (name: string, data: Buffer) => Promise<string>
-// blocked: where the team's list stopped it, the address asked for or one it redirected to.
-export type LinkRead = { title: string; text: string } | { blocked: string }
+// led: the places it was asked of, redirects included, by their origins. blocked: where the team's list stopped it, the
+// address asked for or one it redirected to.
+export type LinkRead = { title: string; text: string; led?: string[] } | { blocked: string }
 export interface WikiSourcesOptions {
   extract?: Extract
   // As an agent's page is read (ReadPage in web-use.ts). `who`: the person whose link it is.
-  readLink?: (url: string, destinations: DestinationRules, signal: AbortSignal, stands: () => Promise<boolean>, who: string) => Promise<LinkRead | undefined>
+  readLink?: (url: string, reach: Reach, signal: AbortSignal, who: string) => Promise<LinkRead | undefined>
 }
 // A link being read.
 interface LinkReading {
-  // Where it goes, once the team's list leaves that out.
-  outside: string | undefined
-  // Whether it may still be read, as write() asks when it is saved: whoever is no longer here is refused.
-  stands: () => Promise<boolean>
+  // As write() asks when it is saved: whoever is no longer here is refused.
+  reach: Reach
   // Ends it.
   stop: AbortController
 }
@@ -165,9 +165,18 @@ export async function wikiInstructionsFor(db: Tx): Promise<string> {
   return row?.body ?? L('core.postgresWiki.instructions')
 }
 
-async function stopIfGone({ stands, stop }: LinkReading): Promise<void> {
+// What there is to save of a page that was read. Undefined: nothing.
+function linkSource(url: URL, page: LinkRead | undefined): Contribution | undefined {
+  if (!page || 'blocked' in page || !page.text.trim()) {
+    return undefined
+  }
+  const title = clip(cleanTitle(page.title), 200, 800) || clip(url.hostname, 200, 800)
+  return { kind: 'link', title, body: textOf(page.text, WIKI_LIMITS.body).trim(), url: url.href, data: null }
+}
+
+async function stopIfGone({ reach, stop }: LinkReading): Promise<void> {
   try {
-    await stands()
+    await reach()
   } catch (error) {
     // What could not be asked now is asked before the page is opened.
     if (error instanceof Refusal) {
@@ -223,42 +232,49 @@ export class PostgresWikiSources extends PostgresWiki {
   async addLink(actorId: string, input: Params<'wikiAddLink'>, now = Date.now()): Promise<WikiSource> {
     const askedAt = Date.now()
     const url = publicLink(input?.url)
-    // Release the connection before starting the worker. write() checks membership again.
-    const destinations = await this.read(actorId, destinationRules)
-    const unreadable = (): never => refuse(L('core.postgresWiki.pageUnreadable'))
-    if (this.readingLinks.has(actorId)) return refuse(L('core.postgresWiki.linksBusy'))
-    const reading: LinkReading = {
-      outside: undefined,
-      stands: async () => {
-        const rules = await this.read(actorId, destinationRules, askedAt)
-        reading.outside = mayReach(rules, url) ? undefined : placeOf(url)
-        return reading.outside === undefined
-      },
-      stop: new AbortController()
+    const reach: Reach = async () => {
+      const rules = await this.read(actorId, destinationRules, askedAt)
+      return leftOut(rules, url) === undefined ? rules : undefined
     }
+    // Whoever is not here is told so now, and not once their turn comes. The connection is released before the reader
+    // starts, and write() checks them and the list again.
+    await reach()
+    if (this.readingLinks.has(actorId)) return refuse(L('core.postgresWiki.linksBusy'))
+    const reading: LinkReading = { reach, stop: new AbortController() }
     this.readingLinks.set(actorId, reading)
-    let page
+    let page: LinkRead | undefined
     try {
-      page = await this.options.readLink?.(url.href, destinations, reading.stop.signal, reading.stands, actorId)
-      if (reading.outside !== undefined) {
-        page = { blocked: reading.outside }
-      }
+      page = await readWithin(reach, async (asked) => await this.pageAt(url, asked, reading.stop.signal, actorId))
       reading.stop.signal.throwIfAborted()
-    } catch (error) {
-      if (error instanceof Refusal) throw error
-      return unreadable()
     } finally {
       this.readingLinks.delete(actorId)
     }
-    if (page && 'blocked' in page) {
-      const { blocked } = page
-      await this.write(actorId, async (db) => { await tellBlocked(db, { actor: actorId, at: now, place: blocked, target: 'wiki' }) }, askedAt)
-      throw blockedRefusal(blocked)
+    const source = linkSource(url, page)
+    const saved = await this.write(actorId, async (db, person) => {
+      // The list may have changed since the reader had it, for any of the places the page came from.
+      const blocked = page && 'blocked' in page ? page.blocked : leftOut(await destinationRules(db), url, page?.led)
+      if (blocked !== undefined) {
+        await tellBlocked(db, { actor: actorId, at: now, place: blocked, target: 'wiki' })
+        return { blocked }
+      }
+      return source ? await insertSource(db, person, source, now) : refuse(L('core.postgresWiki.pageUnreadable'))
+    }, askedAt)
+    if ('blocked' in saved) {
+      throw blockedRefusal(saved.blocked)
     }
-    if (!page?.text.trim()) return unreadable()
-    const title = clip(cleanTitle(page.title), 200, 800) || clip(url.hostname, 200, 800)
-    const body = textOf(page.text, WIKI_LIMITS.body).trim()
-    return this.write(actorId, (db, person) => insertSource(db, person, { kind: 'link', title, body, url: url.href, data: null }, now), askedAt)
+    return saved
+  }
+
+  // Why a page could not be read stays here: the words may be the site's.
+  private async pageAt(url: URL, reach: Reach, signal: AbortSignal, who: string): Promise<LinkRead | undefined> {
+    try {
+      return await this.options.readLink?.(url.href, reach, signal, who)
+    } catch (error) {
+      if (error instanceof Refusal) {
+        throw error
+      }
+      return undefined
+    }
   }
 
   // Who may be here changed. A link read for someone who is not any more is let go of at once, wherever it is, and what

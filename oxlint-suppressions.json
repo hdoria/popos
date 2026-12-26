@@ -11655,7 +11655,7 @@
   },
   "src/core/postgres/wiki-sources.ts": {
     "curly": {
-      "count": 21
+      "count": 19
     },
     "no-control-regex": {
       "count": 2
@@ -11688,16 +11688,13 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 7
-    },
-    "typescript/return-await": {
       "count": 6
     },
-    "typescript/strict-boolean-expressions": {
-      "count": 3
+    "typescript/return-await": {
+      "count": 5
     },
-    "unicorn/consistent-function-scoping": {
-      "count": 1
+    "typescript/strict-boolean-expressions": {
+      "count": 2
     },
     "unicorn/escape-case": {
       "count": 3
