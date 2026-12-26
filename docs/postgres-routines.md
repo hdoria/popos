@@ -97,9 +97,9 @@ After the first run that can't look it up, the agent writes to whoever saved the
 
 - **Only they hear it.** In the channel the run goes as any other, also when it ends with nothing new, and whoever clicked Run now isn't told. Answering in the channel only this time would tell whoever just came in that there is something they can't read.
 - **It never says what went,** of which kind, or how many. The routine's page says what is left.
-- **A source counts once a run used it:** the wiki when the agent looked something up there, a service when a reading went to it, a folder when the agent named it or a document of it came back. A folder or a service only seen in a list doesn't, and a source that no run used is never mentioned.
+- **A source counts once a run used it** and ended with an answer or with nothing new: the wiki when the agent looked something up there, a service when a reading went to it, a folder when the agent named it, or found or read a document of it. A folder or a service only seen in a list doesn't, nor does what a run that failed or was cancelled had read. A source that no run used is never mentioned.
 - **It is forgotten** when the routine's request, agent or destination changes, and when someone else saves it: they may never have known of that source. Another name, other times, or turning it off and on keep it.
-- **It waits** while whoever saved the routine [can no longer run it](#what-a-run-looks-up), or can't have a conversation with the agent.
+- **It waits** while whoever saved the routine [can no longer run it](#what-a-run-looks-up), or can't have a conversation with the agent, and while [every agent is paused](postgres-agents.md#pausing-every-agent).
 
 `routine_used_sources` ([migration 0101](../db/migrations/0101_routine_used_sources.sql)) keeps which sources, by their ids, and nothing of what was read. `keepUsed` writes it with the answer of a run, and `tellLost` compares it with what the routine has after each run and deletes what it tells in the transaction of that message, both in `src/core/postgres/routine-used-sources.ts`. A run from before that migration left nothing there, so its routine says nothing of what it had lost by then.
 

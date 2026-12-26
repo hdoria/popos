@@ -33,6 +33,7 @@ import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
+import { MEMBER_DEFAULTS } from "../src/shared/administration";
 import { noAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
 import { noNewsPhrase } from "../src/shared/routine-news";
@@ -342,6 +343,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         hide,
         notes,
         personal,
+        replies,
         run,
         save,
         seat,
@@ -500,6 +502,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         d.run(person, routine, files("nowhere to be found"), quiet)
       ).resolves.toBe("quiet");
+      // A list of documents brings the names of those in every folder.
+      const listing = lookup("docs_list", { folder: null });
+      await expect(d.run(person, routine, listing, quiet)).resolves.toBe(
+        "quiet"
+      );
       await expect(kept(routine)).resolves.toStrictEqual([]);
       await grant("none");
       await d.hide(folder);
@@ -617,6 +624,60 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(d.notes(writer)).resolves.toStrictEqual([]);
       await expect(d.run(owner, id, quiet)).resolves.toBe("quiet");
       await expect(d.notes(writer)).resolves.toStrictEqual([NOTE]);
+    }, 60_000);
+
+    it("writes nothing once every agent is paused, and tells them after", async () => {
+      const d = await setup();
+      const { person, routine } = await d.personal();
+      await d.run(person, routine, page, quiet);
+      await d.wiki("none");
+      const paused: Step = async (request) => {
+        await d.replies.pause(owner, true);
+        return await quiet(request);
+      };
+      try {
+        await expect(d.run(person, routine, paused)).resolves.toBe("cancelled");
+        await expect(d.notes(person)).resolves.toStrictEqual([]);
+      } finally {
+        await d.replies.pause(owner, false);
+      }
+      await expect(d.run(person, routine, quiet)).resolves.toBe("quiet");
+      await expect(d.notes(person)).resolves.toStrictEqual([NOTE]);
+    }, 60_000);
+
+    it("waits while they may not talk to agents in private, and changes nothing in the channel", async () => {
+      const d = await setup();
+      const person = await join("member");
+      const channel = await d.channel(person);
+      const { id } = await d.save(person, channel);
+      await d.run(person, id, page, quiet);
+      await d.wiki("none");
+      await admin.setMemberPermissions(
+        owner,
+        MEMBER_DEFAULTS.filter((held) => held !== "dm_agents")
+      );
+      try {
+        await expect(d.run(person, id, quiet)).resolves.toBe("quiet");
+        await expect(d.notes(person)).resolves.toStrictEqual([]);
+      } finally {
+        await admin.setMemberPermissions(owner, [...MEMBER_DEFAULTS]);
+      }
+      // Their first conversation with this agent opens with it.
+      d.heard.length = 0;
+      await expect(d.run(person, id, quiet)).resolves.toBe("quiet");
+      await expect(d.notes(person)).resolves.toStrictEqual([NOTE]);
+      const opened = d.heard.filter(
+        ({ event }) =>
+          event.type === "conversation" && event.conversation.kind === "dm"
+      );
+      expect(new Set(opened.map(({ to }) => to))).toStrictEqual(
+        new Set([person])
+      );
+      const { rows } = await pool.query<{ author_kind: string }>(
+        "SELECT DISTINCT author_kind FROM messages WHERE conversation_id = $1",
+        [channel]
+      );
+      expect(rows).toStrictEqual([{ author_kind: "routine" }]);
     }, 60_000);
   }
 );

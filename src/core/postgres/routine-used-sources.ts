@@ -15,6 +15,7 @@ import { stillAsked } from "./agent-access";
 import type { Asked } from "./agent-access";
 import { readableFolders, WIKI } from "./agent-knowledge";
 import type { KnowledgeRead } from "./agent-knowledge";
+import { agentsPaused } from "./agent-pause";
 import { presentPerson, reserveDm } from "./agents";
 import { conversationAt, conversationEvents } from "./chat";
 import type { ChatDelivery, PostgresChat } from "./chat";
@@ -38,14 +39,15 @@ interface Place {
 }
 
 // What a run looked something up in: the wiki, a service that one of its
-// readings went to, and each folder it named or that a document came from. Not
-// one it only saw in a list.
+// readings went to, and each folder it named or that a document it found or read
+// is in. Not one it only saw in a list: that one names the documents of every
+// folder.
 function usedIn(
   reads: readonly KnowledgeRead[],
   uses: readonly ServiceUse[]
 ): Source[] {
-  const folders = reads.flatMap(({ documents = [], selectedFolder }) => [
-    ...documents.map(({ folder }) => folder),
+  const folders = reads.flatMap(({ call, documents = [], selectedFolder }) => [
+    ...(call.name === "docs_list" ? [] : documents.map((d) => d.folder)),
     ...(selectedFolder === undefined ? [] : [selectedFolder]),
   ]);
   const services = uses.filter((u) => u.sent).map((u) => u.connectorId);
@@ -82,7 +84,8 @@ export async function keepUsed(
 
 // Which of those its runs can't look up any more. None while whoever saved it
 // can't run it: it looks nothing up then, its page says so, and what it used may
-// be back once someone reviews it.
+// be back once someone reviews it. None while every agent is paused either: they
+// write nothing then.
 async function lostBy(c: PoolClient, a: Asked): Promise<Source[]> {
   if (a.routine === undefined) {
     return [];
@@ -95,7 +98,11 @@ async function lostBy(c: PoolClient, a: Asked): Promise<Source[]> {
     })
     .from(routineUsedSources)
     .where(eq(routineUsedSources.routineId, a.routine.id));
-  if (used.length === 0 || !(await writerStillRuns(c, a))) {
+  if (
+    used.length === 0 ||
+    (await agentsPaused(c)) ||
+    !(await writerStillRuns(c, a))
+  ) {
     return [];
   }
   const given = await db
