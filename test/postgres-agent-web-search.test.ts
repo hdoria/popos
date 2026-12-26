@@ -4,8 +4,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { Client } from "pg";
-import type { Pool } from "pg";
+import { Client, Pool } from "pg";
 import {
   afterAll,
   afterEach,
@@ -42,6 +41,7 @@ import { fakeSearch, result, searches } from "./helpers/fake-search-service";
 import type { FakeSearch } from "./helpers/fake-search-service";
 import {
   cleanProof,
+  connection,
   defaultRevocations,
   discardRevocations,
   FIXTURE,
@@ -631,8 +631,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         search("team plans"),
         says("The search is down."),
       ]);
+      const admin = new Pool(connection(alpha, "admin"));
       try {
-        await pool.query(`
+        await admin.query(`
           CREATE FUNCTION fail_writing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'disk full'; END $$;
           CREATE TRIGGER fail_writing BEFORE UPDATE OF web_searches ON agent_replies FOR EACH ROW
             WHEN (NEW.web_searches IS NOT NULL) EXECUTE FUNCTION fail_writing()`);
@@ -646,7 +647,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         // The model isn't told that the service failed.
         expect(d.sent).toHaveLength(1);
       } finally {
-        await pool.query("DROP FUNCTION IF EXISTS fail_writing() CASCADE");
+        await admin.query("DROP FUNCTION IF EXISTS fail_writing() CASCADE");
+        await admin.end();
       }
     }, 60_000);
 
