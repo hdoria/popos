@@ -119,6 +119,8 @@ describe("a text with a limit", () => {
     expect(typed("abcde", "abXcde")).toBe("abcde");
     expect(typed("ab", "abcdefgh")).toBe("abcde");
     expect(typed("abcde", "abc")).toBe("abc");
+    expect(typed("abcd", "abcd😀")).toBe("abcd");
+    expect(typed("abc", "abc😀")).toBe("abc😀");
   });
 });
 
