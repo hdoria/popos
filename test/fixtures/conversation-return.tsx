@@ -283,13 +283,14 @@ const talk = {
   },
   unread: (): number =>
     getState().conversations.find((c) => c.id === "long")?.unread ?? 0,
-  // The first message on the screen, how far its top is from the top of the list, and how far down the list is.
+  // The first message on the screen, how far its top is from the top of the list, and how far down the list is. A
+  // browser lays out in fractions of a pixel: one with less than 2 px left is not on the screen, and the distance is
+  // told to the nearest 5.
   where: (): { end: number; offset: number; row: string | undefined } => {
     const { bottom, top } = list().getBoundingClientRect();
-    const row = rows().find((r) => r.getBoundingClientRect().bottom > top);
+    const row = rows().find((r) => r.getBoundingClientRect().bottom > top + 2);
     return {
       end: Math.round(list().scrollHeight - list().scrollTop - (bottom - top)),
-      // To the nearest 5 px: a browser lays out in fractions of one.
       offset:
         Math.round(((row?.getBoundingClientRect().top ?? 0) - top) / 5) * 5 + 0,
       row: row?.dataset.id,
