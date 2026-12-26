@@ -105,7 +105,7 @@ private extension Store {
     func state(of e: Entry) -> WorkState {
         guard case .message(let m) = e else { return .active }
         if m.failed { return .failed }
-        return m.asked && asked(by: m.id) != nil ? .blocked : .done
+        return (m.asked && asked(by: m.id) != nil) || waitsOver(m.id) ? .blocked : .done
     }
 }
 

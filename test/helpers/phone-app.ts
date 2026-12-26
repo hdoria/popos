@@ -1,4 +1,4 @@
-// The Android app's own Link, memory list and Store (mobile/android/src), for a test against a real server. It is
+// The Android app's own Link, memory list, proposals and Store (mobile/android/src), for a test against a real server. It is
 // bundled apart, because the root's checks run without the phone's packages, and what the phone itself gives the Store
 // is left empty: its storage, its words and its notifications.
 import { mkdtempSync } from "node:fs";
@@ -14,6 +14,12 @@ const SOURCE = path.join(import.meta.dirname, "../../mobile/android/src");
 export interface PhoneLink {
   call: (method: string, params?: object) => Promise<unknown>;
   incoming: (hear: () => void) => () => void;
+  stop: () => void;
+}
+
+export interface PhoneProposal {
+  decidable: boolean;
+  id: string;
 }
 
 export interface PhoneShelf {
@@ -53,13 +59,17 @@ export interface PhoneStore {
 }
 
 export interface PhoneApp {
-  Link: new (
-    origin: string,
-    token: string,
-    pin: null,
-    opening: undefined,
-    http: unknown
-  ) => PhoneLink;
+  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  Link: {
+    Failure: { Refused: new (why: string) => Error };
+    new (
+      origin: string,
+      token: string,
+      pin: null,
+      opening: undefined,
+      http: unknown
+    ): PhoneLink;
+  };
   MemoryShelf: new (
     server: { request: PhoneLink["call"]; you: string },
     agentId: string | null
@@ -89,10 +99,11 @@ const EMPTY: Record<string, string> = {
   "@react-native-async-storage/async-storage":
     "export default { getItem: async () => null, setItem: async () => {} }",
 };
-const ENTRY = `export { Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}
+const ENTRY = `export { AgentReply, Link, MemoryShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}
   export { Store } from ${JSON.stringify(path.join(SOURCE, "app/Store.ts"))}`;
 
 const isApp = (made: object): made is PhoneApp =>
+  "AgentReply" in made &&
   "Link" in made &&
   "MemoryShelf" in made &&
   "Store" in made &&

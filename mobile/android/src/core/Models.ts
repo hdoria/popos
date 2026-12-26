@@ -1202,6 +1202,8 @@ export class Snapshot {
   readonly agentAccess: AgentAccess
   /** The conversations with a proposal waiting for this person. */
   readonly proposedIn: string[]
+  /** The time zone the server's clock is in, which routines run by. */
+  readonly serverZone: string | null
 
   constructor(f: SnapshotInit = {}) {
     this.since = f.since ?? null
@@ -1225,6 +1227,7 @@ export class Snapshot {
     this.served = f.served ?? new Served()
     this.agentAccess = f.agentAccess ?? new AgentAccess()
     this.proposedIn = f.proposedIn ?? []
+    this.serverZone = f.serverZone ?? null
   }
 
   copy(p: Partial<SnapshotInit> = {}): Snapshot {
@@ -1264,6 +1267,7 @@ export class Snapshot {
       served: c.maybe('postgres', Served) ?? new Served(),
       agentAccess,
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
+      serverZone: str(at(obj(at(c.o, 'postgres')), 'timeZone')) ?? null,
     })
   }
 
