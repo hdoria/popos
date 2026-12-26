@@ -3,11 +3,12 @@ import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
+import { MemoryShelf } from '../../core/AgentMemories'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
 /**
- * The replies, the inbox and the invites between the Store and the server: what goes up (each call and its
+ * The replies, the proposals, the inbox and the invites between the Store and the server: what goes up (each call and its
  * parameters) and what the news that comes down changes. The Link is the only thing invented.
  */
 const { line, Refused } = vi.hoisted(() => ({
@@ -405,6 +406,81 @@ describe('the inbox', () => {
   })
 })
 
+describe('a memory an agent proposes', () => {
+  type Decision = { id: string; decision: string }
+  const proposing = (id: string, status = 'pending'): Json =>
+    reply(`r${id}`, 'done', { proposal: { id, tool: 'remember', status, state: status, text: `words of ${id}`, createdAt: 1, expiresAt: 9 } })
+  const waits = (): (string | undefined)[] => store.proposedMemories().map((r) => r.proposal?.id)
+  let decide: (d: Decision) => Json | Promise<Json>
+
+  beforeEach(async () => {
+    let list = [proposing('p2'), proposing('p1')]
+    decide = ({ id, decision }) => {
+      list = list.map((r) => ((r as { id: string }).id === `r${id}` ? proposing(id, decision === 'approved' ? 'done' : 'refused') : r))
+      server.replies = list
+      return null
+    }
+    server.replies = list
+    server.methods = [...server.methods!, 'decideApproval']
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method === 'decideApproval') return decide(params as Decision)
+      if (method !== 'snapshot') return answer
+      const { postgres, ...opening } = answer as { postgres: Record<string, Json> }
+      const asking = (conversationId: string, approvalUntil: number | null): Json => ({ conversationId, requestId: 'm1', agentId: 'a', status: 'done', approvalUntil })
+      return { ...opening, postgres: { ...postgres, boardReplies: [asking('c', 9), asking('d', null)] } }
+    }
+    server.calls = []
+    await live()
+  })
+
+  test('is found when the app opens, without opening its conversation', () => {
+    expect(asked('agentReplies')).toEqual([{ conversationId: 'c' }])
+    expect(waits()).toEqual(['p1', 'p2'])
+    expect(store.waitingCount).toBe(3) // …and the question of the inbox
+  })
+
+  test('is decided as any other approval, and says how it ended', async () => {
+    const [p1, p2] = store.proposedMemories()
+    expect(await store.decideProposal(p1!, true)).toBe('done')
+    expect(await store.decideProposal(p2!, false)).toBe('refused')
+    expect(asked('decideApproval')).toEqual([{ id: 'p1', decision: 'approved' }, { id: 'p2', decision: 'refused' }])
+    expect(waits()).toEqual([])
+  })
+
+  test("that the server decided but whose outcome can't be read says so, and doesn't come back", async () => {
+    const [p1] = store.proposedMemories()
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'agentReplies') throw new Refused('not now')
+      return others(method, params)
+    }
+    expect(await store.decideProposal(p1!, true)).toBe('unconfirmed')
+    expect(waits()).toEqual(['p2'])
+  })
+
+  test('two quick taps decide it once, and one refused lets go only of its own', async () => {
+    const [p1, p2] = store.proposedMemories()
+    const refusals: (() => void)[] = []
+    decide = () => new Promise((_, refuse) => refusals.push(() => refuse(new Refused('no'))))
+    const first = store.decideProposal(p1!, true)
+    const second = store.decideProposal(p2!, true)
+    expect(await store.decideProposal(p1!, false)).toBeNull()
+    expect(asked('decideApproval')).toHaveLength(2)
+
+    refusals[0]!()
+    await expect(first).rejects.toThrow('no')
+    expect([store.isDeciding(p1!), store.isDeciding(p2!)]).toEqual([false, true])
+    expect(await store.decideProposal(p2!, true)).toBeNull()
+    expect(asked('decideApproval')).toHaveLength(2)
+    expect(waits()).toEqual(['p1', 'p2'])
+
+    refusals[1]!()
+    await expect(second).rejects.toThrow('no')
+  })
+})
+
 describe('the invites', () => {
   test('and the rights to them are read again when the server says so, and only live', async () => {
     const { invitesRevision, people } = store
@@ -438,5 +514,54 @@ describe('the invites', () => {
     expect([desk.unsure, asked('openInvites')]).toEqual([true, [{}]])
     const sent = { role: 'member', access: { mode: 'picked', sectors: [], agents: [], channels: [] } }
     expect(asked('invitePerson')).toEqual([sent, sent])
+  })
+})
+
+describe('the memories a screen shows', () => {
+  const memory = (id: string, conversationId: string): Json => ({ id, agentId: 'a', conversationId, text: `words of ${id}`, keptBy: 'me', keptAt: 1, canEdit: true })
+  const shown = (): string[] | undefined => shelf.list?.memories.map((m) => m.id)
+  let memories: Json[]
+  let shelf: MemoryShelf
+  let hide: () => void
+
+  beforeEach(async () => {
+    memories = [memory('m1', 'c'), memory('m2', 'closed')]
+    server.methods = [...server.methods!, 'agentMemories']
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === 'agentMemories' ? { memories, more: false } : answer
+    }
+    await store.reload()
+    shelf = new MemoryShelf(store)
+    hide = store.shows(shelf)
+    await shelf.load()
+    shelf.editing = shelf.list!.memories[1]!
+    server.calls = []
+  })
+
+  test('go when this phone is signed out, and what was being changed closes', async () => {
+    expect(shown()).toEqual(['m1', 'm2'])
+    await line.hear({ kind: 'notify', body: 'signed-out' })
+    expect(store.phase).toBe('signedOut')
+    expect([shelf.list, shelf.editing]).toEqual([null, null])
+    expect(asked('agentMemories')).toEqual([])
+  })
+
+  test('of a conversation this person was taken out of go with it, and are read again', async () => {
+    memories = [memory('m1', 'c'), memory('m3', 'c')]
+    const told = news({ type: 'conversation_removed', id: 'closed' })
+    expect([shown(), shelf.editing]).toEqual([['m1'], null])
+    await told
+    await settled()
+    expect(asked('agentMemories')).toEqual([{ agentId: null }])
+    expect(shown()).toEqual(['m1', 'm3'])
+  })
+
+  test('are left alone once their screen is gone', async () => {
+    hide()
+    await news({ type: 'conversation_removed', id: 'closed' })
+    await settled()
+    expect(asked('agentMemories')).toEqual([])
   })
 })
