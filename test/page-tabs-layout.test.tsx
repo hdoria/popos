@@ -1,5 +1,6 @@
 // A page's tabs, and the groups of the settings, stay at the top while it scrolls, and on a phone the menu's button is
-// there too. Which one is over the other, and what a finger reaches, needs a browser.
+// there too, as it is over the way back of a page in Leve. Which one is over the other, and what a finger reaches, needs
+// a browser.
 import { existsSync, readFileSync } from "node:fs";
 
 import { parseHTML } from "linkedom";
@@ -30,6 +31,7 @@ const { createRoot } = await import("react-dom/client");
 const { Page, Tabs } = await import("../src/renderer/src/components/Pages");
 const { glideTo, SettingsGroups, SettingsJumps, SettingsSubject } =
   await import("../src/renderer/src/components/SettingsLayout");
+const { Back } = await import("../src/renderer/src/components/leve/Leve");
 const drawn = (what: ReactNode): string => {
   const at = dom.document.createElement("div");
   const root = createRoot(at);
@@ -64,6 +66,7 @@ const css = [
   "desktop",
   "rail",
   "leve",
+  "leve-team",
   "completo",
   "postgres-agents",
 ]
@@ -185,8 +188,9 @@ const open = async (
   where = BROWSER,
   {
     lang = "en",
+    leve = false,
     main = agentPage,
-  }: { lang?: Lang; main?: () => ReactNode } = {}
+  }: { lang?: Lang; leve?: boolean; main?: () => ReactNode } = {}
 ): Promise<View> => {
   const view = await browser?.newPage({ viewport: { height: 700, width } });
   if (!view) {
@@ -197,9 +201,9 @@ const open = async (
   const shown = inLang(lang, () => drawn(main()));
   await view.setContent(`<!doctype html>${openingFor(where, width)}
     <style>${fonts}${style} * { animation: none !important }</style>
-    <div id="root"><div class="app"><button class="mobile-nav">Menu</button>
-    <aside class="sidebar"></aside>
-    <main class="main">${shown}</main></div></div>`);
+    <div id="root"><div class="app ${leve ? "lv" : ""}"><button class="mobile-nav">Menu</button>
+    <aside class="${leve ? "lv-side" : "sidebar"}"></aside>
+    <main class="${leve ? "lv-main" : "main"}">${shown}</main></div></div>`);
   await view.evaluate(async () => {
     await document.fonts.ready;
     document.addEventListener("click", ({ target }) => {
@@ -472,6 +476,106 @@ describe.skipIf(!browser)("the groups of the settings elsewhere", () => {
       const below = await stopsAt(view, "app-notifications");
       expect(below).toBeGreaterThanOrEqual(16);
       expect(below).toBeLessThan(24);
+      await view.close();
+    }
+  );
+});
+
+const back = (): ReactNode => (
+  <Back label={L("ui.leve.leve.settings")} to={{ kind: "settings" }} />
+);
+// The pages of Leve with a way back near the menu's button.
+const LEVE: [string, () => ReactNode][] = [
+  [
+    "a page of Completo",
+    () => (
+      <div className="lv-frame">
+        {back()}
+        <div className="lv-frame__body">Usage</div>
+      </div>
+    ),
+  ],
+  [
+    "a colleague's page",
+    () => (
+      <div className="lv-cornered">
+        {back()}
+        <div className="lv-page">Lia</div>
+      </div>
+    ),
+  ],
+  [
+    "a conversation",
+    () => (
+      <div className="lv-chat">
+        <header className="lv-chat__head">
+          {back()}
+          <div className="lv-chat__title">
+            <span>Invoices of the month</span>
+          </div>
+        </header>
+      </div>
+    ),
+  ],
+  [
+    "a group",
+    () => (
+      <div className="lv-chat lvt-group-page">
+        <header className="lv-chat__head lvt-ghead">
+          {back()}
+          <div className="lvt-ghead__title">
+            <h1>Purchases</h1>
+          </div>
+        </header>
+      </div>
+    ),
+  ],
+  [
+    "any other page",
+    () => (
+      <div className="lv-page">
+        {back()}
+        <h1 className="lv-title">Accounts</h1>
+      </div>
+    ),
+  ],
+  [
+    "a page of what the team knows",
+    () => (
+      <div className="lv-page lv-wiki">
+        <div className="lv-wiki__top">
+          {back()}
+          <button className="lv-btn" type="button">
+            Edit
+          </button>
+        </div>
+      </div>
+    ),
+  ],
+];
+
+describe.skipIf(!browser)("the way back in Leve on a phone", () => {
+  it.each(
+    PHONES.flatMap(([width, where]) =>
+      LEVE.map(([page, main]): [number, string, string, () => ReactNode] => [
+        width,
+        where,
+        page,
+        main,
+      ])
+    )
+  )(
+    "at %i, in %s, is clear of the menu's button on %s",
+    async (width, where, _, main) => {
+      const view = await open(width, where, { leve: true, main });
+      const menu = await box(view, ".mobile-nav");
+      const way = await box(view, ".lv-back");
+      expect(apart(way, menu)).toBeTruthy();
+      expect(way.right).toBeLessThanOrEqual(width);
+      // On the button's own line, or below it.
+      const middle = (way.top + way.bottom - menu.top - menu.bottom) / 2;
+      expect(middle === 0 || way.top >= menu.bottom).toBeTruthy();
+      await expect(tapStart(view, way)).resolves.toContain("Settings");
       await view.close();
     }
   );
