@@ -17507,6 +17507,7 @@ button.agent-card__now:hover {
   max-width: var(--chat-w);
   margin: 0 auto;
   padding: 3px 28px 3px 74px;
+  container: no-news / inline-size;
 }
 .no-news__box {
   border: 1px solid var(--border);
@@ -17518,6 +17519,12 @@ button.agent-card__now:hover {
 }
 .no-news.is-open .no-news__box {
   border-color: var(--border-strong);
+}
+/* Inside: the box cuts what goes past its edge. */
+.no-news__box > .no-news__head:focus-visible,
+.no-news__runs > .no-news__run:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .no-news__head,
 .no-news__run {
@@ -17596,7 +17603,7 @@ button.agent-card__now:hover {
 }
 .no-news__at {
   flex: none;
-  width: 40px;
+  min-width: 40px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -17620,6 +17627,43 @@ button.agent-card__now:hover {
 .no-news__reply .msg {
   max-width: none;
   padding: 10px 12px 8px;
+}
+/* On a phone the line takes the whole column. Where the column is narrow, there or beside an open thread, it says how
+   many and when on a second row instead of cutting it, and the dots go: the words say how many failed. */
+@media (max-width: 760px) {
+  .no-news {
+    padding-left: 28px;
+  }
+}
+@container no-news (max-width: 560px) {
+  .no-news__head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 1px;
+  }
+  .no-news__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .no-news__what {
+    grid-area: 2 / 2;
+    white-space: normal;
+  }
+  .no-news__head .grow,
+  .no-news__dots {
+    display: none;
+  }
+  .no-news__head .no-news__chev {
+    grid-area: 1 / 3 / span 2;
+    align-self: center;
+  }
+}
+@media (pointer: coarse) {
+  .no-news__head,
+  .no-news__run {
+    min-height: 44px;
+  }
 }
 
 /* An approval already decided: one line; the whole card opens on a click. */

@@ -5,7 +5,7 @@
 // what this person may not change is only shown, and a channel they don't see
 // never reaches this page.
 import { isReleased, lastFollowerError } from "../../shared/types";
-import type { Agent, Conversation, Skill } from "../../shared/types";
+import type { Agent, Skill } from "../../shared/types";
 import { NoAnswer } from "./rpc-errors";
 import { serves } from "./served";
 import {
@@ -121,15 +121,6 @@ export const picksNow = (agent: Agent): Picks =>
       .map((row) => [row.key, row.on])
   );
 
-const channelWith = async (
-  c: Conversation,
-  agentId: string,
-  on: boolean
-): Promise<void> => {
-  const others = c.members.filter((id) => id !== agentId);
-  await setChannelMembers(c.id, on ? [...others, agentId] : others);
-};
-
 const skillWith = async (
   k: Skill,
   agentId: string,
@@ -144,10 +135,11 @@ const skillWith = async (
   );
 };
 
-// Worked out from what the server said last, right before it goes, so what
-// someone else changed since the click stays. False when there is nothing here
-// to send it to: the skills leave the page for a moment whenever they are read
-// again (syncSkills in store.ts), and it may no longer be theirs to change.
+// What someone else changed since the click stays: a channel gets only this
+// agent, in or out, and a skill its list as the server said it last, right
+// before it goes. False when there is nothing here to send it to: the skills
+// leave the page for a moment whenever they are read again (syncSkills in
+// store.ts), and it may no longer be theirs to change.
 const sendPick = async (
   agentId: string,
   key: PickKey,
@@ -168,7 +160,10 @@ const sendPick = async (
   }
   const channel = s.conversations.find((c) => `channel:${c.id}` === key);
   if (channel !== undefined) {
-    await channelWith(channel, agentId, on);
+    await setChannelMembers(
+      channel.id,
+      on ? { add: [agentId] } : { remove: [agentId] }
+    );
     return true;
   }
   // Someone took the others off after the click.
