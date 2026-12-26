@@ -42,6 +42,7 @@ Then give PopOS its side. The command writes three lines to `~/.config/popos/cal
 | `--voice-image` | Required the first time. The image is recorded by its content, so moving the tag changes nothing. One that isn't on the host is fetched only when given with its digest. |
 | `--behind-cloud-firewall` | Accepts a private address in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`, which the command otherwise refuses. See [who reaches what](#who-reaches-what). It is remembered for that address alone. |
 | `--turn-domain <name>` | Also opens port 443, for [networks that only let 443 out](#networks-that-only-let-443-out). It is remembered. `none` closes it again. |
+| `--agents <address>` | Also gives [agents a voice](#agents-with-a-voice). The address is the one people open PopOS by. It is remembered. `none` takes the voice away. |
 | `--dry-run` | Checks and reports only. |
 | `--root <folder>` | Where the files stay. The default is `~/.config/popos/calls`. It can't be inside a Git checkout. |
 
@@ -109,6 +110,44 @@ What keeps this from being a way around PopOS:
 
 This was proved between browsers that could use nothing else, on one Linux machine. A real network that blocks everything else wasn't tried yet.
 
+### Agents with a voice
+
+A person can call an agent in their private conversation with it ([ADR 0019](adr/0019-voz-dos-agentes.md)). For that, a second program of the voice service's image enters each call: it hears, speaks and asks PopOS for the rest. Without `--agents` it isn't there and nobody is offered such a call.
+
+**What leaves this host.** What the person says goes to Deepgram, with their name and the agent's. What the agent says goes to ElevenLabs. Both charge by use, on your accounts. The ADR says what each keeps.
+
+1. Use an image of the voice service with commit `6934867`, which came in its pull request 5. An older one can leave the person waiting for good when an answer fails. Before `cdccf4a`, it also lets Deepgram use the audio to improve its models, and keeps the whole of an answer that was interrupted.
+2. Write the two keys on this host. The command reads them from this file alone and never prints them:
+
+```bash
+umask 077
+mkdir -p ~/.config/popos/calls/acme
+nano ~/.config/popos/calls/acme/agents.env
+```
+
+```ini
+POPOS_CALLS_DEEPGRAM_KEY=
+POPOS_CALLS_ELEVENLABS_KEY=
+```
+
+3. Run the command with PopOS's address, which this host has to reach:
+
+```bash
+npm run calls-host -- acme --agents https://popos.example.com
+```
+
+4. `popos.env` now has a fourth line, `TUCANO_VOICE_BRIDGE_TOKEN`. Give it to PopOS like the others, and run the command again: it says whether PopOS answers.
+
+The calls start first, and PopOS gets its three lines. Only then the command asks both companies whether they take their keys and starts the agents' program, so nothing about it keeps people from calling each other. Port 443 comes after, and neither needs the other: if one fails, the other is still tried, and the command says at the end what failed. Turning it on or off, or changing a key, restarts the voice service and not LiveKit: calls between people go on.
+
+The program gets 2 processors and 2 GB, in `POPOS_CALLS_AGENTS_CPUS` and `POPOS_CALLS_AGENTS_MEMORY` of `settings.env`. It takes some 600 MB with nobody in a call. Each call is heard in the language of the person's PopOS. Where everybody speaks one language whatever their PopOS is in, name it in `POPOS_CALLS_AGENTS_LANGUAGE`, such as `pt-BR`.
+
+To take the voice away, take the fourth line out of PopOS first, and then:
+
+```bash
+npm run calls-host -- acme --agents none
+```
+
 ### On Tailscale
 
 A private network isn't PopOS alone. If the tailnet's rules let every device reach every other, each of them reaches 7880 and 7890. Give the two machines a tag each and let only PopOS's through, in the tailnet's [policy file](https://tailscale.com/kb/1337/policy-syntax):
@@ -148,7 +187,9 @@ A private network isn't PopOS alone. If the tailnet's rules let every device rea
 | `<root>/acme/settings.env` | Addresses, ports, limits of memory and CPU, the voice service's image and the last one that worked. No secrets |
 | `<root>/acme/popos.env` | What PopOS needs. Written again by each run that works, and gone while the last one didn't |
 | Containers `popos-calls_acme-livekit-1` and `popos-calls_acme-voice-1` | From [`deploy/calls.yaml`](../deploy/calls.yaml). They run as a user that the host doesn't have, with no capabilities and a read-only disk |
-| Network `popos-calls_acme_calls` | Only those two |
+| Network `popos-calls_acme_calls` | Only those two, and the agents' program |
+| With `--agents`, container `popos-calls_acme-agents-1` | From [`deploy/calls-agents.yaml`](../deploy/calls-agents.yaml). It publishes no port |
+| With `--agents`, `<root>/acme/bridge.env` | What the agents' program shows PopOS. Written once. You write `agents.env`, beside it |
 | With `--turn-domain`, container `popos-calls_acme-turn-1`, network `popos-calls_acme_turn`, which it shares with LiveKit alone, and volume `popos-calls_acme_certificates` | From [`deploy/calls-turn.yaml`](../deploy/calls-turn.yaml). The volume keeps the certificate and its key. `popos-calls_acme-turn-files-1` prepares it and ends |
 
 The folder has mode `0700` and its files `0600`.
@@ -182,10 +223,10 @@ It needs the image to be on the host still. `docker image prune` removes one tha
 
 ### Remove it
 
-To remove everything, take the three lines out of the installation's `server.env` and run `new-client` there first. Then, on this host:
+To remove everything, take its lines out of the installation's `server.env` and run `new-client` there first. Then, on this host:
 
 ```bash
-docker rm --force popos-calls_acme-livekit-1 popos-calls_acme-voice-1 popos-calls_acme-turn-1 popos-calls_acme-turn-files-1
+docker rm --force popos-calls_acme-livekit-1 popos-calls_acme-voice-1 popos-calls_acme-agents-1 popos-calls_acme-turn-1 popos-calls_acme-turn-files-1
 docker network rm --force popos-calls_acme_calls popos-calls_acme_turn
 docker volume rm --force popos-calls_acme_certificates
 rm -r ~/.config/popos/calls/acme
@@ -193,7 +234,7 @@ rm -r ~/.config/popos/calls/acme
 
 ## Test it
 
-The unit tests run with the general suite. The Docker tests need Chromium (`npx playwright install chromium`). The first makes the media of two companies and checks what is published, old credentials, what the voice service tells LiveKit when it takes someone out, a LiveKit that dies with someone inside, and sound between two browsers. The second installs PopOS too, joins them as above and makes a call in the browser through the HTTPS proxy. The third opens port 443 with a certificate from a test authority, makes a call that can use nothing else, and asks the relay for what it must refuse. The last two run only on Linux, and the third needs port 443 free.
+The unit tests run with the general suite. The Docker tests need Chromium (`npx playwright install chromium`). The first makes the media of two companies and checks what is published, old credentials, what the voice service tells LiveKit when it takes someone out, a LiveKit that dies with someone inside, and sound between two browsers. With the real voice service it also starts the agents' program with made-up keys, and takes it away. The second installs PopOS too, joins them as above and makes a call in the browser through the HTTPS proxy. The third opens port 443 with a certificate from a test authority, makes a call that can use nothing else, and asks the relay for what it must refuse. The last two run only on Linux, and the third needs port 443 free.
 
 ```bash
 CALLS_HOST_PROOF=1 npx vitest run test/calls-host-docker.test.ts test/calls-installed-docker.test.ts test/calls-turn-docker.test.ts
