@@ -143,6 +143,32 @@ struct RepliesTests {
         #expect(book(try reply("r2", "running", #""picked":"lead","reading":true"#), try reply("r1", "refused")).over("c", thread: nil, archived: none)?.id == "r1")
     }
 
+    @Test("why the server cancelled one is said only when it gave a reason this app knows")
+    func refusal() throws {
+        #expect(try reply("r", "refused", #""reason":"interrupted""#).refusal == .routine)
+        #expect(try reply("r", "refused", #""reason":"revoked""#).refusal == .access)
+        for reason in ["something-new", "timeout", ""] { #expect(try reply("r", "refused", #""reason":"\#(reason)""#).refusal == .unknown) }
+        #expect(try reply("r", "refused").refusal == .unknown)
+        // The server stopped halfway: no routine changed.
+        #expect(try reply("r", "failed", #""reason":"interrupted""#).refusal == nil)
+        #expect(try reply("r", "cancelled").refusal == nil)
+    }
+
+    @Test("another go that a change took away doesn't come back with a read from before it")
+    func lateRead() throws {
+        let late = #""reason":"timeout""#, cut = #""truncated":true"#, shut = #","attemptUnavailable":true"#
+        let open = [try reply("r2", "failed", late), try reply("r1", "done", cut)]
+        var b = book()
+        b.heard("c", open)
+        let before = b.reading()
+        let after = b.reading()
+        b.read("c", since: after, [try reply("r2", "failed", late + shut), try reply("r1", "done", cut + shut)])
+        #expect(b.attempts("c", thread: nil, archived: none).isEmpty)
+        #expect(b.over("c", thread: nil, archived: none)?.id == "r2")
+        b.read("c", since: before, open)
+        #expect(b.attempts("c", thread: nil, archived: none).isEmpty)
+    }
+
     @Test("one that failed and takes no other go is still said: access changed, or its agent was archived")
     func over() throws {
         let late = #""reason":"timeout""#
@@ -426,6 +452,30 @@ struct RepliesTests {
         #expect(b.words("c", "r1") == "De agora")
     }
 
+    @Test("a proposal goes with its conversation: it waits no more, a read from before doesn't bring it, and it doesn't say how it ended")
+    func proposalsLeft() throws {
+        func asks(_ id: String, _ status: String = "pending") throws -> AgentReply {
+            try reply("r\(id)", "done", #""proposal":{"id":"\#(id)","tool":"remember","status":"\#(status)","state":"\#(status)","text":"t","createdAt":1,"expiresAt":9}"#)
+        }
+        var b = book(try asks("p1"), try asks("p2", "done"))
+        b.heard("d", [try asks("p3")])
+        let early = b.reading()
+        // Also after a new snapshot, which empties the lists but not what was written over them.
+        b.open(ReplyAccess(available: true, paused: false))
+        b.heard("d", [try asks("p3")])
+        let gone = b.forget("c")
+        #expect(Set(gone) == ["p1", "p2"])
+        b.read("c", since: early, [try asks("p1")])
+        #expect(b.proposed().map(\.id) == ["rp3"])
+        // Back in it, nothing says how one it saw waiting ended while it was away.
+        b.heard("c", [try asks("p1", "done")])
+        #expect(b.ended("c") == nil)
+        b.heard("d", [try asks("p3", "done")])
+        #expect(b.ended("d")?.id == "rp3")
+        let rest = [b.forget("d"), b.forget("d")]
+        #expect(rest == [["p3"], []])
+    }
+
     @Test("who is at work, wherever it is: from the opening, then from the news")
     func working() throws {
         let opening = try JSONDecoder().decode(Snapshot.self, from: Data(#"""
@@ -468,12 +518,30 @@ struct RepliesTests {
         if case .event? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_draft","conversationId":"c","replyId":"r"}}"#) { Issue.record("a draft without words") }
     }
 
-    @Test("a whole answer is not the note left in place of one, nor a question")
+    @Test("a whole answer is not the note left in place of one, nor a question, nor one taken back")
     func isAnswer() throws {
         #expect(try message("Pronto.").isAnswer)
         #expect(try !message("Não consegui.", #""failed":true"#).isAnswer)
         #expect(try !message("Qual prazo?", #""asked":true"#).isAnswer)
         #expect(try !message("").isAnswer)
+        #expect(try !message("Pronto.", #""deletedAt":9"#).isAnswer)
         #expect(try !JSONDecoder().decode(Message.self, from: Data(#"{"id":"m","author":{"kind":"person","id":"p"},"text":"Oi"}"#.utf8)).isAnswer)
+    }
+
+    @Test("the pause is said over the field to who talks to an agent alone, and in a channel to who has a reply it stopped")
+    func pausedOver() throws {
+        var b = book(try reply("r1", "cancelled", #""threadId":"t""#))
+        func over(_ thread: String? = nil, alone: Bool = false) -> Bool { b.pausedOver("c", thread: thread, alone: alone) }
+        #expect(!over() && !over(alone: true))
+        b.access.paused = true
+        #expect(over() && over("t") && !over("other") && over(alone: true))
+        b.heard("c", [try reply("r2", "done", request: "m2"), try reply("r1", "cancelled")])
+        #expect(!over() && over(alone: true))
+        // Without an AI service it isn't the pause that stops a reply there.
+        b.heard("c", [try reply("r1", "cancelled")])
+        b.access.available = false
+        #expect(!over() && over(alone: true))
+        b.access.paused = false
+        #expect(!over(alone: true))
     }
 }

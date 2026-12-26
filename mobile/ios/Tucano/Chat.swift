@@ -34,6 +34,9 @@ struct ChatScreen: View {
                     Button("Parar leitura", systemImage: "stop.circle.fill") { ReplyReader.shared.stop() }
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
+                if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) { AgentInTest(agent: a).padding(.horizontal, 12).padding(.bottom, 8) }
+                ChatProposal(conversationId: conversationId, thread: threadRootId)
+                PausedOver(conversationId: conversationId, thread: threadRootId)
                 ReplyAttempts(conversationId: conversationId, thread: threadRootId)
                 Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId))
             }
@@ -60,7 +63,7 @@ struct ChatScreen: View {
                     .accessibilityLabel("Mais opções")
                 }
             }
-            if threadRootId != nil {
+            if let threadRootId, !store.hidesSummary(threadRootId) {
                 ToolbarItem(placement: .primaryAction) { Button("Resumo", systemImage: "text.alignleft") { summary = true } }
             }
         }
@@ -255,6 +258,25 @@ struct Hello: View {
     }
 }
 
+/// Copies a message's text to the wiki, where the server takes it. A view of its own: only it follows the conversations,
+/// which change with every message, and not each row.
+private struct KeepInWiki: View {
+    let message: Message
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        if store.keepsInWiki(message) {
+            Button("Guardar na wiki", systemImage: "books.vertical") {
+                Task {
+                    do {
+                        if try await store.keepInWiki(message) { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                    } catch { store.problem = error.localizedDescription }
+                }
+            }
+        }
+    }
+}
+
 /// One message: who, when, what.
 struct MessageRow: View, Equatable {
     let message: Message
@@ -291,7 +313,7 @@ struct MessageRow: View, Equatable {
             if !text.isEmpty {
                 Button("Ouvir mensagem", systemImage: "speaker.wave.2") { ReplyReader.shared.read(text) }
                 Button("Copiar", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
-                Button("Guardar na wiki", systemImage: "books.vertical") { Self.keep(message, store) }
+                KeepInWiki(message: message)
             }
             // Something an agent or someone else said that shouldn't be there: an e-mail to us.
             if let author = reportable {
@@ -299,17 +321,6 @@ struct MessageRow: View, Equatable {
                     openURL(Help.report(message, by: author, server: store.server.name))
                 }
             }
-        }
-    }
-
-    /// Hands a message to the wiki's curator, and says what came of it.
-    static func keep(_ message: Message, _ store: Store) {
-        Task {
-            do {
-                let n = try await store.request("wikiKeepMessage", ["messageId": .string(message.id)])?.plain.flatMap(Int.init) ?? 0
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                store.notice = n == 0 ? String(localized: "O curador não achou nada novo pra guardar") : n == 1 ? String(localized: "1 mudança na wiki esperando você") : String(localized: "\(n) mudanças na wiki esperando você")
-            } catch { store.problem = error.localizedDescription }
         }
     }
 
@@ -406,7 +417,8 @@ struct MessageRow: View, Equatable {
                 }
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
-                if text.contains("`/") { CitedFiles(message: message) }
+                // Its run found nothing new, and no answer will come.
+                if message.noNews { Text("Sem novidade.").font(.footnote).foregroundStyle(Theme.text3).padding(.leading, 4) }
                 threadChip
             }
             Spacer(minLength: 28)
@@ -505,12 +517,15 @@ struct Composer: View {
     @State private var pickFiles = false
 
     var body: some View {
+        let offer = store.fileOffer(draft, in: conversationId)
+        let attached = !draft.images.isEmpty || !draft.docs.isEmpty
         VStack(spacing: 10) {
             OutboxRows(conversation: conversationId, thread: thread, draft: draft)
             if let q = mentionQuery {
                 let options = store.team.filter { q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.handle.lowercased().hasPrefix(q) }.prefix(6)
                 // Someone of the team too, with a server shared by several people: @ana asks Ana.
                 let people = store.people.filter { $0.id != store.you && !$0.handle.isEmpty && (q.isEmpty || $0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }.prefix(4)
+                if !options.isEmpty { PausedMention(conversationId: conversationId, thread: thread) }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(options)) { a in
@@ -583,6 +598,7 @@ struct Composer: View {
                     .padding(.horizontal, 16).padding(.top, 6)
                 }
             }
+            if let offer { SendFiles(offer: offer, draft: draft) }
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
                     Button("Fotos", systemImage: "photo.on.rectangle") { pickPhotos = true }
@@ -646,7 +662,10 @@ struct Composer: View {
         .background(Theme.bg)
         .tint(Theme.accent)
         .disabled(draft.posting)
-        .onDisappear { dictation.stop() }
+        .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
+        // Whether the agents have a computer to open any file on.
+        .task(id: attached) { if attached { await store.computers.read() } }
+        .onDisappear { dictation.stop(); draft.leave = nil }
     }
 
     private var canSend: Bool { draft.hasContent }
@@ -723,11 +742,64 @@ struct Composer: View {
     private func send() {
         guard draft.beginSend() else { return }
         dictation.stop()
+        draft.offered(store.fileOffer(draft, in: conversationId)?.leave)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         draft.finishSend(accepted: store.queue(draft, to: conversationId, thread: thread))
     }
 }
 
+/// Above the field: the person lets the agents this message calls have its files, or reads why they can't go.
+private struct SendFiles: View {
+    let offer: FileOffer
+    let draft: ChatDraft
+
+    private var on: Bool { draft.leave != nil && draft.leave == offer.leave }
+    private var hint: String {
+        offer.any
+            ? String(localized: "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.")
+            : String(localized: "Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.")
+    }
+
+    var body: some View {
+        Group {
+            switch offer.over {
+            case .count: Text("Até \(FileOffer.count) imagens e PDFs por mensagem vão para o agente.").font(.caption)
+            case .size: Text("Cada imagem ou PDF enviado ao agente pode ter até \(FileOffer.sizeMB) MB.").font(.caption)
+            case .total: Text("As imagens e os PDFs enviados ao agente somam no máximo \(FileOffer.totalMB) MB.").font(.caption)
+            case nil: option
+            }
+        }
+        .foregroundStyle(Theme.text2)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+    }
+
+    private var title: Text {
+        let names = offer.agents.map(\.name).formatted(.list(type: .and))
+        return Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)")
+    }
+
+    private var option: some View {
+        Button { draft.leave = on ? nil : offer.leave } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 20)).foregroundStyle(on ? Theme.accent : Theme.text3)
+                VStack(alignment: .leading, spacing: 2) {
+                    title.font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                    if on { Text(hint).font(.caption) }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // A switch, which says that it is off too.
+        .accessibilityRepresentation {
+            Toggle(isOn: Binding(get: { on }, set: { draft.leave = $0 ? offer.leave : nil })) { title }.accessibilityHint(hint)
+        }
+    }
+}
 
 extension UIImage {
     func resized(maxSide: CGFloat) -> UIImage {

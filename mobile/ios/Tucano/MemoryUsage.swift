@@ -3,38 +3,19 @@ import SwiftUI
 import TucanoCore
 import UIKit
 
-/// What the team remembers: what waits for a yes, what's in use (edit, "still valid", forget), and adding one.
+/// What the team remembers: your own (edit, "still valid", forget, add one) and what the agents keep.
 struct MemoryScreen: View {
     @Environment(Store.self) private var store
     @State private var editing: Memory?
     @State private var adding = false
+    @State private var desk = MemoryDesk()
     @State private var purging: Memory? // "Apagar de vez", asked first: it can't be undone
 
     var body: some View {
-        let pending = store.serves("decideMemory") ? store.memories.filter { $0.state == "pending" }.sorted { $0.createdAt > $1.createdAt } : []
         let active = store.memories.filter { $0.state == "active" }.sorted { $0.createdAt > $1.createdAt }
         let forgotten = store.memories.filter { $0.state == "forgotten" }.sorted { $0.createdAt > $1.createdAt }
         List {
-            Section { Text("Use a memória pessoal para preferências como “responda em português”. Escolha um agente para instruções do trabalho dele. Guarde referências do time na wiki.").font(.footnote).foregroundStyle(Theme.text2) }.listRowBackground(Theme.panel)
-            if !pending.isEmpty {
-                Section("Querem guardar") {
-                    ForEach(pending) { m in
-                        VStack(alignment: .leading, spacing: 10) {
-                            line(m)
-                            if mayChange(m) { HStack(spacing: 10) {
-                                Button { Task { await store.perform("decideMemory", ["id": .string(m.id), "accept": .bool(false)], failed: String(localized: "Não consegui recusar.")) } } label: { Text("Não guardar").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                                Button {
-                                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                                    Task { await store.perform("decideMemory", ["id": .string(m.id), "accept": .bool(true)], failed: String(localized: "Não consegui guardar.")) }
-                                } label: { Text("Guardar").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-                            }
-                            .controlSize(.regular) }
-                        }
-                        .padding(.vertical, 4)
-                        .listRowBackground(Theme.panel)
-                    }
-                }
-            }
+            Section { Text("Use a memória pessoal para preferências como “responda em português”. Guarde referências do time na wiki.").font(.footnote).foregroundStyle(Theme.text2) }.listRowBackground(Theme.panel)
             Section(active.isEmpty ? "" : "Em uso") {
                 ForEach(active) { m in
                     line(m)
@@ -46,7 +27,7 @@ struct MemoryScreen: View {
                         }
                         .listRowBackground(Theme.panel)
                 }
-                if active.isEmpty && pending.isEmpty {
+                if active.isEmpty {
                     ContentUnavailableView("Nada guardado ainda", systemImage: "brain.head.profile", description: Text("O que o time aprende sobre você e o trabalho aparece aqui.")).listRowBackground(Color.clear)
                 }
             }
@@ -59,9 +40,16 @@ struct MemoryScreen: View {
                     }
                 } header: { Text("Esquecidas") } footer: { Text("Arraste pra apagar até o registro de que existiu.") }
             }
+            if store.serves("agentMemories") {
+                Section {
+                    AgentMemoryRows(desk: desk, named: true).listRowBackground(Theme.panel)
+                } header: { Text("O que os agentes guardam") } footer: { Text("Cada memória foi aprovada por uma pessoa e só vale na conversa em que nasceu.") }
+            }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Memória")
+        .agentMemories(desk)
+        .refreshable { await desk.shelf?.load() }
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("Adicionar", systemImage: "plus") { adding = true } } }
         .sheet(item: $editing) { m in MemoryEditor(memory: m) }
         .sheet(isPresented: $adding) { MemoryEditor(memory: nil) }
@@ -82,13 +70,12 @@ struct MemoryScreen: View {
     }
 }
 
-/// A memory, written by hand: about you (the whole team knows) or for one agent only.
+/// A memory about you, written by hand.
 struct MemoryEditor: View {
     let memory: Memory?
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
-    @State private var scope = "me"
     @State private var busy = false
     @State private var error: String?
 
@@ -96,12 +83,6 @@ struct MemoryEditor: View {
         NavigationStack {
             Form {
                 Section { TextField("Ex.: Prefiro respostas curtas, em português.", text: $text, axis: .vertical).lineLimit(3...8) }
-                if memory == nil {
-                    Picker("Pra quem", selection: $scope) {
-                        Text(store.isShared ? "Sobre você" : "O time todo (sobre você)").tag("me")
-                        if store.isAdmin { ForEach(store.team) { a in Text(a.name).tag(a.id) } }
-                    }
-                }
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
@@ -125,7 +106,7 @@ struct MemoryEditor: View {
         error = nil
         do {
             if let m = memory { try await store.request("editMemory", ["id": .string(m.id), "text": .string(text)]) }
-            else { try await store.request("addMemory", ["scope": .string(scope), "text": .string(text)]) }
+            else { try await store.request("addMemory", ["scope": .string("me"), "text": .string(text)]) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch { self.error = error.localizedDescription }

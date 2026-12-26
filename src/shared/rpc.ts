@@ -78,7 +78,7 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; arrival?: Arrival }
+  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; arrival?: Arrival; agentVoice?: true }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -738,5 +738,6 @@ type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> 
 export const _allEventsListed: _AllListed = true
 
 export type Request = { id: number; method: Method; params: unknown }
-export type Response = { id: number; result?: unknown; error?: string; code?: string } // code: with some refusals, which one it is
+// code: with some refusals, which one it is. passing: with a snapshot the server failed to read, not one it refused, so asking again may work.
+export type Response = { id: number; result?: unknown; error?: string; code?: string; passing?: true }
 export type Wire = Response | { event: CoreEvent }

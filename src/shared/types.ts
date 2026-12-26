@@ -771,6 +771,8 @@ export interface Message {
   failed?: true
   // PostgreSQL, on an agent's message: it is a question it asked, open or not.
   asked?: true
+  // PostgreSQL: it was said out loud, in a call with an agent (docs/adr/0019).
+  spoken?: true
   version?: { n: number; of: number } // edited after an agent answered: the version shown (and read by the agents), of how many
   threadArchivedAt?: number // on the message that started a thread: set aside, one line in the conversation until something new is said in it
 }
@@ -1617,7 +1619,10 @@ export interface Routine {
   watchers?: string[] // who asked to be told of a channel routine's runs ("me avise")
 }
 
-export type RoutineInput = Pick<Routine, 'name' | 'agentId' | 'conversationId' | 'prompt' | 'schedule' | 'enabled' | 'trigger'> & { id?: string; createdBy?: string; scope?: Routine['scope'] }
+// `wasEnabled` and `wasSchedule`: whether the page showed it on, and its times, when the person opened it to edit, so that
+// saving something else doesn't turn on again one that ran the only time meanwhile (PostgreSQL). Without `wasEnabled`,
+// `enabled` is taken as it comes; without `wasSchedule`, the times are compared with the ones it has by then.
+export type RoutineInput = Pick<Routine, 'name' | 'agentId' | 'conversationId' | 'prompt' | 'schedule' | 'enabled' | 'trigger'> & { id?: string; createdBy?: string; scope?: Routine['scope']; wasEnabled?: boolean; wasSchedule?: Schedule }
 
 // What the routine's message in the conversation remembers about that run.
 export interface RoutineRun {
@@ -1881,7 +1886,7 @@ export interface UsageReport {
   models: { model: string; engine: EngineId; tokens: number }[] // biggest first
   // PostgreSQL: the calls outside the agents' replies, biggest first, everyone's together and not in the totals above.
   // No tokens when the service gave no count for any of them.
-  others?: { what: 'summaries' | 'wiki' | 'documents' | 'agents' | 'choices' | 'leads'; calls: number; tokens?: number }[]
+  others?: { what: 'summaries' | 'wiki' | 'documents' | 'agents' | 'choices' | 'leads' | 'calls'; calls: number; tokens?: number }[]
   // PostgreSQL: the month's limit, and what counts toward it: every call here, whoever may read this page.
   limit?: MonthlyLimit
 }

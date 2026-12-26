@@ -1,20 +1,20 @@
 import { describe, expect, test } from 'vitest'
 import {
-  HarnessMcp, Snapshot, UsageReport, WikiChange, WikiIndex, WikiReview, WikiSource, WikiVersion, plain,
+  Snapshot, UsageReport, WikiChange, WikiIndex, WikiReview, WikiSource, WikiVersion, plain,
 } from '../Models'
 import { env, liveLink } from './live'
 
 /**
  * The rest of what the app reads, against a real server: usage, the wiki's extras, the server's own
- * MCPs, artifacts, computers. Only with TUCANO_TEST_MORE. Reads only, plus one tiny upload.
+ * MCPs, artifacts. Only with TUCANO_TEST_MORE. Reads only, plus one tiny upload.
  */
 describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_MORE'))('LiveMoreTests', () => {
-  test('usage, wiki extras, local MCPs, artifacts, computers, upload', async () => {
+  test('usage, wiki extras, local MCPs, artifacts, upload', async () => {
     const [link, events] = await liveLink()
     const snap = await link.call('snapshot', Snapshot)
     const kinds = [...new Set(snap.artifacts.map((a) => a.kind).filter((k): k is string => k !== null))].sort()
     console.log(
-      `artifacts: ${snap.artifacts.length} (${kinds.join(',')}), computers: ${JSON.stringify(snap.computers.map((c) => `${c.state ?? '?'}/${c.services?.length ?? 0}`))}, browsers: ${snap.browsers.length}, memories: ${snap.memories.length} pending ${snap.memories.filter((m) => m.state === 'pending').length}`,
+      `artifacts: ${snap.artifacts.length} (${kinds.join(',')}), memories: ${snap.memories.length} pending ${snap.memories.filter((m) => m.state === 'pending').length}`,
     )
     const img = snap.artifacts.find((a) => a.kind === 'image')
     if (img !== undefined) {
@@ -38,8 +38,6 @@ describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_MORE'))('LiveMoreT
     }
     const applied = await link.call('wikiChanges', { state: 'applied' }, WikiChange.list)
     console.log(`applied wiki changes: ${applied.length}`)
-    const mcps = await link.call('harnessMcps', HarnessMcp.list)
-    console.log(`server's MCPs: ${mcps.length}`)
     const path = await link.upload(new TextEncoder().encode('teste do app Android\n'), 'teste-app-android.txt', true)
     console.log(`uploaded to ${path}`)
     expect(path.endsWith('.txt')).toBe(true)

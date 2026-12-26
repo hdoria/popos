@@ -160,6 +160,34 @@ const said = (reads: string): string[] => [
 ];
 const failed = `${L("ui.agentPage.couldntLoad")} ${L("ui.peopleRoles.tryAgain")}`;
 
+// What a screen reader says of the card as it changes: the whole text of the region that was there when the page
+// opened, each time it changes. A text that comes in with a region of its own, or with none, may go unheard.
+const listen = (): { heard: string[]; region: Element; stop: () => void } => {
+  const region = document.querySelector('.rt-sources [role="status"]');
+  if (region === null) {
+    throw new Error("Nothing is announced");
+  }
+  const heard: string[] = [];
+  const observer = new window.MutationObserver(() => {
+    if (region.textContent !== "") {
+      heard.push(region.textContent);
+    }
+  });
+  observer.observe(region, {
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+  return {
+    heard,
+    region,
+    stop: () => {
+      observer.disconnect();
+    },
+  };
+};
+const ANNOUNCED = '[role="status"], [role="alert"], [aria-live]';
+
 const PAGES: { name: string; open: (r: Routine) => Promise<void> }[] = [
   {
     name: "the calendar's panel",
@@ -290,6 +318,68 @@ describe("what a routine can look up, on its page", () => {
         last().lose(new Refused("no", "not-found"));
       });
       expect(lines()).toStrictEqual([failed]);
+    }
+  );
+
+  it.each(PAGES)(
+    "has a screen reader say the answer as it comes, and a failure, on $name",
+    async ({ open }) => {
+      await open(weekly);
+      const { heard, region, stop } = listen();
+      try {
+        expect(region.textContent).toBe(L("ui.workspaceManager.loading"));
+        await answered({ kinds: ["wiki"] });
+        expect(heard).toStrictEqual([said(word("wiki")).join("")]);
+        await render({ routines: [{ ...weekly }, later] });
+        await answered({ kinds: [], review: true });
+        expect(heard.slice(1)).toStrictEqual([word("reviewShared")]);
+
+        // Said apart, at once, with the button that asks again.
+        await render({ routines: [{ ...weekly }, later] });
+        await settle(() => {
+          last().lose(new Refused("no", "not-found"));
+        });
+        const alert = document.querySelector('.rt-sources [role="alert"]');
+        expect(alert?.textContent).toBe(failed);
+        expect(region.textContent).toBe("");
+        await click(alert?.querySelector("button"));
+        await answered({ kinds: ["wiki"] });
+        expect(heard.slice(2)).toStrictEqual([said(word("wiki")).join("")]);
+
+        // The same region all along, and none inside another.
+        expect([
+          ...document.querySelectorAll(".rt-sources [role]"),
+        ]).toStrictEqual([region]);
+        expect(region.parentElement?.closest(ANNOUNCED)).toBeNull();
+      } finally {
+        stop();
+      }
+    }
+  );
+
+  it.each(PAGES)(
+    "has a screen reader say nothing when a new read brings the same, on $name",
+    async ({ open }) => {
+      await open(weekly);
+      const { heard, stop } = listen();
+      try {
+        const same: RoutineSources = {
+          kinds: ["wiki", "services"],
+          services: ["Agenda"],
+        };
+        await answered(same);
+        expect(heard).toHaveLength(1);
+        await render({ routines: [{ ...weekly }, later] });
+        expect(asked).toHaveLength(2);
+        await answered({ ...same, kinds: [...same.kinds] });
+        expect(heard).toHaveLength(1);
+        // And only the new text once it is another.
+        await render({ routines: [{ ...weekly }, later] });
+        await answered({ kinds: ["wiki"] });
+        expect(heard.slice(1)).toStrictEqual([said(word("wiki")).join("")]);
+      } finally {
+        stop();
+      }
     }
   );
 

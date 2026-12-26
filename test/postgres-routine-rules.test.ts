@@ -34,7 +34,9 @@ describe('a clock routine on PostgreSQL', () => {
     const fields = [
       { name: '' }, { name: 1 }, { prompt: '\n ' }, { prompt: {} }, { prompt: 'x\0y' }, { id: '' }, { id: 'i'.repeat(201) },
       { agentId: null }, { conversationId: [] }, { scope: 'team' }, { enabled: 'true' }, { trigger: null },
-      { trigger: { kind: 'webhook' } }, { trigger: { kind: 'poll' } }, { schedule: null }, { schedule: [] }
+      { trigger: { kind: 'webhook' } }, { trigger: { kind: 'poll' } }, { schedule: null }, { schedule: [] },
+      ...[null, 'true', 1, {}].map((wasEnabled) => ({ wasEnabled })),
+      ...[null, '12:00', [], { days: '1', time: '12:00' }, { days: [1], time: 12 }].map((wasSchedule) => ({ wasEnabled: true, wasSchedule }))
     ]
     const schedules = [
       { days: [] }, { days: null }, { days: '1' }, { days: [1, 7] }, { days: [1, -1] }, { days: [1.5] }, { days: [1, { toString: null }] },
@@ -45,6 +47,12 @@ describe('a clock routine on PostgreSQL', () => {
     ]
     const bad = [null, {}, ...fields.map((f) => ({ ...input, ...f })), ...schedules.map((s) => ({ ...input, schedule: { ...input.schedule, ...s } }))]
     for (const value of bad) expect(() => cleanRoutine(value as RoutineInput, noon), JSON.stringify(value)).toThrow(Refusal)
+  })
+
+  it('takes what the page showed as it opened, also of an old one that is off and has no day', () => {
+    const shown = { ...input, id: 'r1', wasEnabled: true, wasSchedule: { days: [5, 1, 5], time: '09:00', times: ['09:00'] } }
+    expect(cleanRoutine(shown, noon).wasSchedule).toStrictEqual({ days: [1, 5], time: '09:00' })
+    expect(cleanRoutine({ ...shown, wasEnabled: false, wasSchedule: { days: [], time: '' } }, noon).schedule).toStrictEqual(input.schedule)
   })
 
   it('accepts the daily maximum, including midnight, and rejects one more', () => {

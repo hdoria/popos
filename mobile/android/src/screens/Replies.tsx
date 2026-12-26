@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Route } from '../app/Nav';
 import { Refusal, useLive, useStore, type Store } from '../app/Store';
+import type { Message } from '../core/Models';
 import type { AgentReply } from '../core/Replies';
 import { AgentFace } from '../ui/Components';
 import { Field, Icon, Icons, PillButton, WorkingDots } from '../ui/Design';
@@ -29,7 +30,8 @@ function goingText(store: Store, reply: AgentReply): string {
 }
 
 function endedText(store: Store, reply: AgentReply, over: boolean): string {
-  if (reply.status === 'refused') return t('A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram.', nameOf(store, reply));
+  if (reply.refusal === 'routine') return t('A resposta de %@ foi cancelada porque a rotina mudou, foi desligada ou foi apagada.', nameOf(store, reply));
+  if (reply.refusal === 'access') return t('A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram.', nameOf(store, reply));
   if (reply.attempt === 'continue') return t('A resposta de %@ ficou incompleta.', nameOf(store, reply));
   if (reply.status === 'cancelled') return reply.choosing ? t('Você interrompeu a escolha de quem responde.') : t('Você interrompeu a resposta de %@.', nameOf(store, reply));
   if (reply.choosing && reply.lasting) return t('%@ não conseguiu responder.', t('A IA que escolhe quem responde'));
@@ -82,6 +84,12 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
       </View>
     );
   });
+}
+
+/** Under a routine's request: its run found nothing new, and no answer will come. */
+export function NoNews({ message }: { message: Message }) {
+  const T = useTheme();
+  return message.noNews ? <Text style={[body(13), { color: T.text3 }]}>{t('Sem novidade.')}</Text> : null;
 }
 
 /** What ended without a whole answer, each with another go when there is one, or put away for now. */

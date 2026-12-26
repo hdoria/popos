@@ -1,5 +1,5 @@
 import { type PlanProvider, SIGN_IN_CODE, automaticNames } from './AiAccounts'
-import type { InviteLine } from './InviteDesk'
+import { type InviteLine, refused } from './InviteDesk'
 import { L } from './L'
 import { type JSON, DecodingError, at, obj, str } from './Models'
 
@@ -37,7 +37,6 @@ export type SignInStep =
   | { readonly kind: 'failed'; readonly reason: SignInFailure; readonly said: string | null }
   | { readonly kind: 'connected'; readonly plan: string | null }
 
-const refused = (e: unknown): boolean => e instanceof Error && 'offline' in e && e.offline === false
 /** Which refusal it was, when the Store says (`code`). */
 const nameTaken = (e: unknown): boolean => refused(e) && e instanceof Error && 'code' in e && e.code === 'name-taken'
 /** Only what the Store throws has words for the person. */

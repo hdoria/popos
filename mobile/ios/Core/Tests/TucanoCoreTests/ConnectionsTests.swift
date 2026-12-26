@@ -271,6 +271,54 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(schemes.contains(try #require(URL(string: good)?.scheme)))
     }
 
+    /// When a service's way back counts as used: here, only on the server. The system hands each tap over once and the
+    /// app keeps none, so the same link tapped again is always tried again; the server takes a code once, and says so.
+    /// `form`: what the form that waits for it says after the first tap.
+    @Test func isTriedAgainEachTimeItIsTapped() throws {
+        let at = Date(timeIntervalSince1970: 1_000), ana = try #require(URL(string: "https://ana.example.com"))
+        func end(_ status: Int, _ body: String) -> SignInEnd { SignInEnd(status: status, body: Data(body.utf8)) }
+        let cases: [(was: String, end: SignInEnd?, minutes: Double, form: WaitedSignIn.Wait)] = [
+            ("arrived and not sent yet: the app was closed, or this phone had no such server", nil, 0, .waiting),
+            ("sent, and the app was closed before an answer", nil, 0, .waiting),
+            ("sent, and the network fell", .inDoubt, 0, .waiting),
+            ("sent, and what is in front of the server answered", end(502, "<html>"), 0, .waiting),
+            ("sent with a key that worked no more: the session ended meanwhile", end(401, ""), 0, .waiting),
+            ("refused by the server", end(400, #"{"error":"Too late."}"#), 0, .over("Too late.")),
+            ("finished", end(200, #"{"name":"Linear"}"#), 0, .connected),
+            ("never answered, 9 minutes ago", nil, 9, .waiting),
+            ("never answered, 10 minutes ago", nil, 10, .over(nil)),
+        ]
+        for c in cases {
+            var form = ServiceForm(.address)
+            form.answered(.page("https://linear.app/oauth?state=s1", signIn: "i1"), now: at)
+            let waited = try #require(form.waited), now = at.addingTimeInterval(c.minutes * 60)
+            func says(_ end: SignInEnd?, after refused: RefusedSignIn? = nil) -> (WaitedSignIn.Wait, RefusedSignIn?) {
+                var refused = refused, signedIn: [String] = []
+                if case .refused(let why)? = end { refused = RefusedSignIn(state: "s1", why: why) }
+                if case .connected? = end { signedIn = ["i1"] }
+                return (waited.wait(now: now, signedIn: signedIn, refused: refused), refused)
+            }
+            let first = try #require(SignInReturn(good)), (form1, refused) = says(c.end)
+            #expect(form1 == c.form, "\(c.was)")
+            // The second tap asks the very same of the server, and a yes to it ends the wait whatever the first one said.
+            let again = try #require(SignInReturn(good))
+            let asked = Link.finishing(again, at: ana, token: "p_key", language: "en")
+            #expect(asked != nil && asked == Link.finishing(first, at: ana, token: "p_key", language: "en"), "\(c.was)")
+            #expect(says(.connected("Linear"), after: refused).0 == .connected, "\(c.was)")
+        }
+    }
+
+    @Test func isKeptWhileTheAppIsAtSomethingElse() {
+        let pairing = "tucano://connect?url=https%3A%2F%2Fana.example.com&code=c"
+        for link in [good, pairing] {
+            #expect(LinkTurn(link, pairing: false, covered: false) == .now && LinkTurn(link, pairing: false, covered: true) == .after)
+        }
+        // During a pairing, one more code is let go: it would be refused as used.
+        for covered in [false, true] {
+            #expect(LinkTurn(good, pairing: true, covered: covered) == .after && LinkTurn(pairing, pairing: true, covered: covered) == .never)
+        }
+    }
+
     @Test func isFinishedOnThatServerAlone() throws {
         let back = try #require(SignInReturn(good))
         // Another server's: no request is made at all, so nothing here waits on a network.

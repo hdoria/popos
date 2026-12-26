@@ -36,10 +36,9 @@ public enum SignInStep: Equatable, Sendable {
     case connected(plan: String?)
 }
 
-private func refused(_ e: any Error) -> Bool { (e as? any InviteFailure)?.offline == false }
 private func nameTaken(_ e: any Error) -> Bool { refused(e) && (e as? any CodedFailure)?.code == "name-taken" }
 /// Only what the Store throws has words for the person.
-private func words(_ e: any Error) -> String { e is any InviteFailure ? e.localizedDescription : String(localized: "Resposta inesperada do servidor.", bundle: .main) }
+private func words(_ e: any Error) -> String { e is any InviteFailure ? e.localizedDescription : String(localized: "Resposta inesperada do servidor.", bundle: Words.bundle) }
 
 /// Signing in to a subscription (docs/adr/0012), new or again: what goes to the server, and when. The
 /// sheet draws what it says. The code the person brings from the page goes by and is kept nowhere.

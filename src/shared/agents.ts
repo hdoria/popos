@@ -106,7 +106,9 @@ export type ReplyFailure =
   | 'incomplete' // the answer ended before any text
   | 'empty' // the answer had no text
   | 'network' // the service could not be reached
-  | 'interrupted' // the server could not finish the request; never asked again, it may have been billed
+  // The server could not finish the request; never asked again, it may have been billed. In a reply that was refused, the
+  // routine it ran for changed, was turned off or was deleted meanwhile (endRuns in src/core/postgres/routine-runs.ts).
+  | 'interrupted'
   | 'revoked' // whoever asked lost the conversation, a permission or the agent before the answer
   // The AI provider or model the agent uses is not connected here, or waits for a check.
   | 'provider-unavailable'

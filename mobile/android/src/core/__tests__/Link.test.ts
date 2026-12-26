@@ -241,6 +241,37 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     events.cancel()
   })
 
+  test('files a person let an agent have go only on the line they were checked on', async () => {
+    const s = await server()
+    const l = link(s.origin, s.token)
+    const events = l.incoming()
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    s.gone.add('c1')
+    expect(await failure(l.call('sendMessage', { text: 'read', shareFiles: true }))).toBeInstanceOf(Link.Failure.Gone)
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
+    expect(s.calls).toEqual([])
+    // Asked again by whoever checked it, it goes.
+    expect(await l.call('sendMessage', { text: 'read', shareFiles: true })).toEqual({ ok: true })
+    expect(s.calls.map((c) => c[0])).toEqual(['c2'])
+    l.stop()
+    events.cancel()
+  })
+
+  test('with no line, files a person let an agent have don’t wait for the next one, and anything else does', async () => {
+    const s = await server()
+    const l = link(s.origin, s.token)
+    const words = l.call('sendMessage', { text: 'hi' })
+    const asked = Date.now()
+    expect(await failure(l.call('sendMessage', { text: 'read', shareFiles: true }))).toBeInstanceOf(Link.Failure.Gone)
+    expect(Date.now() - asked).toBeLessThan(1_000)
+    const events = l.incoming()
+    expect(await words).toEqual({ ok: true })
+    expect(s.calls).toHaveLength(1)
+    expect(encodeJSON(s.calls[0][1])).toBe('{"id":1,"method":"sendMessage","params":{"text":"hi"}}')
+    l.stop()
+    events.cancel()
+  })
+
   test("what's waiting fails when the line stops, and reconnect opens a new one on the same stream", async () => {
     const s = await server()
     s.answer = () => null

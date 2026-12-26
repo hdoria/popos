@@ -7,10 +7,12 @@ import type { Server, Servers } from '../app/Servers'
 import { redeemErrorWords } from '../app/Servers'
 import { useStore } from '../app/Store'
 import { Person } from '../core/Models'
+import { limited } from '../core/Preferences'
 import { Pairing } from '../core/Pairing'
 import { PersonFace } from '../ui/Components'
-import { BigButton, BigField, Chip, Field, Flow, Icon, Icons } from '../ui/Design'
+import { BigButton, BigField, Chip, Field, Flow, Icon, Icons, QuietButton } from '../ui/Design'
 import { t } from '../ui/L10n'
+import { choosePicture } from '../ui/ProfilePicture'
 import { Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { OnboardingBar, OnboardingMemo } from './StartPieces'
@@ -226,40 +228,82 @@ export function ProblemLine({ text, style }: { text: string; style?: import('rea
   )
 }
 
-/** The owner's first time on a server: their name, so the team and the agents know who they are. */
+/**
+ * Who you are here: your name, what you do, and your picture. The owner's first time on a server
+ * asks only for the first two, so the team and the agents know who they are.
+ */
 export function NameSheet({ onDismiss }: { onDismiss: () => void }) {
   const T = useTheme()
   const store = useStore()
+  const me = store.me
+  const [known] = useState(() => !store.needsName && (store.me?.name ?? '').length > 0)
+  const [was] = useState(() => store.me?.about ?? '')
   const [name, setName] = useState(store.me?.name ?? '')
-  const [about, setAbout] = useState('')
+  const [about, setAbout] = useState(was)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Held before the next drawing: nothing is sent twice, nor typed over what is on its way.
+  const holding = useRef(false)
+
+  const save = (what: () => Promise<void>) => {
+    if (holding.current) return
+    holding.current = true
+    setBusy(true)
+    setProblem(null)
+    store.launch(async () => {
+      try {
+        await what()
+      } catch (e) {
+        setProblem(e instanceof Error ? e.message : String(e))
+      } finally {
+        holding.current = false
+        setBusy(false)
+      }
+    })
+  }
+  const pick = () =>
+    save(async () => {
+      const picture = await choosePicture()
+      if (picture === undefined) return
+      if (picture === null) setProblem(t('Não consegui usar essa foto. Tente outra.'))
+      else await store.setMyPicture(picture)
+    })
+
   return (
     <Sheet
       onDismiss={onDismiss}
-      title={t('Como te chamam?')}
-      cancel={t('Agora não')}
+      title={known ? t('Seu perfil') : t('Como te chamam?')}
+      cancel={known ? t('Cancelar') : t('Agora não')}
       confirm={t('Salvar')}
       confirmEnabled={name.trim().length > 0}
       busy={busy}
-      onConfirm={() => {
-        setBusy(true)
-        store.launch(async () => {
-          try {
-            await store.setMyName(name.trim(), about)
-            onDismiss()
-          } catch (e) {
-            setProblem(e instanceof Error ? e.message : String(e))
-          }
-          setBusy(false)
-        })
+      dismissable={!busy}
+      onCancel={() => {
+        if (!holding.current) onDismiss()
       }}
+      onConfirm={() =>
+        save(async () => {
+          const said = about.trim()
+          // Only what changed: what they do stays as it is on the server.
+          await store.setMyName(name.trim(), said === was.trim() ? undefined : said)
+          onDismiss()
+        })
+      }
     >
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24 }}>
+        {known ? (
+          <View style={{ alignItems: 'center', gap: 6, paddingBottom: 16 }}>
+            <PersonFace person={me} size={88} />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <QuietButton title={me?.picture == null ? t('Escolher foto') : t('Trocar foto')} style={{ alignSelf: 'auto', paddingHorizontal: 12 }} enabled={!busy} onClick={pick} />
+              {me?.picture == null ? null : <QuietButton title={t('Tirar foto')} style={{ alignSelf: 'auto', paddingHorizontal: 12 }} enabled={!busy} onClick={() => save(() => store.setMyPicture(null))} />}
+            </View>
+          </View>
+        ) : null}
         <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 16 }}>
-          <FormField placeholder={t('Seu nome')} value={name} onChange={setName} capitalization="words" singleLine />
+          <FormField placeholder={t('Seu nome')} value={name} editable={!busy} onChange={(v) => { if (!holding.current) setName((typed) => limited(typed, v, { max: 60, saved: me?.name ?? '' })) }} capitalization="words" singleLine />
           <View style={{ height: 1, marginLeft: 16, backgroundColor: T.border }} />
-          <FormField placeholder={t('O que você faz (opcional)')} value={about} onChange={setAbout} capitalization="sentences" singleLine={false} />
+          <FormField placeholder={t('O que você faz (opcional)')} value={about} editable={!busy} onChange={(v) => { if (!holding.current) setAbout((typed) => limited(typed, v, { max: 200, saved: was })) }} capitalization="sentences" singleLine={false} />
         </View>
         <Text style={[body(13), { color: T.text3, paddingHorizontal: 16, paddingVertical: 8 }]}>
           {t('É como as pessoas e os agentes vão te chamar. "O que você faz" ajuda os agentes a saber quando perguntar pra você.')}
@@ -276,12 +320,14 @@ export function NameSheet({ onDismiss }: { onDismiss: () => void }) {
 function FormField({
   placeholder,
   value,
+  editable,
   onChange,
   capitalization,
   singleLine,
 }: {
   placeholder: string
   value: string
+  editable: boolean
   onChange: (v: string) => void
   capitalization: 'words' | 'sentences'
   singleLine: boolean
@@ -291,6 +337,7 @@ function FormField({
     <View style={{ alignSelf: 'stretch', minHeight: 48, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center' }}>
       <Field
         value={value}
+        editable={editable}
         onValueChange={onChange}
         placeholder={placeholder}
         placeholderColor={T.text3}

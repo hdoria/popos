@@ -94,6 +94,16 @@ export const Notifications = {
     } catch {}
   },
 
+  /** What the phone still shows of the conversations this person lost goes. */
+  async leave(server: Server, lost: (conversationId: string) => boolean): Promise<void> {
+    try {
+      for (const { request } of await N.getPresentedNotificationsAsync()) {
+        const data = request.content.data as Record<string, unknown> | null | undefined;
+        if (data?.server === server.id && typeof data.conversation === 'string' && lost(data.conversation)) await N.dismissNotificationAsync(request.identifier);
+      }
+    } catch {}
+  },
+
   /** From the response a tap brought: which Tucano, which conversation. */
   take(response: N.NotificationResponse | null | undefined): void {
     const data = response?.notification.request.content.data as Record<string, unknown> | null | undefined;

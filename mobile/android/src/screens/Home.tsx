@@ -24,7 +24,7 @@ import { Links, useArrived } from '../app/Links'
 import { useOpening } from '../app/Notifications'
 import { RootView } from '../app/Root'
 import { redeemErrorWords, useServers, type Server, type Servers } from '../app/Servers'
-import { SignInReturn } from '../core/Connections'
+import { SignInReturn, whenRead } from '../core/Connections'
 import { Agent } from '../core/Models'
 import { Pairing } from '../core/Pairing'
 import { AgentFace } from '../ui/Components'
@@ -141,18 +141,20 @@ export function Home({ servers }: { servers: Servers }) {
 
   /** A link from outside. Over the camera or an invite, that closes first, and the link is read after. */
   const opened = (url: string) => {
-    if (busyNow.current) return
-    if (scanning || inviting != null) {
+    const when = whenRead(url, { pairing: busyNow.current, covered: scanning || inviting != null })
+    if (when === 'never') return
+    if (when === 'after') {
       setArrived(url)
       setScanning(false)
       setInviting(null)
       return
     }
-    setProblem(null)
+    // Before the problem on the screen is cleared: it may be how the pairing it waited for ended.
     if (SignInReturn.claims(url)) {
       finish(SignInReturn.parse(url))
       return
     }
+    setProblem(null)
     const p = Pairing.parse(url)
     if (p == null) {
       setProblem(HomeProblem(Help.whereToConnect, t('Esse não é um link de conexão do Tucano')))
@@ -233,6 +235,9 @@ export function Home({ servers }: { servers: Servers }) {
   useEffect(() => {
     if (inviting == null) openArrived()
   }, [inviting]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!busy) openArrived()
+  }, [busy]) // eslint-disable-line react-hooks/exhaustive-deps
   // A server added or forgotten: with none open, the newest opens.
   const seen = useRef(list)
   useEffect(() => {

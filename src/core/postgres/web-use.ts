@@ -123,7 +123,8 @@ export function addressesIn(text: string): string[][] {
 }
 
 // The addresses of the message that called the agent, as it is now. Only whoever asked wrote them: a routine's words, a
-// to-do sent from the board and an answer given on a question's card may be an agent's, whatever name is on them.
+// to-do sent from the board and an answer given on a question's card may be an agent's, whatever name is on them. What
+// was said in a call nobody wrote: a transcription heard it.
 async function writtenIn(
   c: PoolClient,
   a: Asked,
@@ -133,7 +134,8 @@ async function writtenIn(
     `SELECT m.text FROM messages m
       WHERE m.id = $1 AND m.author_kind = 'person' AND m.author_id = $2 AND m.deleted_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = m.id
-          AND (r.client_id LIKE 'task %' OR r.client_id LIKE 'agent-question:%'))`,
+          AND (r.client_id LIKE 'task %' OR r.client_id LIKE 'agent-question:%'))
+        AND NOT EXISTS (SELECT 1 FROM spoken_lines s WHERE s.message_id = m.id)`,
     [requestId, a.person.id]
   );
   return rows.flatMap((r) => addressesIn(r.text));

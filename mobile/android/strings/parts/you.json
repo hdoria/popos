@@ -1,10 +1,6 @@
 {
-  "Aumentar": "Increase",
-  "Diminuir": "Decrease",
   "Este celular": "This phone",
   "Igual ao celular": "Same as the phone",
   "Mais": "More",
-  "Nada encontrado pra “%@”.": "Nothing found for “%@”.",
-  "O idioma muda nas configurações do Android, na página do Tucano. Os agentes respondem no idioma do Tucano.": "The language changes in Android's settings, on Tucano's page. The agents answer in your Tucano's language.",
-  "Trazido": "Added"
+  "Nada encontrado pra “%@”.": "Nothing found for “%@”."
 }

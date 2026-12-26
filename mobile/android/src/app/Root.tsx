@@ -2,10 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Pressable, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { ActionRulesScreen, AutonomyScreen } from '../screens/Autonomy'
 import { AdvancedScreen } from '../screens/Advanced'
 import { AiAccountScreen, AiAccountsScreen } from '../screens/AiAccounts'
-import { BrowserScreen } from '../screens/AgentPanels'
+import { ComputersScreen } from '../screens/Computers'
 import { ApprovalsScreen } from '../screens/Approvals'
 import { ServerPage } from '../screens/Artifacts'
 import { ChatScreen } from '../screens/Chat'
@@ -17,7 +16,6 @@ import { MemoryScreen, UsageScreen } from '../screens/MemoryUsage'
 import { MoreScreen } from '../screens/More'
 import { OnboardingFlow } from '../screens/Onboarding'
 import { PeopleScreen } from '../screens/People'
-import { SettingsScreen } from '../screens/Settings'
 import { SkillScreen, SkillsScreen } from '../screens/Skills'
 import { TextLink } from '../core/TextLink'
 import { AgentScreen, RoutinesScreen, TeamScreen } from '../screens/Team'
@@ -38,6 +36,7 @@ import { Icon, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { SheetOverlay } from '../ui/Scaffolds'
 import { alpha, body, useTheme } from '../ui/Theme'
+import { useAccountLook } from './Account'
 import { Links } from './Links'
 import { type Entry, LocalNav, LocalTabShown, Nav, Route, useNavState } from './Nav'
 import { Notifications, useOpening } from './Notifications'
@@ -72,7 +71,9 @@ export function RootView({
   useEffect(() => {
     if (returned === null || returned.origin !== Pairing.origin(server.origin)) return
     onReturned()
-    store.launch(() => store.finishSignIn(returned))
+    store.launch(async () => {
+      Links.signInAnswered(returned.state, await store.finishSignIn(returned))
+    })
   }, [returned, store]) // eslint-disable-line react-hooks/exhaustive-deps
   const consentKey = `app:ai-consent-${server.id}`
   const [aiConsent, setAiConsent] = useState<boolean | null>(null)
@@ -85,11 +86,14 @@ export function RootView({
       alive = false
     }
   }, [consentKey])
-  if (aiConsent === null) return null
+  // Here, so the place someone is in survives the words changing (the tabs are drawn again).
+  const nav = useRef(new Nav()).current
+  const language = useAccountLook(store)
+  if (aiConsent === null || language === undefined) return null
   return (
     <LocalStore.Provider value={store}>
       {aiConsent ? (
-        <Tabs switchServer={switchServer} />
+        <Tabs key={language ?? 'phone'} nav={nav} switchServer={switchServer} />
       ) : (
         // The first minutes (Onboarding.kt): ends with the agreement given, then the tabs.
         <OnboardingFlow
@@ -117,11 +121,10 @@ function useKeyboardShown(): boolean {
   return shown
 }
 
-function Tabs({ switchServer }: { switchServer: () => void }) {
+function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
   const store = useStore()
   const T = useTheme()
   const insets = useSafeAreaInsets()
-  const nav = useRef(new Nav()).current
   useNavState(nav)
   const keyboard = useKeyboardShown()
   const [askName, setAskName] = useState(false)
@@ -220,11 +223,6 @@ function Tabs({ switchServer }: { switchServer: () => void }) {
 
   const openUrl = useCallback(
     (url: string) => {
-      const reach = store.reachable(url)
-      if (reach !== null) {
-        store.page = reach
-        return
-      }
       const to = TextLink.decide(url, store.server.origin)
       switch (to.kind) {
         case 'wiki': nav.open(Route.Wiki(to.title)); break
@@ -348,7 +346,6 @@ function Destination({ entry }: { entry: Entry }) {
     case 'wikiChange': return <WikiChangeScreen id={route.id} />
     case 'skills': return <SkillsScreen />
     case 'skill': return <SkillScreen id={route.id} />
-    case 'settings': return <SettingsScreen />
     case 'inbox': return <InboxScreen />
     case 'usage': return <UsageScreen />
     case 'wikiReview': return <WikiReviewScreen />
@@ -359,9 +356,7 @@ function Destination({ entry }: { entry: Entry }) {
     case 'wikiSources': return <WikiSourcesScreen />
     case 'wikiSchema': return <WikiSchemaScreen />
     case 'wikiHistory': return <WikiHistoryScreen title={route.title} />
-    case 'autonomy': return <AutonomyScreen />
-    case 'actionRules': return <ActionRulesScreen />
-    case 'browser': return <BrowserScreen agentId={route.agentId} />
+    case 'computers': return <ComputersScreen />
   }
 }
 

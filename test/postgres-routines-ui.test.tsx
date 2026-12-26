@@ -235,6 +235,68 @@ describe('routines on PostgreSQL', () => {
     expect(call).not.toHaveBeenCalled()
   })
 
+  // It ran the only time with the form open, and the list already shows it off.
+  it.each([true, false])('says on saving whether the routine was on as the form opened (%s)', async (enabled) => {
+    const once = { ...personal, enabled, schedule: { ...personal.schedule, once: true } }
+    await render({ conversations: [dm], routines: [once] })
+    await click(find('.cal__ev'))
+    await click(icon('edit'))
+    await type(document.querySelector('.routine-form input')!, 'Watering')
+    await render({ routines: [{ ...once, enabled: false, lastAt: Date.now() }] })
+    await click(button('save')!)
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: once.id, name: 'Watering', enabled, wasEnabled: enabled } }]])
+  })
+
+  // Someone else gave it another time with the form open.
+  it('says on saving which times the routine had as the form opened, whichever it is given', async () => {
+    const once = { ...personal, schedule: { ...personal.schedule, once: true } }
+    await render({ conversations: [dm], routines: [once] })
+    await click(find('.cal__ev'))
+    await click(icon('edit'))
+    await render({ routines: [{ ...once, schedule: { ...once.schedule, time: '08:30' } }] })
+    await type(document.querySelector('.routine-form input[type=time]')!, '10:00')
+    await click(button('save')!)
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { schedule: { time: '10:00', once: true }, wasEnabled: true, wasSchedule: once.schedule } }]])
+  })
+
+  it.each([
+    { where: 'the ones that are off, under the week', view: 'week', open: '.cal-foot button', edit: '.cal-off__row .text-btn' },
+    { where: 'the list', view: 'list', open: '.rt-offbtn', edit: '.rt-row.is-off .rt-row__acts .text-btn' }
+  ])('says it too when opened from $where', async ({ view, open, edit }) => {
+    const paused = { ...personal, enabled: false }
+    await render({ conversations: [dm], routines: [paused] })
+    await click(button(view)!)
+    await click(find(open))
+    await click(find(edit))
+    await click(button('save')!)
+    await click(button('week')!)
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: paused.id, enabled: false, wasEnabled: false, wasSchedule: paused.schedule } }]])
+  })
+
+  // The server leaves it on or off as it is by then.
+  it.each([false, true])('saves another name when its date passes with the form open, but no other time that passed too (%s)', async (moved) => {
+    const date = { ...personal, schedule: { days: [3], time: '09:00', date: '2027-03-10', once: true } }
+    await render({ conversations: [dm], routines: [date] })
+    await click(find('.cal__ev'))
+    await click(icon('edit'))
+    vi.setSystemTime(new Date('2027-03-10T09:05:00Z'))
+    await type(document.querySelector('.routine-form input')!, 'Watering')
+    if (moved) {
+      await type(document.querySelector('.routine-form input[type=time]')!, '08:30')
+    }
+    expect(button('save')!.disabled).toBe(moved)
+    await click(button('save')!)
+    expect(call.mock.calls).toMatchObject(moved ? [] : [['saveRoutine', { routine: { id: date.id, name: 'Watering', wasEnabled: true, schedule: { date: '2027-03-10', time: '09:00' } } }]])
+  })
+
+  it('turns a routine on or off as whoever clicks asks, with nothing of what was seen before', async () => {
+    await render({ conversations: [dm], routines: [personal] })
+    await click(find('.cal__ev'))
+    await click(find('.cal-pop [role=switch]'))
+    expect(call.mock.calls).toMatchObject([['saveRoutine', { routine: { id: personal.id, enabled: false } }]])
+    expect(call.mock.calls[0]).not.toHaveProperty('1.routine.wasEnabled')
+  })
+
   it('makes and changes routines while agents are paused, and runs none', async () => {
     await render({ people: as('admin'), routines: [shared], settings: { ...state.settings, paused: true } })
     expect(document.body.textContent).toContain(L('ui.postgresAgents.paused'))

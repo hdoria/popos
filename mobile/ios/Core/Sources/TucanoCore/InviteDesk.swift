@@ -13,7 +13,7 @@ public protocol InviteFailure: Error { var offline: Bool { get } }
 public protocol CodedFailure: InviteFailure { var code: String? { get } }
 
 /// The server's no: what was asked wasn't done. Anything else (no answer, or one that can't be read) leaves it in doubt.
-private func refused(_ e: any Error) -> Bool { (e as? any InviteFailure)?.offline == false }
+func refused(_ e: any Error) -> Bool { (e as? any InviteFailure)?.offline == false }
 
 /// An invite just made or renewed, for the sheet that sends it. Its link lives only there.
 public struct MadeInvite: Identifiable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {

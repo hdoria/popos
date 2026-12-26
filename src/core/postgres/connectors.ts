@@ -311,8 +311,17 @@ export class PostgresConnectors {
   private readonly pool: Pool;
   private readonly o: ConnectorsOptions;
   private readonly signIns = new Map<string, SignIn>();
-  // Those that ended in a connector, for the window waiting on each.
-  private readonly landed = new Map<string, { at: number; personId: string }>();
+  // Those that ended in a connector, by their id: for the window waiting on
+  // each, and for a way back given again.
+  private readonly landed = new Map<
+    string,
+    { at: number; name: string; personId: string; state: string }
+  >();
+  // Those whose code is being traded now, by their state.
+  private readonly trading = new Map<
+    string,
+    { done: Promise<{ name: string }>; personId: string }
+  >();
   // One renewal of a sign-in at a time: a refresh token works once.
   private readonly renewing = new Map<string, Promise<Held>>();
   // Told whose request ended, and where, with nobody deciding it (agentChat).
@@ -816,17 +825,46 @@ export class PostgresConnectors {
   }
 
   // The person came back from the service's page. The state works once, for
-  // whoever started, and someone else trying it does not spend it.
+  // whoever started, and someone else trying it does not spend it. The same
+  // person given the way back twice, or asking again because the answer was
+  // lost, hears how it ended.
   async finish(
     personId: string,
     back: { state: string; code: string | null; iss: string | null }
   ): Promise<{ name: string }> {
-    const signIn = this.signIns.get(back.state);
+    const { state } = back;
+    const under = this.trading.get(state);
+    if (under?.personId === personId) {
+      return await under.done;
+    }
+    const landed = [...this.landed.values()].find(
+      (l) =>
+        l.state === state &&
+        l.personId === personId &&
+        Date.now() - l.at <= SIGN_IN_MS
+    );
+    if (landed !== undefined) {
+      return { name: landed.name };
+    }
+    const signIn = this.signIns.get(state);
     if (signIn === undefined || signIn.personId !== personId) {
       throw new SaidRefusal(() => L("core.remote.signInUnknown"));
     }
-    this.signIns.delete(back.state);
-    const { app, askedAt, connectorId, pending, wanted } = signIn;
+    this.signIns.delete(state);
+    const done = this.trade(signIn, back);
+    this.trading.set(state, { done, personId });
+    try {
+      return await done;
+    } finally {
+      this.trading.delete(state);
+    }
+  }
+
+  private async trade(
+    signIn: SignIn,
+    back: { state: string; code: string | null; iss: string | null }
+  ): Promise<{ name: string }> {
+    const { app, askedAt, connectorId, pending, personId, wanted } = signIn;
     if (Date.now() - askedAt > SIGN_IN_MS) {
       throw new SaidRefusal(() => L("core.remote.signInUnknown"));
     }
@@ -858,8 +896,10 @@ export class PostgresConnectors {
     await (connectorId === undefined
       ? this.keep(personId, askedAt, wanted, secret)
       : this.replace(personId, askedAt, connectorId, secret));
-    this.landed.set(signIn.id, { at: Date.now(), personId });
-    return { name: wanted.name };
+    const { name } = wanted;
+    const { state } = back;
+    this.landed.set(signIn.id, { at: Date.now(), name, personId, state });
+    return { name };
   }
 
   // Lists the service's tools, and only then keeps it.

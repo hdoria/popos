@@ -86,6 +86,17 @@ import UserNotifications
         return [.banner, .list, .sound]
     }
 
+    /// What the phone still shows of the conversations this person lost goes.
+    nonisolated static func leave(server: String, lost: @Sendable (String) -> Bool) async {
+        let center = UNUserNotificationCenter.current()
+        let gone = await center.deliveredNotifications().filter {
+            let info = $0.request.content.userInfo
+            guard ((info["server"] ?? info["tag"]) as? String) == server else { return false }
+            return ((info["conversation"] ?? info["conversationId"]) as? String).map(lost) ?? false
+        }
+        center.removeDeliveredNotifications(withIdentifiers: gone.map(\.request.identifier))
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         // A local one says "server"; a pushed one, the "tag" this phone gave that Tucano.

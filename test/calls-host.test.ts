@@ -12,12 +12,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import type { Server } from "node:http";
+import type { IncomingHttpHeaders, Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, test } from "vitest";
 
+import { checkAgentsUrl, poposListens, tryKeys } from "../ops/calls-agents";
+import type { ProviderKeys } from "../ops/calls-agents";
 import {
   callsHost,
   checkAddresses,
@@ -40,6 +42,10 @@ const COMPOSE = readFileSync(
 );
 const TURN = readFileSync(
   path.join(import.meta.dirname, "..", "deploy", "calls-turn.yaml"),
+  "utf-8"
+);
+const AGENTS = readFileSync(
+  path.join(import.meta.dirname, "..", "deploy", "calls-agents.yaml"),
   "utf-8"
 );
 const PRIVATE = "100.64.0.9";
@@ -170,6 +176,19 @@ test("keeps the network of port 443 out of LiveKit's media, and one address to 3
   ]);
 });
 
+test("opens no port for the agents' program, and takes no setting from the shell", () => {
+  expect(AGENTS).not.toMatch(/^\s+ports:/mu);
+  // Docker is given none of the shell's POPOS_ names (ops/new-client.ts), and a
+  // key of another program there would win over the file.
+  const names = [...AGENTS.matchAll(/\$\{(?<name>\w+)/gu)].map(
+    (found) => found.groups?.name
+  );
+  expect(names.length).toBeGreaterThan(5);
+  expect(
+    names.filter((name) => name?.startsWith("POPOS_CALLS_") !== true)
+  ).toStrictEqual([]);
+});
+
 const failing = async (): Promise<void> => {
   await Promise.resolve();
   throw new Error("Making a room got 500, not 204");
@@ -198,6 +217,10 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
   let lost = false;
   let dnsDown = false;
   let asked = 0;
+  // Agents: the keys tried, whether they are good, and whether PopOS answers.
+  let keys: ProviderKeys[] = [];
+  let refusal: string | undefined;
+  let listening = false;
 
   const deps: Deps = {
     addresses: () => [PRIVATE, "10.0.0.2", "10.0.0.3"],
@@ -245,6 +268,7 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
       return "";
     },
     certificateMs: 0,
+    listens: async () => await Promise.resolve(listening),
     names: async () => {
       asked += 1;
       if (dnsDown) {
@@ -257,6 +281,13 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     },
     startMs: 0,
     taken: async () => await Promise.resolve(busy),
+    tryKeys: async (given) => {
+      keys.push(given);
+      await Promise.resolve();
+      if (refusal !== undefined) {
+        throw new Error(refusal);
+      }
+    },
     tryTurn: async () => {
       await door?.();
     },
@@ -271,9 +302,9 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
   const files = () => filesOf(root, "acme");
   const secrets = () => parseEnv(readFileSync(files().secrets, "utf-8"));
   const settings = () => parseEnv(readFileSync(files().settings, "utf-8"));
-  // But for port 443, which starts after the rest.
+  // But for port 443 and the agents, which start after the rest.
   const started = () =>
-    calls.filter((args) => args.includes("up") && args.at(-1) !== "turn");
+    calls.filter((args) => args.includes("up") && args.at(-1) === "voice");
   const pulled = () => calls.filter(([what]) => what === "pull");
 
   beforeEach(() => {
@@ -291,6 +322,9 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     dnsDown = false;
     asked = 0;
     cutOff = false;
+    keys = [];
+    refusal = undefined;
+    listening = false;
     images = new Map([
       ["agentes-voice:one", `sha256:${"a".repeat(64)}`],
       ["agentes-voice:two", `sha256:${"b".repeat(64)}`],
@@ -630,6 +664,105 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     expect(said.at(-1)).toContain("Port 443 answers as turn.example.com");
   });
 
+  const KEYS = { deepgram: "d".repeat(40), elevenlabs: `sk_${"e".repeat(48)}` };
+  const POPOS = "https://popos.example.com";
+  const SPOKEN = [...FIRST, "--agents", POPOS];
+  const giveKeys = (text: string): void => {
+    mkdirSync(files().dir, { recursive: true });
+    writeFileSync(files().agents, text);
+  };
+  const GOOD = `POPOS_CALLS_DEEPGRAM_KEY=${KEYS.deepgram}\nPOPOS_CALLS_ELEVENLABS_KEY=${KEYS.elevenlabs}\n`;
+  const forPopos = () =>
+    voiceConfig(parseEnv(readFileSync(files().popos, "utf-8")));
+  const spoken = () =>
+    started().map((args) => args.join(" ").includes("calls-agents.yaml"));
+
+  it("gives agents a voice only when asked, and takes it back", async () => {
+    giveKeys(GOOD);
+    await run(...FIRST);
+    expect(forPopos()?.bridge).toBeUndefined();
+    await run("acme", "--agents", POPOS);
+    expect(said.at(-1)).toContain("doesn't take its token");
+    const bridge = forPopos()?.bridge;
+    expect(bridge).toMatch(/^[0-9a-f]{64}$/u);
+    expect(settings()).toMatchObject({
+      POPOS_CALLS_AGENTS_LANGUAGE: "",
+      POPOS_CALLS_AGENTS_URL: POPOS,
+    });
+    expect(statSync(files().bridge).mode % 0o1000).toBe(0o600);
+    expect(calls.at(-1)?.at(-1)).toBe("agents");
+    // It is remembered, with the same token.
+    listening = true;
+    await run("acme");
+    expect(said.at(-1)).toContain("PopOS answers their program");
+    expect(forPopos()?.bridge).toBe(bridge);
+    expect(keys).toStrictEqual([KEYS, KEYS]);
+    const everything = JSON.stringify([said, calls]);
+    for (const secret of [bridge, KEYS.deepgram, KEYS.elevenlabs]) {
+      expect(everything).not.toContain(secret);
+    }
+    await run("acme", "--agents", "none");
+    await run("acme");
+    expect(spoken()).toStrictEqual([false, true, true, false, false]);
+    expect(forPopos()?.bridge).toBeUndefined();
+  });
+
+  it.each([
+    ["no file of keys", undefined, /it isn't there/u],
+    [
+      "one key missing",
+      GOOD.split("\n")[0],
+      /ELEVENLABS_KEY in .*isn't there/u,
+    ],
+    ["what is no key", GOOD.replace("d".repeat(40), "hunter2"), /not a key/u],
+    [
+      "a name out of its place",
+      `${GOOD}POPOS_CALLS_SLUG=beta\n`,
+      /can't have/u,
+    ],
+  ])("starts nothing for agents with %s", async (_what, text, why) => {
+    if (text !== undefined) {
+      giveKeys(text);
+    }
+    const error = await run(...SPOKEN).catch(String);
+    expect(error).toMatch(why);
+    expect(error).not.toContain("hunter2");
+    expect(started()).toStrictEqual([]);
+    expect(existsSync(files().secrets)).toBeFalsy();
+  });
+
+  it("gives PopOS the calls when agents get no voice, and says why", async () => {
+    giveKeys(GOOD);
+    refusal = "Deepgram answered 401 to its key";
+    await expect(run(...SPOKEN)).rejects.toThrow(
+      /The calls work, but agents have no voice in them: Deepgram answered 401/u
+    );
+    // PopOS would offer calls that nobody answers.
+    expect(forPopos()?.service.href).toBe(`http://${PRIVATE}:7890/`);
+    expect(forPopos()?.bridge).toBeUndefined();
+    expect(calls.some((args) => args.at(-1) === "agents")).toBeFalsy();
+  });
+
+  it("gives agents a voice even when port 443 fails, and says all that failed", async () => {
+    giveKeys(GOOD);
+    lost = true;
+    const both = [...NAMED, "--agents", POPOS];
+    await expect(run(...both)).rejects.toThrow(
+      /^The calls work, but not through port 443: address already in use/u
+    );
+    expect(calls.some((args) => args.at(-1) === "agents")).toBeTruthy();
+    expect(forPopos()?.bridge).toMatch(/^[0-9a-f]{64}$/u);
+    refusal = "Deepgram answered 401 to its key";
+    await expect(run("acme")).rejects.toThrow(
+      /no voice in them: Deepgram answered 401[^]+\n[^]+not through port 443: address already in use/u
+    );
+    expect(forPopos()?.bridge).toBeUndefined();
+    // Nor does what agents lack keep port 443 from being tried.
+    lost = false;
+    await expect(run("acme")).rejects.toThrow(/Deepgram answered 401/u);
+    expect(said.at(-1)).toContain("Port 443 answers as turn.example.com");
+  });
+
   it("clears what a run that was killed left half written", async () => {
     await run(...FIRST);
     const { dir } = files();
@@ -704,6 +837,68 @@ const listening = async (server: Server): Promise<string> => {
   const at = server.address();
   return `http://127.0.0.1:${typeof at === "object" ? at?.port : ""}`;
 };
+
+describe("what agents need to have a voice", () => {
+  let server: Server;
+  let base = "";
+  let status = 200;
+  let seen: { headers: IncomingHttpHeaders; path: string }[] = [];
+
+  beforeEach(async () => {
+    status = 200;
+    seen = [];
+    server = createServer((req, res) => {
+      seen.push({ headers: req.headers, path: req.url ?? "" });
+      res.writeHead(status).end();
+    });
+    base = await listening(server);
+  });
+
+  afterEach(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it.each([
+    "http://popos.example.com",
+    "https://popos.example.com/app",
+    "https://someone@popos.example.com",
+    "popos.example.com",
+  ])("doesn't take %s for PopOS's address", (address) => {
+    expect(() => checkAgentsUrl(address)).toThrow(/--agents must be/u);
+    expect(checkAgentsUrl("https://popos.example.com/")).toBe(
+      "https://popos.example.com"
+    );
+  });
+
+  it("asks both companies whether they take their key, and never says it", async () => {
+    const keys = { deepgram: "deepgram-key", elevenlabs: "elevenlabs-key" };
+    const at = { deepgram: base, elevenlabs: base };
+    await tryKeys(keys, at);
+    expect(seen.map((one) => one.path)).toStrictEqual([
+      "/v1/auth/token",
+      "/v2/voices?page_size=1",
+    ]);
+    expect(seen[0]?.headers.authorization).toBe("Token deepgram-key");
+    expect(seen[1]?.headers["xi-api-key"]).toBe("elevenlabs-key");
+    status = 401;
+    const error = await tryKeys(keys, at).catch(String);
+    expect(error).toBe("Error: Deepgram answered 401 to its key");
+    server.closeAllConnections();
+    server.close();
+    await expect(tryKeys(keys, at)).rejects.toThrow("Deepgram didn't answer");
+  });
+
+  it("knows whether PopOS takes the token", async () => {
+    await expect(poposListens(base, "a-token")).resolves.toBeTruthy();
+    expect(seen[0]).toMatchObject({
+      headers: { authorization: "Bearer a-token" },
+      path: "/voice-bridge/events",
+    });
+    status = 401;
+    await expect(poposListens(base, "a-token")).resolves.toBeFalsy();
+  });
+});
 
 describe("trying the calls out", () => {
   let voice: FakeVoiceService;

@@ -54,6 +54,8 @@ public enum Incoming: Sendable {
 /// The core's events the app follows (src/shared/rpc.ts CoreEvent); the rest come as .other.
 public enum Event: Sendable {
     case message(Message)
+    case messageChanged(Message) // one already here: edited, or taken back by whoever wrote it
+    case threadSummary(root: String, text: String, at: Double)
     case agent(Agent)
     case conversation(Conversation)
     case conversationRemoved(String)
@@ -61,18 +63,21 @@ public enum Event: Sendable {
     case approval(Approval)
     case routine(Routine)
     case routineRemoved(String)
+    case routinesChanged // the list has to be read again
     case memory(Memory)
     case memoryRemoved(String)
     case connector(Connector)
     case connectorRemoved(String)
     case skillsChanged // the library changed. It says no more: each person reads their own again (listSkills)
     case artifact(Artifact)
-    case computer(ComputerInfo)
-    case browser(BrowserView)
+    case agentComputers // the agents' computers changed, or who may use one: each person reads their own again
     case settings(Settings)
+    case workspacePicture(String?) // the company's; nil: taken off
     case wiki
+    case docs // a document changed: what waits for a yes may have
     case people([Person], former: [Person]) // someone joined, left or changed their name
-    case invites // an invite was made, taken back, renewed or used
+    case personPicture(String, String?) // the person, and their picture; nil: taken off
+    case invites(summaryFloor: Double?) // an invite was made, taken back, renewed or used. The first one says from when summaries may be read (Snapshot.summaryFloor)
     case inbox(Inbox?) // what waits on this person changed; nil: it only says so, and the inbox has to be read again
     case agentReplies(String, [AgentReply]) // the replies this person asked for in a conversation, all of them again
     case agentDraft(String, replyId: String, draft: String) // all the words so far of a reply being written, in place of the ones before
@@ -87,6 +92,10 @@ public enum Event: Sendable {
         func field<T: Decodable>(_ name: String, _ t: T.Type) -> T? { o[name].flatMap { try? $0.decode(t) } }
         switch type {
         case "message": return field("message", Message.self).map(Event.message)
+        case "message_changed": return field("message", Message.self).map(Event.messageChanged)
+        case "thread_summary":
+            guard case .object(let summary)? = o["summary"], case .number(let at)? = summary["at"] else { return nil }
+            return .threadSummary(root: o["rootId"]?.plain ?? "", text: summary["text"]?.plain ?? "", at: at)
         case "agent": return field("agent", Agent.self).map(Event.agent)
         case "conversation": return field("conversation", Conversation.self).map(Event.conversation)
         case "conversation_removed": return .conversationRemoved(o["id"]?.plain ?? "")
@@ -94,18 +103,21 @@ public enum Event: Sendable {
         case "approval": return field("approval", Approval.self).map(Event.approval)
         case "routine": return field("routine", Routine.self).map(Event.routine)
         case "routine_removed": return .routineRemoved(o["id"]?.plain ?? "")
+        case "routines_changed": return .routinesChanged
         case "memory": return field("memory", Memory.self).map(Event.memory)
         case "memory_removed": return .memoryRemoved(o["id"]?.plain ?? "")
         case "connector": return field("connector", Connector.self).map(Event.connector)
         case "connector_removed": return .connectorRemoved(o["id"]?.plain ?? "")
         case "skills_changed": return .skillsChanged
         case "artifact": return field("artifact", Artifact.self).map(Event.artifact)
-        case "computer": return field("computer", ComputerInfo.self).map(Event.computer)
-        case "browser": return field("view", BrowserView.self).map(Event.browser)
+        case "agent_computers": return .agentComputers
         case "settings": return field("settings", Settings.self).map(Event.settings)
+        case "workspace_picture": return .workspacePicture(field("picture", String.self))
         case "wiki": return .wiki
+        case "docs": return .docs
         case "people": return .people(field("people", [Person].self) ?? [], former: field("former", [Person].self) ?? [])
-        case "invites": return .invites
+        case "person_picture": return .personPicture(o["id"]?.plain ?? "", field("picture", String.self))
+        case "invites": return .invites(summaryFloor: field("summaryFloor", Double.self))
         case "inbox": return .inbox(field("inbox", Inbox.self))
         case "agent_access": return .agentAccess(AgentAccess(o["access"]))
         case "ai": return .ai

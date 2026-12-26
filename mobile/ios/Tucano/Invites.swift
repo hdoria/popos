@@ -8,6 +8,7 @@ import CoreImage.CIFilterBuiltins
 
 extension Refusal: CodedFailure {}
 
+extension Store: ComputerLine {}
 extension Store: InviteLine {
     /// Whether someone may start an invite, before the server says their rights: a known administrator, never a guess.
     var startsInvites: Bool { me?.isAdmin == true && serves("invitePerson") }
@@ -271,7 +272,7 @@ private extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
-private struct LoadFailed: View {
+struct LoadFailed: View {
     let retry: () -> Void
     var body: some View {
         VStack(spacing: 2) {

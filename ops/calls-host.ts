@@ -18,6 +18,17 @@ import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 import {
+  BRIDGE,
+  bridgeText,
+  bridgeTokenIn,
+  checkAgentsUrl,
+  KEYS,
+  keysIn,
+  poposListens,
+  tryKeys,
+} from "./calls-agents";
+import type { ProviderKeys } from "./calls-agents";
+import {
   checkRoot,
   checkSlug,
   dropHalf,
@@ -56,6 +67,7 @@ const USAGE = `Usage: npm run calls-host -- <slug> --private-ip <address> --publ
   --voice-image <ref>     the voice service's image, already on this host
   --behind-cloud-firewall take a private address that a cloud may open to the internet, because its firewall doesn't
   --turn-domain <name>    also open port 443, for networks that let nothing else out; a name that leads to --public-ip, or none
+  --agents <address>      give agents a voice, with the keys in agents.env; the address people open PopOS by, or none
   --dry-run               check everything and say what would be made; write and start nothing
   --root <folder>         where this command keeps its files (~/.config/popos/calls)
 
@@ -103,6 +115,8 @@ for (const [net, bits] of [
 }
 
 export interface Options {
+  // PopOS's address, for the agents' program. Empty: agents have no voice.
+  agentsUrl?: string;
   // Their word that nobody reaches the private address from the internet.
   behindCloudFirewall: boolean;
   dryRun: boolean;
@@ -120,9 +134,11 @@ const defaultRoot = (): string =>
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-const NO_TURN = "none";
+const NONE = "none";
 const turnDomainIn = (name: string): string =>
-  name === NO_TURN || name === "" ? "" : checkTurnDomain(name);
+  name === NONE || name === "" ? "" : checkTurnDomain(name);
+const agentsUrlIn = (address: string): string =>
+  address === NONE || address === "" ? "" : checkAgentsUrl(address);
 
 export function parseOptions(argv: string[]): Options {
   const read = () =>
@@ -130,6 +146,7 @@ export function parseOptions(argv: string[]): Options {
       allowPositionals: true,
       args: argv,
       options: {
+        agents: { type: "string" },
         "behind-cloud-firewall": { default: false, type: "boolean" },
         "dry-run": { default: false, type: "boolean" },
         "private-ip": { type: "string" },
@@ -155,11 +172,13 @@ export function parseOptions(argv: string[]): Options {
     throw new UsageError("--voice-image must be an image reference");
   }
   const domain = values["turn-domain"];
+  const { agents } = values;
   return {
     behindCloudFirewall: values["behind-cloud-firewall"],
     dryRun: values["dry-run"],
     root: values.root ?? defaultRoot(),
     slug: checkSlug(slug),
+    ...(agents === undefined ? {} : { agentsUrl: agentsUrlIn(agents) }),
     ...(values["private-ip"] === undefined
       ? {}
       : { privateIp: values["private-ip"] }),
@@ -172,6 +191,10 @@ export function parseOptions(argv: string[]): Options {
 }
 
 export interface Files {
+  // agents.env: the keys of who hears and who speaks. The operator writes it.
+  agents: string;
+  // bridge.env: what the agents' program shows PopOS. Written once.
+  bridge: string;
   dir: string;
   // popos.env: what goes in PopOS's own server.env.
   popos: string;
@@ -183,6 +206,8 @@ export interface Files {
 export const filesOf = (root: string, slug: string): Files => {
   const dir = path.join(root, slug);
   return {
+    agents: path.join(dir, "agents.env"),
+    bridge: path.join(dir, "bridge.env"),
     dir,
     popos: path.join(dir, "popos.env"),
     secrets: path.join(dir, "secrets.env"),
@@ -201,7 +226,12 @@ const PORTS = {
 };
 type Ports = typeof PORTS;
 
+// What the operator may change in settings.env, beside the ports.
 const LIMITS: Env = {
+  POPOS_CALLS_AGENTS_CPUS: "2",
+  // Such as pt-BR. Empty: the one of each person's PopOS.
+  POPOS_CALLS_AGENTS_LANGUAGE: "",
+  POPOS_CALLS_AGENTS_MEMORY: "2g",
   // None: one that is reached cuts the sound. For a host shared with others.
   POPOS_CALLS_LIVEKIT_CPUS: "0",
   POPOS_CALLS_LIVEKIT_MEMORY: "4g",
@@ -275,6 +305,7 @@ const SECRETS = [
 const SETTINGS = [
   ...Object.keys(PORTS),
   ...Object.keys(LIMITS),
+  "POPOS_CALLS_AGENTS_URL",
   // The address that --behind-cloud-firewall was said of, and no other.
   "POPOS_CALLS_FIREWALLED_IP",
   "POPOS_CALLS_PRIVATE_IP",
@@ -306,6 +337,8 @@ const secretsText = (): string =>
     `POPOS_CALLS_VOICE_TOKEN=${randomBytes(32).toString("hex")}`,
     "",
   ].join("\n");
+
+const AGENTS_KEYS = Object.values(KEYS);
 
 const SETTINGS_HEAD = `# The settings of these calls, read by deploy/calls.yaml. No secrets here.
 # Change the ports, the memory or the processors and run ops/calls-host.ts again. It rewrites the rest.
@@ -444,6 +477,9 @@ export async function tryOut({ livekit, token, voice }: Reach): Promise<void> {
 }
 
 export interface Deps {
+  // Whether PopOS takes the token of the agents' program.
+  listens?: (url: string, token: string) => Promise<boolean>;
+  tryKeys?: (keys: ProviderKeys) => Promise<void>;
   addresses?: () => string[];
   certificateMs?: number;
   docker: Docker;
@@ -481,7 +517,7 @@ const again = (slug: string, { dir }: Files, more: string): string => {
 };
 
 const compose = (
-  { files, turnDomain }: Plan,
+  { agentsUrl, files, turnDomain }: Plan,
   ...services: string[]
 ): string[] => [
   "compose",
@@ -491,8 +527,14 @@ const compose = (
   files.settings,
   "--env-file",
   files.secrets,
+  ...(agentsUrl === ""
+    ? []
+    : ["--env-file", files.agents, "--env-file", files.bridge]),
   "--file",
   path.join(REPO, "deploy", "calls.yaml"),
+  ...(agentsUrl === ""
+    ? []
+    : ["--file", path.join(REPO, "deploy", "calls-agents.yaml")]),
   ...(turnDomain === ""
     ? []
     : ["--file", path.join(REPO, "deploy", "calls-turn.yaml")]),
@@ -550,6 +592,26 @@ async function turnAnswered(
   }
 }
 
+// Started after the rest too, for the same reason. Without its token, PopOS
+// offers no call with an agent, so it gets that only once this works.
+async function agentsAnswered(
+  slug: string,
+  plan: Plan,
+  { docker: run, tryKeys: attempt = tryKeys }: Deps
+): Promise<void> {
+  try {
+    await attempt(
+      keysIn(plan.files.agents, readNamed(plan.files.agents, AGENTS_KEYS))
+    );
+    await run(compose(plan, "agents"));
+  } catch (error) {
+    throw new Error(
+      `The calls work, but agents have no voice in them: ${message(error)}. If its program started, see why with: docker logs --tail 50 ${projectOf(slug)}-agents-1`,
+      { cause: error }
+    );
+  }
+}
+
 // The image by its content. One given with its digest can come from a registry,
 // but not on a dry run, which leaves nothing on the host.
 async function voiceImage(
@@ -577,6 +639,8 @@ async function voiceImage(
 }
 
 interface Plan {
+  // Empty: agents have no voice.
+  agentsUrl: string;
   files: Files;
   firewalled: string | undefined;
   image: string;
@@ -707,7 +771,7 @@ async function planOf(
   const ports = portsIn(settings);
   const turnDomain =
     options.turnDomain ??
-    turnDomainIn(settings.POPOS_CALLS_TURN_DOMAIN ?? NO_TURN);
+    turnDomainIn(settings.POPOS_CALLS_TURN_DOMAIN ?? NONE);
   if (turnDomain !== "") {
     if (Object.values(ports).includes("443")) {
       throw new Error("--turn-domain needs port 443 for itself");
@@ -726,11 +790,20 @@ async function planOf(
       deps
     );
   }
+  const agentsUrl =
+    options.agentsUrl ?? agentsUrlIn(settings.POPOS_CALLS_AGENTS_URL ?? NONE);
+  if (agentsUrl !== "") {
+    keysIn(files.agents, readNamed(files.agents, AGENTS_KEYS));
+    if (existsSync(files.bridge)) {
+      bridgeTokenIn(files.bridge, readNamed(files.bridge, [BRIDGE]));
+    }
+  }
   const image = await voiceImage(run, ref, options.dryRun);
   // After what takes long: whoever else starts these is seen as late as it can be.
   await checkMade(options.slug, files, run);
   const worked = settings.POPOS_CALLS_VOICE_IMAGE_WORKED;
   return {
+    agentsUrl,
     files,
     firewalled,
     image,
@@ -744,9 +817,11 @@ async function planOf(
 
 const sayPlan = (
   slug: string,
-  { files, image, ports, privateIp, publicIp, turnDomain, worked }: Plan,
+  plan: Plan,
   say: (line: string) => void
 ): void => {
+  const { agentsUrl, files, image, ports, privateIp, publicIp } = plan;
+  const { turnDomain, worked } = plan;
   say(
     `Calls of ${slug} (${existsSync(files.secrets) ? "already here" : "new"})`
   );
@@ -769,6 +844,11 @@ const sayPlan = (
   say(
     `  voice       ${image}${worked === undefined ? "" : ` (the last that worked is ${worked})`}`
   );
+  if (agentsUrl !== "") {
+    say(
+      `  agents      have a voice: what people say to them goes to Deepgram, what they answer to ElevenLabs, and both to PopOS at ${agentsUrl}`
+    );
+  }
   say(`  files       ${files.dir}`);
 };
 
@@ -810,6 +890,25 @@ async function start(slug: string, plan: Plan, deps: Deps): Promise<Reach> {
   return reach;
 }
 
+// Agents with a voice. `given`: what PopOS was given for the calls alone.
+async function giveVoice(
+  slug: string,
+  plan: Plan,
+  deps: Deps,
+  given: string
+): Promise<void> {
+  await agentsAnswered(slug, plan, deps);
+  const { agentsUrl, files } = plan;
+  const token = bridgeTokenIn(files.bridge, readNamed(files.bridge, [BRIDGE]));
+  writeFile(files.popos, `${given}TUCANO_VOICE_BRIDGE_TOKEN='${token}'\n`);
+  const { listens = poposListens, say } = deps;
+  say(
+    (await listens(agentsUrl, token))
+      ? `Agents have a voice, and PopOS answers their program at ${agentsUrl}`
+      : `The agents' program is ready, but PopOS doesn't take its token at ${agentsUrl} yet. Give it the new line of ${files.popos}, TUCANO_VOICE_BRIDGE_TOKEN, and run this again to check`
+  );
+}
+
 async function bringUp(options: Options, deps: Deps): Promise<void> {
   const { slug } = options;
   const { say } = deps;
@@ -825,10 +924,18 @@ async function bringUp(options: Options, deps: Deps): Promise<void> {
 
   privateDir(files.dir);
   // A run that was killed leaves what it was writing, secrets and all.
-  for (const file of [files.secrets, files.settings, files.popos]) {
+  for (const file of [
+    files.secrets,
+    files.settings,
+    files.popos,
+    files.bridge,
+  ]) {
     dropHalf(file);
   }
   writeOnce(files.secrets, secretsText);
+  if (plan.agentsUrl !== "") {
+    writeOnce(files.bridge, bridgeText);
+  }
   const settings = readEnv(files.settings);
   const before = existsSync(files.settings)
     ? readFileSync(files.settings, "utf-8")
@@ -839,6 +946,7 @@ async function bringUp(options: Options, deps: Deps): Promise<void> {
       Object.entries(settings).filter(([name]) => Object.hasOwn(LIMITS, name))
     ),
     ...plan.ports,
+    POPOS_CALLS_AGENTS_URL: plan.agentsUrl,
     POPOS_CALLS_PRIVATE_IP: plan.privateIp,
     POPOS_CALLS_PUBLIC_IP: plan.publicIp,
     POPOS_CALLS_SLUG: slug,
@@ -864,25 +972,42 @@ async function bringUp(options: Options, deps: Deps): Promise<void> {
     "LiveKit and the voice service answer: a room was made and closed, and the credential of whoever was taken out was refused"
   );
 
-  writeFile(
-    files.popos,
-    `# For PopOS's server.env. It holds the voice service's token: move it by a private way and delete the copies.
+  const given = `# For PopOS's server.env. It holds the voice service's token: move it by a private way and delete the copies.
 TUCANO_VOICE_URL='${reach.voice}'
 TUCANO_VOICE_TOKEN='${reach.token}'
 TUCANO_LIVEKIT_URL='${reach.livekit}'
-`
-  );
+`;
+  writeFile(files.popos, given);
   say(
     `What PopOS needs is in ${files.popos}. Add its lines to the installation's server.env and run new-client there again`
   );
   say(
     `Browsers have to reach ${plan.publicIp} on ${plan.ports.POPOS_CALLS_TCP_PORT}/tcp and ${plan.ports.POPOS_CALLS_UDP_PORT}/udp. That was not tried from here`
   );
+  // Neither needs the other, so both are tried, and what failed is said at the end.
+  const failed: unknown[] = [];
+  const attempt = async (part: () => Promise<void>): Promise<void> => {
+    try {
+      await part();
+    } catch (error) {
+      failed.push(error);
+    }
+  };
+  if (plan.agentsUrl !== "") {
+    await attempt(async () => {
+      await giveVoice(slug, plan, deps, given);
+    });
+  }
   if (plan.turnDomain !== "") {
-    await turnAnswered(slug, plan, deps);
-    say(
-      `Port 443 answers as ${plan.turnDomain}, with a certificate of its own. Whether the internet reaches it was not tried from here`
-    );
+    await attempt(async () => {
+      await turnAnswered(slug, plan, deps);
+      say(
+        `Port 443 answers as ${plan.turnDomain}, with a certificate of its own. Whether the internet reaches it was not tried from here`
+      );
+    });
+  }
+  if (failed.length > 0) {
+    throw new AggregateError(failed, failed.map(message).join("\n"));
   }
 }
 

@@ -78,7 +78,16 @@ const eva: Person = {
   name: "Eva",
   role: "member",
 };
-const PEOPLE = new Map([owner, member, caio, dora, eva].map((p) => [p.id, p]));
+// Someone the database doesn't have any more.
+const removed: Person = {
+  about: "",
+  id: "person-gone",
+  name: "Gil",
+  role: "member",
+};
+const PEOPLE = new Map(
+  [owner, member, caio, dora, eva, removed].map((p) => [p.id, p])
+);
 const MB = 1024 * 1024;
 const PAGE = "Mozilla/5.0";
 // A phone app's line: its answers go as they are, with no compression.
@@ -500,6 +509,43 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
     }, 180_000);
 
+    it("reads a file while one person's sleeping line holds more than the readers' limit", async () => {
+      // Eva's line holds more than 10 MB, and counts for her share: 8 MB.
+      const s = await server({
+        atOnce: 1,
+        room: {
+          readerWaitMs: 2000,
+          readersAloneBelowBytes: 1024 * MB,
+          readersBelowBytes: 10 * MB,
+          softBytes: 64 * MB,
+        },
+      });
+      await s.sleeper(eva);
+      const page = await s.page(dora, true);
+      await page.call<Snapshot>("snapshot", {});
+      // No reader is built beside the tests, so there is no text: it was
+      // started, which is what the room lets it.
+      await expect(s.read()).resolves.toBe("");
+    }, 180_000);
+
+    it("reads no file while a sleeping line holds more than even a reader alone has room for", async () => {
+      const s = await server({
+        atOnce: 1,
+        room: {
+          readerWaitMs: 1000,
+          readersAloneBelowBytes: 12 * MB,
+          readersBelowBytes: 10 * MB,
+          softBytes: 64 * MB,
+        },
+      });
+      await s.sleeper(eva);
+      const page = await s.page(dora, true);
+      await page.call<Snapshot>("snapshot", {});
+      await expect(s.read()).rejects.toThrow(
+        L("core.postgresDocuments.readersBusy")
+      );
+    }, 180_000);
+
     it("gives a reading one of the turns the openings take", async () => {
       // Eva's opening stays with the server, over the hard limit: nobody's
       // turn comes, a reading's neither, though the readers' own limit is far.
@@ -604,6 +650,55 @@ process.once("disconnect", () => process.exit());`
         answered.mockRestore();
       }
     }, 180_000);
+
+    it("makes one call more wait while as many run on its line as it has room for, and no other line's", async () => {
+      const over = new Map<string, () => void>();
+      const asked: string[] = [];
+      const answered = vi
+        .spyOn(
+          // oxlint-disable-next-line no-unsafe-type-assertion -- as above
+          PostgresChatPages.prototype as unknown as {
+            answer: (who: Person, method: string) => Promise<unknown>;
+          },
+          "answer"
+        )
+        .mockImplementation(async (_who, method) => {
+          asked.push(method);
+          // oxlint-disable-next-line promise/avoid-new -- the test says when each call is answered
+          await new Promise<void>((resolve) => {
+            over.set(method, resolve);
+          });
+          return method;
+        });
+      try {
+        // Nothing is unsent: only what the running calls may answer counts.
+        const s = await server({ room: { callBytes: MB, lineBytes: 2 * MB } });
+        const page = await s.page(dora, true);
+        const other = await s.page(dora, true);
+        const first = page.call("first");
+        const second = page.call("second");
+        await waitFor("two calls to run", () => asked.length === 2);
+        const third = page.call("third");
+        const elsewhere = other.call("elsewhere");
+        await waitFor("the other line's call", () =>
+          asked.includes("elsewhere")
+        );
+        await wait(500);
+        expect(asked).not.toContain("third");
+
+        over.get("first")?.();
+        await expect(first).resolves.toBe("first");
+        await waitFor("the call that waited", () => asked.includes("third"));
+        for (const method of ["second", "third", "elsewhere"]) {
+          over.get(method)?.();
+        }
+        await expect(
+          Promise.all([second, third, elsewhere])
+        ).resolves.toStrictEqual(["second", "third", "elsewhere"]);
+      } finally {
+        answered.mockRestore();
+      }
+    }, 60_000);
 
     it("never answers a call that waited when its line closes", async () => {
       const answered = vi.spyOn(
@@ -941,6 +1036,27 @@ process.once("disconnect", () => process.exit());`
       await open();
       const opening = await asked;
       expect(opening.you).toBe(member.id);
+    }, 60_000);
+
+    it("marks an opening that failed in a way that may pass, and no refusal", async () => {
+      const s = await server();
+      const open = await hold();
+      const line = await s.line(owner);
+      await line.ask();
+      await reads(1);
+      await sql.query(`SELECT pg_cancel_backend(l.pid) ${WAITING}`);
+      const again = L("server.postgresChat.couldntAnswerTryAgain");
+      await waitFor("the failure", () => line.heard().includes(again));
+      expect(line.heard()).toContain(
+        `data: {"id":1,"error":"${again}","passing":true}\n\n`
+      );
+
+      const refused = await s.line(removed);
+      await refused.ask();
+      const no = L("core.people.thatPersonIsNoLongerHere");
+      await waitFor("the refusal", () => refused.heard().includes(no));
+      expect(refused.heard()).toContain(`data: {"id":1,"error":"${no}"}\n\n`);
+      await open();
     }, 60_000);
 
     it("lets the next page in when an opening keeps its turn too long", async () => {

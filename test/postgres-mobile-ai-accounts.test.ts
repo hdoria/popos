@@ -29,7 +29,8 @@ import {
   unconfined,
 } from "./helpers/fake-claude";
 import type { FakeClaude } from "./helpers/fake-claude";
-import { phoneCore } from "./helpers/phone-core";
+import { phoneApp } from "./helpers/phone-app";
+import type { PhoneApp, PhoneLink } from "./helpers/phone-app";
 import {
   cleanProof,
   FIXTURE,
@@ -38,50 +39,6 @@ import {
   revocationsOf,
   startInstallation,
 } from "./helpers/postgres-proof";
-
-// What the test uses of the app's core, whose types don't reach the root.
-interface PhoneLink {
-  call: (method: string, params?: unknown, type?: unknown) => Promise<unknown>;
-  incoming: (hear: (incoming: unknown) => void) => () => void;
-}
-interface Here {
-  accounts: { id: string; name: string; state: string }[];
-}
-interface Phone {
-  AiHere: { installation: unknown; own: unknown };
-  Link: new (
-    origin: string,
-    token: string,
-    pin: null,
-    opening: undefined,
-    http: unknown
-  ) => PhoneLink;
-  SignInDesk: new (line: {
-    request: (method: string, params: unknown) => Promise<unknown>;
-  }) => {
-    connect: (provider: string, base: string) => Promise<void>;
-    finish: (code: string) => Promise<void>;
-    leave: () => Promise<void>;
-    name: string;
-    step: { kind: string; url?: string; why?: string };
-  };
-  fetchHttp: unknown;
-}
-
-const isPhone = (core: object): core is Phone =>
-  ["AiHere", "Link", "SignInDesk", "fetchHttp"].every((name) => name in core);
-const fromPhone = async (): Promise<Phone> => {
-  const core = await phoneCore([
-    "AiAccounts.ts",
-    "Http.ts",
-    "Link.ts",
-    "SignInDesk.ts",
-  ]);
-  if (!isPhone(core)) {
-    throw new Error("The app's core has other names now");
-  }
-  return core;
-};
 
 const { member, owner } = FIXTURE;
 const PEOPLE = new Map<string, Person>([
@@ -94,7 +51,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   () => {
     let root = "";
     let origin = "";
-    let phone: Phone;
+    let phone: PhoneApp;
     let claude: FakeClaude;
     const ends: (() => unknown)[] = [];
 
@@ -139,12 +96,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     const listed = async (link: PhoneLink): Promise<string[]> => {
       const here = await link.call("aiSettings", phone.AiHere.installation);
-      // oxlint-disable-next-line no-unsafe-type-assertion -- the app's own decoder made it
-      return (here as Here).accounts.map((a) => `${a.name}: ${a.state}`);
+      return here.accounts.map((a) => `${a.name}: ${a.state}`);
     };
 
     beforeAll(async () => {
-      phone = await fromPhone();
+      phone = await phoneApp();
       root = path.join(mkdtempSync(path.join(tmpdir(), "pg-phone-")), "proof");
       mkdirSync(root);
       await prepareProof(root);

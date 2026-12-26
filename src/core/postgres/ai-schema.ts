@@ -142,6 +142,7 @@ const USAGE_PURPOSES = [
   "document-catalogue",
   "agent-draft",
   "agent-choice",
+  "call-reply",
 ] as const;
 export type UsagePurpose = (typeof USAGE_PURPOSES)[number];
 export const aiUsage = pgTable(
