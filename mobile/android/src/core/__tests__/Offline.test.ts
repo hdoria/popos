@@ -1,10 +1,19 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { speakAs } from '../../app/Account'
 import { Links } from '../../app/Links'
 import { Offline, eraseOffline } from '../../app/Offline'
 import { Snapshot } from '../Models'
 
 const disk = vi.hoisted(() => new Map<string, string>())
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { multiRemove: async () => {}, setItem: async () => {} } }))
+const kept = vi.hoisted(() => new Map<string, string>())
+vi.mock('@react-native-async-storage/async-storage', () => ({
+  default: {
+    getItem: async (key: string) => kept.get(key) ?? null,
+    multiRemove: async (keys: string[]) => keys.forEach((key) => kept.delete(key)),
+    setItem: async (key: string, value: string) => void kept.set(key, value),
+  },
+}))
+vi.mock('../../ui/L10n', () => ({ L10n: {} }))
 vi.mock('expo-linking', () => ({}))
 vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
 vi.mock('expo-file-system', () => {
@@ -141,4 +150,13 @@ test('leaving a server takes the look of who was there, and not how dark this ph
   Links.setAppearance('oled')
   eraseOffline('one')
   expect([Links.appearance, Links.black]).toEqual(['system', true])
+})
+
+test('leaving a server takes the language of who was there, and not the one of another server', async () => {
+  const opensWith = (server: string) => new Promise((speak) => speakAs(server, undefined, speak))
+  speakAs('one', 'en', () => {})
+  speakAs('two', 'en', () => {})
+  expect([await opensWith('one'), await opensWith('two')]).toEqual(['en', 'en'])
+  eraseOffline('one')
+  expect([await opensWith('one'), await opensWith('two')]).toEqual([null, 'en'])
 })

@@ -14,7 +14,8 @@ import { Store } from '../Store'
  * The replies, the proposals, the inbox and the invites between the Store and the server: what goes up (each call and its
  * parameters) and what the news that comes down changes. The Link is the only thing invented.
  */
-const { line, Refused } = vi.hoisted(() => ({
+const { erased, line, Refused } = vi.hoisted(() => ({
+  erased: [] as string[],
   line: { call: (_method: string, _params: unknown): unknown => null, hear: (_: unknown): unknown => null },
   Refused: class {
     constructor(readonly why: string) {}
@@ -24,7 +25,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../Notifications', () => ({ Notifications: { liveServer: null, token: async () => null, watchToken: () => () => {} } }))
 vi.mock('../Offline', () => ({
-  eraseOffline: () => {},
+  eraseOffline: (id: string) => erased.push(id),
   Offline: class {
     pending = []
     chatPins = () => new Set<string>()
@@ -807,7 +808,9 @@ describe('the preferences', () => {
     expect([store.firstSetup, store.arrival]).not.toContain(null)
     const answers = held('setMyTheme')
     void store.setLook('dark', darkness)
+    erased.length = 0
     await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect(erased).toEqual(['s'])
     expect([store.theme, store.language, store.settings.workspaceName, store.arrival, store.firstSetup]).toEqual(['system', null, '', null, null])
     await answers[0]!(false)
     expect([store.theme, store.problem]).toEqual(['system', null])
@@ -1009,7 +1012,7 @@ describe("the agents' computers", () => {
     await store.computers.read()
   })
 
-  test('are read again when the server only says that they changed, and after each snapshot', async () => {
+  test('are read again when the server only says that they changed, after each snapshot and after a pause', async () => {
     expect([store.managesComputers, store.computers.allows('a')]).toEqual([true, true])
     said = () => view()
     await news({ type: 'agent_computers' })
@@ -1019,6 +1022,9 @@ describe("the agents' computers", () => {
     await store.reload()
     await settled()
     expect(asked('agentComputers')).toHaveLength(before + 1)
+    await news({ type: 'agents_paused', paused: true })
+    await settled()
+    expect(asked('agentComputers')).toHaveLength(before + 2)
   })
 
   test('a change says the agent and what, both ways, and a refusal goes to the banner', async () => {

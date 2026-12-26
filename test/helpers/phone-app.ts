@@ -128,14 +128,9 @@ const ENTRY = `export { AgentReply, Link, MemoryShelf, fetchHttp } from ${JSON.s
   export { Store } from ${JSON.stringify(path.join(SOURCE, "app/Store.ts"))}`;
 
 const isApp = (made: object): made is PhoneApp =>
-  [
-    "AgentReply",
-    "Link",
-    "MemoryShelf",
-    "Store",
-    "fetchHttp",
-    "newAgent",
-  ].every((name) => name in made);
+  ["AgentReply", "Link", "MemoryShelf", "Store", "fetchHttp", "newAgent"].every(
+    (name) => name in made
+  );
 
 export const phoneApp = async (): Promise<PhoneApp> => {
   const outDir = mkdtempSync(path.join(tmpdir(), "phone-app-"));
