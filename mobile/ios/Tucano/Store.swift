@@ -563,6 +563,8 @@ final class Store: PreferenceKeeper {
 
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
     func serves(_ need: String...) -> Bool { served.all(need) }
+    /// The wiki, the memory, the skills or the routines are on this Tucano: without them, nothing leads there.
+    func has(_ area: Served.Area) -> Bool { served.has(area) }
     /// May create agents and change them: the server says who, whatever their role.
     var managesAgents: Bool { agentAccess.manage && serves("createAgent", "updateAgent") }
     /// An AI service can write what a new agent does, from a few words.
@@ -681,7 +683,10 @@ final class Store: PreferenceKeeper {
         working.reduce(into: []) { ids, w in if w.conversationId == conversationId, !ids.contains(w.agentId) { ids.append(w.agentId) } }
     }
 
-    var upcomingRoutines: [Routine] { routines.filter { $0.enabled && $0.nextAt != nil }.sorted { ($0.nextAt ?? 0) < ($1.nextAt ?? 0) } }
+    var upcomingRoutines: [Routine] {
+        guard has(.routines) else { return [] }
+        return routines.filter { $0.enabled && $0.nextAt != nil }.sorted { ($0.nextAt ?? 0) < ($1.nextAt ?? 0) }
+    }
 
     func isWorking(_ agentId: String) -> Bool { working.contains { $0.agentId == agentId } }
 
@@ -1025,7 +1030,10 @@ final class Store: PreferenceKeeper {
 
     func wiki() async throws -> WikiIndex { try await link.call("wiki", as: WikiIndex.self) }
     func wikiPage(_ title: String) async throws -> WikiPage { try await link.call("wikiPage", ["title": .string(title)], as: WikiPage.self) }
-    func wikiSearch(_ q: String) async throws -> [WikiHit] { try await link.call("wikiSearch", ["q": .string(q)], as: [WikiHit].self) }
+    func wikiSearch(_ q: String) async throws -> [WikiHit] {
+        guard has(.wiki) else { return [] }
+        return try await link.call("wikiSearch", ["q": .string(q)], as: [WikiHit].self)
+    }
 
     var focusMessage: String?
     func openResult(_ m: Message) {

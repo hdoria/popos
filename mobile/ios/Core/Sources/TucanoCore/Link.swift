@@ -21,6 +21,7 @@ public actor Link {
     private var continuation: AsyncStream<Incoming>.Continuation?
     private var generation = 0 // which run() is the current one: an old one, cancelled, leaves the state alone
     private var snapshots: Set<Int> = [] // requests for a snapshot, whose answer is marked in the stream (.synced)
+    private var served: Served? // what the server answers, by the last state this line brought; nil: none came yet
 
     /// pin: the certificate's fingerprint, for a computer at home (Pin); nil for a server with a real certificate.
     public init(origin: URL, token: String, pin: String? = nil, opening: TimeInterval = Link.OPENING, answer: TimeInterval = Link.ANSWER) {
@@ -169,10 +170,15 @@ public actor Link {
             if event == "wait" { waitedAt = heard }
             guard let incoming = Incoming.parse(event: event, data: data) else { continue }
             switch incoming {
-            case .hello(let id): client = id
+            case .hello(let id):
+                client = id
+                served = nil // it may be another version by now
             case .response(let id, let result, let error):
                 if let c = waiting.removeValue(forKey: id) { error.map { c.resume(throwing: Failure.refused($0)) } ?? c.resume(returning: result) }
-                if snapshots.remove(id) != nil { continuation?.yield(.synced) }
+                if snapshots.remove(id) != nil {
+                    if error == nil { served = Served(snapshot: result) }
+                    continuation?.yield(.synced)
+                }
                 continue
             default: break
             }
@@ -239,6 +245,8 @@ public actor Link {
         if client == nil, params["shareFiles"] == .bool(true) { throw Failure.gone }
         for _ in 0..<50 where client == nil { try await Task.sleep(nanoseconds: 100_000_000) }
         guard let client else { throw Failure.offline }
+        // Not answered on this server: said here, without asking, as on the page (rpc.ts). Its state always is.
+        if method != "snapshot", served?.all([method]) == false { throw Failure.refused(String(localized: "Isso ainda não está disponível neste servidor.", bundle: .main)) }
         seq += 1
         let id = seq
         var req = URLRequest(url: URL(string: "rpc?c=\(client)", relativeTo: origin.appendingPathComponent(""))!)

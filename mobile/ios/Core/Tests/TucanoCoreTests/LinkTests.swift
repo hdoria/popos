@@ -194,6 +194,44 @@ struct LinkTests {
         await link.stop()
     }
 
+    /// A call, answered with this once it reached the server.
+    private func answered(_ link: Link, _ server: Talking, _ method: String, _ result: String) async throws -> JSON? {
+        let before = server.asked
+        let call = Task { try await link.call(method) }
+        for _ in 0..<500 where server.asked == before { try await Task.sleep(nanoseconds: 10_000_000) }
+        server.push("data: {\"id\":\(before + 1),\"result\":\(result)}\n\n")
+        return try await call.value
+    }
+
+    @Test("what the server's last state doesn't list is refused here, without asking")
+    func notListed() async throws {
+        let server = try Talking()
+        defer { server.stop() }
+        let (link, reader) = try await opened(server)
+        let refused = Link.Failure.refused("Isso ainda não está disponível neste servidor.")
+        // Nothing is known before the first state: the server itself says.
+        #expect(try await answered(link, server, "saveSkill", "true") == .bool(true))
+        _ = try await answered(link, server, "snapshot", #"{"postgres":{"methods":["wiki"]}}"#)
+        #expect(try await answered(link, server, "wiki", "true") == .bool(true))
+        #expect(await failure(Task { try await link.call("saveSkill") }) == refused)
+        #expect(server.asked == 3)
+
+        // The list changed, and so does what goes. The state itself is always asked for.
+        _ = try await answered(link, server, "snapshot", #"{"postgres":{"methods":["saveSkill"]}}"#)
+        #expect(try await answered(link, server, "saveSkill", "true") == .bool(true))
+        #expect(await failure(Task { try await link.call("wiki") }) == refused)
+        _ = try await answered(link, server, "snapshot", "{}")
+        #expect(try await answered(link, server, "wiki", "true") == .bool(true))
+        #expect(await failure(Task { try await link.call("agentMemories") }) == refused)
+        #expect(server.asked == 7)
+
+        // A new line may lead to another version: what the last one listed is not held against it.
+        await link.reconnect()
+        #expect(try await answered(link, server, "agentMemories", "true") == .bool(true))
+        reader.cancel()
+        await link.stop()
+    }
+
     @Test("an answer nothing says is on its way is given up, though the line is alive")
     func noAnswer() async throws {
         let server = try Talking()

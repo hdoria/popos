@@ -2,6 +2,7 @@ import { type Http, type HttpBody, type HttpStream, Http as HttpDefault, queryCo
 import { CancellationError, delay, L } from './L'
 import { type DecodableLike, type JSON, at, decoder, encodeJSON, obj, parseJSON, plain } from './Models'
 import { Pin } from './Pin'
+import { Served } from './Served'
 import { Incoming, Request, SSEParser } from './Wire'
 
 /**
@@ -59,6 +60,8 @@ export class Link {
   private generation = 0
   /** Requests for a snapshot, whose answer is marked in the stream (Synced). */
   private readonly snapshots = new Set<number>()
+  /** What the server answers, by the last state this line brought. Null: none came yet. */
+  private served: Served | null = null
   private readonly base: string
   private readonly given: Http | null
 
@@ -267,6 +270,7 @@ export class Link {
       switch (incoming.kind) {
         case 'hello':
           this.client = incoming.client
+          this.served = null // it may be another version by now
           this.channel?.trySend(incoming)
           break
         case 'response': {
@@ -276,7 +280,10 @@ export class Link {
             if (incoming.error !== null) d.reject(new Link.Failure.Refused(incoming.error))
             else d.resolve(incoming.result)
           }
-          if (this.snapshots.delete(incoming.id)) this.channel?.trySend({ kind: 'synced' })
+          if (this.snapshots.delete(incoming.id)) {
+            if (incoming.error === null) this.served = Served.of(incoming.result)
+            this.channel?.trySend({ kind: 'synced' })
+          }
           break
         }
         default:
@@ -365,6 +372,8 @@ export class Link {
     const answer = new Deferred<JSON | null>()
     const client = this.client
     if (client === null) throw new Link.Failure.Offline()
+    // Not answered on this server: said here, without asking, as on the page (rpc.ts). Its state always is.
+    if (method !== 'snapshot' && this.served?.all(method) === false) throw new Link.Failure.Refused(L.t('Isso ainda não está disponível neste servidor.'))
     this.seq += 1
     const id = this.seq
     if (method === 'snapshot') this.snapshots.add(id)
