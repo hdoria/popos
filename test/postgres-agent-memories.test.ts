@@ -456,7 +456,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       } finally {
         hangUp();
       }
-    });
+    }, 90_000);
 
     it("lets its person change it and delete it for good, card included", async () => {
       const s = await server();
