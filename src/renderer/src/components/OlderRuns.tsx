@@ -18,7 +18,7 @@ export const OlderRuns = ({ from }: { from: number }): ReactNode => {
     <p className="note note--error rt-older" role="alert">
       {L("ui.routines.couldntLoadTheEarlierRuns")}{" "}
       <button className="text-btn" onClick={retry} type="button">
-        {L("ui.peopleRoles.tryAgain")}
+        {L("ui.conversation.tryAgain")}
       </button>
     </p>
   ) : null;
