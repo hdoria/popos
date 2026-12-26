@@ -2,7 +2,7 @@
 // or changed here, it counts once the code sent to it is typed on this same
 // page. And the notice on my other devices when it changed.
 import { useCallback, useEffect, useState } from "react";
-import type { ReactNode } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 
 import { ASKED_EMAIL } from "../../../shared/asked-email";
 import { L, locale } from "../../../shared/lang";
@@ -195,12 +195,15 @@ function CodeForm({
 
 function AddressForm({
   busy,
+  email,
   onEmail,
+  onType,
 }: {
   busy: boolean;
+  email: string;
   onEmail: (email: string) => void;
+  onType: (email: string) => void;
 }): ReactNode {
-  const [email, setEmail] = useState("");
   const submit = (event: { preventDefault: () => void }): void => {
     event.preventDefault();
     onEmail(email);
@@ -217,7 +220,7 @@ function AddressForm({
           maxLength={254}
           value={email}
           onChange={(event) => {
-            setEmail(event.target.value);
+            onType(event.target.value);
           }}
         />
       </label>
@@ -288,21 +291,21 @@ function useDone(
   mine: MyEmail | undefined,
   shown: number
 ): {
-  // Both leave the form alone once another address was written in it.
+  // The form where this address was asked for, and no other.
   closes: (email: string) => void;
-  opens: (email: string) => void;
   error: string;
   left: number | undefined;
   loses: (what: Lost) => void;
   say: (words: string) => void;
   setLeft: (left: number | undefined) => void;
-  setWriting: (email: string) => void;
+  setWriting: Dispatch<SetStateAction<string | undefined>>;
   writing: string | undefined;
 } {
   // The code that is over here, or left to type another address: a read that
   // comes late may still have it.
   const [left, setLeft] = useState<number>();
-  // The last address asked for in the form that was opened, "" before it.
+  // The address asked for in the form that is open, "" before it: only its code
+  // takes the place of the form.
   const [writing, setWriting] = useState<string>();
   // What was answered: no read changes it.
   const [answered, setAnswered] = useState("");
@@ -311,9 +314,6 @@ function useDone(
   const closes = (email: string): void => {
     setWriting((now) => (now === email ? undefined : now));
   };
-  const opens = (email: string): void => {
-    setWriting((now) => (now === undefined || now === email ? "" : now));
-  };
   if (
     mine !== undefined &&
     lost !== undefined &&
@@ -321,10 +321,13 @@ function useDone(
     lost.there(mine)
   ) {
     // One that began later came, also with the same code asked for again. A code
-    // left since then stays left.
+    // left since then stays left, and the form to ask for another stays open.
+    const still = left === lost.left ? undefined : left;
     setLost(undefined);
-    setLeft((now) => (now === lost.left ? undefined : now));
-    closes(lost.email);
+    setLeft(still);
+    if (still === undefined || mine.pending?.resendAt !== still) {
+      closes(lost.email);
+    }
   }
   return {
     closes,
@@ -336,7 +339,6 @@ function useDone(
         last !== undefined && last.nth > what.nth ? last : { ...what, left }
       );
     },
-    opens,
     say: (words) => {
       setAnswered(words);
       // Said no more, and what a newer read brings of its code still to come.
@@ -359,18 +361,11 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
     said,
     shown,
   } = useReadAgain(askMine, rev);
-  const {
-    closes,
-    error,
-    left,
-    loses,
-    opens,
-    say,
-    setLeft,
-    setWriting,
-    writing,
-  } = useDone(mine, shown);
+  const { closes, error, left, loses, say, setLeft, setWriting, writing } =
+    useDone(mine, shown);
   const [busy, setBusy] = useState(false);
+  // What is in the form, also while a code has its place.
+  const [typed, setTyped] = useState("");
   const failed = said ? retry : undefined;
   if (!mine) {
     return failed === undefined ? null : (
@@ -380,8 +375,6 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
     );
   }
   const { pending: waiting, ...confirmed } = mine;
-  // The form keeps its place over a code for another address than the one asked
-  // for in it: what is typed there would go with it.
   const pending =
     waiting?.resendAt === left || (writing ?? waiting?.email) !== waiting?.email
       ? undefined
@@ -393,10 +386,18 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
       keepAsked(personId, email, 0);
     }
   };
+  // The form opens again without the address already asked for, and with one
+  // still being typed when a code took its place.
+  const forgets = (email: string): void => {
+    setTyped((now) => (signInEmail(now) === email ? "" : now));
+  };
   // Said, and read again by itself, since no news may come of it. The address
-  // was asked for here all the same: its code may be on its way.
+  // was asked for here all the same: its code may be on its way. One whose code
+  // may have counted comes first: that one is the change to know as made here.
   const waitsFor = (what: Lost): void => {
-    keepTyped(what.email);
+    if (askedHere(personId).until === 0) {
+      keepTyped(what.email);
+    }
     loses(what);
     readAfter(what.nth);
   };
@@ -411,7 +412,9 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
     } catch (error_) {
       const words = message(error_);
       if (error_ instanceof NoAnswer) {
-        // Done or not, only a read that begins from here on tells.
+        // Done or not, only a read that begins from here on tells. Said over
+        // what something done meanwhile was answered.
+        say("");
         waitsFor({ ...what, nth: reading().nth, words });
       } else {
         say(words);
@@ -419,22 +422,30 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
     }
     setBusy(false);
   };
-  const ask = async (typed: string): Promise<void> => {
+  const ask = async (asking: string): Promise<void> => {
     // As the server writes it. What it wouldn't take, it refuses.
-    const email = signInEmail(typed) ?? "";
+    const email = signInEmail(asking) ?? "";
     if (pending === undefined) {
       setWriting(email);
     }
-    const codeBut =
-      (last?: number): Lost["there"] =>
-      (now) =>
-        (now.pending?.email === email && now.pending.resendAt !== last) ||
-        (now.email === email && confirmed.email !== email);
-    const { resendAt = 0 } = waiting ?? {};
-    // One too new to be sent again is itself the answer.
-    const there = codeBut(resendAt > Date.now() ? undefined : resendAt);
+    // Its code, or the address as mine: neither as it was before, unless the
+    // server answered that it was asked for.
+    const isThere =
+      (before?: {
+        email: string | undefined;
+        resendAt: number | undefined;
+      }): Lost["there"] =>
+      ({ email: now, pending: code }) =>
+        (code?.email === email && code.resendAt !== before?.resendAt) ||
+        (now === email && now !== before?.email);
+    // A code too new to be sent again is itself the answer.
+    const old = waiting !== undefined && waiting.resendAt <= Date.now();
+    const there = isThere({
+      email: confirmed.email,
+      resendAt: old ? waiting.resendAt : undefined,
+    });
     await during({ email, there }, async () => {
-      const asked = await call("askMyEmail", { email: typed });
+      const asked = await call("askMyEmail", { email: asking });
       if ("retryAt" in asked) {
         const minutes = minutesTo(asked.retryAt);
         say(L("shared.signIn.limited", { minutes }));
@@ -455,7 +466,7 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
             throw error_;
           }
           const words = message(error_);
-          waitsFor({ email, nth, there: codeBut(), words });
+          waitsFor({ email, nth, there: isThere(), words });
         }
       }
     });
@@ -484,7 +495,9 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
       if (done.status !== "wrong" || done.left === 0) {
         // The code is over. How the address stands, only a read says.
         setLeft(waiting?.resendAt);
-        opens(to);
+        forgets(to);
+        // Another code for it may be on its way, or another address asked for.
+        setWriting((now) => now ?? to);
       }
     });
   };
@@ -500,7 +513,8 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
           pending !== undefined || typesAddress
             ? undefined
             : () => {
-                opens("");
+                setTyped("");
+                setWriting("");
               }
         }
       />
@@ -517,7 +531,8 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
           onOther={() => {
             say("");
             setLeft(pending.resendAt);
-            opens(pending.email);
+            forgets(pending.email);
+            setWriting("");
           }}
         />
       )}
@@ -531,9 +546,11 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
       {typesAddress && (
         <AddressForm
           busy={busy}
+          email={typed}
           onEmail={(email) => {
             void ask(email);
           }}
+          onType={setTyped}
         />
       )}
       {error !== "" && (
