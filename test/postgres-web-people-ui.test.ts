@@ -522,6 +522,8 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
         await card(page, 'Seu acesso').waitFor()
         await showsPicture(page)
       }
+      // The other two open by themselves too. One that doesn't is said here, not at the next look at it.
+      await Promise.all([adminPage, phone].map(async (page) => { await card(page, 'Seu acesso').waitFor() }))
     })
     expect(await theme(owner)).toBe('dark')
     expect(await theme(member)).toBe('light')
@@ -691,4 +693,30 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(ownerWatch.failed).toEqual([])
     await ctx.close()
   }, 120_000)
+
+  it('opens again by itself, with no error, when the network loses its first state', async () => {
+    const ctx = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1280, height: 860 }, serviceWorkers: 'block' })
+    const owner = await ctx.newPage()
+    owner.setDefaultTimeout(20_000)
+    const code = /\?code=(?<code>[\w-]+)/u.exec(cli('pair'))?.groups?.code ?? ''
+    await owner.goto(`${url()}/?code=${code}`)
+    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await owner.locator(FIELD).waitFor()
+
+    const ownerWatch = watch(owner)
+    let asked = 0
+    await ctx.route('**/rpc?*', async (route) => {
+      const first = route.request().postData()?.includes('"method":"snapshot"') === true
+      if (first) {
+        asked += 1
+      }
+      await (first && asked === 1 ? route.abort('connectionreset') : route.fallback())
+    })
+    await owner.reload()
+    await owner.locator(FIELD).waitFor()
+    expect(asked).toBe(2)
+    expect(ownerWatch.errors).toStrictEqual([])
+    expect(ownerWatch.failed).toStrictEqual([])
+    await ctx.close()
+  }, 60_000)
 })

@@ -2,12 +2,13 @@
 // its pages lost (test/helpers/lost-requests.ts). CI's log is public.
 import { describe, expect, it } from "vitest";
 
-import { lostRequest } from "./helpers/lost-requests";
+import { lostRequest, shownOn } from "./helpers/lost-requests";
 
-const line = (url: string, errorText?: string): string =>
+const line = (url: string, errorText?: string, body?: string): string =>
   lostRequest({
     failure: () => (errorText === undefined ? null : { errorText }),
-    method: () => "GET",
+    method: () => (body === undefined ? "GET" : "POST"),
+    postData: () => body ?? null,
     url: () => url,
   });
 
@@ -60,5 +61,49 @@ describe("a request a page lost", () => {
       "GET data:…: net::ERR_FAILED",
       "GET an address that can't be read: net::ERR_FAILED",
     ]);
+  });
+
+  it("says which call of the app it was, and nothing of what went with it", () => {
+    const rpc = "http://127.0.0.1:4000/rpc?c=1";
+    const lost = (body: string): string => line(rpc, "net::ERR_FAILED", body);
+    expect(
+      lost('{"id":1,"method":"openInvites","params":{"code":"fixture-secret"}}')
+    ).toBe("POST /rpc openInvites: net::ERR_FAILED");
+    for (const body of [
+      '{"method":"fixture-secret-0123"}',
+      '{"method":["fixture"]}',
+      "null",
+      "fixture-secret",
+    ]) {
+      expect(lost(body)).toBe("POST /rpc: net::ERR_FAILED");
+    }
+    expect(
+      line("http://127.0.0.1:4000/pair", "net::ERR_FAILED", '{"method":"a"}')
+    ).toBe("POST /pair: net::ERR_FAILED");
+  });
+});
+
+describe("what a page shows when its test fails", () => {
+  const url = "http://127.0.0.1:4000/?code=fixture-secret#/people";
+  const NO_ANSWER =
+    "O servidor não confirmou a operação. Confira a conversa antes de tentar de novo.";
+  const shown = (...texts: string[]): string =>
+    shownOn({ opening: false, texts, url });
+
+  it("tells an app that never started from one with nothing to say", () => {
+    expect(shownOn({ opening: true, texts: [], url })).toBe(
+      "/: the opening screen"
+    );
+    expect(shown()).toBe("/: no heading and no notice");
+  });
+
+  it("has the app's own words, and only those", () => {
+    expect(
+      shown("Quem saiu", NO_ANSWER, "Ana Ficticia", " Atividade\n", "a-secret")
+    ).toBe(`/: Quem saiu | ${NO_ANSWER} | … | Atividade | …`);
+  });
+
+  it("takes the app's sentence out of a notice that says more", () => {
+    expect(shown(`Ana Ficticia: ${NO_ANSWER}`)).toBe(`/: … ${NO_ANSWER}`);
   });
 });
