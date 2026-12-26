@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { State } from "../src/renderer/src/store";
 import { L, setLang } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
-import type { Method } from "../src/shared/rpc";
+import type { Method, Params, Result } from "../src/shared/rpc";
 import type { Agent, Settings, Skill } from "../src/shared/types";
 
 // Where the app's pages are drawn, to be measured in the browser as they come out.
@@ -36,30 +36,36 @@ Object.assign(globalThis, {
 });
 Object.assign(dom.window, { tucano: {} });
 vi.mock(import("open-bot-avatar/dom"), () => ({
-  mountAvatar: () => new Proxy({}, { get: () => vi.fn<() => void>() }),
+  mountAvatar: () => ({
+    destroy: vi.fn<() => void>(),
+    update: vi.fn<() => void>(),
+  }),
 }));
 
 // The wiki of a team whose repository is read-only: nothing has more at its top. The server never answers the rest.
-const WIKI = {
-  findings: 0,
-  git: { readOnly: true, state: "ok" },
-  graph: { edges: [], nodes: [] },
-  kinds: [],
-  log: [],
-  pages: ["person", "project", "topic"].map((kind) => ({
-    kind,
-    links: 0,
-    title: kind,
-  })),
-  pending: 0,
-  recent: [],
-  sources: 0,
+const ANSWERS: { [M in Method]?: Result<M> } = {
+  wiki: {
+    dir: "",
+    findings: 0,
+    git: { readOnly: true, state: "ok" },
+    graph: { edges: [], nodes: [] },
+    kinds: [],
+    log: [],
+    pages: [],
+    pending: 0,
+    recent: [],
+    server: true,
+    sources: 0,
+  },
 };
+const fakeCall = async <M extends Method>(
+  method: M,
+  ..._params: Params<M> extends undefined ? [] : [Params<M>]
+): Promise<Result<M>> =>
+  ANSWERS[method] ?? (await new Promise<never>(vi.fn<() => void>()));
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   ...(await original()),
-  call: vi.fn<(method: Method) => Promise<unknown>>(async (method) =>
-    method === "wiki" ? WIKI : await new Promise<never>(vi.fn<() => void>())
-  ),
+  call: fakeCall,
 }));
 let state: State;
 vi.mock(import("../src/renderer/src/store"), async (original) => ({
