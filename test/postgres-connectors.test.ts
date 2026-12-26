@@ -381,10 +381,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         refusal(s.connectors.finish(owner, { ...back, state: "made-up" }))
       ).resolves.toBe(unknown);
+      // The way back given twice at once, and again after: one trade, and the same yes to who started it.
+      const traded = fake.oauth.live.size;
+      const twice = [
+        s.connectors.finish(owner, back),
+        s.connectors.finish(owner, back),
+      ];
+      // Someone else in the middle of it hears nothing of how it goes.
+      const meanwhile = refusal(s.connectors.finish(admin, back));
+      await expect(Promise.all(twice)).resolves.toStrictEqual([
+        { name: "Tracker" },
+        { name: "Tracker" },
+      ]);
+      await expect(meanwhile).resolves.toBe(unknown);
       await expect(s.connectors.finish(owner, back)).resolves.toStrictEqual({
         name: "Tracker",
       });
-      await expect(refusal(s.connectors.finish(owner, back))).resolves.toBe(
+      expect(fake.oauth.live.size).toBe(traded + 1);
+      await expect(refusal(s.connectors.finish(admin, back))).resolves.toBe(
         unknown
       );
       await expect(s.connectors.list(owner)).resolves.toMatchObject({
@@ -398,6 +412,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(secret).toBeTruthy();
         expect(seen).not.toContain(secret);
       }
+
+      // Only for as long as a sign-in lasts.
+      vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ["Date"] });
+      await expect(refusal(s.connectors.finish(owner, back))).resolves.toBe(
+        unknown
+      );
+      vi.useRealTimers();
+    }, 60_000);
+
+    it("gives two calls for one refused sign-in the same no, and none a yes after", async () => {
+      const fake = await service({ auth: "oauth" });
+      const s = await server(fake);
+      const asked = { auth: "oauth", name: "Tracker", url: fake.url };
+      const back = await signInAt(
+        pageOf(await s.connectors.connect(owner, asked))
+      );
+      const bad = { ...back, code: "made-up" };
+      const [first, second] = await Promise.all([
+        refusal(s.connectors.finish(owner, bad)),
+        refusal(s.connectors.finish(owner, bad)),
+      ]);
+      expect(first).not.toBe("ok");
+      expect(second).toBe(first);
+      await expect(refusal(s.connectors.finish(owner, back))).resolves.toBe(
+        L("core.remote.signInUnknown")
+      );
     }, 60_000);
 
     it("connects nothing for a sign-in refused, late or of someone no longer an administrator", async () => {

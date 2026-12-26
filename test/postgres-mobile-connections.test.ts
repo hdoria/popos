@@ -228,12 +228,19 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
     await expect(member.finishSignIn(back, "pt-BR")).resolves.toMatchObject({
       kind: "refused",
     });
-    await expect(owner.finishSignIn(back, "pt-BR")).resolves.toStrictEqual({
-      kind: "connected",
-      name: "Linear",
+    // The link given twice at once, and again after its answer was lost.
+    const yes = { kind: "connected", name: "Linear" };
+    const finish = async () => await owner.finishSignIn(back, "pt-BR");
+    await expect(Promise.all([finish(), finish()])).resolves.toStrictEqual([
+      yes,
+      yes,
+    ]);
+    await expect(finish()).resolves.toStrictEqual(yes);
+    await expect(member.finishSignIn(back, "pt-BR")).resolves.toMatchObject({
+      kind: "refused",
     });
     const { list, signedIn } = await listed(owner);
-    expect(list.map((c) => c.name)).toContain("Linear");
+    expect(list.filter((c) => c.name.startsWith("Linear"))).toHaveLength(1);
     expect(signedIn).toContain(out.signIn);
   }, 60_000);
 
@@ -247,12 +254,17 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
       }
       return await owner.finishSignIn(back, "pt-BR");
     };
-    const no = async (state: string) => {
-      const query = new URLSearchParams({ error: "access_denied", state });
+    const no = async (state: string, more: Record<string, string> = {}) => {
+      const query = new URLSearchParams({
+        error: "access_denied",
+        state,
+        ...more,
+      });
       const answer = await fetch(`${server.url}/connectors/callback?${query}`, {
         headers: { accept: "text/html", "accept-language": "pt-BR" },
       });
-      return { html: await answer.text(), status: answer.status };
+      const { date: _, ...headers } = Object.fromEntries(answer.headers);
+      return { headers, html: await answer.text(), status: answer.status };
     };
     const [refused, other] = [await begin(), await begin()];
     const state = refused.searchParams.get("state") ?? "";
@@ -263,6 +275,8 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
     // A state that is nobody's gets the same words: the page tells no one which exist.
     await expect(no("made-up")).resolves.toStrictEqual(said);
     await expect(finish(refused)).resolves.toMatchObject({ kind: "refused" });
+    // With a code beside it there is something to finish with, and that sign-in goes on.
+    await no(other.searchParams.get("state") ?? "", { code: "c" });
     await expect(finish(other)).resolves.toMatchObject({ kind: "connected" });
     expect(server.log()).not.toContain(state);
   }, 60_000);
