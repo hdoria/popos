@@ -216,7 +216,7 @@ extension PreferenceKeeper {
         while let sending = next {
             var refused: String?
             do { try await write(sending) } catch {
-                if case Link.Failure.refused(let why) = error { refused = why } else { refused = "" }
+                if case Link.Failure.refused(let why, _) = error { refused = why } else { refused = "" }
             }
             // A state asked for before this answer may be from before the change.
             await reread()
@@ -238,7 +238,7 @@ extension PreferenceKeeper {
         do {
             try await write()
             return .saved
-        } catch Link.Failure.refused(let why) { return .refused(why) } catch {}
+        } catch Link.Failure.refused(let why, _) { return .refused(why) } catch {}
         guard access == preferences.access else { return .left }
         await reread() // it may be from before the change
         let reads = preferences.reads

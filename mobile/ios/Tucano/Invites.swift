@@ -6,7 +6,7 @@ import CoreImage.CIFilterBuiltins
 // Inviting someone, and the invites no one used yet, as the page does it
 // (src/renderer/src/components/PeopleRoles.tsx). The rules are in TucanoCore's Invites.swift.
 
-extension Refusal: InviteFailure {}
+extension Refusal: CodedFailure {}
 
 extension Store: ComputerLine {}
 extension Store: InviteLine {

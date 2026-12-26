@@ -34,9 +34,6 @@ struct LiveMoreTests {
         }
         let applied = try await link.call("wikiChanges", ["state": .string("applied")], as: [WikiChange].self)
         print("applied wiki changes: \(applied.count)")
-        if case .object(let e)? = snap.settings.raw["engines"] {
-            print("engines: " + e.compactMap { k, v in (try? v.decode(EngineStatus.self)).map { "\(k)=\($0.installed == true ? ($0.loggedIn == true ? "ok" : "no login") : "missing")" } }.sorted().joined(separator: " "))
-        }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("teste-app-ios-\(UUID().uuidString).txt")
         try Data("teste do app iOS\n".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }

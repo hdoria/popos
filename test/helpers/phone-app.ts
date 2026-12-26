@@ -316,9 +316,27 @@ export interface PhoneStore {
   theme: string;
 }
 
+/** The AI accounts connected, as one of the two readings brings them. */
+export interface PhoneAiHere {
+  accounts: { id: string; name: string; state: string }[];
+}
+
+/** A sign-in to a subscription, open on a phone. */
+export interface PhoneSignInDesk {
+  connect: (provider: string, base: string) => Promise<void>;
+  finish: (code: string) => Promise<void>;
+  leave: () => Promise<void>;
+  name: string;
+  step: { kind: string; url?: string; why?: string };
+}
+
 export interface PhoneApp {
   Agent: { decode: (json: unknown) => PhoneAgent };
   AgentReply: { list: (json: unknown) => PhoneReply[] };
+  AiHere: {
+    installation: PhoneDecoder<PhoneAiHere>;
+    own: PhoneDecoder<PhoneAiHere>;
+  };
   AgentReleases: new (
     server: { request: PhoneLink["call"] },
     changed: () => void
@@ -347,6 +365,9 @@ export interface PhoneApp {
     join: (origin: string, invite: string, name: string) => Promise<string>;
     redeem: (origin: string, code: string, name: string) => Promise<string>;
   };
+  SignInDesk: new (line: {
+    request: (method: string, params: object) => Promise<unknown>;
+  }) => PhoneSignInDesk;
   SignInReturn: { parse: (link: string) => object | null };
   SourcesShelf: new (store: PhoneStore, routine: object) => PhoneSourcesShelf;
   OpenSummary: { channel: (id: string, summary: object) => PhoneSummary };
@@ -406,6 +427,8 @@ const FROM = {
     "withWiki",
   ],
   "core/AgentRelease.ts": ["AgentReleases"],
+  "core/AiAccounts.ts": ["AiHere"],
+  "core/SignInDesk.ts": ["SignInDesk"],
   "core/index.ts": [
     "Agent",
     "AgentReply",

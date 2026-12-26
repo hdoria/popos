@@ -9,6 +9,9 @@ import Observation
 /// What it throws. `offline`: the answer never came, and the thing may have been done.
 public protocol InviteFailure: Error { var offline: Bool { get } }
 
+/// Which refusal it was, when the app does something about it.
+public protocol CodedFailure: InviteFailure { var code: String? { get } }
+
 /// The server's no: what was asked wasn't done. Anything else (no answer, or one that can't be read) leaves it in doubt.
 func refused(_ e: any Error) -> Bool { (e as? any InviteFailure)?.offline == false }
 

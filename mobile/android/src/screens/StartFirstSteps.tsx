@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, AppState, LayoutAnimation, Linking, Platform, Pressable, Text, View } from 'react-native';
 import * as Application from 'expo-application';
 import * as N from 'expo-notifications';
-import { bool, obj } from '../core/Models';
 import { Route } from '../app/Nav';
 import { Notifications } from '../app/Notifications';
 import { type Store, useStore } from '../app/Store';
@@ -11,7 +10,6 @@ import { Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
 import { body, display, useTheme } from '../ui/Theme';
-import { advancedSections } from './Advanced';
 import { startsInvites } from './Invites';
 import { FirstAgentBack, FirstAgentFlow } from './StartFirstAgent';
 import { AnimatedVisibility, animate, pullUp } from './StartPieces';
@@ -66,11 +64,6 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
     return () => sub.remove();
   }, [recheck]);
 
-  // The AI is the person's own (not one that comes with the Tucano), on a server that says which harnesses it has.
-  const engines = obj(store.settings.raw.engines);
-  const needsAi = bool(store.settings.raw.managedLlm) !== true && engines != null;
-  // Some harness is signed in, so the agents have an AI to think with.
-  const aiConnected = engines == null || Object.values(engines).some((it) => bool(obj(it)?.loggedIn) === true);
   // Something I wrote in a conversation with the team (the Tuca's, where agents get made, doesn't count).
   const askedSomething = (() => {
     const tuca = new Set(store.conversations.filter((it) => !it.isChannel && store.agent(it.name)?.kind === 'tuca').map((it) => it.id));
@@ -81,7 +74,7 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
   const isDone = (s: FirstStep): boolean => {
     switch (s) {
       case 'ai':
-        return aiConnected;
+        return store.ai !== null && (store.ai.keys.length > 0 || store.ai.accounts.some((a) => a.signedInAt !== null));
       case 'agent':
         return store.team.length > 0;
       case 'task':
@@ -98,7 +91,7 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
   const go = (s: FirstStep) => {
     switch (s) {
       case 'ai':
-        store.go(Route.Advanced);
+        store.go(Route.AiAccounts);
         return;
       case 'agent':
         setMakingAgent(true);
@@ -139,11 +132,11 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
     }
   };
 
-  // What this Tucano can do. An older server has no one else to invite; one whose AI comes with it has nothing to connect.
+  // What this Tucano can do. An older server has no one else to invite.
   const offered = (s: FirstStep): boolean => {
     switch (s) {
       case 'ai':
-        return needsAi && advancedSections(store).ai;
+        return store.aiReach === 'installation' && store.ai !== null;
       case 'agent':
         return store.managesAgents;
       case 'task':
@@ -310,7 +303,7 @@ function title(s: FirstStep): string {
 function subtitle(s: FirstStep): string {
   switch (s) {
     case 'ai':
-      return t('Claude, ChatGPT, Gemini…: os agentes pensam com a assinatura que você já tem');
+      return t('Claude, ChatGPT, Grok ou uma chave de API: é por ela que os agentes respondem');
     case 'agent':
       return t('Você escolhe o que ele faz, a Tuca monta');
     case 'task':

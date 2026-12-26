@@ -275,7 +275,7 @@ export class Link {
           const d = this.waiting.get(incoming.id)
           if (d !== undefined) {
             this.waiting.delete(incoming.id)
-            if (incoming.error !== null) d.reject(new Link.Failure.Refused(incoming.error))
+            if (incoming.error !== null) d.reject(new Link.Failure.Refused(incoming.error, incoming.code ?? null))
             else d.resolve(incoming.result)
           }
           if (this.snapshots.delete(incoming.id)) this.channel?.trySend({ kind: 'synced' })
@@ -513,7 +513,8 @@ export namespace Link {
     }
 
     export class Refused extends Failure {
-      constructor(readonly why: string) {
+      /** `code`: which refusal it is, when the app does something about it. */
+      constructor(readonly why: string, readonly code: string | null = null) {
         super(why)
         this.name = 'Link.Failure.Refused'
       }

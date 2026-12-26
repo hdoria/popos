@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Pressable, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AdvancedScreen } from '../screens/Advanced'
+import { AiAccountScreen, AiAccountsScreen } from '../screens/AiAccounts'
 import { ComputersScreen } from '../screens/Computers'
 import { ApprovalsScreen } from '../screens/Approvals'
 import { ServerPage } from '../screens/Artifacts'
@@ -349,6 +350,8 @@ function Destination({ entry }: { entry: Entry }) {
     case 'usage': return <UsageScreen />
     case 'wikiReview': return <WikiReviewScreen />
     case 'advanced': return <AdvancedScreen />
+    case 'aiAccounts': return <AiAccountsScreen />
+    case 'aiAccount': return <AiAccountScreen id={route.id} />
     case 'people': return <PeopleScreen />
     case 'wikiSources': return <WikiSourcesScreen />
     case 'wikiSchema': return <WikiSchemaScreen />

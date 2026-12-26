@@ -25,6 +25,8 @@ export type Route =
   | { readonly kind: 'wikiSources' }
   | { readonly kind: 'wikiSchema' }
   | { readonly kind: 'advanced' }
+  | { readonly kind: 'aiAccounts' }
+  | { readonly kind: 'aiAccount'; readonly id: string }
   | { readonly kind: 'people' }
   | { readonly kind: 'computers' }
 
@@ -50,6 +52,8 @@ export const Route = {
   WikiSources: { kind: 'wikiSources' } as Route,
   WikiSchema: { kind: 'wikiSchema' } as Route,
   Advanced: { kind: 'advanced' } as Route,
+  AiAccounts: { kind: 'aiAccounts' } as Route,
+  AiAccount: (id: string): Route => ({ kind: 'aiAccount', id }),
   People: { kind: 'people' } as Route,
   Computers: { kind: 'computers' } as Route,
 

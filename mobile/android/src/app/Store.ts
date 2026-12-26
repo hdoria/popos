@@ -55,7 +55,8 @@ import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer,
 import type { MemoryShelf } from '../core/AgentMemories'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, newAgent } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
-import { type AiChoice, AiOptions } from '../core/AiOptions'
+import { AiHere, type AiReach, type Audience, type Subscription } from '../core/AiAccounts'
+import { type AiChoice, AiOptions, choiceKey, decodeChoice } from '../core/AiOptions'
 import {
   type Connection, type ConnectionLevel, Connections, ConnectionTool, type ConnectOutcome, type RefusedSignIn, type ServiceTarget,
   type SignInEnd, type SignInReturn, type Typed,
@@ -71,7 +72,8 @@ import type { Server } from './Servers'
 
 /** What the server answered when it said no, in its own words, for a form to show. */
 export class Refusal extends Error {
-  constructor(readonly why: string, readonly offline: boolean = false) {
+  /** `offline`: no answer came. `code`: which refusal it is, when the app does something about it. */
+  constructor(readonly why: string, readonly offline: boolean = false, readonly code: string | null = null) {
     super(why)
     this.name = 'Refusal'
   }
@@ -105,6 +107,9 @@ export function useLive(live: LiveText): string {
 }
 
 export type Phase = 'connecting' | 'live' | 'offline' | 'signedOut'
+
+/** What an agent answers through, as the count of who chose each account sees it. */
+const aiOf = (a: Agent | null): string => (a === null || a.archived ? '' : choiceKey(decodeChoice(a.raw.ai)))
 
 function upsert<T>(list: readonly T[], item: T, id: (t: T) => string): T[] {
   const i = list.findIndex((x) => id(x) === id(item))
@@ -171,6 +176,9 @@ export class Store {
     connectionsUnread: false, // the last read of them failed
     refusedSignIn: null as RefusedSignIn | null, // the last one the server refused to finish, for the form that waits for it
     changingConnections: new Set<string>() as ReadonlySet<string>, // what is being done to them now
+    ai: null as AiHere | null, // the accounts agents answer through that this person reaches; null until read
+    aiUnread: false, // the last read of them failed
+    changingAi: new Set<string>() as ReadonlySet<string>, // what is being done to them now
     artifacts: [] as Artifact[],
     // People: who has access, who this phone is, and what waits on them. An older server sends none of this.
     people: [] as Person[],
@@ -225,6 +233,7 @@ export class Store {
       this.s.people = []
       this.s.connectors = []
       this.forgetConnections()
+      this.forgetAi()
       this.s.artifacts = []
       this.s.revision++
       this.replyBook.left()
@@ -266,6 +275,8 @@ export class Store {
   set connectors(v: Connector[]) { this.set('connectors', v) }
   get connections(): Connections | null { return this.s.connections }
   get connectionsUnread(): boolean { return this.s.connectionsUnread }
+  get ai(): AiHere | null { return this.s.ai }
+  get aiUnread(): boolean { return this.s.aiUnread }
   get refusedSignIn(): RefusedSignIn | null { return this.s.refusedSignIn }
   get people(): Person[] { return this.s.people }
   set people(v: Person[]) { this.set('people', v) }
@@ -647,6 +658,7 @@ export class Store {
       this.loadOpenReplies(snap.proposedIn)
       if (this.managesConnections) void this.readConnections()
       else this.forgetConnections()
+      this.followAi(true)
       for (const shelf of this.sources) void shelf.load()
       if (this.newsMeanwhile) {
         void this.readInbox()
@@ -701,6 +713,8 @@ export class Store {
           else void this.readRoutines()
         }
         if (before !== null && before.archived !== e.agent.archived) this.loadOpenReplies()
+        // How many agents chose each account is in the list too.
+        if (aiOf(before) !== aiOf(e.agent)) void this.readAi()
         break
       }
       case 'conversation': {
@@ -762,6 +776,7 @@ export class Store {
         // A role that changed says so only here.
         if (!this.managesConnections) this.forgetConnections()
         else if (this.connections === null) void this.readConnections()
+        this.followAi(false)
         this.computers.doubt()
         break
       case 'personPicture': this.people = this.people.map((p) => (p.id === e.id ? p.copy({ picture: e.picture }) : p)); break
@@ -772,7 +787,10 @@ export class Store {
           this.inbox = e.inbox
         }
         break
-      case 'ai': this.set('aiRevision', this.aiRevision + 1); break
+      case 'ai':
+        this.set('aiRevision', this.aiRevision + 1)
+        void this.readAi()
+        break
       case 'connections': void this.readConnections(); break // the open routine's sources heard it too
       case 'agentReplies':
         // A question asked, answered or closed says so only here: the server sends no inbox with it.
@@ -1479,7 +1497,7 @@ export class Store {
   // MARK: what the "Tucano completo" did, now here: the same calls its page makes
 
   /** A call whose refusal the form shows: it throws the server's own words. */
-  async request(method: string, params?: Record<string, JSON>): Promise<JSON | null>
+  async request(method: string, params?: Record<string, JSON>, type?: undefined, late?: string): Promise<JSON | null>
   /** `late`: what to say when the answer takes too long, for a call that may. */
   async request<T>(method: string, params: Record<string, JSON>, type: DecodableLike<T>, late?: string): Promise<T>
   async request<T>(method: string, params: Record<string, JSON> = {}, type?: DecodableLike<T>, late?: string): Promise<JSON | null | T> {
@@ -1487,7 +1505,7 @@ export class Store {
     try {
       json = await this.link.call(method, params)
     } catch (e) {
-      if (e instanceof Link.Failure.Refused) throw new Refusal(e.why)
+      if (e instanceof Link.Failure.Refused) throw new Refusal(e.why, false, e.code)
       if (late !== undefined && e instanceof Link.Failure.Timeout) throw new Refusal(late)
       throw new Refusal(t('Sem conexão com o seu Tucano.'), true)
     }
@@ -1773,6 +1791,105 @@ export class Store {
     } else this.problem = t('Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.')
     void this.readConnections()
     return end
+  }
+
+  // the AI accounts
+  /** What this person reaches of them, once the app knows who this is: all, for who runs the installation, or only their own. */
+  get aiReach(): AiReach | null {
+    if (this.you === null) return null
+    if (this.isAdmin) return this.serves('aiSettings') ? 'installation' : null
+    return this.serves('myAiAccounts') ? 'own' : null
+  }
+
+  /** A new one with each session and each reach: an answer to an older one is let go. */
+  private aiReads = new Reread()
+  private aiFor: AiReach | null = null
+  private forgetAi(): void {
+    this.aiReads = new Reread()
+    this.aiFor = null
+    this.set('ai', null)
+    this.set('aiUnread', false)
+    this.set('changingAi', new Set())
+  }
+  /** What was read belongs to who could read it: a role that changed starts over. */
+  private followAi(again: boolean): void {
+    const reach = this.aiReach
+    const changed = reach !== this.aiFor
+    if (changed) this.forgetAi()
+    this.aiFor = reach
+    if (again || changed) void this.readAi()
+  }
+
+  /** The accounts as they are now. The news of them says nothing else. */
+  async readAi(): Promise<void> {
+    const [reach, reads] = [this.aiReach, this.aiReads]
+    if (this.phase !== 'live' || reach === null || reach !== this.aiFor || !reads.ask()) return
+    let read: AiHere | null = null
+    try {
+      read = reach === 'installation' ? await this.link.call('aiSettings', AiHere.installation) : await this.link.call('myAiAccounts', AiHere.own)
+    } catch (e) {
+      // Refused, it isn't this person's to see. With no answer, what's here stays, and the screen says that it may be old.
+      if (e instanceof Link.Failure.Refused && reads === this.aiReads) this.set('ai', null)
+    }
+    const { again } = reads.ended()
+    if (this.closed || reads !== this.aiReads) return
+    this.set('aiUnread', read === null)
+    if (read !== null) this.set('ai', read)
+    if (again) void this.readAi()
+  }
+
+  /** Being changed now: an account, a provider's key, or the default model (`default`). */
+  changingAi(id: string): boolean { return this.s.changingAi.has(id) }
+  /** Null: one is on its way already, or how it ended is no longer this person's to know: they signed out, or lost the right. */
+  private async changeAi(id: string, change: () => Promise<unknown>): Promise<true | null> {
+    if (this.s.changingAi.has(id)) return null
+    this.set('changingAi', new Set([...this.s.changingAi, id]))
+    const reads = this.aiReads
+    try {
+      await change()
+      return reads === this.aiReads ? true : null
+    } catch (e) {
+      if (reads !== this.aiReads) return null
+      throw e
+    } finally {
+      // One of an older reach holds nothing back any more, and the same thing may be under way in this one.
+      if (reads === this.aiReads) this.set('changingAi', new Set([...this.s.changingAi].filter((k) => k !== id)))
+    }
+  }
+  /** The same, with a banner when it fails: whether it went through. */
+  private async tryAi(id: string, failed: string, change: () => Promise<unknown>): Promise<boolean> {
+    try {
+      return (await this.changeAi(id, change)) === true
+    } catch (e) {
+      this.problem = e instanceof Refusal ? `${failed} ${e.why}` : failed
+      return false
+    }
+  }
+
+  renameAiAccount(a: Subscription, name: string): Promise<boolean> {
+    return this.tryAi(a.id, t('Não consegui mudar o nome.'), () => this.request('renameAiAccount', { id: a.id, name: name.trim() }))
+  }
+  removeAiAccount(a: Subscription): Promise<boolean> {
+    return this.tryAi(a.id, t('Não consegui remover.'), () => this.request('removeAiAccount', { id: a.id }))
+  }
+  setAiAudience(a: Subscription, audience: Audience): Promise<boolean> {
+    return this.tryAi(a.id, t('Não consegui mudar para quem ela responde.'), () => this.request('setAiAccountAudience', { id: a.id, audience }))
+  }
+  /** The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left. */
+  async connectAiKey(provider: string, key: string): Promise<boolean> {
+    const late = t('O provedor está demorando demais. Confira a lista antes de tentar de novo.')
+    return (await this.changeAi(provider, () => this.request('connectAiProvider', { provider, key: key.trim() }, undefined, late))) === true
+  }
+  async checkAiKey(provider: string, name: string): Promise<boolean> {
+    const done = await this.tryAi(provider, t('Não consegui conferir.'), () => this.request('checkAiProvider', { provider }))
+    if (done) this.notice = t('%@ aceitou a chave.', name)
+    return done
+  }
+  removeAiKey(provider: string): Promise<boolean> {
+    return this.tryAi(provider, t('Não consegui remover.'), () => this.request('removeAiProvider', { provider }))
+  }
+  setAiDefault(choice: AiChoice | null): Promise<boolean> {
+    return this.tryAi('default', t('Não consegui mudar o modelo padrão.'), () => this.request('setAiDefault', { choice: choice === null ? null : { ...choice } }))
   }
 
   // skills
