@@ -266,6 +266,22 @@
         }
       }
     },
+    "Pedido de %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request from %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pedido de %@"
+          }
+        }
+      }
+    },
     "Pelo menos um agente usa a skill.": {
       "localizations": {
         "en": {
@@ -4377,6 +4393,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Alto"
+          }
+        }
+      }
+    },
+    "Antes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antes"
           }
         }
       }
@@ -9811,6 +9843,166 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui usar o microfone agora. Ele pode estar em uso numa ligação."
+          }
+        }
+      }
+    },
+    "A página mudou": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page changed"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A página mudou"
+          }
+        }
+      }
+    },
+    "A página foi apagada": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page was deleted"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A página foi apagada"
+          }
+        }
+      }
+    },
+    "Esta página recebeu uma mudança depois que você a abriu. Se apagar, essa mudança sai junto. Tudo fica no histórico.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page got a change after you opened it. If you delete it, that change goes too. Everything stays in the history."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta página recebeu uma mudança depois que você a abriu. Se apagar, essa mudança sai junto. Tudo fica no histórico."
+          }
+        }
+      }
+    },
+    "Esta página recebeu uma mudança depois que você abriu o histórico. Se voltar a esta versão, o texto de agora sai da página e fica no histórico.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page got a change after you opened the history. If you go back to this version, the current text leaves the page and stays in the history."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta página recebeu uma mudança depois que você abriu o histórico. Se voltar a esta versão, o texto de agora sai da página e fica no histórico."
+          }
+        }
+      }
+    },
+    "Ela foi apagada depois que você abriu o histórico. Se voltar a esta versão, a página é criada de novo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It was deleted after you opened the history. If you go back to this version, the page is created again."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ela foi apagada depois que você abriu o histórico. Se voltar a esta versão, a página é criada de novo."
+          }
+        }
+      }
+    },
+    "Apagar mesmo assim": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete anyway"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar mesmo assim"
+          }
+        }
+      }
+    },
+    "Voltar mesmo assim": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go back anyway"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voltar mesmo assim"
+          }
+        }
+      }
+    },
+    "Ver a página": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See the page"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ver a página"
+          }
+        }
+      }
+    },
+    "Já há outra mudança desta página a caminho. Espere ela terminar e tente de novo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another change to this page is already on its way. Wait for it to finish and try again."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já há outra mudança desta página a caminho. Espere ela terminar e tente de novo."
+          }
+        }
+      }
+    },
+    "Não consegui apagar %@. A página mudou depois que você a abriu.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I couldn't delete %@. The page changed after you opened it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não consegui apagar %@. A página mudou depois que você a abriu."
           }
         }
       }

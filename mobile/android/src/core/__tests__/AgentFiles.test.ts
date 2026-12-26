@@ -142,7 +142,7 @@ test.each([
   ['Offline.swift', 'a message brought back to the field asks again', /Button\("Editar"\) \{[^}]*\}\s+item\.edit\(draft\)\s+remove\(item\)/],
   ['Offline.swift', 'a message that waited goes to no one else', /guard item\.reaches\(called\(by: item\.text, in: item\.conversation\)\) else \{\s+item\.state = \.failed[\s\S]*?continue\s+\}\s+item\.state = \.sending/],
   ['Offline.swift', 'and are checked again when that line went', /let ok = await send\(item\)[\s\S]*switch PendingSend\.after\(ok, lost: lost\(item\.conversation\), checked: checked == item\.id\) \{\s+case \.over: try offline\.discard\(item\)\s+case \.again:\s+checked = item\.id\s+item\.state = \.queued\s+try offline\.put\(item\)\s+await reload\(\)\s+case \.failed:/],
-  ['Store.swift', 'it goes up as the core writes it', /func send\(_ item: PendingSend\) async -> Bool\? \{\s+await send\(item\.params, /],
+  ['Store.swift', 'it goes up as the core writes it', /func send\(_ item: PendingSend\) async -> Bool\? \{\s+await send\(\.sendMessage\(item\), /],
   ['Store.swift', 'a line that went isn’t a message that may have arrived', /catch Link\.Failure\.gone \{\s+return nil/],
   ['Store.swift', 'back in the app, a new line waits for its state', /func resume\(\) \{(?:(?!link\.reconnect)[\s\S])*private func startOver\(\) \{\s+if phase == \.live \{ phase = \.connecting \}\s+Task \{ await link\.reconnect\(\) \}/],
   ['Store.swift', 'the option goes by what the server said', /return FileOffer\(draft, in: conversation\(conversationId\), agents: agents, people: people,\s+replies: loaded \? replyBook\.access : nil, computers: computers\)/],

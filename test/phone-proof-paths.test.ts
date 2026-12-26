@@ -17,6 +17,7 @@ test.each([
   "mobile/android/src/core/Link.ts",
   "mobile/android/src/app/Store.ts",
   "mobile/ios/Tucano/Store.swift",
+  "mobile/ios/Core/Sources/TucanoCore/ServerCall.swift",
 ])(
   "a change to %s alone runs the proofs that use the apps, and not the whole proof",
   (file) => {

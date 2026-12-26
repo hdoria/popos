@@ -38,7 +38,7 @@ struct FindResults: View {
             looking = true
             hits = []; wiki = []; missing = false
             do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
-            let found = try? await store.request("searchMessages", ["q": .string(query)], as: [MessageHit].self)
+            let found = try? await store.request(.searchMessages(query), as: [MessageHit].self)
             guard !Task.isCancelled else { return }
             hits = found ?? []
             let pages = try? await store.wikiSearch(query)

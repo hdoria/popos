@@ -39,8 +39,10 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
  */
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
-    'Link.swift: call(method)', 'Store.swift: act(method)',
-    'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: request(method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
+    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(call.method)',
+    'Store.swift: act(method)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)',
+    'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
+    'Store.swift: request(method)', 'WikiDesk.swift: request(call)',
   ],
   Android: [
     'Store.ts: act(method)', 'Store.ts: call(method)', 'Store.ts: call(method)', 'Store.ts: request(method)', 'Store.ts: request(method)',
@@ -76,13 +78,16 @@ function sources(folder: string, extension: RegExp): string[] {
 
 const GATE = /\bserves\(([^()]*)\)/g
 const NAME = /(["'`])([A-Za-z][A-Za-z0-9]*)\1/g
-const CALL = /\b(request|call|perform|act)(?:<[^()]*?>)?\(/g
+const CALL = /\b(request|call|perform|act|ServerCall)(?:<[^()]*?>)?\(/g
 /** The first argument, when it is the whole name. */
 const WRITTEN = /^\s*(["'`])([A-Za-z][A-Za-z0-9]*)\1\s*[,)]/
 /** `func call(`, and in TypeScript `call(method: string` or `request(req) {`. */
 const DEFINED = { before: /\bfunc $/, after: /^(?:\w+\??:|\w+\) \{)/ }
-/** Same words, not the server's methods: others' functions, and calls with nothing to name one. */
-const ELSEWHERE = { before: /\b(?:hasOwnProperty|http|Http\.default)\.$/, after: /^\s*\)/ }
+/**
+ * Same words, not the server's methods: others' functions, and calls with nothing to name one. One that starts with a
+ * dot (`request(.leave)`) is one of the iPhone's ServerCall, which names it where it is written.
+ */
+const ELSEWHERE = { before: /\b(?:hasOwnProperty|http|Http\.default)\.$/, after: /^\s*(?:\)|\.\w)/ }
 
 const names = (code: string): string[] => [...code.matchAll(NAME)].map((found) => found[2])
 
