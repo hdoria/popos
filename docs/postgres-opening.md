@@ -53,7 +53,9 @@ A routine that runs every hour asks 8,760 times a year, and each run brings its 
 - **In the conversation,** with its older pages (`olderMessages`), as any other message. What a page reads for its calendar doesn't show there before that: the conversation still starts at `since`.
 - **On the routines page,** with `routineRuns({ from, before? })`, in `src/core/postgres/routine-history.ts`. The page asks for the week it shows and three days before it, and again when someone goes further back. Leve doesn't open on PostgreSQL.
 
-One answer brings the runs from `from` until `before`, each with its whole thread, and how each one went for whoever it ran for. When there are more than 500, it brings the newest 500, plus any others of the oldest one's millisecond, and `since` says where to go on from. The first answer, without `before`, also brings the last 14 runs of each routine, which its card draws, however old.
+One answer brings the runs from `from` until `before`, each with its whole thread, and how each one went for whoever it ran for. When there are more than 500, it brings the newest 500, plus any others of the oldest one's millisecond, and `since` says where to go on from. The first answer, without `before`, also brings the last 14 runs of each routine, which its card draws, however old. The card says those are its last runs, and not how many there were: a page has only part of them.
+
+`from` and `before` are whole numbers of milliseconds that a page can hold exactly. Anything else is refused before the database reads it.
 
 It gives out what `olderMessages` would: only runs in conversations the person reads, and from the history limit on, with nothing that says there were others. And only of the routines they see, the ones the page draws. Runs of a deleted routine, or of someone else's personal one, come only with the conversation's pages, so nothing here tells one from the other. A routine that starts to be shown to someone while their page is open has its older runs there at the next opening.
 

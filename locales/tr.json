@@ -7801,6 +7801,7 @@
   "ui.routines.itStoppedAtAStepThatNeeds": "Onayını gerektiren bir adımda durdu.",
   "ui.routines.itStoppedAtTheAgentsUsage": "Ajanın kullanım sınırında durdu.",
   "ui.routines.justForMe": "Yalnızca benim için",
+  "ui.routines.lastRuns": "{shown, plural, one {son çalıştırma} other {son çalıştırmalar}}",
   "ui.routines.letMeKnow": "Bana haber ver",
   "ui.routines.list": "Liste",
   "ui.routines.monFri": "Pzt–Cum",

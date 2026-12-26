@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { olderMessages } from "../src/core/postgres/history";
 import { openingFor } from "../src/core/postgres/opening";
+import { Refusal } from "../src/core/postgres/refusal";
 import { routineRuns, RUNS } from "../src/core/postgres/routine-history";
 import type { PostgresMethod } from "../src/server/postgres-chat";
 import { serveRoutines } from "../src/server/postgres-routines";
@@ -499,8 +500,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ],
         since: START,
       });
-      await expect(ask({ from: "0" })).rejects.toThrow(/./u);
-      await expect(ask({})).rejects.toThrow(/./u);
+      const most = Number.MAX_SAFE_INTEGER;
+      await expect(ask({ before: null, from: START })).resolves.toMatchObject({
+        since: START,
+      });
+      await expect(ask({ before: most, from: -most })).resolves.toMatchObject({
+        since: -most,
+      });
+      const odd = [0.5, most + 1, -most - 1, 1e300, Infinity, Number.NaN];
+      const wrong = [
+        {},
+        { from: "0" },
+        ...odd.map((from) => ({ from })),
+        ...odd.map((before) => ({ before, from: START })),
+      ];
+      const refusals = await Promise.all(
+        wrong.map(async (params) => {
+          try {
+            await ask(params);
+            return "answered";
+          } catch (error) {
+            return error instanceof Refusal ? "refused" : "failed";
+          }
+        })
+      );
+      expect(refusals).toStrictEqual(wrong.map(() => "refused"));
     });
   }
 );

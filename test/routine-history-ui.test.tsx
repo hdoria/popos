@@ -104,6 +104,7 @@ interface Span {
 const older = vi.fn<(span: Span) => Promise<RoutineRuns>>();
 let methods: Method[] = [];
 let since: Record<string, number> | undefined;
+let sqlite = false;
 let emit: (event: CoreEvent) => void = () => {
   throw new Error("Not connected");
 };
@@ -139,7 +140,9 @@ const answers = {
       memories: [],
       messages: [run(NOW - DAY)],
       people: [{ about: "", id: "raven", name: "Raven", role: "owner" }],
-      postgres: { agents: { manage: true, service: "available" }, methods },
+      postgres: sqlite
+        ? undefined
+        : { agents: { manage: true, service: "available" }, methods },
       routines: [seeds],
       settings: {
         language: "en",
@@ -215,6 +218,10 @@ const drawn = (): number =>
   document.querySelectorAll(".cal__ev.is-past").length;
 const kept = (): number[] =>
   (store.getState().messages[garden.id] ?? []).map((m) => m.at);
+const card = (): [squares: number, words: string | undefined] => [
+  document.querySelectorAll(".cal-pop__runs button").length,
+  document.querySelector(".cal-pop__runs span")?.textContent ?? undefined,
+];
 const nothing = async ({ from }: Span): Promise<RoutineRuns> => {
   await Promise.resolve();
   return { messages: [], replies: [], since: from };
@@ -226,6 +233,7 @@ describe("the runs from before what the app opened with", () => {
     vi.setSystemTime(NOW);
     methods = ["snapshot", "listRoutines", "markRead", "routineRuns"];
     since = { garden: NOW - 2 * HOUR };
+    sqlite = false;
     older.mockReset();
     older.mockImplementation(nothing);
     await store.start();
@@ -425,5 +433,52 @@ describe("the runs from before what the app opened with", () => {
     await show(<RoutinesPage />);
     expect(kept()).toStrictEqual([NOW - 9 * DAY, NOW - DAY]);
     expect(store.getState().history).toStrictEqual({ garden: NOW - 2 * HOUR });
+  });
+
+  it("draws a routine's last runs on its card, and never counts what it has as all of them", async () => {
+    const all = Array.from({ length: 60 }, (_, i) => run(NOW - (i + 1) * DAY));
+    // As the server answers: the stretch, and the last 14 with the first one.
+    older.mockImplementation(async ({ before, from }) => {
+      await Promise.resolve();
+      const messages = all.filter(
+        ({ at }, i) =>
+          (at >= from && at < (before ?? NOW)) ||
+          (before === undefined && i < 14)
+      );
+      return { messages, replies: [], since: from };
+    });
+    await show(<RoutinesPage />);
+    await click(".cal__ev.is-past");
+    expect(kept()).toHaveLength(14);
+    expect(card()).toStrictEqual([14, "last runs"]);
+    for (let i = 0; i < 3; i += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one week after the other
+      await click(week("previous"));
+    }
+    await click(".cal__ev.is-past");
+    expect(kept().length).toBeGreaterThan(14);
+    expect(kept().length).toBeLessThan(all.length);
+    expect(card()).toStrictEqual([14, "last runs"]);
+  });
+
+  it("says it of the one run the app opened with, while the others are on their way", async () => {
+    older.mockImplementation(async () => await new Promise(() => {}));
+    await show(<RoutinesPage />);
+    await click(".cal__ev.is-past");
+    expect(card()).toStrictEqual([1, "last run"]);
+  });
+
+  it("still says how many times it ran on SQLite, which brings them all", async () => {
+    sqlite = true;
+    since = undefined;
+    await store.start();
+    await show(<RoutinesPage />);
+    await click(".cal__ev.is-past");
+    expect(card()).toStrictEqual([1, "ran once"]);
+    await act(async () => {
+      emit({ message: run(NOW - 2 * DAY), type: "message" });
+      await Promise.resolve();
+    });
+    expect(card()).toStrictEqual([2, "ran 2 times"]);
   });
 });

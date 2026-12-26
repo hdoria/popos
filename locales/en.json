@@ -10013,6 +10013,7 @@
   "ui.routines.itStoppedAtAStepThatNeeds": "It stopped at a step that needs your approval.",
   "ui.routines.itStoppedAtTheAgentsUsage": "It stopped at the agent’s usage limit.",
   "ui.routines.justForMe": "Just for me",
+  "ui.routines.lastRuns": "{shown, plural, one {last run} other {last runs}}",
   "ui.routines.letMeKnow": "Let me know",
   "ui.routines.list": "List",
   "ui.routines.monFri": "Mon–Fri",

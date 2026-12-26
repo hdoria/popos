@@ -988,6 +988,11 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   const agent = useStore((s) => agentById(s, occ.agentId))
   const conv = useStore((s) => s.conversations.find((c) => c.id === (r?.conversationId ?? occ.conversationId)))
   const history = r ? runs.filter((o) => o.routine?.id === r.id) : []
+  const last = history.slice(-14)
+  // On PostgreSQL the page has only some of the runs (docs/postgres-opening.md, "Older runs"): their count isn't how
+  // many times it ran.
+  const counted = history.length === 1 ? L('ui.routines.ranOnce') : L('ui.routines.ranHistorycountTimes', { historyCount: history.length })
+  const ran = access.pg ? L('ui.routines.lastRuns', { shown: last.length }) : counted
   const connector = useStore((s) => (r?.trigger?.kind === 'poll' ? s.connectors.find((c) => c.id === (r.trigger as { connectorId: string }).connectorId) : undefined))
   const [confirm, setConfirm] = useState(false)
   const mayChange = !!r && access.mayChange(r)
@@ -1071,7 +1076,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
       )}
       {history.length > 0 && (
         <div className="cal-pop__runs">
-          {history.slice(-14).map((h) => (
+          {last.map((h) => (
             <button
               key={h.key}
               className={h.status === 'working' ? 'is-live' : h.status && WAITS.has(h.status) ? 'is-wait' : h.status && OK_STATUSES.has(h.status) ? 'is-ok' : h.status ? 'is-bad' : ''}
@@ -1079,7 +1084,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
               onClick={() => go(h)}
             />
           ))}
-          <span>{history.length === 1 ? L('ui.routines.ranOnce') : L('ui.routines.ranHistorycountTimes', { historyCount: history.length })}</span>
+          <span>{ran}</span>
         </div>
       )}
       <div className="cal-pop__acts">

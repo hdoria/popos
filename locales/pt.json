@@ -10013,6 +10013,7 @@
   "ui.routines.itStoppedAtAStepThatNeeds": "Ela parou num passo que precisa da sua aprovação.",
   "ui.routines.itStoppedAtTheAgentsUsage": "Parou no limite de uso do agente.",
   "ui.routines.justForMe": "Só pra mim",
+  "ui.routines.lastRuns": "{shown, plural, one {última execução} other {últimas execuções}}",
   "ui.routines.letMeKnow": "Me avise",
   "ui.routines.list": "Lista",
   "ui.routines.monFri": "seg a sex",
