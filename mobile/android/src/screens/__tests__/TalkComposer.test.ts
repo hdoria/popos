@@ -19,7 +19,8 @@ vi.mock('expo-image-picker', () => ({}))
 vi.mock('expo-document-picker', () => ({}))
 vi.mock('expo-file-system', () => ({}))
 vi.mock('../../app/ReadAloud', () => ({ stopReading: () => {} }))
-vi.mock('../../app/Nav', () => ({ useTabShown: () => true }))
+const shown = vi.hoisted(() => ({ now: true }))
+vi.mock('../../app/Nav', () => ({ useTabShown: () => shown.now }))
 vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store }))
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace', PersonFace: 'PersonFace' }))
 vi.mock('../../ui/Design', () => ({ Field: 'Field', Icon: 'Icon', Icons: { AutoMirrored: { Rounded: {} }, Rounded: {} } }))
@@ -41,6 +42,7 @@ let read: ReturnType<typeof vi.fn>
 const enqueue = vi.fn<(...sent: unknown[]) => boolean>()
 beforeEach(() => {
   clearScreen()
+  shown.now = true
   docs = [PDF]
   computing = []
   read = vi.fn(async () => {})
@@ -108,6 +110,16 @@ describe('the option to send the files', () => {
     type('@lia @bob read')
     expect(ticked()).toBe(false)
     type('@lia read')
+    expect(ticked()).toBe(false)
+  })
+
+  test('is taken back by leaving the screen, for another tab or one over it', () => {
+    type('@lia read')
+    box()!.onPress()
+    expect(ticked()).toBe(true)
+    shown.now = false
+    draw()
+    shown.now = true
     expect(ticked()).toBe(false)
   })
 

@@ -92,9 +92,11 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
   const latest = useRef({ text, images, docs });
   latest.current = { text, images, docs };
 
-  // Away from the screen (another one over it, another tab), the dictation stops, as leaving it does.
+  // Away from the screen (another one over it, another tab), the dictation stops and the leave is taken back, as leaving it does.
   useEffect(() => {
-    if (!shownNow) dictation.stop();
+    if (shownNow) return;
+    dictation.stop();
+    setGiven(null);
   }, [shownNow, dictation]);
 
   const canSend = text.trim().length > 0 || images.length > 0 || docs.length > 0;
