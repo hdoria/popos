@@ -6,6 +6,8 @@ import { useId } from "react";
 import type { ReactNode } from "react";
 
 interface ComposerConsentProps {
+  // Why it can't be made now, in place of what it lets go.
+  blocked?: string | undefined;
   checked: boolean;
   hint: string;
   label: string;
@@ -16,6 +18,7 @@ interface ComposerConsentProps {
 }
 
 export function ComposerConsent({
+  blocked,
   checked,
   hint,
   label,
@@ -24,12 +27,14 @@ export function ComposerConsent({
   what,
 }: ComposerConsentProps): ReactNode {
   const id = useId();
+  const said = blocked ?? hint;
   return (
     <div className="composer__consent">
-      <label className="row" title={hint}>
+      <label className="row" title={said}>
         <input
           aria-describedby={id}
           checked={checked}
+          disabled={blocked !== undefined}
           name={name}
           onChange={(event) => {
             onChange(event.target.checked);
@@ -38,8 +43,13 @@ export function ComposerConsent({
         />
         <span className="composer__hint">{label}</span>
       </label>
-      <p className="composer__hint" data-hint={what} hidden={!checked} id={id}>
-        {hint}
+      <p
+        className="composer__hint"
+        data-hint={what}
+        hidden={!checked && blocked === undefined}
+        id={id}
+      >
+        {said}
       </p>
     </div>
   );
