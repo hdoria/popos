@@ -58,6 +58,7 @@ final class Store: PreferenceKeeper {
                 // The same book: a new one starts its clock over, and a read from before would pass for a later one.
                 replyBook.open(ReplyAccess(available: false, paused: false))
                 for shelf in shelves.allObjects { shelf.forget() }
+                for shelf in sources.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
                 visit += 1
@@ -95,6 +96,7 @@ final class Store: PreferenceKeeper {
     private var replyNews = 0 // goes up with every change to the replies but their words
     private let deciding = Turns() // proposals with a decision on its way
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
+    @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxReads = Reread()
     @ObservationIgnored private var routineReads = Reread()
@@ -351,6 +353,7 @@ final class Store: PreferenceKeeper {
             loaded = true
             phase = .live
             loadOpenReplies(snap.proposedIn)
+            for shelf in sources.allObjects { Task { await shelf.load() } }
             if newsMeanwhile {
                 Task { await readInbox() }
                 Task { await readRoutines() }
@@ -371,6 +374,7 @@ final class Store: PreferenceKeeper {
         if history.gone(e.content) { return }
         if case .agent(let a) = e, onPostgres, Access.revives(agent(a.id), a) { return }
         if case .agent(let a) = e { skillBook.heard(e, was: agent(a.id)) } else { skillBook.heard(e) }
+        for shelf in sources.allObjects { if case .conversation(let c) = e { shelf.heard(e, before: conversation(c.id)) } else { shelf.heard(e, before: nil) } }
         switch e {
         case .message(let m):
             take(m)
@@ -475,6 +479,7 @@ final class Store: PreferenceKeeper {
             pauseReplies()
             computers.doubt()
         case .skillsChanged: break // the SkillBook heard it
+        case .connections: break // the open routine's sources heard it
         case .other: break
         }
     }
@@ -567,6 +572,9 @@ final class Store: PreferenceKeeper {
 
     /// On PostgreSQL: it lists what it answers, and says that some things changed without sending them.
     private var onPostgres: Bool { served.methods != nil }
+
+    /// It says what a routine can look up. An older server lists nothing, and refuses to say.
+    var servesSources: Bool { onPostgres && serves("routineSources") }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -892,6 +900,14 @@ final class Store: PreferenceKeeper {
     func memoryShelf(agentId: String?) -> MemoryShelf {
         let shelf = MemoryShelf(self, agentId: agentId)
         shelves.add(shelf)
+        return shelf
+    }
+
+    /// What a routine on screen can look up: read now, or as soon as the line opens.
+    func sourcesShelf(_ routine: Routine) -> SourcesShelf {
+        let shelf = SourcesShelf(self, routine)
+        sources.add(shelf)
+        if phase == .live { Task { await shelf.load() } }
         return shelf
     }
 
