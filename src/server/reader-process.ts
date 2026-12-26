@@ -20,6 +20,11 @@ export const READER_LIMITS = {
   ms: 60_000,
 } as const;
 
+// What a page's reader says once it has the page, and what it is told when its
+// turn comes to open it (document-reader.ts).
+export const FETCHED = "fetched";
+export const OPEN = "open";
+
 // On a thread of its own, since opening a file keeps the main one busy from beginning to end.
 const WATCH = `
 const { workerData } = require("node:worker_threads");
@@ -31,8 +36,20 @@ setInterval(() => {
 }, 10);
 `;
 
+// Resolves when the page this process downloaded may be opened.
+const turn = async (): Promise<void> => {
+  // oxlint-disable-next-line promise/avoid-new -- what the server says comes as an event
+  const told = new Promise<void>((resolve) => {
+    process.once("message", () => {
+      resolve();
+    });
+  });
+  process.send?.(FETCHED);
+  await told;
+};
+
 export async function readOne(
-  read: (request: unknown) => Promise<unknown>,
+  read: (request: unknown, turn: () => Promise<void>) => Promise<unknown>,
   ms: number = READER_LIMITS.ms
 ): Promise<void> {
   // oxlint-disable-next-line promise/avoid-new -- what the server asks comes as an event
@@ -54,7 +71,7 @@ export async function readOne(
   const request = await asked;
   let said: unknown;
   try {
-    said = await read(request);
+    said = await read(request, turn);
   } catch {
     // Why stays here: the words may be the page's, or a private address.
   }
