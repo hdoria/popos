@@ -22,6 +22,7 @@ import {
   isBoxRefusal,
   isRecord,
   lineOf,
+  LITTLE_WAITS,
   ranOf,
   readLine,
 } from "./protocol.ts";
@@ -50,7 +51,11 @@ function dial(socket: string): Socket {
     closeSync(here);
     throw new BoxError("broken");
   }
-  const link = connect({ allowHalfOpen: true, path: `/proc/self/fd/${here}` });
+  const link = connect({
+    ...LITTLE_WAITS,
+    allowHalfOpen: true,
+    path: `/proc/self/fd/${here}`,
+  });
   link.once("close", () => {
     closeSync(here);
   });
@@ -72,10 +77,26 @@ export class Box {
 
   // Whether the box is closed is not known here: openClosed (closed.ts) is how
   // an environment is opened for an agent.
-  async open(env: string, lifeMs: number): Promise<void> {
-    await this.call({ env, lifeMs, op: "open" }, SHORT_MS, {
+  async open(env: string, lifeMs: number, network = false): Promise<void> {
+    const request = { env, lifeMs, op: "open" } as const;
+    await this.call(network ? { ...request, network } : request, SHORT_MS, {
       keep: env,
     });
+  }
+
+  // A line to what the code sends out, once it does. Whoever gets it ends it.
+  async out(env: string, signal: AbortSignal): Promise<Socket> {
+    let line: Socket | undefined;
+    await this.call({ env, op: "out" }, BOX_LIMITS.lifeMs, {
+      hand: (link) => {
+        line = link;
+      },
+      signal,
+    });
+    if (line === undefined) {
+      throw new BoxError("broken");
+    }
+    return line;
   }
 
   // Ends with everything the command started, also when `signal` stops it.
@@ -158,6 +179,8 @@ export class Box {
     ms: number,
     o: {
       data?: Uint8Array;
+      // Takes the connection, which this doesn't end then.
+      hand?: (link: Socket) => void;
       keep?: string;
       rest?: (said: Record<string, unknown>, link: Socket) => Promise<void>;
       signal?: AbortSignal;
@@ -167,13 +190,19 @@ export class Box {
     // end the call.
     o.signal?.throwIfAborted();
     const link = dial(this.socket);
-    const late = AbortSignal.timeout(ms);
-    const over = AbortSignal.any([late, ...(o.signal ? [o.signal] : [])]);
     const stop = (): void => {
       link.destroy();
     };
-    over.addEventListener("abort", stop, { once: true });
+    // A signal of its own (AbortSignal.timeout) would be kept until its time,
+    // however soon the call is over, and a call may have half an hour.
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      stop();
+    }, ms);
+    o.signal?.addEventListener("abort", stop, { once: true });
     let there = false;
+    let handed = false;
     link.once("connect", () => {
       there = true;
     });
@@ -198,10 +227,14 @@ export class Box {
         // close this one.
         link.once("end", stop);
       }
+      if (o.hand !== undefined) {
+        handed = true;
+        o.hand(link);
+      }
       return said;
     } catch (error) {
       o.signal?.throwIfAborted();
-      if (late.aborted) {
+      if (late) {
         throw new BoxError("timeout");
       }
       if (error instanceof BoxError) {
@@ -209,8 +242,9 @@ export class Box {
       }
       throw new BoxError(there ? "broken" : "away");
     } finally {
-      over.removeEventListener("abort", stop);
-      if (this.lease?.link !== link) {
+      clearTimeout(timer);
+      o.signal?.removeEventListener("abort", stop);
+      if (!handed && this.lease?.link !== link) {
         link.destroy();
       }
     }
@@ -220,7 +254,7 @@ export class Box {
 // What the rest of the link uses of a box.
 export type AnyBox = Pick<
   Box,
-  "close" | "get" | "kind" | "name" | "open" | "put" | "run"
+  "close" | "get" | "kind" | "name" | "open" | "out" | "put" | "run"
 >;
 
 // The boxes mounted under `root`, each at <kind>/<name>/box.sock.

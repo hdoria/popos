@@ -12,10 +12,10 @@ import { IncomingMessage, request as httpRequest } from "node:http";
 import type { ClientRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { RequestOptions } from "node:https";
-import { BlockList, isIP, Socket } from "node:net";
+import { isIP, Socket } from "node:net";
 import { Transform } from "node:stream";
 
-import { blockedAddress } from "../../shared/net";
+import { blocks, family, publicAddress } from "../../shared/public-address.ts";
 
 export const INTERNAL_ENV = "TUCANO_CONNECTOR_INTERNAL_ORIGINS";
 // What one answer may weigh, counted as it arrives.
@@ -48,32 +48,6 @@ export class ReachError extends Error {
   }
 }
 
-const family = (ip: string): "ipv4" | "ipv6" =>
-  isIP(ip) === 6 ? "ipv6" : "ipv4";
-
-const blocks = (ranges: readonly (readonly [string, number])[]): BlockList => {
-  const list = new BlockList();
-  for (const [net, bits] of ranges) {
-    list.addSubnet(net, bits, family(net));
-  }
-  return list;
-};
-
-// What blockedAddress leaves out: documentation and protocol ranges, tunnels,
-// and every IPv6 address that is not global unicast.
-const RESERVED = blocks([
-  ["192.0.2.0", 24],
-  // Azure's own, reached from every machine there.
-  ["168.63.129.16", 32],
-  ["192.88.99.0", 24],
-  ["198.51.100.0", 24],
-  ["203.0.113.0", 24],
-  ["2001::", 23],
-  ["2001:db8::", 32],
-  ["2002::", 16],
-  ["3fff::", 20],
-]);
-const GLOBAL_V6 = blocks([["2000::", 3]]);
 // Never reached, whatever the operator allows: the clouds' metadata (AWS,
 // Google and most, Alibaba, Oracle, Azure), and the ranges that carry an IPv4
 // address inside, where any of them could hide (NAT64, Teredo, 6to4).
@@ -90,13 +64,6 @@ const METADATA = blocks([
   ["fd20:ce::254", 128],
   ["fe80::", 10],
 ]);
-
-export function publicAddress(ip: string): boolean {
-  if (isIP(ip) === 0 || blockedAddress(ip) || RESERVED.check(ip, family(ip))) {
-    return false;
-  }
-  return family(ip) === "ipv4" || GLOBAL_V6.check(ip, "ipv6");
-}
 
 const metadataAddress = (ip: string): boolean =>
   isIP(ip) === 0 ||

@@ -13,6 +13,8 @@ on:
       - "src/core/runners/**"
       - "src/runner/**"
       - "src/server/runner-door.ts"
+      - "src/shared/net.ts"
+      - "src/shared/public-address.ts"
       - "test/fixtures/runner-host.yaml"
       - "test/fixtures/runner-more.yaml"
       - "test/fixtures/runner-open.yaml"

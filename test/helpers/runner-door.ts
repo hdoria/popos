@@ -25,7 +25,10 @@ export async function runnerDoor(
     runners,
   };
   const door = createServer((req, res) => {
-    void answerRunner(at, req, res, new URL(req.url ?? "/", "http://x"));
+    const url = new URL(req.url ?? "/", "http://x");
+    answerRunner(at, req, res, url).catch(() => {
+      res.writeHead(503).end();
+    });
   });
   // oxlint-disable-next-line promise/avoid-new -- listen has no promise
   await new Promise<void>((resolve) => {

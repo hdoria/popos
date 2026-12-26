@@ -33,7 +33,10 @@ export const BOX_LIMITS = {
 export type BoxRequest =
   | { op: "close"; env: string }
   | { op: "get"; env: string; path: string; most: number }
-  | { op: "open"; env: string; lifeMs: number }
+  // network: what runs in it may be let out, one address at a time (way-out.ts).
+  | { op: "open"; env: string; lifeMs: number; network?: true }
+  // Answered once the code calls out, and from then on the two are one line.
+  | { op: "out"; env: string }
   | { op: "put"; env: string; path: string; size: number }
   | {
       op: "run";
@@ -86,6 +89,10 @@ export interface Ran {
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+// Where what runs in a box with a network finds its way out: this address of
+// its own, and no other.
+export const WAY_OUT = { host: "127.0.0.1", port: 3128 } as const;
+
 const text = (v: unknown, most: number): v is string =>
   typeof v === "string" && v !== "" && v.length <= most && !v.includes("\0");
 
@@ -99,15 +106,16 @@ export function boxRequest(v: unknown): BoxRequest | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
-  const { command, env, lifeMs, most, op, output, path, size, timeoutMs } = v;
+  const { command, env, lifeMs, most, network, op } = v;
+  const { output, path, size, timeoutMs } = v;
   if (typeof env !== "string" || !ENVIRONMENT.test(env)) {
     return undefined;
   }
-  if (op === "close") {
+  if (op === "close" || op === "out") {
     return { env, op };
   }
   if (op === "open" && whole(lifeMs, 1, BOX_LIMITS.lifeMs)) {
-    return { env, lifeMs, op };
+    return { env, lifeMs, op, ...(network === true ? { network } : {}) };
   }
   if (
     op === "run" &&
@@ -151,9 +159,16 @@ export function ranOf(v: unknown, output: number): Ran | undefined {
     : undefined;
 }
 
+// For a connection whose other side may write a byte at a time. What waits to be
+// read or sent is held as it came, and each piece has a cost of its own, so
+// little may wait here. The rest waits where it came from.
+export const LITTLE_WAITS = { highWaterMark: 256 } as const;
+
 export const lineOf = (v: unknown): string => `${JSON.stringify(v)}\n`;
 
 const NEWLINE = 10;
+// Most lines are shorter.
+const LINE_START = 1024;
 
 // Something to read, or its end.
 async function readable(stream: Readable): Promise<void> {
@@ -178,23 +193,32 @@ export async function firstLine(
   stream: Readable,
   most: number = BOX_LIMITS.line
 ): Promise<string> {
-  const parts: Buffer[] = [];
+  // One, and longer when it has to be: a part has a cost of its own, however
+  // short it is.
+  let held = Buffer.allocUnsafeSlow(Math.min(most, LINE_START));
   let size = 0;
   for (;;) {
     const chunk: unknown = stream.read();
     if (Buffer.isBuffer(chunk)) {
       const at = chunk.indexOf(NEWLINE);
       const part = at === -1 ? chunk : chunk.subarray(0, at);
-      size += part.length;
-      if (size > most) {
+      const needed = size + part.length;
+      if (needed > most) {
         throw new Error("The line is too long");
       }
-      parts.push(part);
+      if (needed > held.length) {
+        const longer = Buffer.allocUnsafeSlow(
+          Math.min(most, Math.max(needed, held.length * 2))
+        );
+        held.copy(longer, 0, 0, size);
+        held = longer;
+      }
+      size += part.copy(held, size);
       if (at !== -1) {
         if (at + 1 < chunk.length) {
           stream.unshift(chunk.subarray(at + 1));
         }
-        return Buffer.concat(parts).toString("utf-8");
+        return held.toString("utf-8", 0, size);
       }
     } else {
       // oxlint-disable-next-line no-await-in-loop -- one part after the other

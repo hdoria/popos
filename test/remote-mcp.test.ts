@@ -13,7 +13,6 @@ import type { OAuthOptions } from "../src/core/remote-mcp/oauth";
 import { RemoteError } from "../src/core/remote-mcp/problem";
 import {
   internalOrigins,
-  publicAddress,
   reachFrom,
   remoteFetch,
 } from "../src/core/remote-mcp/reach";
@@ -25,6 +24,7 @@ import {
   withRemote,
 } from "../src/core/remote-mcp/session";
 import type { SessionOptions } from "../src/core/remote-mcp/session";
+import { publicAddress } from "../src/shared/public-address";
 import { fakeRemote, originOf, text } from "./helpers/fake-remote-mcp";
 import type { FakeAnswer, FakeRemote } from "./helpers/fake-remote-mcp";
 
@@ -78,6 +78,10 @@ describe("reaching a connector's address", () => {
     "64:ff9b::7f00:1",
     "2001:db8::1",
     "2002:7f00:1::",
+    // Whatever is on the other side of a tunnel, or not given to anyone.
+    "2002:808:808::1",
+    "2001:1ff::1",
+    "4000::1",
     "fc00::1",
     "fd00:ec2::254",
     "fe80::1",

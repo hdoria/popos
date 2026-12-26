@@ -6,6 +6,7 @@
 //   POST /runner/next           what it has; answered with what to do
 //   POST /runner/file?job=…     the bytes to put in a box
 //   POST /runner/answer?job=…   how a job went: JSON, or a file's bytes
+//   POST /runner/reach?env=…    where a box's code wants to go; whether it may
 import type { BoxProblem } from "./box-error.ts";
 import { boxRequest, isBoxKind, isBoxRefusal, isRecord } from "./protocol.ts";
 import type { BoxKind, BoxRequest } from "./protocol.ts";
@@ -55,7 +56,7 @@ export interface BoxState {
   standing: BoxStanding;
 }
 
-export type JobRequest = Exclude<BoxRequest, { op: "close" }>;
+export type JobRequest = Exclude<BoxRequest, { op: "close" | "out" }>;
 export type Job = JobRequest & { id: string; kind: BoxKind };
 
 // hold: every environment that should still be open. The link ends any other,
@@ -132,7 +133,8 @@ const jobOf = (v: unknown): Job | undefined => {
     isWireId(v.id) &&
     isBoxKind(v.kind) &&
     request !== undefined &&
-    request.op !== "close"
+    request.op !== "close" &&
+    request.op !== "out"
     ? { ...request, id: v.id, kind: v.kind }
     : undefined;
 };
@@ -146,5 +148,75 @@ export function nextOf(v: unknown): Next | undefined {
   const hold = listOf(v.hold, envOf);
   return hold !== undefined && Array.isArray(v.jobs)
     ? { hold, jobs: v.jobs.flatMap((job) => jobOf(job) ?? []) }
+    : undefined;
+}
+
+// Why a box's code was not let out to a place. inside: it is of the runner's
+// own network, or the server itself. list: not among the installation's allowed
+// destinations. much: the environment has sent and received all it may. port:
+// not a web address's, and no list names it.
+export const REFUSED_FOR = ["inside", "list", "much", "port"] as const;
+export type RefusedFor = (typeof REFUSED_FOR)[number];
+
+export interface Refused {
+  place: string;
+  why: RefusedFor;
+}
+
+// Of the ones a script was refused, the most that are told.
+export const REFUSED_TOLD = 10;
+const PLACE = /^[\w.:[\]-]{1,262}$/u;
+
+const refusedOne = (v: unknown): Refused | undefined => {
+  const why = isRecord(v) && REFUSED_FOR.find((r) => r === v.why);
+  return isRecord(v) &&
+    typeof v.place === "string" &&
+    PLACE.test(v.place) &&
+    typeof why === "string"
+    ? { place: v.place, why }
+    : undefined;
+};
+
+// What a link says was refused while a script ran. A place is a name the code
+// chose, so only what a name may have is taken.
+export const refusedOf = (v: unknown): Refused[] =>
+  Array.isArray(v)
+    ? v.slice(0, REFUSED_TOLD).flatMap((one) => refusedOne(one) ?? [])
+    : [];
+
+// The name in an address, an IPv6 one without its brackets.
+export const bareName = (url: URL | string): string =>
+  new URL(url).hostname.replaceAll(/^\[|\]$/gu, "");
+
+// The address of a place, as both sides write it: https, but for port 80.
+// Undefined: not one.
+export function placeUrl(host: string, port: number): URL | undefined {
+  const text = `${port === 80 ? "http" : "https"}://${host}:${port}/`;
+  const url = URL.canParse(text) ? new URL(text) : undefined;
+  return url?.href === `${url?.origin}/` ? url : undefined;
+}
+
+// What a server says of a place. server: what people call it, whose address the
+// code is kept from too.
+export interface Verdict {
+  may: RefusedFor | "yes";
+  server?: string;
+}
+
+// Undefined: not an answer.
+export function verdictOf(v: unknown): Verdict | undefined {
+  const may =
+    isRecord(v) &&
+    (["yes", ...REFUSED_FOR] as const).find((said) => said === v.may);
+  if (!isRecord(v) || typeof may !== "string") {
+    return undefined;
+  }
+  const { server } = v;
+  if (server === undefined) {
+    return { may };
+  }
+  // Not a no: a server that names itself badly would leave a hole.
+  return typeof server === "string" && PLACE.test(server)
+    ? { may, server }
     : undefined;
 }

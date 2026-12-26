@@ -11,7 +11,7 @@ The runner gives agents an isolated place to run code, convert files and work on
 | `link` | Checks the boxes, and asks the server what to do | The Compose project's own |
 | `code-1`, `code-2` | Run code, one environment each | None |
 
-Nothing in it holds the Docker socket. A box has Python with pandas, openpyxl, python-docx, pypdf and matplotlib, Node, LibreOffice, Poppler and SQLite. It can't install anything else, because it has no network.
+Nothing in it holds the Docker socket. A box has Python with pandas, openpyxl, python-docx, pypdf, matplotlib and requests, Node, curl, LibreOffice, Poppler and SQLite. It can't install anything else, because it has no network.
 
 A box shares the kernel with the machine, so keep the machine's kernel up to date. If that is not enough for you, run the runner on a machine of its own.
 
@@ -85,13 +85,65 @@ To see what the link says, run `docker compose --file deploy/runner.yaml logs li
 | Not isolated | Run the check above on that machine. It says what each box reaches |
 | An environment didn't answer the check | Wait a minute, since the link checks it again. If it stays so, see whether the box is running with `docker compose --file deploy/runner.yaml ps` |
 
-When you update the server, build the images again from the same version and start the runner again. A server answers only a link that speaks as it does. To any other, the link's log says `The server doesn't answer. Trying again`.
+When you update the server, build both images again from the same version and start the runner again. A server answers only a link that speaks as it does. To any other, the link's log says `The server doesn't answer. Trying again`.
 
 ## Who may use it
 
 An agent uses a computer only while all of these hold: a runner is connected, an administrator turned it on for that agent, the person who asked has the permission and may see the agent, and agents aren't paused. The server checks all of it in the transaction that hands each step to the runner, and again every 5 seconds while the environment is open, between steps too. When one stops being true, the environment ends with everything in it.
 
 The [history](postgres-administration.md) records who connected and removed a runner, who changed an agent's access, and each time an agent used one. It never records what was run.
+
+## The network
+
+A box never has a network of its own. An environment can be opened with a way out: an address inside the box (`127.0.0.1:3128`) whose bytes go to the link, over the folder the two share. The link decides, one connection at a time, whether it leads anywhere. The check of the boxes finds such a box as closed as any other.
+
+> Nothing asks for it yet. An answer's computer opens without a way out, and no setting changes that.
+
+For each connection:
+
+1. The link asks the server. The server checks again [who may use the computer](#who-may-use-it), then the installation's [allowed destinations](postgres-destinations.md). If the person or the agent may no longer use it, the environment ends.
+2. The link looks the name up once. When any address it gives is inside, the connection is refused. While the link can't find out where the server's own names lead, [nothing goes out](#when-nothing-goes-out).
+3. The link connects to the address it checked, and never looks the name up again.
+
+| Where the code wants to go | What happens |
+| --- | --- |
+| A site on the internet, on port 80 or 443 | It goes, unless the installation has a list and the site isn't in it |
+| Another port | Refused, unless the list names it with the port |
+| A private address, another container, the database, Tailscale, the cloud's metadata | Refused, whatever the list says, by address or by a name that leads there |
+| The PopOS server, by the name the link calls and by the one people open | Refused, whatever the list says. So are the addresses those names lead to |
+| Another public address of the runner's machine or of your network | It goes as to any site, unless you [name it](#the-machines-own-public-addresses) |
+| A redirect | It is a new connection, so it is checked as one |
+
+The programs in the box find the way out in their usual variables (`HTTPS_PROXY` and the like). curl, pip, npm, Python and Node read them. A program that doesn't has no network. Only TCP goes out: no UDP, and no ping.
+
+| Limit of an environment | Value |
+| --- | --- |
+| Sent and received, together | About 1 GB, counted ten times a second. Past it, everything open is cut and nothing else goes |
+| Connections at once | 32, with the ones that wait. Each carries one request of plain `http`, with up to 200 headers, and then it is closed |
+| New connections | About 20 a second, 2 questions to the server at once. One that is over sooner holds its place for a tenth of a second |
+| Time to connect | 10 seconds |
+
+- **What isn't checked.** The link knows the site's name and nothing of what goes over `https`. A site that serves others from the same address can take the code to one of those. Over port 443 any protocol passes, not only the web's, so someone outside can keep a live terminal in the box while a script runs.
+- **Whoever stops talking early.** A program that closes its side of the connection right after it asks, as `nc -N` does, may get a 502: the link takes it for one that left.
+- **When the list changes.** A connection already open goes on until the script ends or the environment does. The next one follows the new list.
+- **What stays.** Neither the link nor the server writes where the code went. The [team history](postgres-destinations.md#when-something-is-refused) has only what the installation's list refused: the site and never the path, each place once, and up to 10 for each environment.
+
+### The machine's own public addresses
+
+The link can't see which public addresses are the machine's. A connection to one of them comes from Docker's private network, so it may get past a firewall, or a rule of a service that trusts the local network, that would stop someone on the internet. Name those addresses, and any other public one of yours that trusts this machine, in the environment of `docker compose`:
+
+```sh
+POPOS_REFUSED_ADDRESSES=203.0.113.7, 2001:db8::/32
+```
+
+It takes addresses and ranges, never names. The link doesn't start with one it can't read.
+
+### When nothing goes out
+
+The link keeps the code from every address of the server, so it has to know them all. It looks up the server's two names, the one it calls and the one people open, both as its own machine does and by asking the name servers for IPv4 and IPv6. It believes the answers for half a minute.
+
+- **One of the two questions fails** (SERVFAIL, REFUSED or no answer in time). Every connection gets a 502, and the next one asks again. A domain whose name servers always fail for IPv6 has no network in its computers until that is fixed. Saying that there is no IPv6 address isn't a failure.
+- **The name servers can tell nothing of a name, and the link's machine knows it,** as with a name written only in its `/etc/hosts`. The network works. What the name servers said before, if anything, is still refused.
 
 ## In an answer
 
@@ -159,7 +211,7 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 
 ## The proof
 
-`test/runner-docker.test.ts` builds the images, starts the published Compose file and tries, from inside a box, to reach another container, the internet and the metadata address, to become another user, to stop the box, and to use up its memory, processes and disk. It runs in CI on two kernels. To run it here:
+`test/runner-docker.test.ts` builds the images, starts the published Compose file and tries, from inside a box, to reach another container, the internet and the metadata address, with and without a way out, to become another user, to stop the box, and to use up its memory, processes and disk. It runs in CI on two kernels. To run it here:
 
 ```sh
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
@@ -170,12 +222,14 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 | File | What it does |
 | --- | --- |
 | `src/runner/box.ts` | Holds a box and runs what the link asks, as another user |
-| `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `close` |
+| `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `out`, `close` |
 | `src/runner/serve.ts` | The link's side with the server |
+| `src/runner/way-out.ts` | Where the code of an environment with a network may go, and the line to it |
+| `src/runner/names.ts`, `kept.ts` | The names it looks up for that, and the addresses it refuses besides the private ones |
 | `src/runner/protocol.ts`, `wire.ts` | What the link says to a box and to the server, and the limits |
 | `src/runner/probe.ts`, `closed.ts` | What a box reaches, and whether that is acceptable |
 
-Node runs these files as they are, with no packages and no build. They import nothing from the rest of the repository.
+Node runs these files as they are, with no packages and no build. From the rest of the repository they import only which addresses are of the internet (`src/shared/public-address.ts` and `net.ts`), and the images take those two.
 
 On the server:
 

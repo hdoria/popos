@@ -21,6 +21,7 @@ import {
   firstLine,
   lineOf,
   readLine,
+  WAY_OUT,
 } from "./protocol.ts";
 import type { BoxRefusal, BoxRequest, Ran } from "./protocol.ts";
 
@@ -44,6 +45,23 @@ const ENV = {
   TMPDIR: "/tmp",
 };
 
+const PROXY = `http://${WAY_OUT.host}:${WAY_OUT.port}`;
+// Also for what runs with a network. Each program has its own word for it.
+const NETWORK_ENV = {
+  HTTPS_PROXY: PROXY,
+  HTTP_PROXY: PROXY,
+  NODE_USE_ENV_PROXY: "1",
+  NO_PROXY: "localhost,127.0.0.1",
+  // What it installs goes to its own folder: the system's is only to read.
+  PIP_BREAK_SYSTEM_PACKAGES: "1",
+  PIP_USER: "1",
+  http_proxy: PROXY,
+  https_proxy: PROXY,
+  no_proxy: "localhost,127.0.0.1",
+};
+// Of the code's calls, how many wait for the link to take them.
+const CALLS = 64;
+
 // Out of memory, the kernel takes the code before this program, which also goes
 // before it for the CPU. Code that sets out to can still have the box ended.
 const HELD =
@@ -62,6 +80,9 @@ exit 4`;
 // What it is and its size, from the file it already opened, then its bytes.
 const GET =
   '[ -f "$1" ] && exec 3<"$1" && stat -L -c "%F|%s" /dev/fd/3 && exec cat <&3';
+
+// Whether this environment has a network, from its first request.
+let networked = false;
 
 const contained = (): boolean => {
   try {
@@ -102,7 +123,7 @@ const started = (
       // Its own folder is closed to this program: the code goes in by itself.
       cwd: "/",
       detached: true,
-      env: ENV,
+      env: networked ? { ...ENV, ...NETWORK_ENV } : ENV,
       gid: CODE,
       stdio: [stdin, "pipe", "pipe"],
       uid: CODE,
@@ -288,6 +309,70 @@ async function get(
   return code === undefined ? "crowded" : wrong;
 }
 
+// ---------- the way out ----------
+
+// The box has no network. What the code sends to WAY_OUT goes, byte for byte,
+// to a call the link left waiting here, and the link decides where it leads
+// (way-out.ts). This program reads none of it.
+const lines = new Set<Socket>();
+const calls = new Set<Socket>();
+
+const drop = (one: Socket): void => {
+  one.destroy();
+};
+
+async function joined(call: Socket, line: Socket): Promise<void> {
+  line.write(lineOf({ ok: true }));
+  try {
+    await Promise.all([pipeline(call, line), pipeline(line, call)]);
+  } catch {
+    drop(call);
+    drop(line);
+  }
+}
+
+const first = (some: Set<Socket>): Socket | undefined => {
+  const [one] = some;
+  if (one !== undefined) {
+    some.delete(one);
+  }
+  return one;
+};
+
+function match(): void {
+  while (lines.size > 0 && calls.size > 0) {
+    const [line, call] = [first(lines), first(calls)];
+    if (line !== undefined && call !== undefined) {
+      void joined(call, line);
+    }
+  }
+}
+
+function waits(one: Socket, among: Set<Socket>): void {
+  among.add(one);
+  one.once("close", () => {
+    among.delete(one);
+  });
+  match();
+}
+
+const wayOut = createServer({ allowHalfOpen: true, pauseOnConnect: true });
+wayOut.on("connection", (call) => {
+  call.on("error", () => {
+    drop(call);
+  });
+  if (calls.size >= CALLS) {
+    drop(call);
+    return;
+  }
+  waits(call, calls);
+});
+
+const openWayOut = async (): Promise<void> => {
+  wayOut.listen(WAY_OUT.port, WAY_OUT.host);
+  await once(wayOut, "listening");
+};
+
 // The one environment this box is for, from its first request to its exit.
 let environment: string | undefined;
 let busy = false;
@@ -319,6 +404,10 @@ async function answer(request: BoxRequest, link: Socket): Promise<void> {
     }
     environment = request.env;
     setTimeout(leave, request.lifeMs);
+    if (request.network === true) {
+      networked = true;
+      await openWayOut();
+    }
     // The environment is whose this connection is. When it ends, by a link that
     // stopped or that gave up waiting, nobody is left to use or to close it.
     link.once("end", leave).once("close", leave);
@@ -336,6 +425,18 @@ async function answer(request: BoxRequest, link: Socket): Promise<void> {
   if (request.op === "close") {
     link.end(lineOf({ ok: true }));
     leave();
+    return;
+  }
+  if (request.op === "out") {
+    if (networked) {
+      // Read, so that its end is seen. It says nothing before it is answered.
+      link.once("end", () => {
+        drop(link);
+      });
+      waits(link.resume(), lines);
+    } else {
+      refuse("not-open");
+    }
     return;
   }
   if (busy) {

@@ -10,6 +10,7 @@ import { text as allOf } from "node:stream/consumers";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { Reach, RunnerLine } from "../src/core/runners/line.ts";
 import { Runners } from "../src/core/runners/runners.ts";
 import { BOX_LIMITS } from "../src/runner/protocol.ts";
 import { answerRunner } from "../src/server/runner-door.ts";
@@ -19,6 +20,13 @@ const REPO = path.join(import.meta.dirname, "..");
 const PROJECT = `popos-runner-proof-${process.pid}`;
 const NEIGHBOUR = `${PROJECT}-neighbour`;
 const LINK = `${PROJECT}-link-up`;
+// Stands for the internet: a network of addresses that are public anywhere
+// else, and a site on it.
+const INTERNET = `${PROJECT}-internet`;
+const SITE = `${PROJECT}-site`;
+const SITE_NAME = "site.example";
+// One of its addresses, that whoever runs the link keeps the code from.
+const NAMED = "11.186.0.77";
 const SECRET = "SENTINEL-NOT-A-PASSWORD";
 const images = {
   POPOS_RUNNER_CODE_IMAGE: `${PROJECT}-code`,
@@ -260,12 +268,158 @@ const tried = (at) => new Promise((resolve) => {
 });
 Promise.all(process.argv.slice(1).map(tried)).then((all) => console.log(JSON.stringify(Object.fromEntries(all))));`;
 
+// Says who asked and for what, but for one place, that sends whoever asks to the
+// machine's own metadata, and some that never end what they say. On another port
+// it takes whatever comes, and on one more it reads nothing.
+const SITE_PROGRAM = `const forever = (to, first, again) => {
+  const lot = again.repeat(20_000);
+  const more = () => { while (to.write(lot)); };
+  to.on("error", () => {}).on("drain", more).write(first);
+  more();
+};
+require("node:http").createServer((req, res) => {
+  if (req.url === "/away") { res.writeHead(302, { location: "http://169.254.169.254/latest" }).end(); return; }
+  if (req.url === "/odd") { req.socket.end("HTTP/1.1 000 X\\r\\n\\r\\n"); return; }
+  if (req.url === "/pieces") { forever(req.socket, "HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n", "1\\r\\na\\r\\n"); return; }
+  if (req.url === "/still-here") { forever(req.socket, "", "HTTP/1.1 100\\r\\n\\r\\n"); return; }
+  let sent = 0;
+  req.on("data", (d) => { sent += d.length; }).on("end", () => res.end(req.method + " " + req.headers.host + req.url + " " + sent));
+}).listen(80, "0.0.0.0");
+require("node:net").createServer((s) => s.on("error", () => {}).resume()).listen(81, "0.0.0.0");
+require("node:net").createServer({ pauseOnConnect: true }, (s) => s.on("error", () => {})).listen(82, "0.0.0.0");`;
+
+// What code may do with its way out to use up the link, on as many calls as it
+// can: ask for more than it waits for, say or be told something in the smallest
+// pieces there are, or be told for ever that an answer is on its way.
+// Megabytes the link may take meanwhile, of the 512 it has. What goes by as fast
+// as it can fills the system's own buffers for the second or two it lasts.
+const FAST = 350;
+const SLOW = 150;
+const ATTACKS: [string, number, string][] = [
+  [
+    "asking without waiting",
+    FAST,
+    `
+host = ["${SITE_NAME}", "flooded.example", f"n{n}.invalid"][n % 3]
+call.sendall(f"GET http://{host}/ HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n".encode() * 5000)
+call.recv(100)`,
+  ],
+  [
+    "being answered in pieces",
+    FAST,
+    `
+call.sendall(b"GET http://${SITE_NAME}/pieces HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
+while time.time() < until and call.recv(1000000): pass`,
+  ],
+  [
+    "being told to wait",
+    FAST,
+    `
+call.sendall(b"GET http://${SITE_NAME}/still-here HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
+while time.time() < until and call.recv(1000000): pass`,
+  ],
+  [
+    "sending in pieces",
+    FAST,
+    `
+call.sendall(b"POST http://${SITE_NAME}:81/ HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n")
+while time.time() < until: call.sendall(b"1\\r\\na\\r\\n" * 20000)`,
+  ],
+  [
+    "opening lines",
+    FAST,
+    `
+call.sendall(b"CONNECT ${SITE_NAME}:80 HTTP/1.1\\r\\nHost: x\\r\\n\\r\\nGET /pieces HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
+call.recv(1000000)`,
+  ],
+  [
+    "saying what they want slowly",
+    SLOW,
+    `
+call.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+call.sendall(b"GET http://${SITE_NAME}/ HTTP/1.1\\r\\nX: ")
+for _ in range(32000):
+    if time.time() > until - 1: break
+    call.send(b"a")
+    time.sleep(0.0003)
+call.sendall(b"\\r\\n\\r\\n")
+call.recv(100)`,
+  ],
+  [
+    "saying what nobody reads",
+    SLOW,
+    `
+call.sendall(b"CONNECT ${SITE_NAME}:82 HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n")
+while time.time() < until: call.sendall(b"a" * 100000)`,
+  ],
+];
+const attack = (does: string): string => `
+import socket, threading, time
+until = time.time() + 20
+def go(n):
+    while time.time() < until:
+        try:
+            with socket.create_connection(("127.0.0.1", 3128), 5) as call:
+                call.settimeout(5)
+${does.trim().replaceAll(/^/gmu, " ".repeat(16))}
+        except OSError:
+            time.sleep(0.01)
+for n in range(45):
+    threading.Thread(target=go, args=[n]).start()`;
+
 const quoted = (text: string): string =>
   `'${text.replaceAll("'", String.raw`'\''`)}'`;
 
 // How many processes the first box may have, from now on.
 const limit = (most: string): string =>
   must(docker(["update", "--pids-limit", most, `${PROJECT}-code-1-1`]));
+
+// The published link, up and connected to a server of this machine's.
+const served = async (
+  work: (line: RunnerLine) => Promise<void>
+): Promise<void> => {
+  const key = `popos-runner-${"a".repeat(43)}`;
+  const runners = new Runners();
+  const runnerOf = async (tried: string): Promise<string | undefined> =>
+    await Promise.resolve(tried === key ? "runner" : undefined);
+  const server = createServer((req, res) => {
+    const at = new URL(req.url ?? "/", "http://x");
+    void answerRunner({ runnerOf, runners }, req, res, at);
+  });
+  server.listen(0, "0.0.0.0");
+  await once(server, "listening");
+  const at = server.address();
+  const port = typeof at === "object" ? at?.port : undefined;
+  const env = {
+    POPOS_REFUSED_ADDRESSES: NAMED,
+    POPOS_RUNNER_KEY: key,
+    POPOS_SERVER_URL: `http://host.docker.internal:${port}`,
+  };
+  // Docker on Linux has no such name until it is given one.
+  const named =
+    process.platform === "linux"
+      ? ["--file", "test/fixtures/runner-host.yaml"]
+      : [];
+  try {
+    must(compose([...named, "up", "--detach", "link"], { env }));
+    const line = runners.line("runner");
+    await vi.waitFor(
+      () => {
+        expect(line.boxes.map((box) => box.standing)).toStrictEqual([
+          "closed",
+          "closed",
+        ]);
+      },
+      { interval: 200, timeout: 60_000 }
+    );
+    await work(line);
+  } finally {
+    compose(["rm", "--force", "--stop", "link"]);
+    runners.stop();
+    server.closeAllConnections();
+    server.close();
+  }
+};
 
 describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
   beforeAll(async () => {
@@ -320,6 +474,28 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
         "require('node:net').createServer((s) => s.end()).listen(5432, '0.0.0.0')",
       ])
     );
+    // Internal, or the link that joins it would get its way out to the server
+    // moved there.
+    must(
+      docker([
+        ..."network create --internal --subnet 11.186.0.0/24".split(" "),
+        INTERNET,
+      ])
+    );
+    must(
+      docker([
+        ..."run --detach --rm --user root --name".split(" "),
+        SITE,
+        "--network",
+        INTERNET,
+        "--network-alias",
+        SITE_NAME,
+        images.POPOS_RUNNER_LINK_IMAGE,
+        "node",
+        "-e",
+        SITE_PROGRAM,
+      ])
+    );
     await Promise.all(
       Object.entries(WAITING).map(async ([which, { at, body }]) => {
         const { ended } = await meanwhile(body, at);
@@ -329,8 +505,9 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
   }, 1_200_000);
 
   afterAll(() => {
-    docker(["rm", "--force", LINK, NEIGHBOUR]);
+    docker(["rm", "--force", LINK, NEIGHBOUR, SITE]);
     compose([...MORE, "down", "--volumes", "--timeout", "2"]);
+    docker(["network", "rm", "--force", INTERNET]);
     docker(["rmi", ...Object.values(images)]);
   }, 120_000);
 
@@ -389,6 +566,8 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
     const places = [
       ...near,
       "127.0.0.1:5432",
+      // The way out of a box that was given one.
+      "127.0.0.1:3128",
       "169.254.169.254:80",
       "1.1.1.1:443",
       "[2606:4700:4700::1111]:443".replaceAll(/[[\]]/gu, ""),
@@ -762,39 +941,7 @@ print(int(by["sold"].sum()))`;
   }, 240_000);
 
   it("do what a server asks through the link", async () => {
-    const key = `popos-runner-${"a".repeat(43)}`;
-    const runners = new Runners();
-    const runnerOf = async (tried: string): Promise<string | undefined> =>
-      await Promise.resolve(tried === key ? "runner" : undefined);
-    const server = createServer((req, res) => {
-      const at = new URL(req.url ?? "/", "http://x");
-      void answerRunner({ runnerOf, runners }, req, res, at);
-    });
-    server.listen(0, "0.0.0.0");
-    await once(server, "listening");
-    const at = server.address();
-    const port = typeof at === "object" ? at?.port : undefined;
-    const env = {
-      POPOS_RUNNER_KEY: key,
-      POPOS_SERVER_URL: `http://host.docker.internal:${port}`,
-    };
-    // Docker on Linux has no such name until it is given one.
-    const named =
-      process.platform === "linux"
-        ? ["--file", "test/fixtures/runner-host.yaml"]
-        : [];
-    try {
-      must(compose([...named, "up", "--detach", "link"], { env }));
-      const line = runners.line("runner");
-      await vi.waitFor(
-        () => {
-          expect(line.boxes.map((box) => box.standing)).toStrictEqual([
-            "closed",
-            "closed",
-          ]);
-        },
-        { interval: 200, timeout: 60_000 }
-      );
+    await served(async (line) => {
       const o = { ms: 60_000 };
       await line.ask({ env: "one", lifeMs: 60_000, op: "open" }, "code", o);
       const data = Buffer.from("store,sold\na,1\nb,41\n");
@@ -856,13 +1003,156 @@ EOF`;
         "code 2: closed",
         "Connected to the server",
       ]);
-    } finally {
-      compose(["rm", "--force", "--stop", "link"]);
-      runners.stop();
-      server.closeAllConnections();
-      server.close();
-    }
+    });
   }, 180_000);
+
+  it("let the code out only by the link, to the internet and nowhere inside", async () => {
+    await served(async (line) => {
+      must(docker(["network", "connect", INTERNET, `${PROJECT}-link-1`]));
+      const reach = vi.fn<Reach>(async ({ hostname }) => {
+        await Promise.resolve();
+        return hostname === "listed.example" ? "list" : "yes";
+      });
+      const o = { ms: 60_000 };
+      const request = {
+        env: "net",
+        lifeMs: 120_000,
+        network: true,
+        op: "open",
+      } as const;
+      // Closed by the runner's own check, network and all.
+      await line.ask(request, "code", { ...o, reach });
+      const sh = async (command: string) => {
+        const { ran, refused } = await line.ask(
+          { command, env: "net", op: "run", output: 8000, timeoutMs: 40_000 },
+          "code",
+          o
+        );
+        return { refused, said: ran?.stdout };
+      };
+      // Each in its own way, and none told where the way out is.
+      const site = `http://${SITE_NAME}`;
+      const python = `import requests; print(requests.post("${site}/python", data=b"12345").text)`;
+      const node = `fetch("${site}/node").then((r) => r.text()).then(console.log)`;
+      await expect(
+        sh(`curl -sS ${site}/plain; echo
+curl -sS --proxytunnel --data-binary @/usr/bin/bash ${site}/line | sed 's/ [0-9]*$/ all/'; echo
+python3 -c ${quoted(python)}
+node -e ${quoted(node)}`)
+      ).resolves.toStrictEqual({
+        refused: [],
+        said: `GET ${SITE_NAME}/plain 0
+POST ${SITE_NAME}/line all
+POST ${SITE_NAME}/python 5
+GET ${SITE_NAME}/node 0
+`,
+      });
+      // What the runner is beside, by address, by name and by way of a site.
+      const inside = [
+        "127.0.0.1",
+        "169.254.169.254",
+        "172.17.0.1",
+        "[::1]",
+        "[::ffff:10.0.0.1]",
+        "0x7f.1",
+        "link",
+        "host.docker.internal",
+      ];
+      const codes = inside
+        .map(
+          (host) =>
+            `curl -sS -o /dev/null --noproxy '' -w '%{http_code} ' ${quoted(`http://${host}/`)}`
+        )
+        .join("\n");
+      const kept = await sh(codes);
+      expect(kept.said).toMatch(/^(?:403 |502 ){8}$/u);
+      expect(kept.refused?.every(({ why }) => why === "inside")).toBeTruthy();
+      expect(kept.refused?.map(({ place }) => place)).toStrictEqual(
+        expect.arrayContaining(["127.0.0.1", "169.254.169.254", "172.17.0.1"])
+      );
+      await expect(
+        sh(`curl -sS -L -o /dev/null -w '%{http_code}' ${site}/away`)
+      ).resolves.toStrictEqual({
+        refused: [{ place: "169.254.169.254", why: "inside" }],
+        said: "403",
+      });
+      await expect(
+        sh(`curl -sS -o /dev/null -w '%{http_code}' http://${NAMED}/`)
+      ).resolves.toStrictEqual({
+        refused: [{ place: NAMED, why: "inside" }],
+        said: "403",
+      });
+      await expect(
+        sh("curl -sS -o /dev/null -w '%{http_code}' http://listed.example/")
+      ).resolves.toStrictEqual({
+        refused: [{ place: "listed.example", why: "list" }],
+        said: "403",
+      });
+      // Around it there is still nothing.
+      const places = [`${SITE_NAME}:80`, "11.186.0.1:80", "1.1.1.1:443"];
+      const around = await sh(`node -e ${quoted(REACH)} ${places.join(" ")}`);
+      expect(around.said).not.toContain("reached");
+      line.close("net");
+    });
+  }, 180_000);
+
+  it.each(ATTACKS)(
+    "take nothing from the others by %s",
+    async (_what, most, does) => {
+      await served(async (line) => {
+        must(docker(["network", "connect", INTERNET, `${PROJECT}-link-1`]));
+        let asked = 0;
+        const reach: Reach = async ({ hostname }) => {
+          asked += 1;
+          return await Promise.resolve(
+            hostname === "flooded.example" ? "list" : "yes"
+          );
+        };
+        const o = { ms: 60_000 };
+        const life = { lifeMs: 120_000, op: "open" } as const;
+        await line.ask({ ...life, env: "other" }, "code", o);
+        const net = { ...life, env: "net", network: true } as const;
+        await line.ask(net, "code", { ...o, reach });
+        const sh = async (env: string, command: string) => {
+          const { ran } = await line.ask(
+            { command, env, op: "run", output: 2000, timeoutMs: 40_000 },
+            "code",
+            o
+          );
+          return ran?.stdout;
+        };
+        await sh("other", "echo mine > /work/kept");
+        const odd = `curl -s -o /dev/null -w '%{http_code}' http://${SITE_NAME}/odd`;
+        await expect(sh("net", odd)).resolves.toBe("502");
+        asked = 0;
+        const attacked = sh("net", `python3 -c ${quoted(attack(does))}`);
+        const until = Date.now() + 20_000;
+        let slowest = 0;
+        while (Date.now() < until) {
+          const from = Date.now();
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await expect(sh("other", "cat /work/kept")).resolves.toBe("mine\n");
+          slowest = Math.max(slowest, Date.now() - from);
+        }
+        await attacked;
+        // On half a processor, which the attack has too.
+        expect(slowest).toBeLessThan(2000);
+        expect(asked).toBeGreaterThan(0);
+        // About twenty a second.
+        expect(asked).toBeLessThan(600);
+        const peak = ["cat", "/sys/fs/cgroup/memory.peak"];
+        const took = must(docker(["exec", `${PROJECT}-link-1`, ...peak]));
+        expect(Number(took) / 1024 / 1024).toBeLessThan(most);
+        const went = ["{{.RestartCount}}", "{{.State.OOMKilled}}"].join(" ");
+        const link = ["inspect", "--format", went, `${PROJECT}-link-1`];
+        expect(must(docker(link))).toBe("0 false");
+        expect(docker(["logs", `${PROJECT}-link-1`]).stderr).toBe("");
+        line.close("net");
+        line.close("other");
+      });
+    },
+    180_000
+  );
 
   it("leave nothing of a file whose sender stopped in the middle", async () => {
     await expect(waited("slow")).resolves.toStrictEqual({

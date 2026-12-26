@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 
 import { boxRequest, ranOf } from "../../runner/protocol.ts";
 import type { BoxKind, Ran } from "../../runner/protocol.ts";
-import { JobError, WIRE } from "../../runner/wire.ts";
+import { JobError, refusedOf, WIRE } from "../../runner/wire.ts";
 import type {
   BoxState,
   Job,
@@ -15,13 +15,20 @@ import type {
   JobRequest,
   Next,
   Question,
+  Refused,
+  RefusedFor,
 } from "../../runner/wire.ts";
 
 // How a job went, as its link said and checked against what was asked.
 export interface Done {
   file?: Uint8Array;
   ran?: Ran;
+  // What the code was kept from, when it has a network.
+  refused?: Refused[];
 }
+
+// Whether what runs in an environment may go to a place.
+export type Reach = (url: URL) => Promise<RefusedFor | "yes">;
 
 interface Asked {
   answering: boolean;
@@ -34,6 +41,8 @@ interface Asked {
 
 interface Held {
   kind: BoxKind;
+  // Unset: it has no network.
+  reach: Reach | undefined;
   timer: NodeJS.Timeout;
 }
 
@@ -188,7 +197,15 @@ export class RunnerLine {
     return data;
   }
 
-  answered(id: string, answer: { file: Uint8Array } | { ran?: unknown }): void {
+  // Who says where the code of an environment may go, for the link that has it.
+  reachOf(link: string, env: string): Reach | undefined {
+    return this.is(link) ? this.held.get(env)?.reach : undefined;
+  }
+
+  answered(
+    id: string,
+    answer: { file: Uint8Array } | { ran?: unknown; refused?: unknown }
+  ): void {
     const asked = this.asked.get(id);
     if (asked === undefined) {
       return;
@@ -207,7 +224,8 @@ export class RunnerLine {
         this.failed(id, "broken");
         return;
       }
-      asked.resolve({ ran });
+      const refused = "refused" in answer ? refusedOf(answer.refused) : [];
+      asked.resolve({ ran, refused });
     } else {
       asked.resolve({});
     }
@@ -233,7 +251,7 @@ export class RunnerLine {
   async ask(
     request: JobRequest,
     kind: BoxKind,
-    o: { data?: Uint8Array; ms: number }
+    o: { data?: Uint8Array; ms: number; reach?: Reach }
   ): Promise<Done> {
     const { env } = request;
     // The link would refuse it.
@@ -247,7 +265,7 @@ export class RunnerLine {
       const timer = setTimeout(() => {
         this.close(env);
       }, request.lifeMs);
-      this.held.set(env, { kind, timer });
+      this.held.set(env, { kind, reach: o.reach, timer });
     } else if (!this.held.has(env)) {
       throw new JobError("not-open");
     }

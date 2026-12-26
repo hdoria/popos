@@ -10,7 +10,7 @@ import type { Pool, PoolClient } from "pg";
 
 import type { Ran } from "../../runner/protocol.ts";
 import { JobError } from "../../runner/wire.ts";
-import type { JobRequest } from "../../runner/wire.ts";
+import type { JobRequest, Refused, RefusedFor } from "../../runner/wire.ts";
 import type { Done, RunnerLine } from "../runners/line.ts";
 import { refuse, shareAdministration } from "./administration";
 import { drizzleOn } from "./drizzle";
@@ -28,11 +28,18 @@ const WATCH_MS = 5000;
 
 // May this go on? Asked in the transaction of each step.
 export type Permit = (c: PoolClient) => Promise<boolean>;
+// Why what runs there may not go to a place. Asked in the transaction that
+// answers, after whether it may go on.
+export type Network = (
+  c: PoolClient,
+  url: URL
+) => Promise<RefusedFor | undefined>;
 
 export class Computer {
   private readonly env: string;
   // The one it was opened on: a removed runner's is never asked for again.
   private readonly line: RunnerLine;
+  private readonly network: Network | undefined;
   private readonly permit: Permit;
   private readonly pool: Pool;
   private readonly runner: string;
@@ -45,10 +52,12 @@ export class Computer {
     this.close();
   };
 
-  // signal: ends it. closed: told each time close is called.
+  // signal: ends it. closed: told each time close is called. network: unset, it
+  // has none.
   constructor(o: {
     env: string;
     line: RunnerLine;
+    network?: Network | undefined;
     permit: Permit;
     pool: Pool;
     runner: string;
@@ -57,6 +66,7 @@ export class Computer {
   }) {
     this.env = o.env;
     this.line = o.line;
+    this.network = o.network;
     this.permit = o.permit;
     this.pool = o.pool;
     this.runner = o.runner;
@@ -70,22 +80,32 @@ export class Computer {
   }
 
   async start(lifeMs: number): Promise<void> {
-    await this.step({ env: this.env, lifeMs, op: "open" }, { ms: OPEN_MS });
+    const request = { env: this.env, lifeMs, op: "open" } as const;
+    const { network } = this;
+    await (network === undefined
+      ? this.step(request, { ms: OPEN_MS })
+      : this.step(
+          { ...request, network: true },
+          {
+            ms: OPEN_MS,
+            reach: async (url) => await this.mayReach(network, url),
+          }
+        ));
   }
 
   async run(o: {
     command: string;
     output: number;
     timeoutMs: number;
-  }): Promise<Ran> {
-    const { ran } = await this.step(
+  }): Promise<Ran & { refused?: Refused[] }> {
+    const { ran, refused = [] } = await this.step(
       { ...o, env: this.env, op: "run" },
       { ms: o.timeoutMs + GRACE_MS }
     );
     if (ran === undefined) {
       throw new JobError("broken");
     }
-    return ran;
+    return { ...ran, refused };
   }
 
   async put(path: string, data: Uint8Array): Promise<void> {
@@ -126,11 +146,33 @@ export class Computer {
     return may && this.signal?.aborted !== true;
   }
 
+  // Each connection asks, as each step does. A no to the whole of it ends it.
+  private async mayReach(
+    network: Network,
+    url: URL
+  ): Promise<RefusedFor | "yes"> {
+    // In an object: transaction undoes what answers with words, and a refusal
+    // may be in the history by then.
+    const { said } = await transaction<{
+      said: RefusedFor | "yes" | undefined;
+    }>(this.pool, async (c) => ({
+      said: (await this.allowed(c))
+        ? ((await network(c, url)) ?? "yes")
+        : undefined,
+    }));
+    if (said === undefined) {
+      this.refused = true;
+      this.close();
+      refuse("not-allowed");
+    }
+    return said;
+  }
+
   // The order leaves in the transaction that allowed it. Its answer is waited
   // for outside.
   private async step(
     request: JobRequest,
-    o: { data?: Uint8Array; ms: number }
+    o: Parameters<RunnerLine["ask"]>[2]
   ): Promise<Done> {
     const { answer } = await transaction(this.pool, async (c) => {
       if (!(await this.allowed(c))) {
