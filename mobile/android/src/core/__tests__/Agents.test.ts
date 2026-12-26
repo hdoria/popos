@@ -286,3 +286,36 @@ test('signed out, nothing of making agents stays: not the right, nor an answer s
   store.agents = [Agent.decode({ id: 'x', name: 'Ana', instructions: '' })]
   expect(store.madeBefore('Ana')).toBeNull()
 })
+
+const askedAll: AgentFields = { ...firstAsked, name: 'Ana', channels: new Set(['c1', 'c2']) }
+const lose = () => { throw new Error('offline') }
+const methods = (sent: [string, JSON][]) => sent.map(([method]) => method)
+
+test('signed out while a lost creation is looked for, it is not made anew', async () => {
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: lose })
+  await expect(store.createAgent(askedAll, false)).rejects.toMatchObject({ offline: true })
+  const answer = call.getMockImplementation()!
+  call.mockImplementation(async (...args: unknown[]) => { if (args[0] === 'snapshot') store.phase = 'signedOut'; return answer(...args) })
+  expect(await store.createAgent(askedAll, false)).toBeNull()
+  expect(methods(sent)).toEqual(['createAgent'])
+})
+
+test('signed out while a lost creation is changed, it is not released', async () => {
+  const made = { id: 'novo', name: 'Ana', instructions: '', testing: true }
+  const leave = { now: () => {} }
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: lose, updateAgent: () => { leave.now(); return null } }, joined(made, team(manager, TESTS)))
+  leave.now = () => { store.phase = 'signedOut' }
+  await expect(store.createAgent(askedAll, false)).rejects.toMatchObject({ offline: true })
+  expect(await store.createAgent({ ...askedAll, testing: false, role: 'Outra' }, false)).toBeNull()
+  expect(methods(sent)).toEqual(['createAgent', 'updateAgent'])
+})
+
+test('signed out while an agent goes into its channels, it goes into no other and nothing is said', async () => {
+  const made = { id: 'novo', name: 'Ana' }
+  const leave = { now: () => {} }
+  const { store, sent } = await open(team(manager, TESTS), { createAgent: () => made, setChannelMembers: () => { leave.now(); return lose() } }, joined(made, team(manager, TESTS)))
+  leave.now = () => { store.phase = 'signedOut' }
+  expect(await store.createAgent({ ...askedAll, testing: false }, false)).toBeNull()
+  expect(methods(sent)).toEqual(['createAgent', 'setChannelMembers'])
+  expect(store.problem).toBeNull()
+})

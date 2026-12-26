@@ -845,7 +845,7 @@ final class Store {
         let session = sessions
         var f = form
         f.testing = form.testing && testsAgents
-        let id = try await makeAgent(f, handleTyped: handleTyped)
+        guard let id = try await makeAgent(f, handleTyped: handleTyped) else { return nil }
         let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if agent(id) == nil, session == sessions { await reload() }
         guard session == sessions else { return nil }
@@ -859,29 +859,34 @@ final class Store {
         var left: [String] = []
         for c in f.channelChanges(id, since: AgentFields(), in: conversations) {
             do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
+            guard session == sessions else { return nil }
         }
         if !left.isEmpty { problem = String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
         return id
     }
     /// The agent with this name that a creation made though its answer never came.
     func madeBefore(_ name: String) -> Agent? { lostCreation?.made(named: name, among: agents) }
-    /// Makes the agent; asked again after an answer that never came, goes on with the one it made.
-    private func makeAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String {
+    /// Makes the agent; asked again after an answer that never came, goes on with the one it made. Nil when this phone was
+    /// signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
+    private func makeAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String? {
+        let session = sessions
         if let lost = lostCreation {
             if madeBefore(f.name) == nil { await reload() }
+            guard session == sessions else { return nil }
             if let made = madeBefore(f.name) {
                 var was = lost.asked
                 was.name = made.name; was.handle = handleTyped ? made.handle : f.handle
                 if let p = f.changes(made.id, since: was) { try await request("updateAgent", p) }
+                guard session == sessions else { return nil }
                 if lost.asked.testing, !f.testing {
                     try await request("releaseAgent", ["id": .string(made.id)])
                     await reload()
+                    guard session == sessions else { return nil }
                 }
                 lostCreation = nil
                 return made.id
             }
         }
-        let session = sessions
         let before = Set(agents.map(\.id))
         do {
             return try await request("createAgent", f.creation(handleTyped: handleTyped), as: Agent.self).id

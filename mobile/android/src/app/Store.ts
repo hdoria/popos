@@ -1148,6 +1148,7 @@ export class Store {
     const { sessions } = this
     const f = { ...form, testing: form.testing && this.testsAgents }
     const id = await this.makeAgent(f, handleTyped)
+    if (id === null) return null
     if (this.agent(id) === null && sessions === this.sessions) await this.reload()
     if (sessions !== this.sessions) return null
     if (this.agent(id) === null) {
@@ -1160,6 +1161,7 @@ export class Store {
     const left: string[] = []
     for (const c of channelChanges(id, newAgent, f, this.conversations)) {
       try { await this.setMembers(c.id, c.agentIds) } catch { left.push(`#${this.conversation(c.id)?.name ?? ''}`) }
+      if (sessions !== this.sessions) return null
     }
     if (left.length > 0) this.problem = t('%@ foi criado, mas não entrou em %@.', f.name.trim(), left.join(', '))
     return id
@@ -1169,22 +1171,28 @@ export class Store {
   private sessions = 0
   /** The agent with this name that a creation made though its answer never came. */
   madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
-  /** Makes the agent; asked again after an answer that never came, goes on with the one it made. */
-  private async makeAgent(f: AgentFields, handleTyped: boolean): Promise<string> {
+  /**
+   * Makes the agent; asked again after an answer that never came, goes on with the one it made. Null when this phone was
+   * signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
+   */
+  private async makeAgent(f: AgentFields, handleTyped: boolean): Promise<string | null> {
+    const { sessions } = this
     const lost = this.lostCreation
     if (lost !== null && this.madeBefore(f.name) === null) await this.reload()
+    if (sessions !== this.sessions) return null
     const made = this.madeBefore(f.name)
     if (lost !== null && made !== null) {
       const p = changes(made.id, { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }, f)
       if (p !== null) await this.request('updateAgent', p)
+      if (sessions !== this.sessions) return null
       if (lost.asked.testing && !f.testing) {
         await this.request('releaseAgent', { id: made.id })
         await this.reload()
+        if (sessions !== this.sessions) return null
       }
       this.lostCreation = null
       return made.id
     }
-    const { sessions } = this
     const before = new Set(this.agents.map((a) => a.id))
     try {
       return (await this.request('createAgent', creation(f, handleTyped), Agent)).id
