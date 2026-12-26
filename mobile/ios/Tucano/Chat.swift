@@ -408,6 +408,8 @@ struct MessageRow: View, Equatable {
                 }
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
+                // Its run found nothing new, and no answer will come.
+                if message.noNews { Text("Sem novidade.").font(.footnote).foregroundStyle(Theme.text3).padding(.leading, 4) }
                 threadChip
             }
             Spacer(minLength: 28)

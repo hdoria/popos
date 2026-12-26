@@ -254,6 +254,38 @@ describe('another go at a run, when its routine is changed, turned off or delete
   })
 })
 
+describe("a routine's run that found nothing new", () => {
+  const request = (more: Record<string, Json> = {}): Json => ({ id: 'm1', conversationId: 'c', author: { kind: 'routine', id: 'daily' }, text: 'Any news?', at: 1, ...more })
+
+  test('marks its request as soon as the server says so, and no other', async () => {
+    const before = store.revision
+    await news({ type: 'message', message: request() })
+    await news({ type: 'message', message: request({ id: 'm2', at: 2 }) })
+    expect(store.messageById('m1')?.noNews).toBe(false)
+    await vi.waitFor(() => expect(store.revision).toBeGreaterThan(before))
+    const seen = store.revision
+    await news({ type: 'message_changed', message: request({ noNews: true }) })
+    // The screen redraws with it, as with any change to a message.
+    await vi.waitFor(() => expect(store.revision).toBeGreaterThan(seen))
+    expect(store.timeline('c').map((m) => [m.id, m.noNews, m.text])).toEqual([['m1', true, 'Any news?'], ['m2', false, 'Any news?']])
+  })
+
+  test('comes marked with the whole state, also one from before the run ended', async () => {
+    server.snapshot = { messages: [request({ noNews: true })] }
+    await store.reload()
+    expect(store.messageById('m1')?.noNews).toBe(true)
+
+    server.snapshot = {}
+    const answers = held('snapshot')
+    void store.reload()
+    await settled()
+    await news({ type: 'message_changed', message: request({ noNews: true }) })
+    answers[0]!({ you: 'me', conversations: [{ id: 'c', kind: 'channel', name: 'team' }], messages: [request()] })
+    await settled()
+    expect(store.messageById('m1')?.noNews).toBe(true)
+  })
+})
+
 test('what was asked for before signing out does not reach the next session', async () => {
   const late: Record<string, (body: Json) => void> = {}
   const others = line.call

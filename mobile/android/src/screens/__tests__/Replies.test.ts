@@ -1,7 +1,8 @@
 import { type ReactElement, createElement as h } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { type JSON as Json, Message } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
-import { ReplyAttempts } from '../Replies'
+import { NoNews, ReplyAttempts } from '../Replies'
 import { clearScreen, onScreen } from './onScreen'
 
 const { phone } = vi.hoisted(() => ({ phone: { store: {} as Record<string, unknown> } }))
@@ -36,4 +37,11 @@ describe('a reply the server cancelled', () => {
     expect(said('something-new')).toEqual(['Ana não conseguiu responder.'])
     expect(said(null)).toEqual(['Ana não conseguiu responder.'])
   })
+})
+
+test("under a routine's request, that its run found nothing new; under any other message, nothing", () => {
+  const request = (more: Record<string, Json> = {}): Message => Message.decode({ id: 'm', author: { kind: 'routine', id: 'daily' }, text: 'Any news?', ...more })
+  expect(text(h(NoNews, { message: request({ noNews: true }) }))).toEqual(['Sem novidade.'])
+  expect(text(h(NoNews, { message: request() }))).toEqual([])
+  expect(text(h(NoNews, { message: request({ noNews: 'yes' }) }))).toEqual([])
 })

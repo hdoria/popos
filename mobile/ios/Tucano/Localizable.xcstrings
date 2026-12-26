@@ -1615,6 +1615,22 @@
         }
       }
     },
+    "Sem novidade.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing new."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem novidade."
+          }
+        }
+      }
+    },
     "A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram.": {
       "localizations": {
         "en": {

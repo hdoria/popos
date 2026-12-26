@@ -53,6 +53,33 @@ struct NoticesTests {
         #expect(event(#"{"type":"thread_summary","rootId":"m1"}"#) == nil)
     }
 
+    @Test("a routine's request whose run found nothing new says so, live and in the copy the phone keeps; any other doesn't")
+    func noNews() throws {
+        func changed(_ more: String) throws -> Message {
+            guard case .messageChanged(let m)? = event(#"{"type":"message_changed","message":{"id":"m1","conversationId":"c","author":{"kind":"routine","id":"daily"},"text":"Any news?","at":1\#(more)}}"#) else { throw CancellationError() }
+            return m
+        }
+        let marked = try changed(#","noNews":true"#), plain = try changed("")
+        #expect(marked.noNews && !plain.noNews)
+        #expect(try !changed(#","noNews":"yes""#).noNews)
+        var history = History()
+        history.heard(plain)
+        let here = history.changed(marked)
+        #expect(here && history.messages["m1"]?.noNews == true)
+        for m in [marked, plain] {
+            let copy = try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: m.kept))
+            #expect(copy == m)
+        }
+    }
+
+    @Test("what the phone keeps of a message is only what reading it takes")
+    func kept() throws {
+        let m = try JSONDecoder().decode(Message.self, from: Data(#"{"id":"m1","conversationId":"c","author":{"kind":"agent","id":"a"},"text":"","at":2,"threadId":"t","failed":true,"asked":true,"deletedAt":5,"run":{"steps":[]}}"#.utf8))
+        let copy = try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: m.kept))
+        #expect(copy == m && copy.deleted)
+        #expect(m.kept["run"] == nil)
+    }
+
     @Test("who reads a conversation is the same after a message, and not after someone came in or it was put away")
     func audience() throws {
         let c = try conversation()

@@ -191,8 +191,9 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var threadId: String?
     public var failed: Bool // a note left in place of an answer: the reply failed
     public var asked: Bool // a question the agent asked, whose answer the inbox takes
+    public var noNews: Bool // a routine's request whose run found nothing new and ended without a message
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadSummary, deletedAt, failed, asked }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadSummary, deletedAt, failed, asked, noNews }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -209,11 +210,27 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         threadId = c.maybe(.threadId)
         failed = c.value(.failed, false)
         asked = c.value(.asked, false)
+        noNews = c.value(.noNews, false)
     }
 
     /// What an agent wrote in answer: not a note that it failed, nor a question of its own, nor one taken back.
     public var isAnswer: Bool { author.agentId != nil && !failed && !asked && !deleted && !text.isEmpty }
     public var date: Date { Date(timeIntervalSince1970: at / 1000) }
+
+    /// What the phone keeps of it to read it offline, as the server would send it.
+    public var kept: [String: Any] {
+        let from: [String: String] = switch author {
+        case .me: ["kind": "me"]
+        case .system: ["kind": "system"]
+        case .person(let id): ["kind": "person", "id": id]
+        case .agent(let id): ["kind": "agent", "id": id]
+        case .routine(let id): ["kind": "routine", "id": id]
+        }
+        return ["id": id, "at": at, "conversationId": conversationId,
+                "text": text, "author": from, "threadId": threadId as Any,
+                "failed": failed, "asked": asked, "noNews": noNews,
+                "deletedAt": (deleted ? at : nil) as Any] // when doesn't matter: that it was
+    }
 }
 
 public struct Approval: Decodable, Identifiable, Hashable, Sendable {

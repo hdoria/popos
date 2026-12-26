@@ -187,8 +187,8 @@ export class Offline {
     const messages = Array.from(s.messages)
       .sort((a, b) => b.at - a.at)
       .slice(0, 300)
-      .map(({ id, at, conversationId, text, author, threadId, failed, asked, deleted }: Message) => ({
-        id, at, conversationId, text, author, threadId, failed, asked,
+      .map(({ id, at, conversationId, text, author, threadId, failed, asked, noNews, deleted }: Message) => ({
+        id, at, conversationId, text, author, threadId, failed, asked, noNews,
         deletedAt: deleted ? at : null, // when doesn't matter: that it was
       }))
     const data: JSON = {
