@@ -1,5 +1,6 @@
-// The Android app's own Link and memory list (mobile/android/src), for a test against a real server. It is bundled
-// apart, because the root's checks run without the phone's packages.
+// The Android app's own code (mobile/android/src), up to its Store, for a test against a real server. It is bundled
+// apart, because the root's checks run without the phone's packages: what the app takes from them comes from the
+// stand-in its own tests use, which keeps in memory what the app writes on the phone.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,6 +9,15 @@ import { pathToFileURL } from "node:url";
 import { build } from "vite";
 
 const SOURCE = path.join(import.meta.dirname, "../../mobile/android/src");
+const PHONE = path.join(SOURCE, "app/__tests__/phone.ts");
+const PACKAGES = new Set([
+  "@react-native-async-storage/async-storage",
+  "expo-crypto",
+  "expo-file-system",
+  "expo-localization",
+  "expo-notifications",
+  "react-native",
+]);
 
 /** What the app reads an answer as. */
 export type PhoneDecoder<T> =
@@ -41,6 +51,24 @@ export interface PhoneShelf {
   load: () => Promise<void>;
 }
 
+/** What the app holds and shows, live. */
+export interface PhoneStore {
+  agents: { id: string; raw: Record<string, unknown> }[];
+  close: () => void;
+  conversations: { id: string }[];
+  draft: (conversationId: string, thread: string | null) => string;
+  keepDraft: (
+    text: string,
+    conversationId: string,
+    thread: string | null
+  ) => void;
+  loadOlder: (conversationId: string) => Promise<boolean>;
+  managesAgents: boolean;
+  messages: ReadonlyMap<string, { conversationId: string; text: string }>;
+  phase: string;
+  start: () => void;
+}
+
 export interface PhoneApp {
   ChannelSummary: PhoneDecoder<object>;
   Inbox: PhoneDecoder<object> & (new () => object);
@@ -64,21 +92,39 @@ export interface PhoneApp {
     conversations: { id: string; isChannel: boolean }[];
     served: { methods: Set<string> | null };
   }>;
+  Store: new (
+    server: { id: string; origin: string; pin: null },
+    token: string
+  ) => PhoneStore;
+  /** Every file the app wrote, by its path. */
+  disk: Map<string, string>;
   fetchHttp: PhoneHttp;
+  /** What it keeps outside the files: the texts not sent yet. */
+  storage: Map<string, string>;
 }
 
-const NAMES = [
-  "ChannelSummary",
-  "Inbox",
-  "Link",
-  "MemoryShelf",
-  "OpenSummary",
-  "Routine",
-  "Snapshot",
-  "fetchHttp",
-];
+const FROM = {
+  "app/Store.ts": ["Store"],
+  "app/__tests__/phone.ts": ["disk", "storage"],
+  "core/index.ts": [
+    "ChannelSummary",
+    "Inbox",
+    "Link",
+    "MemoryShelf",
+    "OpenSummary",
+    "Routine",
+    "Snapshot",
+    "fetchHttp",
+  ],
+};
+const NAMES = Object.values(FROM).flat();
 
-const ENTRY = `export { ${NAMES.join(", ")} } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}`;
+const ENTRY = Object.entries(FROM)
+  .map(
+    ([file, names]) =>
+      `export { ${names.join(", ")} } from ${JSON.stringify(path.join(SOURCE, file))}`
+  )
+  .join("\n");
 
 const isApp = (made: object): made is PhoneApp =>
   NAMES.every((name) => name in made);
@@ -106,7 +152,12 @@ export const phoneApp = async (): Promise<PhoneApp> => {
         enforce: "pre",
         load: (id) => (id === "\0phone-app" ? ENTRY : null),
         name: "phone-app",
-        resolveId: (id) => (id === "phone-app" ? "\0phone-app" : null),
+        resolveId: (id) => {
+          if (id === "phone-app") {
+            return "\0phone-app";
+          }
+          return PACKAGES.has(id) ? PHONE : null;
+        },
       },
     ],
     ssr: { noExternal: true },
