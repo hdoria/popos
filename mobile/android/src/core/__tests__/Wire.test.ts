@@ -30,15 +30,12 @@ describe('WireTests', () => {
     if (error?.kind !== 'response') throw new Error('error')
     expect(error.error).toBe('Não pode')
     const msg =
-      '{"event":{"type":"message","message":{"id":"m1","conversationId":"c1","author":{"kind":"agent","id":"a1"},"text":"Oi","at":1700000000000,"run":{"status":"working","steps":[{"id":"s1","label":"Pensou","status":"running"}]},"newField":42}}}'
+      '{"event":{"type":"message","message":{"id":"m1","conversationId":"c1","author":{"kind":"agent","id":"a1"},"text":"Oi","at":1700000000000,"newField":42}}}'
     const m = Incoming.parse('message', msg)
     if (m?.kind !== 'event' || m.event.kind !== 'message') throw new Error('message event')
     const message = m.event.message
     expect(message.author).toEqual(Author.Agent('a1'))
-    expect(message.text === 'Oi' && message.run?.isWorking === true && message.run.steps[0].label === 'Pensou').toBe(true)
-    const delta = Incoming.parse('message', '{"event":{"type":"delta","id":"m1","text":" mundo"}}')
-    if (delta?.kind !== 'event' || delta.event.kind !== 'delta') throw new Error('delta')
-    expect(delta.event.id === 'm1' && delta.event.text === ' mundo').toBe(true)
+    expect(message.text).toBe('Oi')
     const notify = Incoming.parse('message', '{"notify":{"title":"Leo terminou","body":"ok","conversationId":"c1"}}')
     if (notify?.kind !== 'notify') throw new Error('notify')
     expect(notify.title === 'Leo terminou' && notify.body === 'ok' && notify.conversationId === 'c1').toBe(true)

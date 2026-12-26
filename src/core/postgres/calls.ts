@@ -1,7 +1,9 @@
 // Audio and video calls in a conversation (docs/postgres-calls.md): who may
 // start one, enter, leave and decline, and what the others hear of it. Between
 // two people the other one is called for a while; in a channel nobody is, and
-// whoever reads it enters when they want.
+// whoever reads it enters when they want. In an agent's DM, on a server where
+// agents have a voice, the agent is brought into the room before the call is
+// told of, and the call is over once the person leaves (docs/adr/0019).
 //
 // Each change happens in the conversation's turn and holds its row, so it waits
 // for a removal of people in progress there. The room where the media goes is
@@ -17,6 +19,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Pool, PoolClient } from "pg";
 
+import type { AgentRecord } from "../../shared/agents";
 import { CALLS, lasts } from "../../shared/calls";
 import type {
   Call,
@@ -41,6 +44,9 @@ const AWAY_MS = 20_000;
 
 // Where the media of a call goes. Each call here has a time limit of its own.
 export interface CallRooms {
+  // The agent comes in when the voice service gets to it: this only asks. Never
+  // asked where agents have no voice.
+  bring?: (callId: string, agent: AgentRecord) => Promise<void>;
   // Cuts everyone's line at once. Resolves only once the room is gone, or if it
   // never was.
   close: (callId: string) => Promise<void>;
@@ -57,6 +63,8 @@ interface Options {
   // How long someone may be without a line before they count as gone: a page
   // that closed, or a network that is slow to come back.
   awayMs?: number;
+  // A call is over, at its commit.
+  ended?: (callId: string) => void;
   // A room that could not be made, asked or closed.
   failed?: (error: unknown) => void;
   now?: () => number;
@@ -81,7 +89,7 @@ interface Ending {
 type Found =
   | { call: Call; in: Entered; kind: "entered" }
   | { id: string; kind: "being-made" }
-  | { kind: "ours" };
+  | { agent: AgentRecord | undefined; kind: "ours" };
 
 const ringing = (person: CallPerson): boolean => "ringsUntil" in person;
 
@@ -115,16 +123,21 @@ async function changed(
 async function starting(
   c: PoolClient,
   who: Caller,
-  conversationId: string
-): Promise<{ at: Place; conversation: Conversation }> {
+  conversationId: string,
+  agents: boolean
+): Promise<{
+  agent: AgentRecord | undefined;
+  at: Place;
+  conversation: Conversation;
+}> {
   await shareAdministration(c);
   const at = await place(c, who.personId, conversationId, "FOR NO KEY UPDATE");
   const [person, conversation] = reach(at);
-  await mayCall(c, person, conversation);
+  const agent = await mayCall(c, person, conversation, agents);
   if (conversation.pair === true && readers(at, conversation).length < 2) {
     throw new Refusal(L("core.calls.nobody"));
   }
-  return { at, conversation };
+  return { agent, at, conversation };
 }
 
 export class PostgresCalls {
@@ -196,7 +209,7 @@ export class PostgresCalls {
       if (!person || !sees(person, here.conversation, here.at.ownerId)) {
         return [];
       }
-      await mayCall(c, person, here.conversation);
+      await mayCall(c, person, here.conversation, this.agents);
       const seated = await seat(c, callId, who, this.now());
       const { call, events } = await changed(c, here);
       ({ again } = seated);
@@ -302,7 +315,7 @@ export class PostgresCalls {
         theirs?.entry === entry &&
         theirs.device === (who.device ?? null) &&
         at.conversation
-          ? await mayStay(c, at, at.conversation, seats)
+          ? await mayStay(c, at, at.conversation, seats, this.agents)
           : undefined;
       const name =
         may?.has(who.personId) === true ? at.person?.name : undefined;
@@ -311,6 +324,11 @@ export class PostgresCalls {
       }
       return name;
     });
+  }
+
+  // Whether agents have a voice on this server.
+  private get agents(): boolean {
+    return this.rooms.bring !== undefined;
   }
 
   private now(): number {
@@ -367,7 +385,13 @@ export class PostgresCalls {
     let out: string[] = [];
     await this.change(callId, "", async (c, here) => {
       const seats = await seatsIn(c, callId);
-      const may = await mayStay(c, here.at, here.conversation, seats);
+      const may = await mayStay(
+        c,
+        here.at,
+        here.conversation,
+        seats,
+        this.agents
+      );
       out = here.call.people.map((p) => p.id).filter((id) => !may.has(id));
       if (out.length === 0) {
         return [];
@@ -564,6 +588,9 @@ export class PostgresCalls {
     }
     try {
       await this.rooms.open(id);
+      if (found.agent) {
+        await this.rooms.bring?.(id, found.agent);
+      }
     } catch (error) {
       this.options.failed?.(error);
       await this.giveUp(id);
@@ -582,9 +609,14 @@ export class PostgresCalls {
     who: Caller,
     conversationId: string
   ): Promise<Found> {
-    let found: Found = { kind: "ours" };
+    let found: Found = { agent: undefined, kind: "ours" };
     await this.chat.changeChannel(conversationId, async (c) => {
-      const { at, conversation } = await starting(c, who, conversationId);
+      const { agent, at, conversation } = await starting(
+        c,
+        who,
+        conversationId,
+        this.agents
+      );
       const call = await callIn(c, conversationId);
       if (call?.state === "ending") {
         throw new Refusal(L("core.calls.ending"));
@@ -603,6 +635,7 @@ export class PostgresCalls {
         "INSERT INTO calls (id, conversation_id, state, started_by, started_at) VALUES ($1, $2, 'opening', $3, $4)",
         [id, conversationId, who.personId, this.now()]
       );
+      found = { agent, kind: "ours" };
       return [];
     });
     return found;
@@ -617,7 +650,12 @@ export class PostgresCalls {
   ): Promise<EnteredCall> {
     let started: EnteredCall | undefined;
     await this.chat.changeChannel(conversationId, async (c) => {
-      const { at, conversation } = await starting(c, who, conversationId);
+      const { at, conversation } = await starting(
+        c,
+        who,
+        conversationId,
+        this.agents
+      );
       const call = await callIn(c, conversationId);
       if (call?.id !== id || call.state !== "opening") {
         return [];
@@ -750,6 +788,7 @@ export class PostgresCalls {
   }
 
   private async closeRoom(id: string): Promise<void> {
+    this.options.ended?.(id);
     await this.attempt(async () => {
       await this.rooms.close(id);
       await this.pool.query(

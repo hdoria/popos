@@ -45,7 +45,7 @@ struct LiveManageTests {
         let skill = try await link.call("saveSkill", ["skill": .object(["name": .string("teste-ios-app"), "description": .string("teste"), "body": .string("# teste"), "agents": .array([])])], as: Skill.self)
         let versions = try await link.call("skillVersions", ["skillId": .string(skill.id)], as: [SkillVersion].self)
         print("skill versions: \(versions.count)")
-        try await link.call("removeSkill", ["id": .string(skill.id)])
+        try await link.call("removeSkill", ["id": .string(skill.id), "expectedAt": .number(skill.updatedAt)])
 
         // an agent whose role is set to what it already is
         if snap.agentAccess.manage { try await link.call("updateAgent", ["id": .string(agent.id), "role": .string(agent.role)]) }

@@ -1,32 +1,38 @@
 import { useMemo, useState } from 'react'
 import { FlatList, Pressable, ScrollView, Text, View } from 'react-native'
 import { Route } from '../app/Nav'
-import { useStore } from '../app/Store'
+import { useStore, type Store } from '../app/Store'
 import { Author, type Message } from '../core/Models'
+import type { AtWork } from '../core/Replies'
 import { AgentFace } from '../ui/Components'
 import { Chip, Icon, Icons } from '../ui/Design'
 import { t } from '../ui/L10n'
+import { Activity } from '../ui/Presence'
 import { Sheet } from '../ui/Scaffolds'
 import { body, display, useTheme } from '../ui/Theme'
 import { When } from '../ui/When'
 
 const filters = ['Tudo', 'Em andamento', 'Aguardando', 'Concluído', 'Interrompido'] as const
 type Filter = (typeof filters)[number]
-function status(m: Message): Filter {
-  if (m.run?.isWorking) return 'Em andamento'
-  if (m.run?.status === 'done') return 'Concluído'
-  return m.run?.wasCut ? 'Interrompido' : 'Aguardando'
+/** Work under way, which has no message yet, or what an agent wrote. */
+type Entry = { readonly id: string; readonly work: AtWork } | { readonly id: string; readonly message: Message }
+function status(store: Store, e: Entry): Filter {
+  if ('work' in e) return 'Em andamento'
+  if (e.message.failed) return 'Interrompido'
+  return e.message.asked && store.asked.some((q) => q.id === e.message.id) ? 'Aguardando' : 'Concluído'
 }
 
-function useActivity() {
+function useActivity(): Entry[] {
   const store = useStore()
-  return useMemo(
+  const written = useMemo(
     () =>
       Array.from(store.messages.values())
-        .filter((m) => m.run && Author.agentId(m.author))
-        .sort((a, b) => b.at - a.at),
+        .filter((m) => Author.agentId(m.author) && (m.failed || m.asked || m.isAnswer))
+        .sort((a, b) => b.at - a.at)
+        .map((message): Entry => ({ id: message.id, message })),
     [store, store.revision],
   )
+  return [...store.working.map((work, i): Entry => ({ id: `work|${i}`, work })), ...written]
 }
 function midnight() {
   return new Date().setHours(0, 0, 0, 0)
@@ -49,7 +55,7 @@ export function WorkSummary() {
     },
     {
       label: t('Feitas hoje'),
-      value: rows.filter((m) => m.at >= start && status(m) === 'Concluído').length,
+      value: rows.filter((e) => 'message' in e && e.message.at >= start && status(store, e) === 'Concluído').length,
       icon: Icons.CheckCircle,
       color: T.good,
       open: () => setFilter('Concluído'),
@@ -95,8 +101,8 @@ export function ActivityFeed() {
             </Pressable>
           </View>
           <View style={{ backgroundColor: T.panel, borderRadius: 22, paddingHorizontal: 15 }}>
-            {rows.slice(0, 3).map((m) => (
-              <ActivityRow key={m.id} message={m} />
+            {rows.slice(0, 3).map((e) => (
+              <ActivityRow key={e.id} entry={e} />
             ))}
           </View>
         </>
@@ -121,12 +127,13 @@ export function ActivityFeed() {
   )
 }
 
-function ActivityList({ rows, initial, close }: { rows: Message[]; initial: Filter; close: () => void }) {
+function ActivityList({ rows, initial, close }: { rows: Entry[]; initial: Filter; close: () => void }) {
+  const store = useStore()
   const T = useTheme()
   const [selected, select] = useState(initial)
   const today = initial === 'Concluído'
   const start = midnight()
-  const visible = rows.filter((m) => (selected === 'Tudo' || status(m) === selected) && (!today || m.at >= start))
+  const visible = rows.filter((e) => (selected === 'Tudo' || status(store, e) === selected) && (!today || 'work' in e || e.message.at >= start))
   return (
     <Sheet title={today ? t('Atividade de hoje') : t('Atividade')} onDismiss={close}>
       <View style={{ flex: 1, paddingHorizontal: 18 }}>
@@ -139,8 +146,8 @@ function ActivityList({ rows, initial, close }: { rows: Message[]; initial: Filt
         </View>
         <FlatList
           data={visible}
-          keyExtractor={(m) => m.id}
-          renderItem={({ item }) => <ActivityRow message={item} close={close} />}
+          keyExtractor={(e) => e.id}
+          renderItem={({ item }) => <ActivityRow entry={item} close={close} />}
           ListEmptyComponent={
             <Text style={[body(15), { color: T.text2, textAlign: 'center', padding: 24 }]}>
               {t('Nenhuma atividade nesse filtro.')}
@@ -152,23 +159,23 @@ function ActivityList({ rows, initial, close }: { rows: Message[]; initial: Filt
   )
 }
 
-function ActivityRow({ message: m, close }: { message: Message; close?: () => void }) {
+function ActivityRow({ entry, close }: { entry: Entry; close?: () => void }) {
   const store = useStore()
   const T = useTheme()
-  const a = store.agent(Author.agentId(m.author))
-  const state = status(m)
-  const step = m.run?.steps.at(-1)?.label
+  const a = store.agent('work' in entry ? entry.work.agentId : Author.agentId(entry.message.author))
+  const state = status(store, entry)
   const color = state === 'Concluído' ? T.good : state === 'Interrompido' ? T.danger : T.accent
   return (
     <Pressable
       accessibilityRole="button"
       onPress={() => {
         close?.()
-        store.openResult(m)
+        if ('work' in entry) store.openWork(entry.work)
+        else store.openResult(entry.message)
       }}
       style={{ paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 11 }}
     >
-      <AgentFace agent={a} size={36} />
+      <AgentFace agent={a} size={36} working={'work' in entry} />
       <View style={{ flex: 1, gap: 4 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
           <Text numberOfLines={1} style={[body(14, 'bold'), { color: T.text, flexShrink: 1 }]}>
@@ -178,10 +185,10 @@ function ActivityRow({ message: m, close }: { message: Message; close?: () => vo
           <Text numberOfLines={1} style={[body(12, 'medium'), { color: T.text2, flex: 1 }]}>
             {t(state)}
           </Text>
-          <Text style={[body(11), { color: T.text3 }]}>{When.ago(m.at)}</Text>
+          {'message' in entry ? <Text style={[body(11), { color: T.text3 }]}>{When.ago(entry.message.at)}</Text> : null}
         </View>
         <Text numberOfLines={2} style={[body(14), { color: T.text2 }]}>
-          {(m.run?.isWorking && step) || m.text || step || t(state)}
+          {'work' in entry ? Activity.word(entry.work) : entry.message.text || t(state)}
         </Text>
       </View>
     </Pressable>

@@ -56,7 +56,7 @@ describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_SEND'))('LiveReply
     await link.call('sendMessage', { conversationId: dm, text: '[teste do app Android] Responda só: ok' })
     let mine = false
     let working = false
-    let deltas = 0
+    let drafts = 0
     let final: Message | null = null
     while (final === null && Date.now() - sentAt < 120_000) {
       const next = await receiveWithin(events, 120_000 - (Date.now() - sentAt))
@@ -66,15 +66,13 @@ describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_SEND'))('LiveReply
       if (e.kind === 'message' && e.message.conversationId === dm) {
         const m = e.message
         if (m.author.kind === 'me' || (snap.you !== null && Author.personId(m.author) === snap.you)) mine = true
-        const run = m.run
-        if (Author.agentId(m.author) === vera.id && run !== null) {
-          if (run.isWorking) working = true
-          if (run.status === 'done') final = m
-        }
-      } else if (e.kind === 'delta') deltas += 1
+        if (Author.agentId(m.author) === vera.id && m.isAnswer) final = m
+      } else if (e.kind === 'agentReplies' && e.conversationId === dm) {
+        if (e.replies.some((r) => r.agentId === vera.id && r.going)) working = true
+      } else if (e.kind === 'agentDraft' && e.conversationId === dm) drafts += 1
     }
     console.log(
-      `my message: ${mine} | working seen: ${working} | text pieces live: ${deltas} | reply in ${Math.trunc((Date.now() - sentAt) / 1000)} s: ${(final as Message | null)?.text.slice(0, 60) ?? 'none'}`,
+      `my message: ${mine} | working seen: ${working} | drafts live: ${drafts} | reply in ${Math.trunc((Date.now() - sentAt) / 1000)} s: ${(final as Message | null)?.text.slice(0, 60) ?? 'none'}`,
     )
     expect(mine && working && final !== null).toBe(true)
     link.stop()

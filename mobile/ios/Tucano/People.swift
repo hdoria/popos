@@ -87,7 +87,7 @@ struct AnswerSheet: View {
                     }
                     if !question.decisions.isEmpty {
                         // With decisions, their card: answered there.
-                        AskCard(messageId: question.id, questions: question.decisions, saved: question.answers, mode: .answer,
+                        AskCard(messageId: question.id, questions: question.decisions, saved: question.answers,
                                 badge: question.askedTo == store.you ? String(localized: "Esperando você") : String(localized: "Respondendo no lugar de \(store.name(ofPerson: question.askedTo))")) { dismiss() }
                     } else {
                         MarkdownView(text: question.text).foregroundStyle(Theme.text)
@@ -241,7 +241,7 @@ struct PeopleContent: View {
                     Text("Só você por enquanto.").font(.system(size: 15)).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                if store.serves("invitePerson"), access.rights?.issues ?? store.startsInvites {
+                if store.serves("invitePerson"), access.rights(store.me)?.issues ?? store.startsInvites {
                     Button { inviting = true } label: {
                         HStack(spacing: 12) {
                             IconTile(systemImage: "person.badge.plus", size: 40)
@@ -256,7 +256,7 @@ struct PeopleContent: View {
             }
             .card()
 
-            if let rights = access.rights, rights.reads, store.serves("openInvites") { InvitesCard(store: store, rights: rights) }
+            if let rights = access.rights(store.me), rights.reads, store.serves("openInvites") { InvitesCard(store: store, rights: rights) }
 
             VStack(alignment: .leading, spacing: 8) {
                 if store.isOwner {
@@ -296,7 +296,7 @@ struct PeopleContent: View {
         } message: {
             Text("O acesso acaba na hora, em todos os aparelhos dessa pessoa.")
         }
-        .inviteAccess($access)
+        .inviteAccess(access, store)
         .sheet(isPresented: $inviting) { InviteMaker() }
         .sheet(isPresented: $editingMe) { NameSheet() }
     }

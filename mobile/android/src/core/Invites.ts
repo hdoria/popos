@@ -70,6 +70,16 @@ function mailOf(v: string | null): InviteMail | null {
   return v === 'waiting' || v === 'sent' || v === 'failed' ? v : null
 }
 
+/** What an invite says, to check before its link goes. */
+export interface InviteSummary {
+  readonly role: InviteRole
+  readonly about: string
+  /** What was chosen for them to see; null when it wasn't asked. */
+  readonly sees: 'all' | 'picked' | null
+  /** The names of the teams they come in with. */
+  readonly teams: readonly string[]
+}
+
 /** An invite no one used or took back yet (PendingInvite, src/shared/administration.ts). */
 export class OpenInvite {
   private constructor(
@@ -105,6 +115,15 @@ export class OpenInvite {
       c.strs('teams'),
       c.bool('canRenew', true),
     )
+  }
+
+  /** What tells it from the others: whom it is for, or null when it says nothing of them. */
+  get whom(): string | null {
+    return this.name?.trim() || this.about.trim() || this.email?.trim() || null
+  }
+
+  get summary(): InviteSummary {
+    return { role: this.role, about: this.about.trim(), sees: null, teams: this.teams }
   }
 
   static list: Decodable<OpenInvite[]> = (json) => listOf(OpenInvite)(json)
@@ -154,13 +173,15 @@ export class InviteTeam {
 export interface InviteChoices {
   readonly agents: readonly Agent[]
   readonly channels: readonly Conversation[]
+  readonly teams: readonly InviteTeam[]
 }
 
-/** What a member can be given one by one: released agents and channels open to the whole team. */
-export function pickable(agents: readonly Agent[], conversations: readonly Conversation[]): InviteChoices {
+/** What a member can be given one by one: released agents and channels open to the whole team; and the teams on offer. */
+export function pickable(agents: readonly Agent[], conversations: readonly Conversation[], teams: readonly InviteTeam[]): InviteChoices {
   return {
     agents: agents.filter((a) => a.isTeam && a.raw.testing !== true),
     channels: conversations.filter((c) => c.isChannel && !c.closed && !c.pair && !c.archived),
+    teams,
   }
 }
 
@@ -221,6 +242,15 @@ export class InviteDraft implements DraftFields {
   /** What the person sees is said: by whoever may, of a member. */
   asksAccess(rights: InviteRights): boolean {
     return this.role === 'member' && rights.scopes
+  }
+
+  summary(rights: InviteRights, teams: readonly InviteTeam[]): InviteSummary {
+    return {
+      role: this.role,
+      about: this.about.trim(),
+      sees: this.asksAccess(rights) ? (this.seesAll ? 'all' : 'picked') : null,
+      teams: this.role === 'member' ? teams.filter((x) => this.teams.includes(x.id)).map((x) => x.name) : [],
+    }
   }
 
   /** What goes up. The access always does when it is asked: without it, the invite would open everything. */

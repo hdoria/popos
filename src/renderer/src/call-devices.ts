@@ -14,9 +14,20 @@ export interface Wants {
 
 const KEY = "tucano.call";
 
-// The desktop app lets a server's page use the microphone, never the camera
-// (src/main/servers.ts).
-export const cameraOffered = (): boolean => !("tucanoDesktop" in window);
+export const inTheApp = (): boolean => "tucanoDesktop" in window;
+
+// The desktop app says that it gives the camera (src/preload/server.ts). One
+// from before that refuses it.
+export function cameraOffered(): boolean {
+  const app: unknown = Reflect.get(window, "tucanoDesktop");
+  return (
+    !inTheApp() ||
+    (typeof app === "object" &&
+      app !== null &&
+      "camera" in app &&
+      app.camera === true)
+  );
+}
 
 // Outside HTTPS and localhost a browser gives a page neither.
 const capture = (): MediaDevices => {

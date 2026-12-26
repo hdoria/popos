@@ -771,6 +771,8 @@ export interface Message {
   failed?: true
   // PostgreSQL, on an agent's message: it is a question it asked, open or not.
   asked?: true
+  // PostgreSQL: it was said out loud, in a call with an agent (docs/adr/0019).
+  spoken?: true
   // PostgreSQL, on a routine's request: its run found nothing new, and ended without a message (routine-news.ts).
   noNews?: true
   version?: { n: number; of: number } // edited after an agent answered: the version shown (and read by the agents), of how many
@@ -1883,7 +1885,7 @@ export interface UsageReport {
   models: { model: string; engine: EngineId; tokens: number }[] // biggest first
   // PostgreSQL: the calls outside the agents' replies, biggest first, everyone's together and not in the totals above.
   // No tokens when the service gave no count for any of them.
-  others?: { what: 'summaries' | 'wiki' | 'documents' | 'agents' | 'choices' | 'leads'; calls: number; tokens?: number }[]
+  others?: { what: 'summaries' | 'wiki' | 'documents' | 'agents' | 'choices' | 'leads' | 'calls'; calls: number; tokens?: number }[]
   // PostgreSQL: the month's limit, and what counts toward it: every call here, whoever may read this page.
   limit?: MonthlyLimit
 }

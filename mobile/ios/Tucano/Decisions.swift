@@ -2,13 +2,9 @@ import SwiftUI
 import TucanoCore
 import UIKit
 
-// The decisions an agent asked with ask_user, as a card under its reply (Decisions.tsx on the
-// desktop). Whoever may answer goes through them one at a time (the agent's options, then "Outra
-// coisa"), checks them and sends them as their message; anyone else sees what's asked. Answered,
-// the card keeps what was chosen, so the conversation still reads when scrolling back. The field
-// below stays as it is: writing there is a free answer, with what was picked here going along.
-
-enum AskMode { case answer, view, done }
+// The decisions an agent asked with ask_user, as a card (the page's Decisions.tsx). Whoever has them
+// in the inbox goes through them one at a time (the agent's options, then "Outra coisa"), checks them
+// and sends them as their message.
 
 /// What's ticked or typed but not confirmed, by message and decision, so scrolling away or closing
 /// a sheet keeps it. In memory: closing the app drops them.
@@ -17,124 +13,50 @@ enum AskMode { case answer, view, done }
     static func key(_ messageId: String, _ index: Int) -> String { "\(messageId):\(index)" }
 }
 
-/// The card: `answer` when this person may answer it now, `view` when it's someone else's (or waits
-/// for a yes), `done` once answered. `badge` says the state; `byline`, who asked whom (a team).
+/// The card. `badge` says whose answer it is.
 struct AskCard: View {
     let messageId: String
     let questions: [Decision]
     var saved: [Answer?] = []
-    let mode: AskMode
     let badge: String
-    var byline: String? = nil
-    var answeredInText = false
-    var extra: AnyView? = nil // what goes under it: a note, buttons
     var onSent: () -> Void = {}
 
     var body: some View {
-        Group {
-            if mode == .answer {
-                AskAnswering(messageId: messageId, questions: questions, saved: saved, badge: badge, byline: byline, extra: extra, onSent: onSent)
-                    // A new question on the same row starts over; an echo of what was saved here doesn't.
-                    .id(messageId + "|" + String(questions.count))
-            } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    AskHead(badge: badge, byline: byline, done: mode == .done)
-                    if mode == .done { summary } else { asked }
-                    if let extra { extra }
-                }
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
-
-    /// Someone else's question, waiting: each decision with its options, to read.
-    private var asked: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
-                VStack(alignment: .leading, spacing: 6) {
-                    AskTitle(decision: q, number: questions.count > 1 ? i + 1 : nil, size: 15)
-                    if let options = q.options, !options.isEmpty {
-                        Flow(spacing: 6) {
-                            ForEach(Array(options.enumerated()), id: \.offset) { _, o in
-                                Text(o.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text2).lineLimit(1)
-                                    .padding(.horizontal, 10).frame(minHeight: 26)
-                                    .background(Theme.chip, in: Capsule())
-                                    .frame(maxWidth: 260, alignment: .leading)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Answered: each decision and what was chosen. Answered by writing: the questions, and a note.
-    private var summary: some View {
-        let any = saved.contains { $0.isAnswered }
-        return VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
-                let a = i < saved.count ? saved[i] : nil
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(q.isLong ? plainQuestion(q.question) : q.question).font(.footnote).foregroundStyle(Theme.text2).lineLimit(q.isLong ? 3 : nil)
-                    if let a, a.isAnswered {
-                        Text(q.label(of: a)).font(.system(size: 15, weight: .semibold)).foregroundStyle(a.skipped == true ? Theme.text3 : Theme.text)
-                    } else {
-                        Text(any ? String(localized: "respondida em texto") : String(localized: "respondida na mensagem abaixo")).font(.system(size: 15)).italic().foregroundStyle(Theme.text3)
-                    }
-                }
-            }
-            if answeredInText && any {
-                Text("Com uma resposta escrita, logo abaixo.").font(.footnote).foregroundStyle(Theme.text3)
-            }
-        }
+        AskAnswering(messageId: messageId, questions: questions, saved: saved, badge: badge, onSent: onSent)
+            // A new question on the same row starts over; an echo of what was saved here doesn't.
+            .id(messageId + "|" + String(questions.count))
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }
 
-/// A long question's text on one line, without Markdown's marks: for a summary or a check.
-private func plainQuestion(_ text: String) -> String {
-    text.replacingOccurrences(of: #"[*_`#>]"#, with: "", options: .regularExpression)
-        .replacingOccurrences(of: #"\s*\n+\s*"#, with: " ", options: .regularExpression)
-}
-
-/// The state, as a small label, and who asked whom.
+/// Whose answer it is, as a small label, and the way through the decisions.
 private struct AskHead<Nav: View>: View {
     let badge: String
-    let byline: String?
-    var done = false
     @ViewBuilder var nav: Nav
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                Label(badge, systemImage: done ? "checkmark.circle.fill" : "questionmark.bubble.fill")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(done ? Theme.good : Theme.actionText)
-                    .lineLimit(2)
-                Spacer(minLength: 4)
-                nav
-            }
-            if let byline { Text(byline).font(.caption).foregroundStyle(Theme.text3) }
+        HStack(spacing: 8) {
+            Label(badge, systemImage: "questionmark.bubble.fill")
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.actionText)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            nav
         }
     }
-}
-
-extension AskHead where Nav == EmptyView {
-    init(badge: String, byline: String?, done: Bool = false) { self.init(badge: badge, byline: byline, done: done) { EmptyView() } }
 }
 
 /// A decision's question: a title, or (one from before the length limit) text.
 private struct AskTitle: View {
     let decision: Decision
-    var number: Int? = nil
-    var size: CGFloat = 17
 
     var body: some View {
         if decision.isLong {
-            MarkdownView(text: decision.question, size: size - 1).foregroundStyle(Theme.text)
+            MarkdownView(text: decision.question, size: 16).foregroundStyle(Theme.text)
         } else {
-            Text(number.map { "\($0). \(decision.question)" } ?? decision.question)
-                .font(.system(size: size, weight: .bold)).foregroundStyle(Theme.text)
+            Text(decision.question)
+                .font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -149,8 +71,6 @@ private struct AskAnswering: View {
     let questions: [Decision]
     let saved: [Answer?]
     let badge: String
-    let byline: String?
-    let extra: AnyView?
     let onSent: () -> Void
     @Environment(Store.self) private var store
     // Answers given here show at once, before the server echoes them back.
@@ -159,13 +79,11 @@ private struct AskAnswering: View {
     @State private var sending = false
     @State private var saving: Task<Void, Never>? // the answers on their way, in order
 
-    init(messageId: String, questions: [Decision], saved: [Answer?], badge: String, byline: String?, extra: AnyView?, onSent: @escaping () -> Void) {
+    init(messageId: String, questions: [Decision], saved: [Answer?], badge: String, onSent: @escaping () -> Void) {
         self.messageId = messageId
         self.questions = questions
         self.saved = saved
         self.badge = badge
-        self.byline = byline
-        self.extra = extra
         self.onSent = onSent
         _answers = State(initialValue: Decisions.padded(saved, to: questions.count))
         // Back where I was typing; else the first one without an answer; all answered: the check.
@@ -178,7 +96,7 @@ private struct AskAnswering: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            AskHead(badge: badge, byline: byline) { if questions.count > 1 { nav } }
+            AskHead(badge: badge) { if questions.count > 1 { nav } }
             if questions.count > 1 { progress }
             if reviewing {
                 review
@@ -187,7 +105,6 @@ private struct AskAnswering: View {
                     .id(step)
                     .transition(.opacity)
             }
-            if let extra { extra }
         }
         // What another device saved shows here too.
         .onChange(of: saved) { _, now in answers = Decisions.padded(now, to: questions.count) }
@@ -448,87 +365,5 @@ private struct AskPrimary: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain).disabled(disabled).opacity(disabled && !busy ? 0.45 : 1)
-    }
-}
-
-// MARK: under an agent's reply
-
-/// The question a reply asked, as its card. Alone, it's mine to answer here. With a team it says
-/// whom it's for: who may answer (the person, whoever covers for them, past the deadline the
-/// requester: those who have it in their inbox; an admin, after choosing to) does it on the card;
-/// anyone else reads it. A reply from before decisions has only text: answered by writing, as before.
-struct RunQuestion: View {
-    let message: Message
-    let run: Run
-    @Environment(Store.self) private var store
-    @State private var answeringFor = false // an admin answering for whoever it was asked
-
-    var body: some View {
-        if run.questions.isEmpty {
-            if run.status == "waiting_input", let q = run.question {
-                Label(q, systemImage: "questionmark.bubble.fill").font(.callout).foregroundStyle(Theme.actionText)
-                    .padding(12).background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
-        } else {
-            card
-        }
-    }
-
-    @ViewBuilder private var card: some View {
-        let waiting = run.status == "waiting_input"
-        let base = AskCard(messageId: message.id, questions: run.decisions, saved: run.answers, mode: .done, badge: "", answeredInText: run.answeredInText)
-        let who = store.agent(message.author.agentId)?.name ?? String(localized: "O agente")
-        if let target = run.askedTo.flatMap({ store.person($0) }) {
-            let toMe = target.id == store.you
-            let inbox = store.asked(by: message.id)
-            let asks = toMe ? String(localized: "\(who) pergunta a você") : String(localized: "\(who) pergunta a \(target.name)")
-            if !waiting {
-                let answerer = run.answeredBy.flatMap { $0 == store.you ? nil : store.person($0) }
-                base.with(mode: .done, badge: answerer.map { String(localized: "Respondida por \($0.name)") } ?? String(localized: "Respondida"),
-                          byline: toMe ? String(localized: "\(who) perguntou a você") : String(localized: "\(who) perguntou a \(target.name)"))
-            } else if inbox != nil || (store.isAdmin && answeringFor) {
-                base.with(mode: .answer, badge: inbox != nil ? String(localized: "Esperando você") : String(localized: "Respondendo no lugar de \(target.name)"), byline: asks)
-            } else {
-                base.with(mode: .view, badge: String(localized: "Esperando \(target.name)"), byline: asks,
-                          extra: store.isAdmin ? AnyView(answerFor(target)) : nil)
-            }
-        } else {
-            base.with(mode: waiting ? .answer : .done, badge: waiting ? String(localized: "Esperando você") : String(localized: "Respondida"))
-        }
-    }
-
-    private func answerFor(_ target: Person) -> some View {
-        Button { withAnimation(.easeInOut(duration: 0.2)) { answeringFor = true } } label: {
-            Text("Responder no lugar de \(target.name)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                .padding(.horizontal, 14).frame(minHeight: 36).background(Theme.chip, in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private extension AskCard {
-    func with(mode: AskMode, badge: String, byline: String? = nil, extra: AnyView? = nil) -> AskCard {
-        AskCard(messageId: messageId, questions: questions, saved: saved, mode: mode, badge: badge, byline: byline, answeredInText: answeredInText, extra: extra, onSent: onSent)
-    }
-}
-
-// MARK: the conversation, without the card's echo
-
-/// The message that sent a card's answers says nothing the card doesn't: in the conversation it
-/// shows only what was written beyond them, or not at all. Found by the link the card keeps.
-enum CardAnswers {
-    /// The messages as the conversation shows them, and the text to show instead for the ones that sent a card.
-    static func shown(_ all: [Message], isPerson: (Message) -> Bool) -> (messages: [Message], typed: [String: String]) {
-        var linked: [String: String] = [:]
-        for m in all { if let id = m.run?.answerMessage { linked[id] = m.run?.answerTyped ?? "" } }
-        guard !linked.isEmpty else { return (all, [:]) }
-        var typed: [String: String] = [:]
-        let messages = all.filter { m in
-            guard isPerson(m), let t = linked[m.id] else { return true }
-            if t.isEmpty { return false }
-            typed[m.id] = t
-            return true
-        }
-        return (messages, typed)
     }
 }

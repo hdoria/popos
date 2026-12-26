@@ -35,7 +35,8 @@ export type ReadPage = (
   url: string,
   destinations: DestinationRules,
   signal: AbortSignal,
-  // Asked right before anything leaves, since a page may wait long for its turn. False: nothing does.
+  // Asked right before anything leaves, since a page may wait long for its turn. False: nothing does. Asked again before
+  // the page is opened, since it may be long in coming. False: it isn't read.
   stands: () => Promise<boolean>
 ) => Promise<LinkRead | undefined>;
 
@@ -122,7 +123,8 @@ export function addressesIn(text: string): string[][] {
 }
 
 // The addresses of the message that called the agent, as it is now. Only whoever asked wrote them: a routine's words, a
-// to-do sent from the board and an answer given on a question's card may be an agent's, whatever name is on them.
+// to-do sent from the board and an answer given on a question's card may be an agent's, whatever name is on them. What
+// was said in a call nobody wrote: a transcription heard it.
 async function writtenIn(
   c: PoolClient,
   a: Asked,
@@ -132,7 +134,8 @@ async function writtenIn(
     `SELECT m.text FROM messages m
       WHERE m.id = $1 AND m.author_kind = 'person' AND m.author_id = $2 AND m.deleted_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = m.id
-          AND (r.client_id LIKE 'task %' OR r.client_id LIKE 'agent-question:%'))`,
+          AND (r.client_id LIKE 'task %' OR r.client_id LIKE 'agent-question:%'))
+        AND NOT EXISTS (SELECT 1 FROM spoken_lines s WHERE s.message_id = m.id)`,
     [requestId, a.person.id]
   );
   return rows.flatMap((r) => addressesIn(r.text));
@@ -345,7 +348,8 @@ export class WebUse {
         async () => await this.stands(address, o)
       );
     } catch (error) {
-      // Busy is the server's own word, and the only one that is passed on.
+      // Busy is the server's own word, and the only one that is passed on. It is said only while the site was asked for
+      // nothing: a page that came and found no turn did not open, and is not asked for again.
       return error instanceof ReadersBusy ? BUSY : undefined;
     }
   }

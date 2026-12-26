@@ -36,6 +36,8 @@ _Evitar_ “DM” para esse caso. No Tucano, a DM é a conversa de uma pessoa co
 
 **Reunião** é uma chamada de áudio ou vídeo vinculada a uma conversa. O acesso depende da participação atual nessa conversa.
 
+**Chamada com um agente** é a reunião de uma pessoa com o agente da conversa privada dela, por voz. O que os dois dizem fica na conversa como mensagens.
+
 ## Navegador dos agentes
 
 **Sessão do navegador** é um perfil do Chrome que pertence a um agente, com seus logins, sua lista de sites e a lista de quem pode usar.

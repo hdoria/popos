@@ -5,7 +5,7 @@ import { avatars } from '../../generated/avatar';
 import { body, display, useTheme } from '../Theme';
 import {
   BigButton, BigField, Card, Chip, Flow, GroupLabel, Headline, HoldToApprove, Icon, Icons, IconTile, Pill, PillButton,
-  QuietButton, SoftButton, StepDots, TypingBubble, WorkingDots, WorkingRing, BubbleShape,
+  QuietButton, SoftButton, StepDots, WorkingDots, WorkingRing, BubbleShape,
 } from '../Design';
 import { BarAction, Confirm, Empty, Notice, Screen, Sheet } from '../Scaffolds';
 import { AgentFace, FaceStack, GroupFace, MarkdownView, PersonFace } from '../Components';
@@ -65,7 +65,6 @@ export function Gallery() {
           <Icon name={Icons.AutoMirrored.Rounded.Send} size={22} color={T.accent} />
           <WorkingDots />
         </View>
-        <TypingBubble label="pesquisando…" />
         <View style={[{ backgroundColor: T.action, paddingHorizontal: 16, paddingVertical: 12, alignSelf: 'flex-end' }, BubbleShape(true)]}>
           <Text style={[body(16), { color: '#fff' }]}>Mine</Text>
         </View>

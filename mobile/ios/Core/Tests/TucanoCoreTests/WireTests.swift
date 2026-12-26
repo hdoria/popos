@@ -25,13 +25,10 @@ struct WireTests {
             #expect(id == 7 && error == nil && result == .object(["ok": .bool(true)]))
         } else { Issue.record("response") }
         if case .response(_, _, let error)? = Incoming.parse(event: "message", data: #"{"id":8,"error":"Não pode"}"#) { #expect(error == "Não pode") } else { Issue.record("error") }
-        let msg = #"{"event":{"type":"message","message":{"id":"m1","conversationId":"c1","author":{"kind":"agent","id":"a1"},"text":"Oi","at":1700000000000,"run":{"status":"working","steps":[{"id":"s1","label":"Pensou","status":"running"}]},"newField":42}}}"#
+        let msg = #"{"event":{"type":"message","message":{"id":"m1","conversationId":"c1","author":{"kind":"agent","id":"a1"},"text":"Oi","at":1700000000000,"newField":42}}}"#
         if case .event(.message(let m))? = Incoming.parse(event: "message", data: msg) {
-            #expect(m.author == .agent("a1") && m.text == "Oi" && m.run?.isWorking == true && m.run?.steps.first?.label == "Pensou")
+            #expect(m.author == .agent("a1") && m.text == "Oi")
         } else { Issue.record("message event") }
-        if case .event(.delta(let id, let text))? = Incoming.parse(event: "message", data: #"{"event":{"type":"delta","id":"m1","text":" mundo"}}"#) {
-            #expect(id == "m1" && text == " mundo")
-        } else { Issue.record("delta") }
         if case .notify(let title, let body, let conv)? = Incoming.parse(event: "message", data: #"{"notify":{"title":"Leo terminou","body":"ok","conversationId":"c1"}}"#) {
             #expect(title == "Leo terminou" && body == "ok" && conv == "c1")
         } else { Issue.record("notify") }

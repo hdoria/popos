@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { InviteDesk } from '../InviteDesk'
-import { InviteDraft, InviteRights } from '../Invites'
+import { InviteDraft, InviteRights, InviteTeam } from '../Invites'
 import { Agent, type JSON } from '../Models'
 
 const code = 'AbCdEfGhIjKlMnOpQrStUv'
 const origin = 'https://ana.example.com'
 const owner = new InviteRights({ role: 'owner', permissions: ['invite_members'] })
 const inviter = new InviteRights({ role: 'member', permissions: ['invite_members'] })
-const here = { agents: [new Agent({ id: 'a1', name: 'Ana' })], channels: [] }
+const here = { agents: [new Agent({ id: 'a1', name: 'Ana' })], channels: [], teams: InviteTeam.list([{ id: 't1', name: 'Vendas', right: 'edit' }]) }
 const row = (id: string): Record<string, JSON> => ({ id, role: 'member', name: 'Júlia', about: '', createdBy: 'p1', createdAt: 1, expiresAt: 2, expired: false })
 /** What the Store throws (Refusal): the server's no, or no answer at all. */
 const no = (offline: boolean) => Object.assign(new Error('não'), { offline })
@@ -122,7 +122,9 @@ describe('InviteDeskTests', () => {
     const { server, desk } = await opened('A', 'B')
     const renewing = desk.renew(at(desk, 'A'))
     const canceling = desk.revoke(at(desk, 'B'))
-    expect(server.asked.slice(1).map((a) => [a.method, a.params])).toEqual([['renewInvite', { id: 'A' }], ['revokeInvite', { id: 'B' }]])
+    server.last('openInvites').ok([row('A'), row('B')])
+    await settled()
+    expect(server.asked.slice(1).map((a) => [a.method, a.params])).toEqual([['renewInvite', { id: 'A' }], ['openInvites', {}], ['revokeInvite', { id: 'B' }]])
     server.last('revokeInvite').fail(no(false))
     await expect(canceling).rejects.toThrow('não')
     // B failed, and the list was read again: B is free, A still on its way.
@@ -139,6 +141,8 @@ describe('InviteDeskTests', () => {
     await settled()
     expect([desk.holds('A'), desk.holds('A2')]).toEqual([false, false])
     void desk.revoke(at(desk, 'A2'))
+    server.last('openInvites').ok([row('A2'), row('B')])
+    await settled()
     expect(server.last('revokeInvite').params).toEqual({ id: 'A2' })
   })
 
@@ -187,15 +191,108 @@ describe('InviteDeskTests', () => {
     expect([desk.unsure, desk.sending, desk.list?.length]).toEqual([true, false, 1])
   })
 
-  test('taking one back asks the server, and reads the list again', async () => {
+  test('taking one back looks at the list, asks the server, and reads the list again', async () => {
     const { server, desk } = await opened('A')
     const work = desk.revoke(at(desk, 'A'))
+    expect([server.methods, desk.holds('A')]).toEqual([['openInvites', 'openInvites'], true])
+    server.last('openInvites').ok([row('A')])
+    await settled()
     expect(server.last('revokeInvite').params).toEqual({ id: 'A' })
     server.last('revokeInvite').ok(null)
-    await work
+    expect(await work).toBe('done')
     server.last('openInvites').ok([])
     await settled()
     expect(desk.list).toEqual([])
+  })
+
+  test('taking back one that got another link somewhere else says so, and asks nothing', async () => {
+    const { server, desk } = await opened('A')
+    const work = desk.revoke(at(desk, 'A'))
+    server.last('openInvites').ok([row('A2')])
+    expect(await work).toBe('gone')
+    expect(server.methods).toEqual(['openInvites', 'openInvites'])
+    expect([desk.list?.map((i) => i.id), desk.holds('A')]).toEqual([['A2'], false])
+  })
+
+  test('without the list nothing is taken back, and the person hears why', async () => {
+    const { server, desk } = await opened('A')
+    const work = desk.revoke(at(desk, 'A'))
+    server.last('openInvites').fail(no(true))
+    await expect(work).rejects.toThrow('não')
+    expect(server.methods).toEqual(['openInvites', 'openInvites'])
+    expect([desk.lost, desk.holds('A')]).toEqual([true, false])
+  })
+
+  test('each link waits its turn on screen, in the order they came', async () => {
+    const { server, desk } = await opened('A', 'B')
+    const both = [desk.renew(at(desk, 'A')), desk.renew(at(desk, 'B'))]
+    const [a, b] = server.asked.slice(1)
+    b.ok({ id: 'B2', code: code.replace('A', 'B'), expiresAt: 9 })
+    await both[1]
+    a.ok({ id: 'A2', code, expiresAt: 9 })
+    await both[0]
+    expect(desk.ready).toEqual([await both[1], await both[0]])
+    expect(new Set(desk.ready.map((m) => m.id)).size).toBe(2)
+    desk.sent()
+    expect(desk.ready.map((m) => m.link)).toEqual([`${origin}/?invite=${code}`])
+    desk.sent()
+    desk.sent()
+    expect(desk.ready).toEqual([])
+  })
+
+  test('a link ready to send says whom it is for: the role, what they do, what they see and their teams', async () => {
+    const server = new Server()
+    const desk = new InviteDesk(server, origin)
+    const making = desk.make(new InviteDraft({ about: ' financeiro ', teams: ['t1'] }), owner, owner, here)
+    server.last('invitePerson').ok({ id: 'h9', code, expiresAt: 9 })
+    expect((await making)?.summary).toEqual({ role: 'member', about: 'financeiro', sees: 'picked', teams: ['Vendas'] })
+    const list = desk.read()
+    server.last('openInvites').ok([{ ...row('A'), about: 'vendas', teams: ['Suporte'] }])
+    await list
+    const renewing = desk.renew(at(desk, 'A'))
+    server.last('renewInvite').ok({ id: 'A2', code, expiresAt: 9 })
+    expect((await renewing)?.summary).toEqual({ role: 'member', about: 'vendas', sees: null, teams: ['Suporte'] })
+  })
+
+  test('signed out, nothing stays: not the list, not a link, not one still on its way', async () => {
+    const { server, desk } = await opened('A', 'B', 'C')
+    const first = desk.renew(at(desk, 'A'))
+    server.last('renewInvite').ok({ id: 'A2', code, expiresAt: 9 })
+    await first
+    const late = desk.renew(at(desk, 'B'))
+    const refusedLate = desk.renew(at(desk, 'C'))
+    const asked = server.asked.length
+    desk.close()
+    expect([desk.list, desk.ready, desk.lost, desk.holds('A'), desk.holds('B')]).toEqual([null, [], false, false, false])
+    server.asked.filter((a) => a.method === 'renewInvite')[1].ok({ id: 'B2', code, expiresAt: 9 })
+    server.last('renewInvite').fail(no(false))
+    server.last('openInvites').ok([row('A2'), row('B2')])
+    expect([await late, await refusedLate]).toEqual([null, null])
+    await settled()
+    expect([desk.list, desk.ready, server.asked.length]).toEqual([null, [], asked])
+    // Signed in again, the desk works.
+    const reading = desk.read()
+    server.last('openInvites').ok([row('Z')])
+    await reading
+    expect(desk.list?.map((i) => i.id)).toEqual(['Z'])
+  })
+
+  test('signed out while an invite is made or taken back, nothing follows', async () => {
+    for (const answer of [(s: Server) => s.last('invitePerson').ok({ id: 'h9', code, expiresAt: 9 }), (s: Server) => s.last('invitePerson').fail(no(true))]) {
+      const server = new Server()
+      const desk = new InviteDesk(server, origin)
+      const making = desk.make(new InviteDraft(), owner, owner, here)
+      desk.close()
+      answer(server)
+      expect(await making).toBeNull()
+      expect([desk.ready, desk.unsure, desk.sending, server.methods]).toEqual([[], false, false, ['invitePerson']])
+    }
+    const { server, desk } = await opened('A')
+    const work = desk.revoke(at(desk, 'A'))
+    desk.close()
+    server.last('openInvites').ok([row('A')])
+    expect(await work).toBeNull()
+    expect(server.methods).toEqual(['openInvites', 'openInvites'])
   })
 
   test('offline the last list stays; refused, it goes', async () => {

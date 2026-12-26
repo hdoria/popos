@@ -177,153 +177,6 @@ public enum Author: Decodable, Hashable, Sendable {
     public var isHuman: Bool { switch self { case .me, .person: true; default: false } }
 }
 
-public struct Step: Decodable, Identifiable, Hashable, Sendable {
-    public let id: String
-    public var label: String
-    public var detail: String?
-    public var note: String?
-    public var status: String // running | done | error
-    public var ms: Double?
-
-    enum K: String, CodingKey { case id, label, detail, note, status, ms }
-    public init(from d: Decoder) throws {
-        let c = try d.container(keyedBy: K.self)
-        id = c.value(.id, UUID().uuidString)
-        label = c.value(.label, "")
-        detail = c.maybe(.detail)
-        note = c.maybe(.note)
-        status = c.value(.status, "done")
-        ms = c.maybe(.ms)
-    }
-}
-
-public struct Receipt: Decodable, Hashable, Sendable {
-    public var model: String
-    public var inputTokens: Double
-    public var outputTokens: Double
-    public var ms: Double
-    public var apiCostUsd: Double?
-
-    enum K: String, CodingKey { case model, inputTokens, outputTokens, ms, apiCostUsd }
-    public init(from d: Decoder) throws {
-        let c = try d.container(keyedBy: K.self)
-        model = c.value(.model, "")
-        inputTokens = c.value(.inputTokens, 0)
-        outputTokens = c.value(.outputTokens, 0)
-        ms = c.value(.ms, 0)
-        apiCostUsd = c.maybe(.apiCostUsd)
-    }
-}
-
-/// Where a piece of handed work lives (a thread, opened by `rootId`), on the messages around it.
-public struct AskRef: Decodable, Hashable, Sendable {
-    public var id: String
-    public var to: String // the agent doing it
-    public var conversationId: String
-    public var rootId: String
-    public var threadId: String? // the thread it's worked in, when asked inside another's (rootId is then the asking message)
-    public var back: String? // "result": the message that brought the answer back to where it was asked
-
-    /// The thread the work happens in: its own, or the one it was asked inside.
-    public var workThread: String { threadId ?? rootId }
-
-    enum K: String, CodingKey { case id, to, conversationId, rootId, threadId, back }
-    public init(from d: Decoder) throws {
-        let c = try d.container(keyedBy: K.self)
-        id = c.value(.id, "")
-        to = c.value(.to, "")
-        conversationId = c.value(.conversationId, "")
-        rootId = c.value(.rootId, "")
-        threadId = c.maybe(.threadId)
-        back = c.maybe(.back)
-    }
-}
-
-/// Work an agent handed to one below it: a thread in that one's channel (or DM), which goes back to
-/// where it was asked from when it ends.
-public struct Ask: Decodable, Identifiable, Hashable, Sendable {
-    public let id: String
-    public var from: String
-    public var to: String
-    public var conversationId: String
-    public var rootId: String
-    public var text: String
-    public var state: String // open | done | failed | cancelled
-    public var asking: String? // the message with a question that waits on whoever asked
-    public var approval: String? // the approval its work last stopped on (Tucano 0.2.34): shown, and approved, where it was asked
-    public var threadId: String? // the thread it's worked in, when asked inside another's
-    public var createdAt: Double
-    public var dueAt: Double?
-
-    /// The thread the work happens in: its own, or the one it was asked inside.
-    public var workThread: String { threadId ?? rootId }
-
-    enum K: String, CodingKey { case id, from, to, conversationId, rootId, text, state, asking, approval, threadId, createdAt, dueAt }
-    public init(from d: Decoder) throws {
-        let c = try d.container(keyedBy: K.self)
-        id = try c.decode(String.self, forKey: .id)
-        from = c.value(.from, "")
-        to = c.value(.to, "")
-        conversationId = c.value(.conversationId, "")
-        rootId = c.value(.rootId, "")
-        text = c.value(.text, "")
-        state = c.value(.state, "open")
-        asking = c.maybe(.asking)
-        approval = c.maybe(.approval)
-        threadId = c.maybe(.threadId)
-        createdAt = c.value(.createdAt, 0)
-        dueAt = c.maybe(.dueAt)
-    }
-
-    public var isOpen: Bool { state == "open" }
-}
-
-public struct Run: Decodable, Hashable, Sendable {
-    public var status: String
-    public var steps: [Step]
-    public var receipt: Receipt?
-    public var approvalId: String?
-    public var error: String?
-    public var question: String? // what it asked, as plain text (every decision, numbered), for text-only places
-    public var questions: [Decision] // the same, structured: read them with `decisions`
-    public var answers: [Answer?] // what was answered on the card so far, by decision, before sending
-    public var answeredInText: Bool // the reply had text of its own, beyond the decisions answered
-    public var answerMessage: String? // the person's message that sent the card's answers (the card shows them)
-    public var answerTyped: String? // what that message had beyond them, written in the field
-    public var askedTo: String? // the person the question is for (unset: whoever asked the agent)
-    public var replyTo: String? // the person's message it answers
-    public var answeredBy: String? // who answered its question
-    public var ask: AskRef? // handed work this message belongs to (the request itself, or what came back from it)
-    public var asks: [AskRef] // what this reply handed to the agents below
-
-    enum K: String, CodingKey { case status, steps, receipt, approvalId, error, question, questions, answers, answeredInText, answerMessage, answerTyped, askedTo, replyTo, answeredBy, ask = "delegation", asks = "delegations" }
-    public init(from d: Decoder) throws {
-        let c = try d.container(keyedBy: K.self)
-        status = c.value(.status, "done")
-        steps = c.value(.steps, [])
-        receipt = c.maybe(.receipt)
-        approvalId = c.maybe(.approvalId)
-        error = c.maybe(.error)
-        question = c.maybe(.question)
-        questions = c.value(.questions, [])
-        answers = c.value(.answers, [])
-        answeredInText = c.value(.answeredInText, false)
-        answerMessage = c.maybe(.answerMessage)
-        answerTyped = c.maybe(.answerTyped)
-        askedTo = c.maybe(.askedTo)
-        replyTo = c.maybe(.replyTo)
-        answeredBy = c.maybe(.answeredBy)
-        ask = c.maybe(.ask)
-        asks = c.value(.asks, [])
-    }
-
-    public var isWorking: Bool { status == "working" }
-    public var needsMe: Bool { status == "waiting_input" || status == "waiting_approval" }
-
-    /// A reply the app cut, rather than one that ran to its own end.
-    public var wasCut: Bool { ["stopped", "interrupted", "failed"].contains(status) }
-}
-
 public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var threadSummary: String? // on a thread's first message: what the thread covered
@@ -331,10 +184,11 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var author: Author
     public var text: String
     public var at: Double
-    public var run: Run?
     public var threadId: String?
+    public var failed: Bool // a note left in place of an answer: the reply failed
+    public var asked: Bool // a question the agent asked, whose answer the inbox takes
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, run, threadId, threadSummary }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadSummary, failed, asked }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -343,10 +197,13 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         author = c.value(.author, .system)
         text = c.value(.text, "")
         at = c.value(.at, 0)
-        run = c.maybe(.run)
         threadId = c.maybe(.threadId)
+        failed = c.value(.failed, false)
+        asked = c.value(.asked, false)
     }
 
+    /// What an agent wrote in answer: not a note that it failed, nor a question of its own.
+    public var isAnswer: Bool { author.agentId != nil && !failed && !asked && !text.isEmpty }
     public var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
 
@@ -524,20 +381,16 @@ public struct ConnectorTool: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// A recipe agents follow for a kind of task. One an agent proposes waits for the person.
+/// A recipe agents follow for a kind of task.
 public struct Skill: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var name: String
     public var description: String
     public var body: String
     public var agents: [String]
-    public var state: String // active, pending, archived
-    public var replaces: String?
-    public var proposedBy: String?
-    public var reason: String?
-    public var source: String?
+    public var state: String // active, archived
     public var updatedAt: Double
-    enum K: String, CodingKey { case id, name, description, body, agents, state, replaces, proposedBy, reason, source, updatedAt }
+    enum K: String, CodingKey { case id, name, description, body, agents, state, updatedAt }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -546,10 +399,6 @@ public struct Skill: Decodable, Identifiable, Hashable, Sendable {
         body = c.value(.body, "")
         agents = c.value(.agents, [])
         state = c.value(.state, "active")
-        replaces = c.maybe(.replaces)
-        proposedBy = c.maybe(.proposedBy)
-        reason = c.maybe(.reason)
-        source = c.maybe(.source)
         updatedAt = c.value(.updatedAt, 0)
     }
 }
@@ -655,12 +504,12 @@ public struct Snapshot: Decodable, Sendable {
     public var needsName: Bool // the owner hasn't said their name yet
     public var since: [String: Double]?
     public var inbox: Inbox?
-    public var asks: [Ask] // work agents handed one another, open or just ended; none from an older server
     public var replies: ReplyAccess
+    public var atWork: [AtWork]
     public var served: Served // the methods it answers: an older one sends no list at all
     public var agentAccess: AgentAccess // what this person may do with agents
 
-    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres, asks = "delegations" }
+    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         settings = c.value(.settings, Settings())
@@ -682,11 +531,11 @@ public struct Snapshot: Decodable, Sendable {
         needsName = c.value(.needsName, false)
         since = c.maybe(.since)
         inbox = c.maybe(.inbox)
-        asks = c.value(.asks, [])
         let postgres: JSON? = c.maybe(.postgres)
         served = postgres.map { Served($0) } ?? Served()
         agentAccess = AgentAccess(postgres?["agents"])
         replies = ReplyAccess(available: agentAccess.answers, paused: settings.raw["paused"] == .bool(true))
+        atWork = atWorkAtOpening(postgres, conversations)
     }
 }
 
@@ -973,14 +822,6 @@ public struct WikiReview: Decodable, Sendable {
 }
 
 // MARK: from the server's own Claude Code and Codex
-
-public struct LocalSkill: Decodable, Identifiable, Hashable, Sendable {
-    public var source: String
-    public var name: String
-    public var description: String?
-    public var origin: String?
-    public var id: String { source }
-}
 
 public struct HarnessMcp: Decodable, Identifiable, Hashable, Sendable {
     public var key: String

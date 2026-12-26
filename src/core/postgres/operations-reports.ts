@@ -170,7 +170,7 @@ export class PostgresReports {
       // Nobody's words and nobody's name: the installation's total by purpose, for whoever may read this page.
       const others = await db.execute<OtherUsageRow>(sql`
         WITH calls AS (
-          SELECT CASE WHEN purpose = 'wiki' THEN 'wiki' WHEN purpose LIKE 'document-%' THEN 'documents' WHEN purpose = 'agent-draft' THEN 'agents' WHEN purpose = 'agent-choice' THEN 'choices' ELSE 'summaries' END AS what, tokens
+          SELECT CASE WHEN purpose = 'wiki' THEN 'wiki' WHEN purpose LIKE 'document-%' THEN 'documents' WHEN purpose = 'agent-draft' THEN 'agents' WHEN purpose = 'agent-choice' THEN 'choices' WHEN purpose = 'call-reply' THEN 'calls' ELSE 'summaries' END AS what, tokens
             FROM ${aiUsage} WHERE at BETWEEN ${starts[0]} AND ${now}
           UNION ALL
           SELECT 'leads', x.tokens FROM ${agentReplies} r JOIN ${replyReceipts} x ON x.reply_id = r.id

@@ -3,10 +3,10 @@ import Testing
 @testable import TucanoCore
 
 /// What the Store throws (Refusal): the server's no, or no answer at all.
-private struct No: InviteFailure { let offline: Bool }
+struct No: InviteFailure { let offline: Bool }
 
 /// A server whose answers wait until the test gives them.
-@MainActor private final class Server: InviteLine {
+@MainActor final class InviteServer: InviteLine {
     struct Asked { let method: String; let params: [String: JSON] }
     private(set) var asked: [Asked] = []
     private var waiting: [Int: CheckedContinuation<JSON?, any Error>] = [:]
@@ -51,15 +51,15 @@ struct InviteDeskTests {
     private let origin = URL(string: "https://ana.example.com")!
     private let owner = InviteRights(role: "owner", permissions: ["invite_members"])
     private let inviter = InviteRights(role: "member", permissions: ["invite_members"])
-    private let here = InviteChoices(agents: [], conversations: [])
+    private let here = InviteChoices(agents: [], conversations: [], teams: [])
     private var made: String { #"{"id":"h9","code":"\#(code)","expiresAt":9,"mail":"waiting"}"# }
 
     private func rows(_ ids: String...) -> String {
         "[" + ids.map { #"{"id":"\#($0)","role":"member","name":"Júlia","about":"","createdBy":"p1","createdAt":1,"expiresAt":2,"expired":false}"# }.joined(separator: ",") + "]"
     }
 
-    private func opened(_ ids: String...) async throws -> (Server, InviteDesk) {
-        let server = Server()
+    private func opened(_ ids: String...) async throws -> (InviteServer, InviteDesk) {
+        let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)
         async let reading: Void = desk.read()
         try await server.ok(0, "[" + ids.map { String(rows($0).dropFirst().dropLast()) }.joined(separator: ",") + "]")
@@ -67,11 +67,12 @@ struct InviteDeskTests {
         return (server, desk)
     }
 
+    private func made(_ code: String) -> String { #"{"id":"h9","code":"\#(code)","expiresAt":9}"# }
     private func at(_ desk: InviteDesk, _ id: String) throws -> OpenInvite { try #require(desk.list?.first { $0.id == id }) }
     private func until(_ done: () -> Bool) async { for _ in 0..<1000 where !done() { await Task.yield() } }
 
     @Test("a member's invite says what they see, picked or not, and two taps send it once") func once() async throws {
-        let server = Server()
+        let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)
         async let first = desk.make(InviteDraft(), opened: owner, now: owner, here: here)
         let asked = try await server.call(0)
@@ -88,7 +89,7 @@ struct InviteDeskTests {
     }
 
     @Test("nothing goes up while the choices or the rights are not the ones on screen") func blocked() async throws {
-        let server = Server()
+        let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)
         var gone = InviteDraft()
         gone.agents = ["a2"]
@@ -104,7 +105,7 @@ struct InviteDeskTests {
     }
 
     @Test("the server's no lets the person try again") func refused() async throws {
-        let server = Server()
+        let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)
         let first = Task { try await desk.make(InviteDraft(), opened: owner, now: owner, here: here) }
         try await server.fail(0, offline: false)
@@ -118,7 +119,7 @@ struct InviteDeskTests {
 
     @Test("after an answer that never came, or can't be read, the invite may be there: the list first, and the person says to go on", arguments: [true, false])
     func unsure(lost: Bool) async throws {
-        let server = Server()
+        let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)
         let first = Task { try await desk.make(InviteDraft(), opened: owner, now: owner, here: here) }
         if lost { try await server.fail(0, offline: true) } else { try await server.ok(0, #"{"id":"h9"}"#) }
@@ -135,7 +136,7 @@ struct InviteDeskTests {
     }
 
     @Test("without the list there is nothing checked") func unchecked() async throws {
-        let server = Server()
+        let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)
         let first = Task { try await desk.make(InviteDraft(), opened: owner, now: owner, here: here) }
         try await server.fail(0, offline: true)
@@ -151,27 +152,29 @@ struct InviteDeskTests {
         let renewing = Task { try await desk.renew(a) }
         #expect(try await server.call(1).method == "renewInvite")
         let canceling = Task { try await desk.revoke(b) }
-        try await server.fail(2, offline: false)
+        try await server.ok(2, rows("A", "B"))
+        try await server.fail(3, offline: false)
         await #expect(throws: No.self) { try await canceling.value }
         // B failed, and the list was read again: B is free, A still on its way.
-        try await server.ok(3, rows("A", "B"))
+        try await server.ok(4, rows("A", "B"))
         await until { !desk.holds("B") }
         #expect(desk.holds("A") && !desk.holds("B"))
         try await desk.revoke(a)
-        #expect(server.methods == ["openInvites", "renewInvite", "revokeInvite", "openInvites"])
+        #expect(server.methods == ["openInvites", "renewInvite", "openInvites", "revokeInvite", "openInvites"])
 
         try await server.ok(1, made)
         #expect(try await renewing.value?.link.absoluteString.contains(code) == true)
         #expect(desk.holds("A")) // the row still has the id from before
-        try await server.ok(4, rows("A2", "B"))
+        try await server.ok(5, rows("A2", "B"))
         await until { !desk.holds("A") }
         #expect(!desk.holds("A") && !desk.holds("A2"))
         let next = try at(desk, "A2")
         let last = Task { try await desk.revoke(next) }
-        #expect(try await server.call(5).params == ["id": .string("A2")])
-        try await server.ok(5, "null")
-        try await last.value
-        try await server.ok(6, rows("B"))
+        try await server.ok(6, rows("A2", "B"))
+        #expect(try await server.call(7).params == ["id": .string("A2")])
+        try await server.ok(7, "null")
+        #expect(try await last.value == .done)
+        try await server.ok(8, rows("B"))
     }
 
     @Test("a renewal with no answer holds the invite until a list from after it") func renewalLost() async throws {
@@ -230,17 +233,130 @@ struct InviteDeskTests {
         #expect(desk.unsure && !desk.sending && desk.list?.count == 2)
     }
 
-    @Test("taking one back asks the server, and reads the list again") func revoke() async throws {
+    @Test("taking one back looks at the list, asks the server, and reads the list again") func revoke() async throws {
         let (server, desk) = try await opened("A")
         let a = try at(desk, "A")
         let work = Task { try await desk.revoke(a) }
-        let asked = try await server.call(1)
+        #expect(try await server.call(1).method == "openInvites")
+        #expect(desk.holds("A"))
+        try await server.ok(1, rows("A"))
+        let asked = try await server.call(2)
         #expect(asked.method == "revokeInvite" && asked.params == ["id": .string("A")])
-        try await server.ok(1, "null")
-        try await work.value
-        try await server.ok(2, "[]")
+        try await server.ok(2, "null")
+        #expect(try await work.value == .done)
+        try await server.ok(3, "[]")
         await until { desk.list?.isEmpty == true }
         #expect(desk.list?.isEmpty == true)
+    }
+
+    @Test("taking back one that got another link somewhere else says so, and asks nothing") func replaced() async throws {
+        let (server, desk) = try await opened("A")
+        let a = try at(desk, "A")
+        let work = Task { try await desk.revoke(a) }
+        try await server.ok(1, rows("A2"))
+        #expect(try await work.value == .gone)
+        #expect(server.methods == ["openInvites", "openInvites"])
+        #expect(desk.list?.map(\.id) == ["A2"] && !desk.holds("A"))
+    }
+
+    @Test("without the list nothing is taken back, and the person hears why") func blind() async throws {
+        let (server, desk) = try await opened("A")
+        let a = try at(desk, "A")
+        let work = Task { try await desk.revoke(a) }
+        try await server.fail(1, offline: true)
+        await #expect(throws: No.self) { try await work.value }
+        #expect(server.methods == ["openInvites", "openInvites"])
+        #expect(desk.lost && !desk.holds("A"))
+    }
+
+    @Test("each link waits its turn on screen, in the order they came") func turns() async throws {
+        let (server, desk) = try await opened("A", "B")
+        let (a, b) = (try at(desk, "A"), try at(desk, "B"))
+        let first = Task { try await desk.renew(a) }
+        _ = try await server.call(1)
+        let second = Task { try await desk.renew(b) }
+        let other = code.replacingOccurrences(of: "A", with: "B")
+        try await server.ok(2, made(other))
+        let late = try #require(try await second.value)
+        try await server.ok(1, made(code))
+        let early = try #require(try await first.value)
+        #expect(desk.ready.map(\.id) == [late.id, early.id] && late.id != early.id)
+        #expect(desk.ready.map { $0.link.absoluteString.hasSuffix(other) } == [true, false])
+        desk.sent()
+        #expect(desk.ready.map(\.id) == [early.id])
+        desk.sent()
+        desk.sent()
+        #expect(desk.ready.isEmpty)
+        try await server.ok(3, rows("A2", "B2"))
+    }
+
+    @Test("a link ready to send says whom it is for: the role, what they do, what they see and their teams") func summaries() async throws {
+        let server = InviteServer()
+        let desk = InviteDesk(server, origin: origin)
+        let teams = try JSONDecoder().decode([InviteTeam].self, from: Data(#"[{"id":"t1","name":"Vendas","right":"edit"}]"#.utf8))
+        var draft = InviteDraft()
+        draft.about = " financeiro "; draft.teams = ["t1"]
+        let filled = draft
+        let making = Task { try await desk.make(filled, opened: owner, now: owner, here: InviteChoices(agents: [], conversations: [], teams: teams)) }
+        try await server.ok(0, made)
+        #expect(try await making.value?.summary == InviteSummary(role: .member, about: "financeiro", sees: .picked, teams: ["Vendas"]))
+        let reading = Task { await desk.read() }
+        try await server.ok(1, #"[{"id":"A","role":"member","about":"vendas","teams":["Suporte"]}]"#)
+        await reading.value
+        let a = try at(desk, "A")
+        let renewing = Task { try await desk.renew(a) }
+        try await server.ok(2, made)
+        #expect(try await renewing.value?.summary == InviteSummary(role: .member, about: "vendas", sees: nil, teams: ["Suporte"]))
+        try await server.ok(3, "[]")
+    }
+
+    @Test("signed out, nothing stays: not the list, not a link, not one still on its way") func signedOut() async throws {
+        let (server, desk) = try await opened("A", "B", "C")
+        let (a, b, c) = (try at(desk, "A"), try at(desk, "B"), try at(desk, "C"))
+        let first = Task { try await desk.renew(a) }
+        try await server.ok(1, made)
+        #expect(try await first.value != nil)
+        _ = try await server.call(2) // the list, on its way
+        let late = Task { try await desk.renew(b) }
+        _ = try await server.call(3)
+        let refused = Task { try await desk.renew(c) }
+        _ = try await server.call(4)
+        desk.close()
+        #expect(desk.list == nil && desk.ready.isEmpty && !desk.lost && !desk.holds("A") && !desk.holds("B"))
+        try await server.ok(3, made)
+        try await server.fail(4, offline: false)
+        try await server.ok(2, rows("A2", "B2"))
+        #expect(try await late.value == nil)
+        #expect(try await refused.value == nil)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(desk.list == nil && desk.ready.isEmpty && server.methods.count == 5)
+        // Signed in again, the desk works.
+        let reading = Task { await desk.read() }
+        try await server.ok(5, rows("Z"))
+        await reading.value
+        #expect(desk.list?.map(\.id) == ["Z"])
+    }
+
+    @Test("signed out while an invite is made, nothing follows", arguments: [true, false]) func signedOutMaking(lost: Bool) async throws {
+        let server = InviteServer()
+        let desk = InviteDesk(server, origin: origin)
+        let making = Task { try await desk.make(InviteDraft(), opened: owner, now: owner, here: here) }
+        _ = try await server.call(0)
+        desk.close()
+        if lost { try await server.fail(0, offline: true) } else { try await server.ok(0, made) }
+        #expect(try await making.value == nil)
+        #expect(desk.ready.isEmpty && !desk.unsure && !desk.sending && server.methods == ["invitePerson"])
+    }
+
+    @Test("signed out while one is taken back, the server isn't asked") func signedOutRevoking() async throws {
+        let (server, desk) = try await opened("A")
+        let a = try at(desk, "A")
+        let work = Task { try await desk.revoke(a) }
+        _ = try await server.call(1)
+        desk.close()
+        try await server.ok(1, rows("A"))
+        #expect(try await work.value == nil)
+        #expect(server.methods == ["openInvites", "openInvites"])
     }
 
     @Test("offline the last list stays; refused, it goes") func lists() async throws {
@@ -256,7 +372,7 @@ struct InviteDeskTests {
     }
 
     @Test("an invite made never shows its code when printed") func hidden() async throws {
-        let server = Server()
+        let server = InviteServer()
         let desk = InviteDesk(server, origin: origin)
         let making = Task { try await desk.make(InviteDraft(), opened: owner, now: owner, here: here) }
         try await server.ok(0, made)

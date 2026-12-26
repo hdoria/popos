@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { getFileMatchers } from 'app-builder-lib/out/fileMatcher.js'
 import { getConfig } from 'app-builder-lib/out/util/config/config.js'
-import { expect, it } from 'vitest'
+import { expect, it, test } from 'vitest'
 
 const root = join(import.meta.dirname, '..')
 const targets = [['mac', 'arm64'], ['mac', 'x64'], ['linux', 'arm64'], ['linux', 'x64'], ['win', 'x64']] as const
@@ -33,4 +33,19 @@ it.each(targets)('excludes the local WhatsApp helper from %s-%s', async (os, arc
 
 it.each(['scripts/dist.sh', 'scripts/release.sh', '.github/workflows/linux.yml', '.github/workflows/windows.yml'])('%s skips the local connector', (file) => {
   expect(readFileSync(join(root, file), 'utf8')).not.toMatch(/whatsapp-link\.mjs|native\/whatsapp|tucano-whatsapp/)
+})
+
+test.each(['entitlements', 'entitlementsInherit'])('asks a Mac for the camera and the microphone (%s), which a signed app is refused without', async (which) => {
+  const config = await getConfig(root, null, null)
+  const file: unknown = Reflect.get(config.mac ?? {}, which)
+  const text = readFileSync(join(root, String(file)), 'utf-8')
+  expect(text).toMatch(/device\.camera<\/key>\s*<true\/>/u)
+  expect(text).toMatch(/device\.audio-input<\/key>\s*<true\/>/u)
+})
+
+test('says on a Mac what the camera and the microphone are for, calls among them', async () => {
+  const config = await getConfig(root, null, null)
+  const words = JSON.stringify(config.mac?.extendInfo)
+  expect(words).toMatch(/"NSCameraUsageDescription":"\w+ shows you to the people in a call/u)
+  expect(words).toMatch(/"NSMicrophoneUsageDescription":"\w+ listens while you dictate[^"]* in a call\."/u)
 })
