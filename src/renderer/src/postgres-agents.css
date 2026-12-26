@@ -609,6 +609,9 @@
 .web-pages--searches {
   flex-wrap: wrap;
 }
+.web-pages--searches .web-pages__label {
+  flex-shrink: 1;
+}
 .web-pages--searches ul {
   flex: 1 1 240px;
 }

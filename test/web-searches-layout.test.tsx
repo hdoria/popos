@@ -6,9 +6,10 @@ import { chromium } from "playwright";
 import type { Browser } from "playwright";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { WebPages, WebSearches } from "../src/renderer/src/components/WebPages";
+import { LANGS, setLang } from "../src/shared/lang";
 
 const css = ["styles", "desktop", "rail", "completo", "postgres-agents"]
   .map((name) =>
@@ -31,6 +32,10 @@ const launch = async (): Promise<Browser | undefined> => {
 const browser = await launch();
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 
+afterEach(() => {
+  setLang("en");
+});
+
 afterAll(async () => {
   await browser?.close();
 });
@@ -40,7 +45,7 @@ const SEARCHES = [
   "team plans compared, billed by the year, with a discount for more people and what changes in the support",
 ];
 // The room an answer has: on phones, and on a computer.
-const PHONE = [206, 246, 276, 340];
+const PHONE = [206, 246, 276, 340] as const;
 const WIDE = [560, 680, 760];
 
 interface Box {
@@ -127,13 +132,31 @@ describe.skipIf(!browser)("what an answer searched the web for", () => {
     }
   );
 
+  it.each(LANGS)(
+    "keeps whom it went to inside the narrowest phone, in %s",
+    async (code) => {
+      setLang(code);
+      const { edge, label } = await searched(PHONE[0]);
+      expect(label.left).toBe(edge.left);
+      expect(label.right).toBeLessThanOrEqual(edge.right);
+    }
+  );
+
   it("leaves the pages it read on one line each, beside their name", async () => {
     const { edge, found } = await measured(
       276,
-      <WebPages pages={[`https://example.com/${"plans/".repeat(20)}`]} />,
-      [".web-pages__label", ".web-pages ul"]
+      <WebPages
+        pages={[
+          "https://example.com/plans",
+          `https://example.com/${"plans/".repeat(20)}`,
+        ]}
+      />,
+      [".web-pages__label", ".web-pages ul", ".web-pages li"]
     );
-    const [[label] = [], [list] = []] = found;
+    const [[label] = [], [list] = [], [short, long] = []] = found;
+    expect((long?.bottom ?? 0) - (long?.top ?? 0)).toBe(
+      (short?.bottom ?? 0) - (short?.top ?? 1)
+    );
     expect(list?.left).toBeGreaterThan(label?.right ?? edge.right);
     expect(list?.right).toBeLessThanOrEqual(edge.right);
   });
