@@ -1,0 +1,248 @@
+// A person's preferences and first opening as the Android app asks for them: its own Store and Link, against the
+// built server and a real PostgreSQL. A Link of the tests' own takes params this one leaves out, and answers what the
+// server would refuse, so only this sees whether the two understand each other. The iPhone's Store sends the same.
+// Needs `npm run build` and Docker: runs only with POSTGRES_PROOF=1.
+import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { PostgresPeople } from "../src/core/postgres/people";
+import { phoneApp } from "./helpers/phone-app";
+import type { PhoneApp, PhoneStore } from "./helpers/phone-app";
+import { waitFor } from "./helpers/postgres-page";
+import {
+  cleanProof,
+  connection,
+  discardRevocations,
+  ensureRoot,
+  ensureServer,
+  freePort,
+  proofInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+
+const BUILT = path.join(import.meta.dirname, "..", "out", "main", "server.js");
+const ready =
+  process.env.POSTGRES_PROOF === "1" &&
+  (process.env.GITHUB_ACTIONS === "true" || existsSync(BUILT));
+
+const PICTURE =
+  "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+
+describe.skipIf(!ready)("the phone's preferences on PostgreSQL", () => {
+  let app: PhoneApp;
+  let root = "";
+  let db: ProofInstallation;
+  let sql: Pool | undefined;
+  let server: ChildProcess | undefined;
+  let env: NodeJS.ProcessEnv = {};
+  let origin = "";
+  let revocations = "";
+  let ownerKey = "";
+  let ownerId = "";
+  const phones: PhoneStore[] = [];
+
+  /** The app opened on one more phone, with this person's key. */
+  const phone = async (key: string): Promise<PhoneStore> => {
+    const store = new app.Store({ id: randomUUID(), origin, pin: null }, key);
+    phones.push(store);
+    store.start();
+    await waitFor("the phone to be live", () => store.phase === "live");
+    return store;
+  };
+
+  beforeAll(async () => {
+    app = await phoneApp();
+    root = path.join(mkdtempSync(path.join(tmpdir(), "pg-phone-")), "proof");
+    mkdirSync(root);
+    const made = ensureRoot(root);
+    db = proofInstallation(
+      made.path,
+      made.id,
+      "empty",
+      { id: randomUUID(), port: await freePort() },
+      {
+        adminPassword: randomBytes(24).toString("hex"),
+        appPassword: "",
+        serverKey: randomBytes(32).toString("base64"),
+      }
+    );
+    await ensureServer(db);
+    const admin = connection(db, "admin");
+    sql = new Pool(admin);
+    sql.on("error", () => {
+      // The container goes away before the pool does.
+    });
+    const data = mkdtempSync(path.join(tmpdir(), "pg-phone-data-"));
+    revocations = mkdtempSync(path.join(tmpdir(), "pg-phone-registry-"));
+    writeFileSync(path.join(data, "server.key"), db.secrets.serverKey, {
+      mode: 0o600,
+    });
+    const port = await freePort();
+    origin = `http://127.0.0.1:${String(port)}`;
+    env = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !/^TUCANO_|OPENAI|GEMINI/u.test(name)
+        )
+      ),
+      TUCANO_DATA: data,
+      TUCANO_DATABASE_URL: `postgres://${String(admin.user)}:${String(admin.password)}@${String(admin.host)}:${String(admin.port)}/${String(admin.database)}`,
+      TUCANO_HOST: "127.0.0.1",
+      TUCANO_INSTALLATION_ID: db.identity.id,
+      TUCANO_INSTALLATION_NAME: "Empresa Ficticia",
+      TUCANO_LOCALE: "pt",
+      TUCANO_PORT: String(port),
+      TUCANO_REVOCATIONS: revocations,
+    };
+    execFileSync(process.execPath, [BUILT, "owner", "Ana Ficticia"], {
+      env,
+      timeout: 60_000,
+    });
+    ownerKey = readFileSync(path.join(data, "owner.key"), "utf-8").trim();
+    const owner = await sql.query<{ id: string }>(
+      "SELECT id FROM people WHERE role = 'owner'"
+    );
+    ownerId = owner.rows[0]?.id ?? "";
+    const started = spawn(process.execPath, [BUILT], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    server = started;
+    let said = "";
+    const hear = (words: Buffer): void => {
+      said += words.toString();
+    };
+    started.stdout.on("data", hear);
+    started.stderr.on("data", hear);
+    await waitFor(
+      "the server to listen",
+      () => {
+        if (started.exitCode !== null) {
+          throw new Error(`The server stopped:\n${said}`);
+        }
+        return said.includes("Tucano server: http");
+      },
+      60_000
+    );
+  }, 300_000);
+
+  afterAll(async () => {
+    for (const store of phones) {
+      store.stop();
+    }
+    if (server !== undefined && server.exitCode === null) {
+      const gone = once(server, "exit");
+      server.kill("SIGTERM");
+      await gone;
+    }
+    await sql?.end();
+    if (existsSync(path.join(root, "proof.json"))) {
+      await cleanProof(root);
+    }
+    discardRevocations(revocations);
+  }, 120_000);
+
+  it("shows on one phone what the person changes on another", async () => {
+    const one = await phone(ownerKey);
+    const other = await phone(ownerKey);
+    const before = other.settings;
+
+    await one.setTheme("dark");
+    await one.setLanguage("en");
+    await one.setMyName("Ana Trocada");
+    await one.setMyPicture(PICTURE);
+    await waitFor(
+      "the other phone to follow",
+      () =>
+        other.theme === "dark" &&
+        other.language === "en" &&
+        other.me?.name === "Ana Trocada" &&
+        other.me.picture === PICTURE
+    );
+
+    await other.setPaused(true);
+    await waitFor("the pause to arrive", () => one.paused);
+    await one.setPaused(false);
+    await waitFor("the pause to end", () => !other.paused);
+
+    // Taking the picture off is a call of its own, with nothing in it but that.
+    await other.setMyPicture(null);
+    await waitFor("the picture to go", () => one.me?.picture === null);
+
+    // Changing one left the others. The installation is called after its owner until it has a name.
+    expect([other.theme, other.language]).toStrictEqual(["dark", "en"]);
+    expect(other.settings.raw).toStrictEqual({
+      ...before.raw,
+      language: "en",
+      paused: false,
+      theme: "dark",
+      workspaceName: "Ana Trocada",
+    });
+    expect([one.problem, other.problem]).toStrictEqual([null, null]);
+    const kept = await phone(ownerKey);
+    expect([kept.theme, kept.language, kept.me?.name]).toStrictEqual([
+      "dark",
+      "en",
+      "Ana Trocada",
+    ]);
+  }, 60_000);
+
+  it("opens for the owner until there is a first agent", async () => {
+    const one = await phone(ownerKey);
+    expect(one.firstSetup).toStrictEqual({ agentId: null, later: false });
+    await one.putOffFirstSetup();
+    expect(one.problem).toBeNull();
+    const later = await phone(ownerKey);
+    expect(later.firstSetup).toStrictEqual({ agentId: null, later: true });
+
+    const id = await later.createAgent(
+      { ...app.newAgent, handle: "tuca", name: "Tuca" },
+      false,
+      true
+    );
+    expect(later.team).toContainEqual(
+      expect.objectContaining({ id, name: "Tuca" })
+    );
+    const opened = await phone(ownerKey);
+    expect(opened.firstSetup?.agentId ?? id).toBe(id);
+    expect(opened.team.map((agent) => agent.id)).toContain(id);
+  }, 60_000);
+
+  it("receives who an invite brought, once", async () => {
+    if (sql === undefined) {
+      throw new Error("the proof made no database");
+    }
+    const people = new PostgresPeople(sql);
+    const invite = await people.createInvite(
+      { id: ownerId },
+      { role: "member" }
+    );
+    const bia = await people.join(invite.code, "Bia Ficticia", Date.now());
+    if ("error" in bia) {
+      throw new Error(bia.error);
+    }
+    const one = await phone(bia.key);
+    expect(one.firstSetup).toBeNull();
+    expect(one.arrival?.byId).toBe(ownerId);
+    await one.tellAbout("Bia Ficticia", "Cuida das vendas");
+    await one.endArrival();
+    expect(one.problem).toBeNull();
+    const again = await phone(bia.key);
+    expect(again.arrival).toBeNull();
+    expect(again.me?.about).toBe("Cuida das vendas");
+  }, 60_000);
+});
