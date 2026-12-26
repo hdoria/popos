@@ -58,6 +58,25 @@ describe('reading files and links', () => {
     for (const type of ['image/png', 'application/octet-stream', '']) await expect(page(type)).rejects.toThrow()
   })
 
+  it('waits for its turn with the page downloaded, and only when there is one to open', async () => {
+    const steps: string[] = []
+    const page = async (type: string, status = 200) => await extractPublicPage('https://example.com/notes', async () => {
+      steps.push('downloaded')
+      return await Promise.resolve(new Response('A plain text source', { headers: { 'content-type': type }, status }))
+    }, async () => {
+      steps.push('turn')
+      await Promise.resolve()
+    })
+    await expect(page('text/plain')).resolves.toMatchObject({ text: 'A plain text source' })
+    await expect(page('text/plain', 404)).rejects.toThrow('404')
+    await expect(page('image/png')).rejects.toThrow(/página/iu)
+    expect(steps).toStrictEqual(['downloaded', 'turn', 'downloaded', 'downloaded'])
+    // One whose turn never comes isn't opened.
+    const refused = extractPublicPage('https://example.com/notes', async () => await Promise.resolve(new Response('A plain text source', { headers: { 'content-type': 'text/plain' } })),
+      async () => { await Promise.reject(new Error('no turn')) })
+    await expect(refused).rejects.toThrow('no turn')
+  })
+
   it('reads a public page up to a size, and a text of any the reader takes', async () => {
     const words = 'word '.repeat(20).trim()
     const page = async (type: string, length: number) => await extractPublicPage('https://example.com/notes', async () =>

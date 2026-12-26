@@ -28,10 +28,12 @@ function goingText(store: Store, reply: AgentReply): string {
   return t('%@ está trabalhando…', nameOf(store, reply));
 }
 
-function endedText(store: Store, reply: AgentReply): string {
+function endedText(store: Store, reply: AgentReply, over: boolean): string {
   if (reply.status === 'refused') return t('A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram.', nameOf(store, reply));
   if (reply.attempt === 'continue') return t('A resposta de %@ ficou incompleta.', nameOf(store, reply));
   if (reply.status === 'cancelled') return reply.choosing ? t('Você interrompeu a escolha de quem responde.') : t('Você interrompeu a resposta de %@.', nameOf(store, reply));
+  if (reply.choosing && reply.lasting) return t('%@ não conseguiu responder.', t('A IA que escolhe quem responde'));
+  if (reply.choosing && over) return t('Não deu para escolher quem responde. Marque um agente com @.');
   return reply.choosing ? t('Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.') : t('%@ não conseguiu responder.', nameOf(store, reply));
 }
 
@@ -88,14 +90,14 @@ export function ReplyAttempts({ conversationId, threadRootId }: { conversationId
   const T = useTheme();
   const [away, setAway] = useState<ReadonlySet<string>>(new Set());
   const [trying, setTrying] = useState<AgentReply | null>(null);
-  const refused = store.refusedReply(conversationId, threadRootId);
-  const ended = [...store.replyAttempts(conversationId, threadRootId), ...(refused != null ? [refused] : [])].filter((r) => !away.has(r.id));
+  const over = store.replyOver(conversationId, threadRootId);
+  const ended = [...store.replyAttempts(conversationId, threadRootId), ...(over != null ? [over] : [])].filter((r) => !away.has(r.id));
   return (
     <>
       {ended.map((reply) => (
         <View key={reply.id} style={{ marginHorizontal: 12, marginBottom: 8, paddingLeft: 14, paddingVertical: 6, backgroundColor: T.panel, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text style={[body(14), { color: T.text2, flex: 1 }]}>{endedText(store, reply)}</Text>
-          {reply.attempt != null ? (
+          <Text style={[body(14), { color: T.text2, flex: 1 }]}>{endedText(store, reply, reply === over)}</Text>
+          {reply !== over ? (
             <PillButton
               title={reply.attempt === 'continue' ? t('Continuar') : t('Tentar de novo')}
               icon={reply.attempt === 'continue' ? Icons.PlayArrow : Icons.Refresh}
