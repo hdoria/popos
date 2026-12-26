@@ -233,7 +233,7 @@ extension PreferenceKeeper {
         do {
             try await write()
             return .saved
-        } catch Link.Failure.refused(let why, _) { return .refused(why) } catch {}
+        } catch Link.Failure.refused(let why, _) { return access == preferences.access ? .refused(why) : .left } catch {}
         guard access == preferences.access else { return .left }
         let read = await reload()
         guard access == preferences.access else { return .left }

@@ -441,8 +441,8 @@ struct OpeningKeptTests {
         let profile = Profile()
         let yes = await profile.change(to: "Ana", taken: true, nil), no = await profile.change(to: "Bia", taken: false, Link.Failure.refused("no"))
         profile.leaves = true
-        let left = await profile.change(to: "Ana", taken: true, gone)
-        #expect(yes == .saved && no == .refused("no") && left == .left)
+        let left = await profile.change(to: "Ana", taken: true, gone), late = await profile.change(to: "Bia", taken: false, Link.Failure.refused("no"))
+        #expect(yes == .saved && no == .refused("no") && left == .left && late == .left)
     }
 }
 
