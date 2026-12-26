@@ -5,6 +5,7 @@ import {
   Picks,
   appLanguage,
   arrivalOf,
+  arrivalPeople,
   firstSetupOf,
   lookOf,
   openingSteps,
@@ -154,5 +155,19 @@ describe("the first opening", () => {
     expect(plan({ arrival }, { joined: true })).toStrictEqual(["deal", "team"]);
     expect(plan({ arrival })).toStrictEqual(["found", "deal", "team"]);
     expect(plan({}, { joined: true })).toStrictEqual(["deal"]);
+  });
+
+  it("names for help who can do something about it, and nobody who left", () => {
+    const owner = { id: "o", role: "owner" };
+    const admin = { id: "a", role: "admin" };
+    const member = { id: "m", role: "member" };
+    const people = [member, admin, owner];
+    const by = (byId: string | null) =>
+      arrivalPeople({ agentIds: [], byId }, people);
+    expect(by("a")).toStrictEqual({ by: admin, helps: admin });
+    expect(by("m")).toStrictEqual({ by: member, helps: owner });
+    expect(by("gone")).toStrictEqual({ by: null, helps: owner });
+    expect(by(null)).toStrictEqual({ by: null, helps: owner });
+    expect(arrivalPeople(null, [])).toStrictEqual({ by: null, helps: null });
   });
 });

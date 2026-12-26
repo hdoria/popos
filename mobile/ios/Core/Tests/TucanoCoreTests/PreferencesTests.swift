@@ -104,4 +104,17 @@ struct PreferencesTests {
         let arrival = Arrival(.object(["arrival": .object(["agentIds": .array([.string("b"), .number(1), .string("a")]), "byId": .string("p")])]))
         #expect(arrival?.agentIds == ["b", "a"] && arrival?.byId == "p")
     }
+
+    @Test("the arrival names for help who can do something about it, and nobody who left")
+    func help() throws {
+        let people = try JSONDecoder().decode([Person].self, from: Data(#"[{"id":"m","role":"member"},{"id":"a","role":"admin"},{"id":"o","role":"owner"}]"#.utf8))
+        func ids(_ byId: String) throws -> [String?] {
+            let arrival = try #require(Arrival(.object(["arrival": .object(["agentIds": .array([]), "byId": .string(byId)])])))
+            return [arrival.by(in: people)?.id, arrival.helps(in: people)?.id]
+        }
+        #expect(try ids("a") == ["a", "a"])
+        #expect(try ids("m") == ["m", "o"])
+        #expect(try ids("gone") == [nil, "o"])
+        #expect(try ids("") == [nil, "o"])
+    }
 }

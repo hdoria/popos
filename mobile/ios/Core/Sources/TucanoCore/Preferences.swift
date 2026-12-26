@@ -117,6 +117,15 @@ public struct Arrival: Equatable, Sendable {
         agentIds = ids.compactMap(\.words)
         byId = arrival["byId"]?.words
     }
+
+    /// Who invited them, while still among the ones here now.
+    public func by(in people: [Person]) -> Person? { people.first { $0.id == byId } }
+
+    /// Whom to ask when no agent answers: a member who invited them can't do anything about it.
+    public func helps(in people: [Person]) -> Person? {
+        if let by = by(in: people), by.role != "member" { return by }
+        return people.first { $0.role == "owner" }
+    }
 }
 
 private extension JSON {

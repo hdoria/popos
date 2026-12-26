@@ -126,6 +126,26 @@ export const arrivalOf = (postgres: JSON | undefined): Arrival | null => {
     : null;
 };
 
+/**
+ * Who invited them, while still here, and whom to ask when no agent answers: a member who invited
+ * them can't do anything about it. `people` are the ones here now.
+ */
+export const arrivalPeople = <
+  P extends { readonly id: string; readonly role: string },
+>(
+  arrival: Arrival | null,
+  people: readonly P[]
+): { by: P | null; helps: P | null } => {
+  const by = people.find((person) => person.id === arrival?.byId) ?? null;
+  return {
+    by,
+    helps:
+      by !== null && by.role !== "member"
+        ? by
+        : (people.find((person) => person.role === "owner") ?? null),
+  };
+};
+
 export type OpeningStep = "found" | "deal" | "you" | "firstAgent" | "team";
 
 /** The first minutes on an installation, by what the server says is missing. */
