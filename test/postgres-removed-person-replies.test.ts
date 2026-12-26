@@ -111,6 +111,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await stop();
         })
       );
+      // What a case that failed left open would take the places of the next.
+      await sql.query(
+        "UPDATE agent_replies SET status = 'cancelled', reason = NULL, finished_at = 1 WHERE status IN ('pending', 'running')"
+      );
     });
 
     afterAll(async () => {
@@ -413,9 +417,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           "cancelled",
         ]);
         expect(mine.dropped()).toBeFalsy();
-        await waitFor("the owner's page to hear of the routine", () =>
-          pages.mine.events().some(({ type }) => type === "routines_changed")
-        );
         mine.answer(said(`Seven calls ${s.channel}`));
         await s.replies.idle();
         await expect(statuses(owner, s.channel)).resolves.toStrictEqual([

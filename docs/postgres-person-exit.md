@@ -16,9 +16,9 @@ Removal and voluntary departure end what the person had under way with the agent
 
 - Their replies, waiting or being written, are cancelled. After the commit the server drops the call to the AI provider, and the place goes to the next reply in the queue. A provider can still charge for a call that was dropped.
 - Their proposals waiting for approval and the questions an agent asked them expire. Nobody else could decide them.
-- Their routines go off, and their own runs end. A run of a shared routine that someone else started [goes on](postgres-routines.md#changed-while-it-runs).
+- Their routines go off, and their own runs end. A run of a shared routine that someone else started isn't theirs. It [goes on if it had looked nothing up](postgres-routines.md#changed-while-it-runs).
 
-Nobody else's reply ends, not even in the same conversation. If the operation rolls back, the replies go on and no call is dropped. `stopWorkOf` in `src/core/postgres/person-suspension.ts` does it, for a [suspension](postgres-suspension.md) too.
+Nobody else's reply ends with theirs, not even in the same conversation. The exception is one answered through [their AI subscription](postgres-agents.md#whom-a-subscription-answers), which goes with them. If the operation rolls back, the replies go on and no call is dropped. `stopWorkOf` in `src/core/postgres/person-suspension.ts` does it, for a [suspension](postgres-suspension.md) too.
 
 ## What a purge deletes
 
