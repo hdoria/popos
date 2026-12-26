@@ -148,7 +148,7 @@ describe.skipIf(!browser)("what an answer searched the web for", () => {
       <WebPages
         pages={[
           "https://example.com/plans",
-          `https://example.com/${"plans/".repeat(20)}`,
+          `https://example.com/${"plans-".repeat(20)}`,
         ]}
       />,
       [".web-pages__label", ".web-pages ul", ".web-pages li"]
