@@ -1303,15 +1303,15 @@ describe('the connected services', () => {
     expect(store.problem).toBe('Not yours.')
   })
 
-  /** The line falls before the answer to one method; what the server has by then is `has` (undefined: the line stays down). */
-  const lost = (name: string, has?: Json): void => {
+  /** The line falls (or `failure`) before the answer to one method; what the server has by then is `has` (undefined: the line stays down). */
+  const lost = (name: string, has?: Json, failure: unknown = new Error('the line fell')): void => {
     const others = line.call
     line.call = (method, params) => {
       if (method === 'connections' && has === undefined) throw new Error('no line')
       const answer = others(method, params)
       if (method !== name) return answer
       server.answers.connections = has ?? null
-      throw new Error('the line fell')
+      throw failure
     }
   }
   const one = (more: Record<string, Json>): Json => ({ connections: [row('c1', more)], callback: '', signedIn: [] })
@@ -1378,6 +1378,30 @@ describe('the connected services', () => {
       await expect(store.connect({ kind: 'address' }, typed)).rejects.toMatchObject({ why: NOT_KNOWN })
       expect(store.changingConnection('')).toBe(false)
     }
+  })
+
+  test('a service that takes too long to connect is looked for in the list, as when the line falls', async () => {
+    const others = line.call
+    const typed = { url: 'https://x.example/mcp', name: 'X', auth: 'none' }
+    await as('admin')
+    lost('connectService', list('c1', 'c2'), new Timeout())
+    expect(await store.connect({ kind: 'address' }, typed)).toEqual({ kind: 'connected' })
+    expect(ids()).toEqual(['c1', 'c2'])
+    line.call = others
+    await as('admin')
+    lost('connectService', list('c1'), new Timeout())
+    await expect(store.connect({ kind: 'address' }, typed)).rejects.toMatchObject({ why: NOT_KNOWN })
+
+    const again = { kind: 'again', connection: found('c1'), entry: null } as const
+    line.call = others
+    await as('admin')
+    lost('reconnectService', one({ checkedAt: 2 }), new Timeout())
+    expect(await store.connect(again, {})).toEqual({ kind: 'connected' })
+    expect(found('c1').checkedAt).toBe(2)
+    line.call = others
+    await as('admin')
+    lost('reconnectService', one({}), new Timeout())
+    await expect(store.connect(again, {})).rejects.toMatchObject({ why: NOT_KNOWN })
   })
 
   test('with its answer lost, a change is held until it is known, and says nothing to who lost the right meanwhile', async () => {

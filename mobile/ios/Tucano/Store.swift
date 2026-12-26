@@ -1409,13 +1409,12 @@ final class Store: PreferenceKeeper {
 
     /// Connects a service, or signs in again to one; what was typed goes up and is kept nowhere. Nil: one is on its way already.
     func connect(_ target: ServiceTarget, _ typed: [String: String]) async throws -> ConnectOutcome? {
-        let late = String(localized: "O serviço está demorando demais. Confira a lista antes de tentar de novo.")
         let doubt = String(localized: "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.")
         let p = target.params(typed), what = target.asked(typed, has: connections)
         if case .again(let c, _) = target {
-            return try await changeConnection(c.id, what, went: .connected, doubt: doubt) { try await request("reconnectService", p, as: ConnectOutcome.self, late: late) }
+            return try await changeConnection(c.id, what, went: .connected, doubt: doubt) { try await request("reconnectService", p, as: ConnectOutcome.self) }
         }
-        return try await changeConnection("", what, went: .connected, doubt: doubt) { try await request("connectService", p, as: ConnectOutcome.self, late: late) }
+        return try await changeConnection("", what, went: .connected, doubt: doubt) { try await request("connectService", p, as: ConnectOutcome.self) }
     }
     func connectionTools(_ id: String) async throws -> [ConnectionTool] { try await request("connectionTools", ["id": .string(id)], as: [ConnectionTool].self) }
     func checkConnection(_ c: Connection) async {

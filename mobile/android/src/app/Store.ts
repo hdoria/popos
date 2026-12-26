@@ -1801,13 +1801,12 @@ export class Store {
 
   /** Connects a service, or signs in again to one; what was typed goes up and is kept nowhere. Null: one is on its way already. */
   connect(target: ServiceTarget, typed: Typed): Promise<ConnectOutcome | null> {
-    const late = t('O serviço está demorando demais. Confira a lista antes de tentar de novo.')
     const doubt = t('Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.')
     const p = connectParams(target, typed)
     const asked = askedToConnect(target, typed, this.connections)
     const went: ConnectOutcome = { kind: 'connected' }
-    if (target.kind !== 'again') return this.changeConnection('', asked, went, doubt, () => this.request('connectService', p, connectOutcome, late))
-    return this.changeConnection(target.connection.id, asked, went, doubt, () => this.request('reconnectService', p, connectOutcome, late))
+    if (target.kind !== 'again') return this.changeConnection('', asked, went, doubt, () => this.request('connectService', p, connectOutcome))
+    return this.changeConnection(target.connection.id, asked, went, doubt, () => this.request('reconnectService', p, connectOutcome))
   }
   connectionTools(id: string): Promise<ConnectionTool[]> { return this.request('connectionTools', { id }, ConnectionTool.list) }
   async checkConnection(c: Connection): Promise<boolean> {
