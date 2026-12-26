@@ -220,7 +220,7 @@ export function BigButton({
 }
 
 /** A second way out under the big one: no fill, quieter text. */
-export function QuietButton({ title, style, color, enabled = true, onClick, testID }: { title: string; style?: StyleProp<ViewStyle>; color?: Color; enabled?: boolean; onClick: () => void; testID?: string }) {
+export function QuietButton({ title, style, color, enabled = true, onClick, testID, label }: { title: string; style?: StyleProp<ViewStyle>; color?: Color; enabled?: boolean; onClick: () => void; testID?: string; label?: string }) {
   const T = useTheme();
   const c = color ?? T.text2;
   return (
@@ -230,6 +230,7 @@ export function QuietButton({ title, style, color, enabled = true, onClick, test
       dim={0.6}
       shrink={false}
       testID={testID}
+      label={label}
       outer={[{ alignSelf: 'stretch', minHeight: 48 }, style]}
       inner={{ justifyContent: 'center', alignItems: 'center' }}
     >

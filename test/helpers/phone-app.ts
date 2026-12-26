@@ -1,5 +1,5 @@
-// The Android app's own Link and the lists it reads with it (mobile/android/src), for a test against a real server. It is bundled
-// apart, because the root's checks run without the phone's packages.
+// The Android app's own Link and what it reads and decides with it (mobile/android/src), for a test against a real
+// server. It is bundled apart, because the root's checks run without the phone's packages.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,6 +19,12 @@ export interface PhoneNews {
 export interface PhoneLink {
   call: (method: string, params?: object) => Promise<unknown>;
   incoming: (hear: (news: PhoneNews) => void) => () => void;
+  stop: () => void;
+}
+
+export interface PhoneProposal {
+  decidable: boolean;
+  id: string;
 }
 
 export interface PhoneShelf {
@@ -36,13 +42,17 @@ export interface PhoneSourcesShelf {
 }
 
 export interface PhoneApp {
-  Link: new (
-    origin: string,
-    token: string,
-    pin: null,
-    opening: undefined,
-    http: unknown
-  ) => PhoneLink;
+  AgentReply: { list: (json: unknown) => { proposal: PhoneProposal | null }[] };
+  Link: {
+    Failure: { Refused: new (why: string) => Error };
+    new (
+      origin: string,
+      token: string,
+      pin: null,
+      opening: undefined,
+      http: unknown
+    ): PhoneLink;
+  };
   MemoryShelf: new (
     server: { request: PhoneLink["call"]; you: string },
     agentId: string | null
@@ -59,12 +69,18 @@ export interface PhoneApp {
   fetchHttp: unknown;
 }
 
-const ENTRY = `export { Link, MemoryShelf, Routine, SourcesShelf, fetchHttp } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}`;
+const NAMES = [
+  "AgentReply",
+  "Link",
+  "MemoryShelf",
+  "Routine",
+  "SourcesShelf",
+  "fetchHttp",
+];
+const ENTRY = `export { ${NAMES.join(", ")} } from ${JSON.stringify(path.join(SOURCE, "core/index.ts"))}`;
 
 const isApp = (made: object): made is PhoneApp =>
-  ["Link", "MemoryShelf", "Routine", "SourcesShelf", "fetchHttp"].every(
-    (name) => name in made
-  );
+  NAMES.every((name) => name in made);
 
 export const phoneApp = async (): Promise<PhoneApp> => {
   const outDir = mkdtempSync(path.join(tmpdir(), "phone-app-"));

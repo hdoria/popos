@@ -328,7 +328,7 @@ struct MoreScreen: View {
                     link(.routines, String(localized: "Rotinas"), "clock.arrow.circlepath", String(localized: "\(store.routines.filter(\.enabled).count) ligadas"))
                     link(.memory, String(localized: "Memória"), "brain.head.profile", "\(store.memories.filter { $0.state == "active" }.count)")
                     link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.library.active.count)")
-                    let approvals = store.pendingApprovals.count + store.proposedMemories().count
+                    let approvals = store.pendingApprovals.count + store.proposals().count
                     link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", approvals == 0 ? "" : String(localized: "\(approvals) esperando"))
                 }
                 // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.
