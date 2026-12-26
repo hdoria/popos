@@ -43,7 +43,7 @@ A mensagem é lida como está na hora de abrir. Se a pessoa tirou o endereço ou
 
 ## A rede
 
-Vale tudo o que já protege os links da wiki, também em cada redirecionamento: só HTTP e HTTPS na porta padrão, sem usuário nem senha, rede interna recusada pelo endereço para onde a conexão vai, até 5 MiB de HTML ou 20 MiB de PDF e 20 segundos, num [processo à parte](../postgres-wiki-sources.md#o-processo-que-lê), com memória contada, que não herda os segredos do servidor. Os [destinos permitidos](../postgres-destinations.md) são conferidos antes de sair e em cada redirecionamento. O pedido é um GET sem cookie, chave ou login.
+Vale tudo o que já protege os links da wiki, também em cada redirecionamento: só HTTP e HTTPS na porta padrão, sem usuário nem senha, rede interna recusada pelo endereço para onde a conexão vai, até 5 MiB de HTML ou 20 MiB de PDF e 20 segundos, num [processo à parte](../postgres-wiki-sources.md#o-processo-que-lê), com memória contada, que não herda os segredos do servidor. Os [destinos permitidos](../postgres-destinations.md#when-it-is-checked) são conferidos antes de sair e em cada redirecionamento, pela lista de quando a página começa a ser baixada, e outra vez antes de o texto chegar ao agente, para todos os lugares por onde ela passou. O pedido é um GET sem cookie, chave ou login.
 
 Para onde um redirecionamento levou é a palavra do site. O modelo só ouve que foi barrado. O domínio fica no histórico, para o administrador.
 

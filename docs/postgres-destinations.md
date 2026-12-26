@@ -38,7 +38,9 @@ The list says which names may be asked for. It doesn't replace [the check of the
 
 Every request asks before its name is looked up. Connecting a service also asks about the address that trades and renews its sign-in before the server registers there, so a refusal leaves no unused app at the service. A call to a service's tool asks again in the transaction that hands it to the open connection. A change to the list waits for that transaction and the next one waits for the change. Once a change is saved, no call it leaves out is handed over, even one approved before. A call handed over just before may still be on its way.
 
-Other requests under way when the list changes, such as listing a service's tools, end as they were. A page being read for the wiki or for an answer follows the list of when it started, for up to 20 seconds.
+Other requests under way when the list changes, such as listing a service's tools, end as they were.
+
+A page read for the wiki or for an answer may wait for its turn, so its reader gets the list of the moment its download starts, and follows that one at each redirect. When the page came, the server looks at the list of now again: before the page is opened, for the address asked for, and before its text is saved or given to the agent, for that address and for every place it was led through. With any of them taken out meanwhile, nothing is saved or given, and the refusal is in the history. A change made in the middle of a download therefore doesn't stop a redirect the earlier list allowed: its site may still get that one request. A page an answer already has stays in that answer.
 
 If the list can't be read, nothing goes out.
 
@@ -60,6 +62,6 @@ A [restored copy](backup.md) comes back with the list it had. Check it before yo
 ## Verification
 
 ```bash
-npx vitest run test/destinations.test.ts test/read-document.test.ts test/safe-fetch.test.ts test/allowed-destinations-ui.test.tsx
-POSTGRES_PROOF=1 npx vitest run test/postgres-connectors.test.ts test/postgres-connector-use.test.ts test/postgres-wiki-sources.test.ts
+npx vitest run test/destinations.test.ts test/agent-web.test.ts test/read-document.test.ts test/safe-fetch.test.ts test/allowed-destinations-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-connectors.test.ts test/postgres-connector-use.test.ts test/postgres-wiki-sources.test.ts test/postgres-wiki-link-access.test.ts test/postgres-agent-web.test.ts
 ```
