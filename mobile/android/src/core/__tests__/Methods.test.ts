@@ -210,7 +210,7 @@ const FILED: Record<string, Record<string, RegExp>> = {
     'what the server found shows': /if !file\.findings\.isEmpty \{\s+Section \{\s+ForEach\(Array\(file\.findings\.enumerated\(\)\)[\s\S]*Quoted\(text: f\.text/,
     'the skills show, whole': /ForEach\(Array\(preview\.skills\.enumerated\(\)\)[\s\S]*coming\(s\)[\s\S]*if !a\.skills\.isEmpty \{ Said[\s\S]*Quoted\(text: s\.about[\s\S]*Quoted\(text: s\.body/,
     'what stays out shows': /if !preview\.left\.isEmpty \{\s+Section \{ ForEach\(preview\.left, id: \\\.self\) \{ Text\(verbatim: leftName/,
-    'the file shared is taken out when that ends': /onDismiss: \{ ExportFile\.erase\(\) \}\) \{ ShareSheet/,
+    'the file shared is taken out when that ends': /onDismiss: \{ if let out \{ Task \{ await ExportFile\.erase\(out, after: ExportFile\.grace\) \} \} \}\) \{ ShareSheet/,
     'nothing is saved but by a button, and in doubt only where asking again is safe': /^(?:(?!desk\.confirm\(\))[\s\S])*if desk\.repeats \{\s+Button\("Tentar de novo"\) \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*Button \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*$/,
     'the news of the team settles a doubt': /onChange\(of: store\.agents\) \{ desk\.look\(\) \}/,
     'a cut text says so, and opens whole': /if start\.more \{ Button\("Continua: abrir o texto inteiro"\) \{ open = true \}[\s\S]*Whole\(text: text/,
@@ -242,10 +242,11 @@ it('only who may sees the ways to export and to import agents', () => {
   for (const opens of [/importing = true/g, /exporting = true/g]) expect(screens.match(opens)).toHaveLength(1)
 })
 
-it('the iPhone takes out a file of agents when the app opens and when a server is forgotten', () => {
-  const [app, offline] = ['TucanoApp.swift', 'Offline.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
+it('the iPhone takes out a file of agents when the app opens, when it closes and when a server is forgotten', () => {
+  const [app, offline, push] = ['TucanoApp.swift', 'Offline.swift', 'Push.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
   expect(app).toMatch(/servers: Servers = \{\s+(?:\/\/.*\s+)*ExportFile\.erase\(\)/)
   expect(offline).toMatch(/static func erase\(_ id: UUID\) \{[^}]*ExportFile\.erase\(\)/)
+  expect(push).toMatch(/func applicationWillTerminate\(_ application: UIApplication\) \{ ExportFile\.erase\(\) \}/)
 })
 
 describe.each([

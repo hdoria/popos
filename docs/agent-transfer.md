@@ -29,7 +29,7 @@ People write the instructions and the skills, so they can hold a name, a price o
 
 Someone who sees only some agents can export only those. To them, another agent's id gets the same answer as one that doesn't exist.
 
-In the phone apps, the share button on the agent's page does the same: the app shows the file, and then opens the phone's own sharing. Its copy of the file goes away when the sharing ends, when the person signs out, and when the app opens again.
+In the phone apps, the share button on the agent's page does the same: the app shows the file, and then opens the phone's own sharing. Its copy of the file goes away one minute after the sharing ends, so that the app that took it has time to read it. It goes at once when the person signs out, and when the app opens again if it was closed before that minute was over.
 
 ## Importing
 

@@ -15,9 +15,8 @@ export function eraseExports(): void {
   if (folder.exists) folder.delete()
 }
 
-/** A file of agents on disk, only for the system to share it. `erase` takes it out when that ends. */
+/** A file of agents on disk, only for the system to share it. `erase` takes it out, and no other: one shared before may still be read. */
 export function writeExport(name: string, text: string): { readonly file: File; erase(): void } {
-  eraseExports()
   const folder = root(randomUUID())
   folder.create({ intermediates: true, idempotent: true })
   const file = new File(folder, name)

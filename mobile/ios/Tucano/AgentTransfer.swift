@@ -36,6 +36,8 @@ struct AgentExport: View {
     @State private var desk: ExportDesk
     @State private var error: String?
     @State private var shared: URL?
+    /// The last one shared: `shared` is empty by the time the share sheet has closed.
+    @State private var out: URL?
 
     init(store: Store, agent: Agent) {
         self.store = store
@@ -55,7 +57,7 @@ struct AgentExport: View {
         }
         .tint(Theme.accent)
         .presentationDetents([.large])
-        .sheet(item: $shared, onDismiss: { ExportFile.erase() }) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
+        .sheet(item: $shared, onDismiss: { if let out { Task { await ExportFile.erase(out, after: ExportFile.grace) } } }) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
         .leaves(store, allowed: store.exportsAgents) {
             desk.close()
             shared = nil
@@ -117,7 +119,10 @@ struct AgentExport: View {
 
     private func share(_ file: AgentFile) {
         guard shared == nil else { return }
-        do { shared = try ExportFile.write(file.name, file.text) } catch { store.problem = String(localized: "Não consegui gerar o arquivo neste aparelho.") }
+        do {
+            let made = try ExportFile.write(file.name, file.text)
+            (out, shared) = (made, made)
+        } catch { store.problem = String(localized: "Não consegui gerar o arquivo neste aparelho.") }
     }
 
     private func findingName(_ kind: String) -> String {

@@ -445,14 +445,27 @@ struct AgentFileTextTests {
 struct AgentFilesOnDiskTests {
     private func names(_ folder: URL) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] }
 
-    @Test("the next export takes out the one before, and erasing leaves nothing") func erased() throws {
+    @Test("a file shared stays until its own time is over, whatever is exported meanwhile") func later() async throws {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
+        let read = { (file: URL) in try? String(contentsOf: file, encoding: .utf8) }
         let first = try ExportFile.write("agent-ana.json", "um", in: folder)
-        #expect(names(folder) == ["agent-ana.json"] && (try? String(contentsOf: first, encoding: .utf8)) == "um")
-        _ = try ExportFile.write("agents.json", "dois", in: folder)
-        #expect(names(folder) == ["agents.json"])
+        let second = try ExportFile.write("agent-ana.json", "dois", in: folder)
+        #expect(first.lastPathComponent == "agent-ana.json" && second.lastPathComponent == "agent-ana.json")
+        #expect(read(first) == "um" && read(second) == "dois")
+        await ExportFile.erase(first, after: .zero)
+        #expect(read(first) == nil && read(second) == "dois" && names(folder).count == 1)
+        #expect(ExportFile.grace == .seconds(60))
+    }
+
+    @Test("signing out, or the app closed and opened, takes all of them out without waiting") func erased() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = try ["um", "dois"].map { try ExportFile.write("agents.json", $0, in: folder) }
         ExportFile.erase(folder)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        // The one whose time was still counting has nothing left to take.
+        await ExportFile.erase(files[0], after: .zero)
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 

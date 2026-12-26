@@ -175,13 +175,24 @@ public struct Imported: Decodable, Equatable, Sendable {
 public enum ExportFile {
     public static var folder: URL { URL.cachesDirectory.appending(path: "agent-export") }
 
-    /// None stays when sharing ends, after the person signs out, for the next one, or for when the app opens again.
+    /// How long the file stays after the share sheet closes: the app that took it may still be reading.
+    public static let grace: Duration = .seconds(60)
+
+    /// Every one of them: none stays after the person signs out, for the next one, or for when the app opens
+    /// again (`grace` doesn't run while the app is suspended, nor once it is closed).
     public static func erase(_ folder: URL = folder) { try? FileManager.default.removeItem(at: folder) }
 
+    /// This one alone, a while after its sharing ended.
+    public static func erase(_ file: URL, after wait: Duration) async {
+        try? await Task.sleep(for: wait)
+        erase(file.deletingLastPathComponent())
+    }
+
+    /// Each in a folder of its own, with the name the other app will show.
     public static func write(_ name: String, _ text: String, in folder: URL = folder) throws -> URL {
-        erase(folder)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appending(path: name)
+        let own = folder.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        let file = own.appending(path: name)
         #if os(iOS)
         try Data(text.utf8).write(to: file, options: [.atomic, .completeFileProtection])
         #else
