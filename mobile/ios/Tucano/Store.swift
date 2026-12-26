@@ -296,11 +296,8 @@ final class Store: PreferenceKeeper {
         }
     }
 
-    /// The whole state again, as it is from now on: one already on its way may be from before.
-    func reload() async { _ = await reloaded() }
-
-    /// The same, and whether it came.
-    private func reloaded() async -> Bool {
+    /// The whole state again, as it is from now on, and whether it came: one already on its way may be from before.
+    @discardableResult func reload() async -> Bool {
         await reread()
         return await catchUp()
     }
@@ -1208,7 +1205,7 @@ final class Store: PreferenceKeeper {
         if first { firstSetup = FirstSetup(agentId: id, later: false) }
         let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
         var read = true
-        if agent(id) == nil { read = await reloaded() }
+        if agent(id) == nil { read = await reload() }
         guard visit == self.visit else { return nil }
         guard let made = agent(id) else {
             // The server would leave it out of the channels too, and say nothing.
@@ -1238,7 +1235,7 @@ final class Store: PreferenceKeeper {
         let visit = visit
         var read = true
         if let lost = lostCreation {
-            if madeBefore(f.name) == nil { read = await reloaded() }
+            if madeBefore(f.name) == nil { read = await reload() }
             guard visit == self.visit else { return nil }
             if let made = madeBefore(f.name) {
                 var was = lost.asked

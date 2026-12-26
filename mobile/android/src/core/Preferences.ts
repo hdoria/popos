@@ -46,8 +46,6 @@ export interface Ended {
 export class Picks {
   private readonly picks = new Map<string, Pick>();
   private readonly doubts = new Map<string, Doubt>();
-  /** How many whole states were read. */
-  reads = 0;
 
   /** Picked here. True: send it now. False: one is on its way, and this one follows it. */
   pick(key: string, value: JSON, own?: boolean): boolean {
@@ -117,7 +115,6 @@ export class Picks {
 
   /** The whole state was read, with these. One it leaves out is off, as a pause that ended. */
   opened(said: Readonly<Record<string, JSON>>): void {
-    this.reads += 1;
     for (const key of [...this.picks.keys(), ...this.doubts.keys()]) {
       this.reread(key, said[key] ?? false);
     }

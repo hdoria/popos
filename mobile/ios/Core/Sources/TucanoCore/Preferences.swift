@@ -19,8 +19,6 @@ public struct Picks: Sendable {
     }
     private var picks: [String: Pick] = [:]
     private var doubts: [String: Doubt] = [:]
-    /// How many whole states were read.
-    public private(set) var reads = 0
     public init() {}
 
     /// What the end of a write leaves to do.
@@ -84,7 +82,6 @@ public struct Picks: Sendable {
 
     /// The whole state was read, with these. One it leaves out is off, as a pause that ended.
     public mutating func opened(_ said: [String: JSON]) {
-        reads += 1
         for key in Set(picks.keys).union(doubts.keys) { reread(key, said[key] ?? .bool(false)) }
     }
 
@@ -147,8 +144,6 @@ public struct Preferences: Sendable {
         settings = said
         picks.opened(said.raw)
     }
-    /// How many whole states were read under this access.
-    var reads: Int { picks.reads }
 
     /// After a write without an answer, and the whole state asked for again: whether to say that nobody knows if it was saved.
     mutating func unsure(_ key: String) -> Bool { picks.unsure(key, settings.raw[key]) }
@@ -197,8 +192,8 @@ public struct Preferences: Sendable {
     var preferences: Preferences { get set }
     /// Waits for the whole state, when it is on its way.
     func reread() async
-    /// The whole state again, as it is from now on.
-    func reload() async
+    /// The whole state again, as it is from now on, and whether it came.
+    @discardableResult func reload() async -> Bool
 }
 
 extension PreferenceKeeper {
@@ -240,11 +235,9 @@ extension PreferenceKeeper {
             return .saved
         } catch Link.Failure.refused(let why, _) { return .refused(why) } catch {}
         guard access == preferences.access else { return .left }
-        await reread() // it may be from before the change
-        let reads = preferences.reads
-        await reload()
+        let read = await reload()
         guard access == preferences.access else { return .left }
-        return preferences.reads > reads && has() ? .saved : .unsure
+        return read && has() ? .saved : .unsure
     }
 
     /// Light, dark, or as the phone, on every device. How dark is this phone's, kept with the theme it came with.

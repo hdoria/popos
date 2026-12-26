@@ -592,10 +592,8 @@ export class Store {
     }
   }
 
-  /** The whole state again, as it is from now on: one already on its way may be from before. */
-  async reload(): Promise<void> { await this.reloaded() }
-  /** The same, and whether it came. */
-  private async reloaded(): Promise<boolean> {
+  /** The whole state again, as it is from now on, and whether it came: one already on its way may be from before. */
+  async reload(): Promise<boolean> {
     await this.reloading
     return this.catchUp()
   }
@@ -1425,11 +1423,9 @@ export class Store {
       await this.request(method, { ...sent })
     } catch (e) {
       if (!(e instanceof Refusal) || !e.offline || picks !== this.picks || this.closed) throw e
-      await this.reloading // it may be from before the change
-      const { reads } = picks
-      await this.reload()
+      const read = await this.reload()
       if (picks !== this.picks || this.closed) throw e
-      if (picks.reads > reads && profileHas(this.me, sent)) return
+      if (read && profileHas(this.me, sent)) return
       throw new Refusal(t('A resposta do servidor não chegou, e não deu para saber se o perfil foi salvo. Confira quando a conexão voltar.'), true)
     }
   }
@@ -1590,7 +1586,7 @@ export class Store {
     const id = await this.makeAgent(f, handleTyped, first)
     if (id === null || visit !== this.visit) return null
     if (first) this.set('firstSetup', { agentId: id, later: false })
-    const read = this.agent(id) !== null || (await this.reloaded())
+    const read = this.agent(id) !== null || (await this.reload())
     if (visit !== this.visit) return null
     if (this.agent(id) === null) {
       const why = unseen(f, read)
@@ -1625,7 +1621,7 @@ export class Store {
   private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean): Promise<string | null> {
     const { visit } = this
     const lost = this.lostCreation
-    const read = lost === null || this.madeBefore(f.name) !== null || (await this.reloaded())
+    const read = lost === null || this.madeBefore(f.name) !== null || (await this.reload())
     if (visit !== this.visit) return null
     const made = this.madeBefore(f.name)
     if (lost !== null && made !== null) {

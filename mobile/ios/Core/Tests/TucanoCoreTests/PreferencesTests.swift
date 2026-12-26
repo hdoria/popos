@@ -296,7 +296,7 @@ struct PreferencesTests {
     private(set) var sent: [String] = []
     private var answer: CheckedContinuation<Void, any Error>?
     private var held = false, bringing: CheckedContinuation<Void, Never>?
-    private var reading: Task<Void, Never>?
+    private var reading: Task<Bool, Never>?
     private var signedOut = false, down = false
     private(set) var unsure = false
 
@@ -308,18 +308,20 @@ struct PreferencesTests {
 
     private var state: Settings { Settings().having("theme", .string(theme)) }
 
-    func reread() async { await reading?.value }
-    func reload() async {
+    func reread() async { _ = await reading?.value }
+    @discardableResult func reload() async -> Bool {
         await reread()
         let state = state, held = held, down = down
         self.held = false
         let task = Task {
             if held { await withCheckedContinuation { bringing = $0 } }
-            if !signedOut, !down { preferences.opened(state) }
+            let came = !signedOut && !down
+            if came { preferences.opened(state) }
             reading = nil
+            return came
         }
         reading = task
-        await task.value
+        return await task.value
     }
 
     private func pick(_ look: Look) {
@@ -394,7 +396,7 @@ private struct LookCase: Decodable, CustomTestStringConvertible {
     var preferences = Preferences()
     var reads = true, saved = "", leaves = false
     func reread() async {}
-    func reload() async { if reads { preferences.opened(Settings()) } }
+    func reload() async -> Bool { reads }
 
     func change(to name: String, taken: Bool, _ error: (any Error)?) async -> ProfileWrite {
         await change({

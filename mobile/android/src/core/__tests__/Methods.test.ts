@@ -314,7 +314,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /case \.settings\(let s\):\s+preferences\.heard\(s\)/],
   ],
   'a state asked for again waits for the one on its way': [
-    ['Store.swift', /func reloaded\(\) async -> Bool \{\s+await reread\(\)\s+return await catchUp\(\)\s+\}/],
+    ['Store.swift', /func reload\(\) async -> Bool \{\s+await reread\(\)\s+return await catchUp\(\)\s+\}/],
     ['Store.swift', /func reread\(\) async \{ _ = await reloading\?\.value \}/],
   ],
   'a pause, told or accepted, reaches the replies, and what is told the computers too': [
