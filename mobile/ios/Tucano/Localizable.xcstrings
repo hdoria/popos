@@ -3,6 +3,38 @@
   "strings": {
     "%@ foi conectado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ is connected."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ foi conectado."}}}},
     "%@ respondeu e as ferramentas estão atualizadas.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ answered, and its tools are up to date."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ respondeu e as ferramentas estão atualizadas."}}}},
+    "Pelo menos um agente usa a skill.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At least one agent uses the skill."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pelo menos um agente usa a skill."
+          }
+        }
+      }
+    },
+    "%@ · Arquivado": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Archived"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Arquivado"
+          }
+        }
+      }
+    },
     "5 horas": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "5 hours"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "5 horas"}}}},
     "A chave do próprio servidor mudou e a entrada salva não pode ser lida. Nenhum agente usa o conector até você conectar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The server's own key changed, and the saved sign-in can't be read. No agent uses it until you connect it again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A chave do próprio servidor mudou e a entrada salva não pode ser lida. Nenhum agente usa o conector até você conectar de novo."}}}},
     "A entrada deste conector é renovada em %@, fora dos destinos permitidos. Os agentes usam o conector até a entrada precisar ser renovada.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This connector's sign-in is renewed at %@, which isn't among the allowed destinations. Agents use it until the sign-in has to be renewed."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A entrada deste conector é renovada em %@, fora dos destinos permitidos. Os agentes usam o conector até a entrada precisar ser renovada."}}}},
@@ -1825,22 +1857,6 @@
         }
       }
     },
-    "%@ propôs": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ proposed"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ propôs"
-          }
-        }
-      }
-    },
     "%@ quer %@": {
       "localizations": {
         "en": {
@@ -1853,22 +1869,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ quer %@"
-          }
-        }
-      }
-    },
-    "%@ quer mudar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ wants to change"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ quer mudar"
           }
         }
       }
@@ -3398,22 +3398,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Anexar"
-          }
-        }
-      }
-    },
-    "Antes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Before"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Antes"
           }
         }
       }
@@ -6221,22 +6205,6 @@
         }
       }
     },
-    "Escrever uma": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Write one"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Escrever uma"
-          }
-        }
-      }
-    },
     "Preto OLED": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "OLED black"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Preto OLED"}}}},
     "Escuro": {
       "localizations": {
@@ -7397,22 +7365,6 @@
         }
       }
     },
-    "Ligada a uma skill do Claude Code ou do Codex: muda lá, não aqui.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Linked to a Claude Code or Codex skill: change it there, not here."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ligada a uma skill do Claude Code ou do Codex: muda lá, não aqui."
-          }
-        }
-      }
-    },
     "Ligar": {
       "localizations": {
         "en": {
@@ -7425,22 +7377,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ligar"
-          }
-        }
-      }
-    },
-    "Ligar do Claude Code ou Codex": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Link from Claude Code or Codex"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ligar do Claude Code ou Codex"
           }
         }
       }
@@ -8698,22 +8634,6 @@
         }
       }
     },
-    "Nenhuma skill no servidor": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No skills on the server"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nenhuma skill no servidor"
-          }
-        }
-      }
-    },
     "Neste aparelho a câmera não está disponível. Use Colar um link.": {
       "localizations": {
         "en": {
@@ -8726,22 +8646,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Neste aparelho a câmera não está disponível. Use Colar um link."
-          }
-        }
-      }
-    },
-    "Ninguém marcado: o time todo.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No one checked: the whole team."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ninguém marcado: o time todo."
           }
         }
       }
@@ -9274,22 +9178,6 @@
         }
       }
     },
-    "Não consegui aprovar.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't approve it."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui aprovar."
-          }
-        }
-      }
-    },
     "Não consegui arquivar.": {
       "localizations": {
         "en": {
@@ -9558,22 +9446,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui ler o arquivo."
-          }
-        }
-      }
-    },
-    "Não consegui ligar %@. %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't link %@. %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui ligar %@. %@"
           }
         }
       }
@@ -11815,22 +11687,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pronto! Esse é o %@. Quer mudar alguma coisa antes?"
-          }
-        }
-      }
-    },
-    "Propostas pelos agentes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Proposed by the agents"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Propostas pelos agentes"
           }
         }
       }
@@ -14633,22 +14489,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ver %@"
-          }
-        }
-      }
-    },
-    "Ver a receita": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "See the recipe"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ver a receita"
           }
         }
       }

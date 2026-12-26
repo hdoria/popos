@@ -4,7 +4,6 @@ import { useNav } from '../app/Nav'
 import { type Store, useStore } from '../app/Store'
 import {
   HarnessMcp,
-  LocalSkill,
   at,
   bool,
   obj,
@@ -317,89 +316,6 @@ function useAlive() {
     }
   }, [])
   return alive
-}
-
-/** The server's own Claude Code and Codex skills, to link: the agents read them from there. */
-export function LocalSkillsSheet({ onDismiss }: { onDismiss: () => void }) {
-  const store = useStore()
-  const T = useTheme()
-  const alive = useAlive()
-  const [list, setList] = useState<LocalSkill[] | null>(null)
-  const [linking, setLinking] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null) // shown here, inside the sheet
-  const load = async () => {
-    try {
-      const l = await store.request('localSkills', {}, LocalSkill.list)
-      if (!alive.current) return
-      setList(l)
-      setError(null)
-    } catch (e) {
-      if (alive.current) setError(youWords(e))
-    }
-  }
-  useEffect(() => {
-    void load()
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  const items = list ?? []
-  return (
-    <Sheet onDismiss={onDismiss} title={t('Do Claude Code e Codex')} cancel={null} confirm={t('Pronto')} onConfirm={onDismiss}>
-      <View style={{ flex: 1 }}>
-        <YouList refresh={load}>
-          {error != null ? youSection(<YouErrorLine text={error} />) : null}
-          {items.length > 0
-            ? youSection(
-                <YouRows
-                  items={items}
-                  keyOf={(sk) => sk.source}
-                  row={(sk) => {
-                    const linked = store.skills.some((x) => x.source === sk.source)
-                    return (
-                      <YouRow>
-                        <View style={{ flex: 1, gap: 2 }}>
-                          <Text style={[body(15, 'semibold'), { fontFamily: MONO, color: T.text }]}>{sk.name}</Text>
-                          <Text numberOfLines={2} style={[body(12), { color: T.text2 }]}>{sk.description ?? ''}</Text>
-                          <Text style={[body(11), { color: T.text3 }]}>{sk.origin ?? ''}</Text>
-                        </View>
-                        {linked ? (
-                          <Icon name={Icons.Check} color={T.good} accessibilityLabel={t('Ligada')} />
-                        ) : linking === sk.source ? (
-                          <YouSpinner size={18} />
-                        ) : (
-                          <YouSmallButton
-                            title={t('Ligar')}
-                            enabled={linking == null}
-                            onClick={() => {
-                              setLinking(sk.source)
-                              store.launch(async () => {
-                                try {
-                                  await store.request('linkSkill', { source: sk.source, agents: [] })
-                                  setError(null)
-                                } catch (e) {
-                                  setError(t('Não consegui ligar %@. %@', sk.name, youWords(e)))
-                                } finally {
-                                  setLinking(null)
-                                }
-                              })
-                            }}
-                          />
-                        )}
-                      </YouRow>
-                    )
-                  }}
-                />,
-              )
-            : null}
-        </YouList>
-        {list == null && error == null ? (
-          <YouLoading />
-        ) : list != null && list.length === 0 ? (
-          <Centered>
-            <YouUnavailable title={t('Nenhuma skill no servidor')} icon={Icons.AutoFixHigh} />
-          </Centered>
-        ) : null}
-      </View>
-    </Sheet>
-  )
 }
 
 /** In the middle of what's around it, over it (Kotlin's `Modifier.align(Alignment.Center)` in a Box). */

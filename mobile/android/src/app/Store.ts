@@ -27,7 +27,8 @@ import {
   Question,
   Routine,
   Settings,
-  Skill,
+  type Skill,
+  type SkillVersion,
   Snapshot,
   WikiChange,
   WikiHit,
@@ -41,6 +42,7 @@ import type { Answer } from '../core/Questions'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
+import { SkillBook, type SkillChange, type SkillForm, SkillLibrary } from '../core/Skills'
 import { AgentAccess } from '../core/AgentAccess'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
 import { AiHere, type AiReach, type Audience, type Subscription } from '../core/AiAccounts'
@@ -160,7 +162,6 @@ export class Store {
     changingConnections: new Set<string>() as ReadonlySet<string>, // what is being done to them now
     ai: null as AiHere | null, // the accounts agents answer through that this person reaches; null until read
     aiUnread: false, // the last read of them failed
-    skills: [] as Skill[],
     artifacts: [] as Artifact[],
     computers: {} as Record<string, ComputerInfo>, // by agent
     browsers: {} as Record<string, BrowserView>, // by agent
@@ -205,7 +206,7 @@ export class Store {
       this.s.conversations = []
       this.s.routines = []
       this.s.memories = []
-      this.s.skills = []
+      this.skillBook.left()
       this.s.people = []
       this.s.connectors = []
       this.forgetConnections()
@@ -236,8 +237,6 @@ export class Store {
   get connectionsUnread(): boolean { return this.s.connectionsUnread }
   get ai(): AiHere | null { return this.s.ai }
   get aiUnread(): boolean { return this.s.aiUnread }
-  get skills(): Skill[] { return this.s.skills }
-  set skills(v: Skill[]) { this.set('skills', v) }
   get computers(): Record<string, ComputerInfo> { return this.s.computers }
   set computers(v: Record<string, ComputerInfo>) { this.set('computers', v) }
   get browsers(): Record<string, BrowserView> { return this.s.browsers }
@@ -539,7 +538,7 @@ export class Store {
       this.s.routines = snap.routines
       this.s.memories = snap.memories
       this.s.connectors = snap.connectors
-      this.s.skills = snap.skills
+      this.skillBook.opened(snap.skills)
       this.s.isolatedComputers = snap.isolatedComputers
       this.s.artifacts = snap.artifacts
       this.s.computers = Object.fromEntries(snap.computers.map((c) => [c.agentId, c]))
@@ -594,6 +593,7 @@ export class Store {
   }
 
   private apply(e: Event): void {
+    this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
     switch (e.kind) {
       case 'message': {
         const m = e.message
@@ -635,8 +635,6 @@ export class Store {
       case 'memoryRemoved': this.memories = this.memories.filter((m) => m.id !== e.id); break
       case 'connector': this.connectors = upsert(this.connectors, e.connector, (x) => x.id); break
       case 'connectorRemoved': this.connectors = this.connectors.filter((c) => c.id !== e.id); break
-      case 'skill': this.skills = upsert(this.skills, e.skill, (x) => x.id); break
-      case 'skillRemoved': this.skills = this.skills.filter((s) => s.id !== e.id); break
       case 'artifact': this.s.artifacts = upsert(this.s.artifacts, e.artifact, (x) => x.id); this.changed(); break
       case 'computer': this.computers = { ...this.computers, [e.computer.agentId]: e.computer }; break
       case 'browser': this.browsers = { ...this.browsers, [e.view.agentId]: e.view }; break
@@ -680,6 +678,7 @@ export class Store {
         this.loadOpenReplies()
         break
       case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); break
+      case 'skillsChanged': break // the SkillBook heard it
       case 'other': break
     }
   }
@@ -1368,7 +1367,22 @@ export class Store {
   }
 
   // skills
-  async saveSkill(skill: Record<string, JSON>): Promise<void> { await this.request('saveSkill', { skill }) }
+  private readonly skillBook = new SkillBook((method, params) => this.request(method, params), () => this.changed())
+  /** The skills as this person may see and change them. */
+  get library(): SkillLibrary { return new SkillLibrary(this.skillBook.skills, this.isAdmin) }
+  readSkills(): Promise<void> { return this.skillBook.read() }
+  /** Throws the server's words, for the form. */
+  saveSkill(form: SkillForm): Promise<void> { return this.skillBook.save(form) }
+  skillVersions(id: string): Promise<SkillVersion[]> { return this.skillBook.versions(id, this.isAdmin) }
+  archiveSkill(s: Skill, archived: boolean): Promise<boolean> { return this.said(this.skillBook.archive(s, archived), t('Não consegui arquivar.')) }
+  removeSkill(s: Skill): Promise<boolean> { return this.said(this.skillBook.remove(s), t('Não consegui apagar.')) }
+  restoreSkill(s: Skill, v: SkillVersion): Promise<boolean> { return this.said(this.skillBook.restore(s, v), t('Não consegui voltar.')) }
+  /** Whether it went through; what the server refused goes to the banner. */
+  private async said(change: Promise<SkillChange>, failed: string): Promise<boolean> {
+    const end = await change
+    if (end.kind === 'failed') this.problem = end.error instanceof Refusal && !end.error.offline ? `${failed} ${end.error.why}` : failed
+    return end.kind === 'done'
+  }
 
   // settings
   updateSettings(patch: Record<string, JSON>): Promise<void> { return this.act('updateSettings', { patch }, t('Não consegui salvar a configuração.')) }

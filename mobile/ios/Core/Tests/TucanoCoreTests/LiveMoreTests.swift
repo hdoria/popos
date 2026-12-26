@@ -3,10 +3,10 @@ import Testing
 @testable import TucanoCore
 
 /// The rest of what the app reads, against a real server: usage, the wiki's extras, the server's own
-/// skills and MCPs, artifacts, computers. Only with TUCANO_TEST_MORE. Reads only, plus one tiny upload.
+/// MCPs, artifacts, computers. Only with TUCANO_TEST_MORE. Reads only, plus one tiny upload.
 @Suite("Reading the rest of a real server", .enabled(if: ProcessInfo.processInfo.environment["TUCANO_TEST_MORE"] != nil))
 struct LiveMoreTests {
-    @Test("usage, wiki extras, local skills and MCPs, artifacts, computers, upload")
+    @Test("usage, wiki extras, local MCPs, artifacts, computers, upload")
     func more() async throws {
         let pairing = try #require(Pairing.parse(ProcessInfo.processInfo.environment["TUCANO_TEST_LINK"] ?? ""))
         let link = Link(origin: pairing.origin, token: try #require(pairing.token, "TUCANO_TEST_LINK: a link with a token or a device key, not a one-time code"), pin: pairing.pin)
@@ -34,8 +34,6 @@ struct LiveMoreTests {
         }
         let applied = try await link.call("wikiChanges", ["state": .string("applied")], as: [WikiChange].self)
         print("applied wiki changes: \(applied.count)")
-        let skills = try await link.call("localSkills", as: [LocalSkill].self)
-        print("server's own skills: \(skills.count)")
         let mcps = try await link.call("harnessMcps", as: [HarnessMcp].self)
         print("server's MCPs: \(mcps.count)")
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("teste-app-ios-\(UUID().uuidString).txt")
