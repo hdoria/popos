@@ -3,7 +3,7 @@ import { Platform, ScrollView, Text, View, useWindowDimensions } from 'react-nat
 import { Refusal, useStore, type Store } from '../app/Store';
 import {
   type CardField, type CardNote, type EditableText, type Ending, type OwnTexts, type ProposalCard, type TextKind, type ToolProposal,
-  cardOf, editableTexts, reworded, wrongText,
+  cardOf, editableTexts, reworded, sightOf, wrongText,
 } from '../core/Proposals';
 import type { RoutineTimes } from '../core/ProposalTimes';
 import type { AgentReply } from '../core/Replies';
@@ -169,14 +169,15 @@ function asWritten(store: Store, p: ToolProposal): { shown: ToolProposal; texts:
 }
 
 /**
- * All it would do, and the decision. A long one shows its beginning here and opens whole: only there can it be approved.
+ * All it would do, and the decision. A long one shows its beginning here and opens whole: only there can it be approved,
+ * while it says what it said when it was opened. `wholeOf`: those words, in the sheet that shows them.
  * `staysToTell`: whether the card it was decided on stays to say how it ended.
  */
-export function Proposal({ reply, whole = false, staysToTell, onDecided }: { reply: AgentReply; whole?: boolean; staysToTell?: () => boolean; onDecided?: () => void }) {
+export function Proposal({ reply, wholeOf = null, staysToTell, onDecided }: { reply: AgentReply; wholeOf?: string | null; staysToTell?: () => boolean; onDecided?: () => void }) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
-  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const p = reply.proposal;
@@ -185,7 +186,11 @@ export function Proposal({ reply, whole = false, staysToTell, onDecided }: { rep
   const name = agent?.name ?? t('O agente');
   const { shown, texts } = asWritten(store, p);
   const card = cardOf(shown);
-  const cut = card !== null && card.long && !whole;
+  const sight = sightOf(shown, wholeOf);
+  const cut = sight.lines !== undefined;
+  const open = () => setOpened(card?.words ?? null);
+  // It says something else now: closed, to be opened and read again.
+  if (opened !== null && opened !== card?.words) setOpened(null);
   const free = !store.isDeciding(reply);
 
   const decide = (approve: boolean) => {
@@ -206,7 +211,7 @@ export function Proposal({ reply, whole = false, staysToTell, onDecided }: { rep
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
         // Said here too: the notice may be under this sheet.
-        if (whole) setRefused(e.why);
+        if (wholeOf !== null) setRefused(e.why);
         store.problem = e.why;
       }
     });
@@ -224,7 +229,7 @@ export function Proposal({ reply, whole = false, staysToTell, onDecided }: { rep
       {card === null && p.waits ? (
         <Text style={[body(14), { color: T.text2 }]}>{t('Este pedido espera a sua decisão, mas esta versão do app não mostra tudo o que ele faria. Decida no computador.')}</Text>
       ) : null}
-      {card?.fields.map((f) => <FieldRow key={f.kind} field={f} zone={store.serverZone ?? 'UTC'} lines={cut ? 3 : undefined} />)}
+      {card?.fields.map((f) => <FieldRow key={f.kind} field={f} zone={store.serverZone ?? 'UTC'} lines={sight.lines} />)}
       {texts !== null ? <Text style={[body(13, 'semibold'), { color: T.text2 }]}>{t('Você mudou o texto. Se aprovar, ele vai exatamente como está aqui.')}</Text> : null}
       {!p.waits && p.edited ? <Text style={[body(13), { color: T.text2 }]}>{t('Você mudou o texto antes de aprovar.')}</Text> : null}
       {cut ? null : card?.notes.map((n) => <Text key={n} style={[body(13), { color: T.text2 }]}>{noteWords(n, name)}</Text>)}
@@ -236,22 +241,22 @@ export function Proposal({ reply, whole = false, staysToTell, onDecided }: { rep
         <>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <SoftButton title={t('Recusar')} text={T.danger} style={{ flex: 1 }} enabled={free} onClick={() => decide(false)} />
-            {cut ? (
-              <SoftButton title={t('Ver e aprovar')} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={() => setOpen(true)} />
-            ) : (
+            {sight.approve ? (
               <SoftButton title={t('Aprovar')} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={() => decide(true)} />
+            ) : (
+              <SoftButton title={t('Ver e aprovar')} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={open} />
             )}
           </View>
           {editableTexts(p).length > 0 ? <QuietButton title={t('Editar o texto')} enabled={free} onClick={() => setEditing(true)} /> : null}
           {texts !== null ? <QuietButton title={t('Desfazer minhas mudanças')} enabled={free} onClick={() => store.writeOver(p.id, null)} /> : null}
         </>
       ) : cut ? (
-        <QuietButton title={t('Ver tudo')} onClick={() => setOpen(true)} />
+        <QuietButton title={t('Ver tudo')} onClick={open} />
       ) : null}
-      {open ? (
-        <Sheet onDismiss={() => setOpen(false)} cancel={t('Fechar')}>
+      {opened !== null && opened === card?.words ? (
+        <Sheet onDismiss={() => setOpened(null)} cancel={t('Fechar')}>
           <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
-            <Proposal reply={reply} whole staysToTell={staysToTell} onDecided={() => setOpen(false)} />
+            <Proposal reply={reply} wholeOf={opened} staysToTell={staysToTell} onDecided={() => setOpened(null)} />
           </ScrollView>
         </Sheet>
       ) : null}

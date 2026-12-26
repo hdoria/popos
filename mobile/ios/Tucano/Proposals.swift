@@ -171,15 +171,20 @@ private struct FieldRow: View {
     }
 }
 
-/// All it would do, and the decision. A long one shows its beginning here and opens whole: only there can it be approved.
+/// The words of a proposal that was opened to be read whole.
+private struct Opened: Identifiable { let id: Data }
+
+/// All it would do, and the decision. A long one shows its beginning here and opens whole: only there can it be approved,
+/// while it says what it said when it was opened.
 struct ProposalView: View {
     let reply: AgentReply
-    var whole = false
+    /// The words this view shows whole, in the sheet that was opened to read them.
+    var wholeOf: Data?
     /// Whether the card it was decided on stays to say how it ended.
     var staysToTell: () -> Bool = { false }
     var onDecided: () -> Void = {}
     @Environment(Store.self) private var store
-    @State private var open = false
+    @State private var opened: Opened?
     @State private var editing = false
     @State private var refused: String?
 
@@ -188,11 +193,13 @@ struct ProposalView: View {
             // As this person would approve it: in the agent's words, or in theirs once they changed some.
             let own = store.ownWords[p.id].flatMap { p.reworded($0) }.flatMap { $0.texts.isEmpty ? nil : $0 }
             let shown = own?.proposal ?? p
-            let cut = shown.card?.long == true && !whole
+            let words = shown.card?.words
+            let sight = shown.sight(opened: wholeOf)
+            let cut = sight.lines != nil
             VStack(alignment: .leading, spacing: 10) {
                 title(shown)
                 if let card = shown.card {
-                    ForEach(card.fields, id: \.self) { FieldRow(field: $0, zone: store.serverZone ?? "UTC", lines: cut ? 3 : nil) }
+                    ForEach(card.fields, id: \.self) { FieldRow(field: $0, zone: store.serverZone ?? "UTC", lines: sight.lines) }
                     if own != nil { small(String(localized: "Você mudou o texto. Se aprovar, ele vai exatamente como está aqui.")).fontWeight(.semibold) }
                     if !p.waits, p.edited { small(String(localized: "Você mudou o texto antes de aprovar.")) }
                     if !cut { ForEach(card.notes, id: \.self) { small($0.words(name)) } }
@@ -204,20 +211,22 @@ struct ProposalView: View {
                 }
                 if let refused { Text(refused).font(.subheadline).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true) }
                 if p.decidable {
-                    actions(p, own?.texts ?? [:], cut: cut).disabled(store.isDeciding(reply)).opacity(store.isDeciding(reply) ? 0.6 : 1)
+                    actions(p, own?.texts ?? [:], approve: sight.approve) { opened = words.map(Opened.init) }.disabled(store.isDeciding(reply)).opacity(store.isDeciding(reply) ? 0.6 : 1)
                 } else if cut {
-                    Button("Ver tudo") { open = true }.buttonStyle(.quiet)
+                    Button("Ver tudo") { opened = words.map(Opened.init) }.buttonStyle(.quiet)
                 }
             }
-            .sheet(isPresented: $open) {
+            .sheet(item: $opened) { whole in
                 NavigationStack {
-                    ScrollView { ProposalView(reply: reply, whole: true, staysToTell: staysToTell) { open = false }.padding(20) }
+                    ScrollView { ProposalView(reply: reply, wholeOf: whole.id, staysToTell: staysToTell) { opened = nil }.padding(20) }
                         .background(Theme.bg)
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { open = false } } }
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { opened = nil } } }
                 }
                 .tint(Theme.accent)
             }
             .sheet(isPresented: $editing) { WordsEditor(proposal: p, started: own?.texts ?? [:]) }
+            // It says something else now: closed, to be opened and read again.
+            .onChange(of: words) { opened = nil }
             .onChange(of: p.decidable) { _, can in if !can { editing = false } }
         }
     }
@@ -243,13 +252,13 @@ struct ProposalView: View {
         }
     }
 
-    @ViewBuilder private func actions(_ p: ToolProposal, _ texts: [String: String], cut: Bool) -> some View {
+    @ViewBuilder private func actions(_ p: ToolProposal, _ texts: [String: String], approve: Bool, open: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Button("Recusar") { decide(false, texts) }.buttonStyle(SoftButtonStyle(text: Theme.danger))
-            if cut {
-                Button("Ver e aprovar") { open = true }.buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
-            } else {
+            if approve {
                 Button("Aprovar") { decide(true, texts) }.buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
+            } else {
+                Button("Ver e aprovar", action: open).buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
             }
         }
         if !p.editableTexts.isEmpty { Button("Editar o texto") { editing = true }.buttonStyle(.quiet) }
@@ -273,7 +282,7 @@ struct ProposalView: View {
                 onDecided()
             } catch {
                 // Said here too: the notice may be under this sheet.
-                if whole { refused = error.localizedDescription }
+                if wholeOf != nil { refused = error.localizedDescription }
                 store.problem = error.localizedDescription
             }
         }

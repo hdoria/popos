@@ -36,6 +36,14 @@ export interface ProposalCard {
   readonly notes: readonly CardNote[]
   /** Too long to read at a glance: it is opened whole before it can be approved. */
   readonly long: boolean
+  /** All its fields as one text: another one means that what was read is no longer what it would do. */
+  readonly words: string
+}
+
+/** How much of a proposal is on screen: the lines each text is cut to, if any. A cut one is never approved. */
+export interface ProposalSight {
+  readonly lines: number | undefined
+  readonly approve: boolean
 }
 
 /** How it ended, in the words of what it would do. */
@@ -242,7 +250,14 @@ export function cardOf(p: ToolProposal): ProposalCard | null {
   if (p.what === null) return null
   const { fields, notes } = shown(p.what)
   const said = fields.map((f) => ('text' in f ? f.text : '')).join('\n')
-  return { tool: p.what.tool, fields, notes: p.waits ? notes : [], long: said.length > 280 || said.split('\n').length > 7 }
+  return { tool: p.what.tool, fields, notes: p.waits ? notes : [], long: said.length > 280 || said.split('\n').length > 7, words: JSON.stringify(fields) }
+}
+
+/** What a card may show and offer. `opened`: the words of the one this person opened whole, if any (ProposalCard.words). */
+export function sightOf(p: ToolProposal, opened: string | null): ProposalSight {
+  const card = cardOf(p)
+  const cut = card !== null && card.long && card.words !== opened
+  return { lines: cut ? 3 : undefined, approve: p.decidable && !cut }
 }
 
 /** The conversations where a proposal waits for this person when the line opens (src/shared/rpc.ts Snapshot.postgres). */

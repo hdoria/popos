@@ -36,6 +36,14 @@ public struct ProposalCard: Hashable, Sendable {
     public let notes: [CardNote]
     /// Too long to read at a glance: it is opened whole before it can be approved.
     public let long: Bool
+    /// All its fields as one text, byte by byte: another one means that what was read is no longer what it would do.
+    public let words: Data
+}
+
+/// How much of a proposal is on screen: the lines each text is cut to, if any. A cut one is never approved.
+public struct ProposalSight: Equatable, Sendable {
+    public let lines: Int?
+    public let approve: Bool
 }
 
 /// How it ended, in the words of what it would do.
@@ -123,7 +131,13 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
     public var card: ProposalCard? {
         guard let (fields, notes) = what?.shown else { return nil }
         let said = fields.map { if case .text(_, let text) = $0 { text } else { "" } }.joined(separator: "\n")
-        return ProposalCard(fields: fields, notes: waits ? notes : [], long: said.utf16.count > 280 || said.utf8.count { $0 == 0x0A } > 6)
+        return ProposalCard(fields: fields, notes: waits ? notes : [], long: said.utf16.count > 280 || said.utf8.count { $0 == 0x0A } > 6, words: Data(String(reflecting: fields).utf8))
+    }
+
+    /// What a card may show and offer. `opened`: the words of the one this person opened whole, if any (ProposalCard.words).
+    public func sight(opened: Data?) -> ProposalSight {
+        let cut = card.map { $0.long && $0.words != opened } ?? false
+        return ProposalSight(lines: cut ? 3 : nil, approve: decidable && !cut)
     }
 }
 

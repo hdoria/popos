@@ -103,6 +103,57 @@ struct ProposalCardsTests {
     }
 }
 
+@Suite("How much of a proposal is on screen")
+struct ProposalSightTests {
+    private func long(_ tool: String, _ word: String = "word ") throws -> ToolProposal {
+        let says = object(tools.first { $0.name == tool }?.says ?? "{}")
+        let key = try #require(["channelTopic", "notes", "prompt", "body", "after", "content", "text", "arguments"].first { says[$0] != nil })
+        return try proposal(tool, #"{"\#(key)":"\#(String(repeating: word, count: 80))"}"#)
+    }
+
+    @Test("short, it is all there and can be approved", arguments: tools.map(\.name))
+    func short(_ tool: String) throws {
+        #expect(try proposal(tool).sight(opened: nil) == ProposalSight(lines: nil, approve: true))
+    }
+
+    @Test("cut, it cannot be approved until it is opened whole", arguments: tools.map(\.name))
+    func cut(_ tool: String) throws {
+        let p = try long(tool)
+        let sight = p.sight(opened: nil)
+        #expect((sight.lines ?? 0) > 0 && !sight.approve)
+        #expect(try p.sight(opened: #require(p.card).words) == ProposalSight(lines: nil, approve: true))
+    }
+
+    @Test("with other words than those that were opened, it is unread again", arguments: tools.map(\.name))
+    func changed(_ tool: String) throws {
+        let sight = try long(tool, "other ").sight(opened: #require(long(tool).card).words)
+        #expect((sight.lines ?? 0) > 0 && !sight.approve)
+    }
+
+    @Test("decided, it is shown and not approved", arguments: tools.map(\.name))
+    func decided(_ tool: String) throws {
+        #expect(try proposal(tool, status: "done").sight(opened: nil) == ProposalSight(lines: nil, approve: false))
+    }
+
+    @Test("the same words in another field, or written with other characters, are other words")
+    func words() throws {
+        func page(_ before: String, _ after: String) throws -> Data {
+            try #require(proposal("edit_wiki_page", #"{"before":"\#(before)","after":"\#(after)"}"#).card).words
+        }
+        #expect(try page(#"a\nb"#, "c") != page("a", #"b\nc"#))
+        #expect(try page("a", "\u{E9}") != page("a", "e\u{301}"))
+        func at(_ time: String) throws -> Data {
+            try #require(proposal("create_routine", #"{"schedule":{"days":[1],"time":"\#(time)"}}"#).card).words
+        }
+        #expect(try at("09:00") != at("10:00"))
+    }
+
+    @Test("one this phone cannot show whole is never approved")
+    func unread() throws {
+        #expect(try !proposal("remember", #"{"alsoTells":"everyone"}"#).sight(opened: nil).approve)
+    }
+}
+
 @Suite("A proposal this phone cannot show whole")
 struct UnreadProposalsTests {
     @Test("of a tool it does not know waits, and is not for deciding here")

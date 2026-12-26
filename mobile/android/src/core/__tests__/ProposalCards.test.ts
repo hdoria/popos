@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { JSON } from '../Models'
-import { cardOf, editableTexts, reworded, ToolProposal, wrongText } from '../Proposals'
+import { cardOf, editableTexts, reworded, sightOf, ToolProposal, wrongText } from '../Proposals'
 import { ReplyBook, AgentReply } from '../Replies'
 
 type Fields = Record<string, JSON>
@@ -81,6 +81,46 @@ describe('what a proposal shows before it is decided', () => {
     expect(cardOf(proposal('remember'))?.long).toBe(false)
     expect(cardOf(proposal('remember', { text: 'word '.repeat(80) }))?.long).toBe(true)
     expect(cardOf(proposal('create_wiki_page', { body: 'a\n'.repeat(12) }))?.long).toBe(true)
+  })
+
+  describe.each(Object.keys(TOOLS))('%s, on screen', (tool) => {
+    const long = (more = 'word ') => {
+      const key = Object.keys(TOOLS[tool]).find((k) => ['channelTopic', 'notes', 'prompt', 'body', 'after', 'content', 'text', 'arguments'].includes(k))!
+      return proposal(tool, { [key]: more.repeat(80) })
+    }
+    const words = (p: ToolProposal) => cardOf(p)!.words
+
+    test('short, it is all there and can be approved', () => {
+      expect(sightOf(proposal(tool), null)).toEqual({ lines: undefined, approve: true })
+    })
+
+    test('cut, it cannot be approved until it is opened whole', () => {
+      const cut = sightOf(long(), null)
+      expect(cut.lines).toBeGreaterThan(0)
+      expect(cut.approve).toBe(false)
+      expect(sightOf(long(), words(long()))).toEqual({ lines: undefined, approve: true })
+    })
+
+    test('with other words than those that were opened, it is unread again', () => {
+      expect(sightOf(long('other '), words(long())).approve).toBe(false)
+      expect(sightOf(long('other '), words(long())).lines).toBeGreaterThan(0)
+    })
+
+    test('decided, it is shown and not approved', () => {
+      expect(sightOf(proposal(tool, { status: 'done' }), null)).toEqual({ lines: undefined, approve: false })
+    })
+  })
+
+  test('the same words in another field, or written with other characters, are other words', () => {
+    const page = (before: string, after: string) => cardOf(proposal('edit_wiki_page', { before, after }))!.words
+    expect(page('a\nb', 'c')).not.toBe(page('a', 'b\nc'))
+    expect(page('a', 'é')).not.toBe(page('a', 'e\u0301'))
+    const at = (time: string) => cardOf(proposal('create_routine', { schedule: { days: [1], time } }))!.words
+    expect(at('09:00')).not.toBe(at('10:00'))
+  })
+
+  test('one this phone cannot show whole is never approved', () => {
+    expect(sightOf(proposal('remember', { alsoTells: 'everyone' }), null).approve).toBe(false)
   })
 })
 
