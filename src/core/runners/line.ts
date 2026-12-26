@@ -60,10 +60,14 @@ export class RunnerLine {
   private readonly asked = new Map<string, Asked>();
   private readonly held = new Map<string, Held>();
   private readonly changed: () => void;
+  // What the last answer gave it, until it says what came.
+  private given: readonly Job[] = [];
   private link: string | undefined;
   private lost: NodeJS.Timeout | undefined;
   // Something to say before the wait is over.
   private news = false;
+  // The last of its questions that was read, as the link counts them.
+  private nth = 0;
   // Under way at the door (runner-door.ts).
   requests = 0;
   private queue: Job[] = [];
@@ -105,7 +109,7 @@ export class RunnerLine {
   // that heard something else, whichever way the answer before was lost.
   async next(
     link: string,
-    { boxes, hold: told }: Question,
+    { boxes, got, hold: told }: Question,
     signal: AbortSignal
   ): Promise<Next | undefined> {
     if (!this.is(link)) {
@@ -114,6 +118,15 @@ export class RunnerLine {
     // Ended, or left to the one there.
     if (!this.is(link)) {
       return this.connected ? undefined : { hold: [], jobs: [] };
+    }
+    // Read after one it asked later: what it says is old, and nobody waits for
+    // its answer.
+    if (got !== undefined && got.nth <= this.nth) {
+      return { hold: [...this.held.keys()], jobs: [] };
+    }
+    if (got !== undefined) {
+      this.nth = got.nth;
+      this.came(got.jobs);
     }
     clearTimeout(this.lost);
     const differ = JSON.stringify(this.boxes) !== JSON.stringify(boxes);
@@ -145,9 +158,9 @@ export class RunnerLine {
     if (signal.aborted) {
       return { hold, jobs: [] };
     }
-    this.news = false;
-    const jobs = this.queue;
-    this.queue = [];
+    const jobs = this.queue.splice(0, WIRE.jobs);
+    this.news = this.queue.length > 0;
+    this.given = jobs;
     return { hold, jobs };
   }
 
@@ -292,6 +305,8 @@ export class RunnerLine {
     clearTimeout(this.lost);
     this.link = undefined;
     this.boxes = [];
+    this.given = [];
+    this.nth = 0;
     this.queue = [];
     for (const { timer } of this.held.values()) {
       clearTimeout(timer);
@@ -339,6 +354,18 @@ export class RunnerLine {
   private there(gap: number): boolean {
     const asking = this.wake !== undefined;
     return this.connected && (asking || Date.now() - this.seen < gap);
+  }
+
+  // The door only sees an answer break off while it is being sent. Whatever the
+  // system took counts as sent, read or not, so the link says which ones came.
+  // Of what it says, only the ids of what it was given last are looked for.
+  private came(ids: readonly string[]): void {
+    const there = new Set(ids);
+    const lost = this.given.filter(
+      ({ id }) => !there.has(id) && this.asked.has(id)
+    );
+    this.given = [];
+    this.undelivered(lost);
   }
 
   private forget(id: string): void {

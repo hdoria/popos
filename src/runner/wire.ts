@@ -12,6 +12,8 @@ import type { BoxKind, BoxRequest } from "./protocol.ts";
 
 export const WIRE = {
   boxes: 64,
+  // In one answer. The rest wait for the next one.
+  jobs: 200,
   // Without a word for this long, each side takes the other for gone, and
   // every environment between them ends.
   lostMs: 60_000,
@@ -69,7 +71,17 @@ export interface Next {
 // on its way leaves it with an old one, and nobody else can tell.
 export interface Question {
   boxes: BoxState[];
+  // Undefined: a link from before it said so.
+  got?: Got | undefined;
   hold: string[];
+}
+
+// jobs: the ids of those in the last answer it heard, so what else was sent is
+// lost. nth: which of its questions this is, from 1, since one that took long on
+// its way can be read after another it asked later.
+export interface Got {
+  jobs: string[];
+  nth: number;
 }
 
 // unsafe: every box it could use reaches something it shouldn't.
@@ -115,14 +127,33 @@ const stateOf = (v: unknown): BoxState | undefined => {
     : undefined;
 };
 
-const envOf = (v: unknown): string | undefined => (isWireId(v) ? v : undefined);
+const wireId = (v: unknown): string | undefined =>
+  isWireId(v) ? v : undefined;
+
+const gotOf = (v: unknown): Got | undefined => {
+  if (!isRecord(v)) {
+    return undefined;
+  }
+  const jobs = listOf(v.jobs, wireId);
+  const nth = Number.isSafeInteger(v.nth) ? Number(v.nth) : 0;
+  return jobs !== undefined && jobs.length <= WIRE.jobs && nth > 0
+    ? { jobs, nth }
+    : undefined;
+};
 
 // Undefined: not a question of a link.
 export function questionOf(v: unknown): Question | undefined {
-  const boxes = isRecord(v) ? listOf(v.boxes, stateOf) : undefined;
-  const hold = isRecord(v) ? listOf(v.hold, envOf) : undefined;
-  return boxes !== undefined && hold !== undefined && boxes.length <= WIRE.boxes
-    ? { boxes, hold }
+  if (!isRecord(v)) {
+    return undefined;
+  }
+  const boxes = listOf(v.boxes, stateOf);
+  const hold = listOf(v.hold, wireId);
+  const got = gotOf(v.got);
+  return boxes !== undefined &&
+    hold !== undefined &&
+    boxes.length <= WIRE.boxes &&
+    (got !== undefined || v.got === undefined)
+    ? { boxes, got, hold }
     : undefined;
 }
 
@@ -138,12 +169,13 @@ const jobOf = (v: unknown): Job | undefined => {
 };
 
 // Undefined: not an answer of a server this link knows how to talk to. A job it
-// doesn't know is left out, and the server gives up on that one alone.
+// doesn't know is left out: it says so with its next question, and the server
+// gives up on that one alone.
 export function nextOf(v: unknown): Next | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
-  const hold = listOf(v.hold, envOf);
+  const hold = listOf(v.hold, wireId);
   return hold !== undefined && Array.isArray(v.jobs)
     ? { hold, jobs: v.jobs.flatMap((job) => jobOf(job) ?? []) }
     : undefined;
