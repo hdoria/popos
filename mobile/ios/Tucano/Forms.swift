@@ -32,6 +32,7 @@ struct SavingButton: View {
 struct DiscardGuard: ViewModifier {
     let dirty: Bool
     var busy = false
+    var discarded: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var asking = false
 
@@ -44,7 +45,7 @@ struct DiscardGuard: ViewModifier {
             }
             .interactiveDismissDisabled(dirty || busy)
             .confirmationDialog("Descartar as mudanças?", isPresented: $asking, titleVisibility: .visible) {
-                Button("Descartar", role: .destructive) { dismiss() }
+                Button("Descartar", role: .destructive) { discarded(); dismiss() }
                 Button("Continuar editando", role: .cancel) {}
             }
     }
@@ -52,5 +53,5 @@ struct DiscardGuard: ViewModifier {
 
 extension View {
     /// The form's Cancel button and its swipe down, guarded (DiscardGuard).
-    func discardGuard(dirty: Bool, busy: Bool = false) -> some View { modifier(DiscardGuard(dirty: dirty, busy: busy)) }
+    func discardGuard(dirty: Bool, busy: Bool = false, discarded: @escaping () -> Void = {}) -> some View { modifier(DiscardGuard(dirty: dirty, busy: busy, discarded: discarded)) }
 }

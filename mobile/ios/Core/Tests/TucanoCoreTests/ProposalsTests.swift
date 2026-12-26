@@ -2,11 +2,11 @@ import Foundation
 import Testing
 @testable import TucanoCore
 
-/// A memory an agent's answer proposed (src/shared/tool-approvals.ts ToolProposalView), for whoever asked to decide.
-@Suite("A memory an agent proposes")
+/// What an agent's answer proposed (src/shared/tool-approvals.ts ToolProposalView), for whoever asked to decide.
+@Suite("The proposals of a conversation")
 struct ProposalsTests {
-    private func proposing(_ id: String, _ status: String = "pending", tool: String = "remember", at: Int = 1, thread: String? = nil) throws -> AgentReply {
-        let place = thread.map { #""threadId":"\#($0)","# } ?? ""
+    private func proposing(_ id: String, _ status: String = "pending", tool: String = "remember", at: Int = 1, thread: String? = nil, answer: String? = nil) throws -> AgentReply {
+        let place = (thread.map { #""threadId":"\#($0)","# } ?? "") + (answer.map { #""answerId":"\#($0)","# } ?? "")
         return try JSONDecoder().decode(AgentReply.self, from: Data(#"{"id":"r\#(id)","agentId":"a","conversationId":"c","requestId":"m1","status":"done",\#(place)"createdAt":1,"proposal":{"id":"\#(id)","tool":"\#(tool)","status":"\#(status)","state":"\#(status)","text":"words of \#(id)","createdAt":\#(at),"expiresAt":9}}"#.utf8))
     }
     private func book(_ list: AgentReply...) -> ReplyBook {
@@ -21,12 +21,55 @@ struct ProposalsTests {
     func waiting() throws {
         let b = book(try proposing("p3", at: 3), try proposing("p2", "done"), try proposing("p1b"), try proposing("p1a"), try proposing("p0", "expired"))
         #expect(ids(b.proposed()) == ["p1a", "p1b", "p3"])
-        #expect(b.proposed().first?.proposal?.text == "words of p1a")
+        #expect(b.proposed().first?.proposal?.what == .remember(text: "words of p1a"))
     }
 
-    @Test("only a memory: this phone has no card for the other tools")
-    func others() throws {
-        #expect(book(try proposing("p", tool: "create_task")).proposed().isEmpty)
+    @Test("of any tool, known here or not, waits with the others", arguments: ["create_channel", "create_task", "create_routine", "create_wiki_page", "edit_wiki_page", "create_document", "service_propose", "new_tool"])
+    func others(_ tool: String) throws {
+        #expect(book(try proposing("p", tool: tool)).proposed().map { $0.proposal?.tool } == [tool])
+    }
+
+    @Test("one that ends anywhere changes here by the news alone, and stays until it is closed")
+    func elsewhere() throws {
+        var b = book(try proposing("2"), try proposing("1"))
+        #expect(b.ended("c") == nil)
+        b.heard("c", [try proposing("2", "expired"), try proposing("1")])
+        #expect(ids(b.proposed("c")) == ["1"])
+        #expect(b.ended("c")?.proposal?.ending == .expiredKept)
+        b.close("2")
+        #expect(b.ended("c") == nil)
+    }
+
+    @Test("one that ended is told in its own conversation and thread, and in no other")
+    func endedPlaces() throws {
+        var b = book(try proposing("p", thread: "t"))
+        b.heard("d", [try proposing("q")])
+        b.heard("c", [try proposing("p", "done", thread: "t")])
+        #expect(b.ended("c")?.proposal?.id == "p" && b.ended("c", thread: "t")?.proposal?.id == "p")
+        #expect(b.ended("d") == nil && b.ended("other") == nil && b.ended("c", thread: "u") == nil)
+    }
+
+    @Test("one that had ended before this phone saw it wait says nothing over the field")
+    func before() throws {
+        let b = book(try proposing("1", "done"))
+        #expect(b.ended("c") == nil)
+        #expect(ids(b.allEnded) == ["1"])
+    }
+
+    @Test("one withdrawn with its message goes")
+    func withdrawn() throws {
+        var b = book(try proposing("1"))
+        b.heard("c", [try JSONDecoder().decode(AgentReply.self, from: Data(#"{"id":"r1","agentId":"a","conversationId":"c","status":"done"}"#.utf8))])
+        #expect(b.proposed().isEmpty && b.ended("c") == nil)
+    }
+
+    @Test("of two reads on their way, the one asked for later stays")
+    func reads() throws {
+        var b = book(try proposing("1"))
+        let older = b.reading(), newer = b.reading()
+        b.read("c", since: newer, [try proposing("1", "done")])
+        b.read("c", since: older, [try proposing("1")])
+        #expect(b.proposed().isEmpty)
     }
 
     @Test("shows in its conversation, and in a thread only when it is from there")
@@ -57,12 +100,14 @@ struct ProposalsTests {
         #expect(b.proposal("c", "p")?.status == "done")
     }
 
-    @Test("may be approved only once all its words were in view")
-    func inView() {
-        #expect(!allInView(nil, room: 150))
-        #expect(!allInView(151, room: 150))
-        #expect(allInView(150, room: 150))
-        #expect(allInView(nil, room: nil))
+    @Test("the message it came with waits as long as its card does, and no other")
+    func message() throws {
+        var b = book(try proposing("p", answer: "m2"), try proposing("q"))
+        #expect(b.waitsOver("m2"))
+        #expect(!b.waitsOver("m1") && !b.waitsOver("rp"))
+        for status in ["done", "refused", "expired"] { #expect(!book(try proposing("p", status, answer: "m2")).waitsOver("m2")) }
+        b.decided("c", reply: "rp")
+        #expect(!b.waitsOver("m2"))
     }
 
     @Test("one the server refused to decide still waits")
@@ -74,8 +119,9 @@ struct ProposalsTests {
 
     @Test("the opening says where one waits, once for each conversation")
     func opening() throws {
-        let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(#"{"postgres":{"boardReplies":[{"conversationId":"c","approvalUntil":9},{"conversationId":"c","approvalUntil":8},{"conversationId":"d","approvalUntil":null},{"conversationId":"e"}]}}"#.utf8))
+        let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(#"{"postgres":{"timeZone":"America/Maceio","boardReplies":[{"conversationId":"c","approvalUntil":9},{"conversationId":"c","approvalUntil":8},{"conversationId":"d","approvalUntil":null},{"conversationId":"e"}]}}"#.utf8))
         #expect(snapshot.proposedIn == ["c"])
+        #expect(snapshot.serverZone == "America/Maceio")
     }
 
     @MainActor @Test("two quick taps go once, and one that fails lets go only of its own")

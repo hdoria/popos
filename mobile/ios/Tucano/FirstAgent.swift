@@ -4,13 +4,14 @@ import UIKit
 
 /// An owner with an empty team (or anyone making one more agent): the first agent, chosen with the
 /// Tuca by picking what it should take off their hands, not by filling a form. Calls `done` once
-/// the agent exists (or the owner chose to do it later), and `gone` when this person may no longer make one.
+/// the agent exists.
 struct FirstAgentFlow: View {
     @Environment(Store.self) private var store
     let done: () -> Void
-    var gone: (() -> Void)?
+    var later: (() -> Void)? // they chose to do it later; without it, `done` too
+    var gone: (() -> Void)? // this person may no longer make one; without it, `done` too
 
-    // The first of all: decided once, since making it changes the team.
+    // Asked again as the first, the server answers the one it made. Decided once: making it changes what the server says.
     @State private var first: Bool?
     @State private var born: AgentPlan? // a template, ready: the agent being born
     @State private var picked: AgentTemplate.Kind?
@@ -33,7 +34,7 @@ struct FirstAgentFlow: View {
             }
         }
         .background(Theme.bg.ignoresSafeArea())
-        .onAppear { if first == nil { first = store.team.isEmpty } }
+        .onAppear { if first == nil { first = store.lacksFirstAgent } }
         .onDisappear { dictation.stop() }
         .onChange(of: store.managesAgents, initial: true) { if !$1 { (gone ?? done)() } }
         .onChange(of: dictation.problem) { if let p = dictation.problem { problem = p; dictation.problem = nil } }
@@ -76,7 +77,7 @@ struct FirstAgentFlow: View {
                 Text("monta agentes pra você").font(.system(size: 13)).foregroundStyle(Theme.text2)
             }
             Spacer()
-            Button("Depois") { dictation.stop(); done() }
+            Button("Depois") { dictation.stop(); (later ?? done)() }
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text2)
                 .frame(minWidth: 44, minHeight: 44).padding(.horizontal, 4)
         }

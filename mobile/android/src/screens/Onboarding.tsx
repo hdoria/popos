@@ -18,13 +18,13 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { Agent, JSON, Person } from '../core/Models';
-import { str } from '../core/Models';
+import type { Agent, Person } from '../core/Models';
+import { arrivalPeople, type OpeningStep, limited, openingGoes, openingSteps } from '../core/Preferences';
 import { parseURI } from '../core/URI';
 import { Help } from '../app/Help';
-import { Refusal, type Phase, type Store, useStore } from '../app/Store';
+import { type Phase, useStore } from '../app/Store';
 import { AgentFace, FaceStack, PersonFace } from '../ui/Components';
-import { BigButton, Chip, Field, Flow, Headline, Icon, Icons, QuietButton, type Capitalization, type IconName, type ImeAction } from '../ui/Design';
+import { BigButton, Field, Headline, Icon, Icons, QuietButton, type Capitalization, type IconName, type ImeAction } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Suggestions } from '../ui/Presence';
 import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
@@ -47,13 +47,7 @@ import {
 } from './StartPieces';
 import { forgetServerPage } from './WebView';
 
-/** The space has no name of its own yet: empty, or the person's name a new server gives it. (Kotlin's `Store.spaceIsDefault()`) */
-export function spaceIsDefault(store: Store): boolean {
-  const space = store.settings.workspaceName.trim();
-  return space.length === 0 || space === store.me?.name?.trim() || space === store.me?.firstName;
-}
-
-type Step = 'found' | 'deal' | 'you' | 'firstAgent' | 'team';
+type Step = OpeningStep;
 
 /** The steps' slide: spring(dampingRatio = 0.88, stiffness = 300), with the fades' default. */
 const slide: Motion = { kind: 'spring', dampingRatio: 0.88, stiffness: 300 };
@@ -77,13 +71,13 @@ function useKeyboardShown(): boolean {
  * The first minutes on a Tucano, once per Tucano on this phone. RootView shows it in place of the
  * tabs until `done` (which is what records the agreement), and `leave` goes back to the servers.
  *
- * - Owner, admin, or anyone who connected by QR code or link: Achamos seu Tucano → O combinado →
- *   Primeiro, você (skipped when there's a name and the space has one) → the first agent (an admin
- *   with an empty team: FirstAgentFlow) → done.
- * - Someone who joined by an invite (InviteSheet was their step 1): O combinado → Conheça o time
- *   (when there is one) → done.
+ * - Anyone who connected by QR code or link: Achamos seu Tucano → O combinado. Who joined by an
+ *   invite (InviteSheet was their step 1) starts at O combinado.
+ * - Then what is missing: Primeiro, você (without a name), the first agent (the owner, while the
+ *   server says there is none: FirstAgentFlow) and Conheça o time (who an invite just brought).
  *
- * The steps are decided once, when the first snapshot arrives; until then, a calm wait. (Onboarding.swift)
+ * The steps are decided once (core/Preferences.ts), when the first snapshot arrives; until then, a
+ * calm wait. (Onboarding.swift)
  */
 export function OnboardingFlow({ done, leave }: { done: () => void; leave: () => void }) {
   const store = useStore();
@@ -104,18 +98,8 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
     void (async () => {
       const wasInvited = await OnboardingMemo.invited(store.server);
       setInvited(wasInvited);
-      const s: Step[] = [];
-      if (wasInvited && !store.isAdmin) {
-        s.push('deal');
-        if (store.team.length > 0) s.push('team');
-      } else {
-        s.push('found', 'deal');
-        const noName = store.you != null && (store.needsName || (store.me?.name ?? '').trim().length === 0);
-        const noSpace = store.isAdmin && store.serves('updateSettings') && spaceIsDefault(store);
-        if (noName || noSpace) s.push('you');
-        if (store.managesAgents && store.team.length === 0) s.push('firstAgent');
-      }
-      setSteps(s);
+      const named = store.you == null || (!store.needsName && (store.me?.name ?? '').trim().length > 0);
+      setSteps(openingSteps({ joined: wasInvited && !store.isAdmin, named, setup: store.firstSetup, agents: store.team, arrival: store.arrival }));
     })();
   };
   useEffect(() => {
@@ -133,32 +117,30 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
     setForward(to > at);
     setAt(to);
   };
-  const next = () => {
-    if (at + 1 < steps.length) go(at + 1);
+  // The app goes on even when what the server has to know of the step isn't saved.
+  const next = (later = false) => {
+    if (step !== null) store.launch(() => store.leftStep(step, later));
+    const to = openingGoes(steps, at, 1, store.lacksFirstAgent);
+    if (to !== null) go(to);
     else {
       OnboardingMemo.clear(store.server);
       done();
     }
   };
-  const back = () => go(at - 1);
-  const finish = () => {
-    OnboardingMemo.clear(store.server);
-    done();
-  };
+  const back = () => go(openingGoes(steps, at, -1, store.lacksFirstAgent) ?? at);
   // "Combinado, continuar". What an invitee said they do is saved now, as their "about".
+  // One tap at a time, and none once the step is on its way out: coming back to it, it goes on again.
+  const saying = useRef(false);
   const agreed = () => {
+    if (saying.current || step !== 'deal') return;
+    saying.current = true;
     const server = store.server;
     void (async () => {
       const about = await OnboardingMemo.about(server);
       const me = store.me;
-      if (about != null && me != null && me.about.length === 0) {
-        store.launch(async () => {
-          try {
-            await store.setMyName(me.name, about);
-          } catch {}
-        });
-      }
+      if (about != null && me != null && me.about.length === 0) store.launch(() => store.tellAbout(me.name, about));
       OnboardingMemo.clearAbout(server);
+      saying.current = false;
     })();
     next();
   };
@@ -212,15 +194,15 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
             case null:
               return <OnboardingWait phase={store.phase} home={store.server.pin != null} leave={leave} />;
             case 'found':
-              return <FoundStep next={next} notThis={notThis} back={leave} />;
+              return <FoundStep next={() => next()} notThis={notThis} back={leave} />;
             case 'deal':
               return <DealStep back={steps.indexOf('deal') > 0 ? () => back() : null} step={dot('deal')} of={dots} agree={agreed} decline={leave} />;
             case 'you':
-              return <YouStep back={back} step={dot('you')} of={dots} next={next} />;
+              return <YouStep back={back} step={dot('you')} of={dots} next={() => next()} />;
             case 'firstAgent':
-              return <FirstAgentFlow done={finish} gone={() => { if (store.phase !== 'signedOut') finish(); }} />;
+              return <FirstAgentFlow done={() => next()} later={() => next(true)} gone={() => { if (store.phase !== 'signedOut') next(); }} />;
             case 'team':
-              return <TeamStep step={dot('team')} of={dots} done={finish} />;
+              return <TeamStep step={dot('team')} of={dots} done={() => next()} />;
           }
         }}
       </AnimatedContent>
@@ -336,7 +318,9 @@ function FoundStep({ next, notThis, back }: { next: () => void; notThis: () => v
   const teamTitle = team.length === 0 ? t('Nenhum agente ainda') : team.length === 1 ? t('1 agente no time') : t('%lld agentes no time', team.length);
   const teamDetail =
     team.length === 0
-      ? store.isAdmin ? t('A gente monta o primeiro junto, em 1 minuto') : t('Quem cuida do Tucano cria os agentes')
+      ? store.lacksFirstAgent && store.firstSetup?.later === false
+        ? t('A gente monta o primeiro junto, em 1 minuto')
+        : store.managesAgents ? t('Você cria o primeiro quando quiser') : t('Quem cuida do Tucano cria os agentes')
       : listAnd(team.slice(0, 4).map((it) => it.name));
 
   return (
@@ -466,7 +450,7 @@ function Point({ icon, tint, fill, title, text }: { icon: IconName; tint: Color;
 
 // MARK: Primeiro, você
 
-/** BigField, with a handle on its text field: the name moves the focus on to the space (FocusDirection.Down). */
+/** BigField, with a handle on its text field, to start in it. */
 function StepField({
   placeholder,
   value,
@@ -514,26 +498,15 @@ function StepField({
 
 function YouStep({ back, step, of, next }: { back: () => void; step: number; of: number; next: () => void }) {
   const store = useStore();
-  const T = useTheme();
-  const uses: [string, string][] = [
-    [t('Minha empresa'), t('Uso o Tucano pra minha empresa.')],
-    [t('Meu trabalho'), t('Uso o Tucano pro meu trabalho.')],
-    [t('Clientes'), t('Uso o Tucano pra atender meus clientes.')],
-    [t('Vida pessoal'), t('Uso o Tucano na minha vida pessoal.')],
-  ];
-  const asksName = store.you != null;
-  const asksSpace = store.isAdmin && store.serves('updateSettings');
   const [name, setName] = useState(() => store.me?.name ?? '');
-  // A new server names its space after the person ("Eduardo"): that's no name yet.
-  const [space, setSpace] = useState(() => (spaceIsDefault(store) ? '' : store.settings.workspaceName));
-  const [use, setUse] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const ready = !asksName || name.trim().length > 0;
+  // Held before the next drawing: a second tap doesn't send it again.
+  const holding = useRef(false);
+  const ready = name.trim().length > 0;
   const nameField = useRef<ComponentRef<typeof TextInput>>(null);
-  const spaceField = useRef<ComponentRef<typeof TextInput>>(null);
   useEffect(() => {
-    if (asksName && name.length === 0) {
+    if (name.length === 0) {
       try {
         nameField.current?.focus();
       } catch {}
@@ -541,35 +514,20 @@ function YouStep({ back, step, of, next }: { back: () => void; step: number; of:
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = () => {
-    if (!ready || busy) return;
+    if (!ready || holding.current) return;
+    holding.current = true;
     setBusy(true);
     setProblem(null);
     Keyboard.dismiss();
     const n = name.trim();
-    const sp = space.trim();
     store.launch(async () => {
       try {
-        if (asksName && (n !== store.me?.name || store.needsName)) await store.setMyName(n, store.me?.about ?? '');
-        if (asksSpace) {
-          const patch: Record<string, JSON> = {};
-          if (sp.length > 0 && sp !== store.settings.workspaceName) patch.workspaceName = sp;
-          // What it's for, as a line of the Tucano's context: only when that's still empty.
-          const context = str(store.settings.raw.context)?.trim() ?? '';
-          if (use != null && context.length === 0) patch.context = uses[use][1];
-          // Here, not as the tabs' banner later: a refusal shows under the fields.
-          if (Object.keys(patch).length > 0) {
-            try {
-              await store.request('updateSettings', { patch });
-            } catch (e) {
-              if (e instanceof Refusal) throw new Refusal(t('Não consegui salvar a configuração.') + ' ' + e.why);
-              throw e;
-            }
-          }
-        }
-        setBusy(false);
+        if (n !== store.me?.name || store.needsName) await store.setMyName(n);
         next();
       } catch (e) {
         setProblem(e instanceof Error ? e.message : null);
+      } finally {
+        holding.current = false;
         setBusy(false);
       }
     });
@@ -582,44 +540,8 @@ function YouStep({ back, step, of, next }: { back: () => void; step: number; of:
     >
       <View style={{ paddingHorizontal: 24 }}>
         <Headline title={t('Primeiro, você')} subtitle={t('Os agentes usam isso pra saber com quem falam e pra quem trabalham.')} style={{ marginTop: 26 }} />
-        {asksName ? (
-          <>
-            <FieldLabel text={t('Como te chamam?')} style={{ marginTop: 26 }} />
-            <StepField
-              placeholder={t('Seu nome')}
-              value={name}
-              onValueChange={setName}
-              style={{ marginTop: 8 }}
-              inputRef={nameField}
-              imeAction={asksSpace ? 'next' : 'go'}
-              onDone={() => {
-                if (asksSpace) spaceField.current?.focus();
-                else save();
-              }}
-            />
-          </>
-        ) : null}
-        {asksSpace ? (
-          <>
-            <FieldLabel text={t('Como se chama seu espaço?')} style={{ marginTop: asksName ? 18 : 26 }} />
-            <StepField
-              placeholder={t('Ex.: Agência Norte')}
-              value={space}
-              onValueChange={setSpace}
-              style={{ marginTop: 8 }}
-              inputRef={spaceField}
-              capitalization="words"
-              onDone={() => Keyboard.dismiss()}
-            />
-            <Text style={[body(13), { color: T.text3, marginTop: 6 }]}>{t('Aparece no topo do app e nos convites pro time.')}</Text>
-            <FieldLabel text={t('Pra que você vai usar?')} style={{ marginTop: 20 }} />
-            <Flow spacing={8} style={{ marginTop: 10 }}>
-              {uses.map((u, i) => (
-                <Chip key={i} title={u[0]} selected={use === i} onClick={() => setUse(use === i ? null : i)} />
-              ))}
-            </Flow>
-          </>
-        ) : null}
+        <FieldLabel text={t('Como te chamam?')} style={{ marginTop: 26 }} />
+        <StepField placeholder={t('Seu nome')} value={name} onValueChange={(v) => setName((typed) => limited(typed, v, { max: 60, saved: store.me?.name ?? '' }))} style={{ marginTop: 8 }} inputRef={nameField} imeAction="go" onDone={save} />
         {problem != null ? <ProblemLine text={problem} style={{ marginTop: 18 }} /> : null}
       </View>
     </StepFrame>
@@ -643,9 +565,14 @@ const PAGE_SPACING = 14;
 function TeamStep({ step, of, done }: { step: number; of: number; done: () => void }) {
   const store = useStore();
   const T = useTheme();
-  const team = store.team;
+  // As it was when it opened: writing to an agent from another device ends it, and this step stays.
+  const kept = useRef(store.arrival);
+  kept.current = store.arrival ?? kept.current;
+  const team = (kept.current?.agentIds ?? []).map((id) => store.agent(id)).filter((a) => a !== null).filter((a) => !a.archived);
+  const { by, helps } = arrivalPeople(kept.current, store.people);
   const first = store.me?.firstName ?? '';
   const hello = first.length === 0 ? t('Esse é o seu time.') : t('Oi, %@!\nEsse é o seu time.', first);
+  const none = t('Ainda não há agente que responda a você.') + (helps === null ? '' : ' ' + t('Peça acesso a %@.', helps.firstName));
   const others = store.people.filter((it) => it.id !== store.you && it.name.length > 0);
   const [page, setPage] = useState(0);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -657,7 +584,8 @@ function TeamStep({ step, of, done }: { step: number; of: number; done: () => vo
     <StepFrame bar={<OnboardingBar step={step} of={of} skip={done} />} bottom={<BigButton title={t('Começar')} onClick={done} />}>
       <Text style={[display(32, 'black'), { color: T.text, paddingHorizontal: 24, paddingTop: 22 }]}>{hello}</Text>
       <Text style={[body(16), { color: T.text2, paddingHorizontal: 24, paddingTop: 10 }]}>
-        {t('Cada agente faz uma coisa bem. Fale com eles como falaria com um colega.')}
+        {by === null ? '' : t('%@ te chamou.', by.firstName) + ' '}
+        {team.length === 0 ? none : t('Cada agente faz uma coisa bem. Fale com eles como falaria com um colega.')}
       </Text>
       <ScrollView
         horizontal

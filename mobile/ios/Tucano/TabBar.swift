@@ -88,12 +88,14 @@ struct TeamGlyph: Shape {
     }
 }
 
-/// You, on the tab bar: your initial on your color (the same one PersonFace gives you).
+/// You, on the tab bar: your picture, or your initial on your color (the same one PersonFace gives you).
 struct YouGlyph: View {
     let person: Person?
     var size: CGFloat = 22
     var body: some View {
-        if let person, let initial = person.name.first {
+        if let person, person.picture != nil {
+            PersonFace(person: person, size: size)
+        } else if let person, let initial = person.name.first {
             Text(String(initial).uppercased()).font(.system(size: size * 0.46, weight: .heavy, design: .rounded)).foregroundStyle(.white)
                 .frame(width: size, height: size)
                 .background(Self.tint(person), in: Circle())

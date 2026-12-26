@@ -62,7 +62,7 @@ struct ChatScreen: View {
                     .accessibilityLabel("Mais opções")
                 }
             }
-            if threadRootId != nil {
+            if let threadRootId, !store.hidesSummary(threadRootId) {
                 ToolbarItem(placement: .primaryAction) { Button("Resumo", systemImage: "text.alignleft") { summary = true } }
             }
         }
@@ -408,7 +408,6 @@ struct MessageRow: View, Equatable {
                 }
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
-                if text.contains("`/") { CitedFiles(message: message) }
                 threadChip
             }
             Spacer(minLength: 28)

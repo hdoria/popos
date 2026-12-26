@@ -43,6 +43,7 @@ const RELEASE = 'Liberar para a equipe'
 const agent = (more: object = {}): Agent => Agent.decode({ id: 'a', name: 'Lia', handle: 'lia', wiki: 'none', ...more })
 
 let team: Agent[]
+let lacks: boolean
 let manages: boolean
 /** What left the phone, in order. */
 let sent: unknown[][]
@@ -51,13 +52,14 @@ let answer: () => Promise<unknown>
 beforeEach(() => {
   clearScreen()
   team = [agent()]
+  lacks = false
   manages = true
   sent = []
   working = []
   answer = async () => 'novo'
   const ask = (name: string) => async (...args: unknown[]) => { sent.push([name, ...args]); return answer() }
   phone.store = {
-    get agents() { return team }, get team() { return team }, get managesAgents() { return manages },
+    get agents() { return team }, get team() { return team }, get managesAgents() { return manages }, get lacksFirstAgent() { return lacks },
     conversations: [], people: [], me: null, isAdmin: false, draftsAgents: false, aiRevision: 0, phase: 'live',
     serves: (method: string) => method === 'wiki', madeBefore: () => null, editsChannel: () => false,
     offers: () => (manages ? 'edit' : null), releases: (a: Agent) => manages && a.raw.testing === true, releasing: () => false,
@@ -167,11 +169,19 @@ describe('an agent made with the Tuca', () => {
 
   test('the first of all is for the team: the test is not offered', async () => {
     team = []
+    lacks = true
     expect(find(pick(), 'FormToggle', TEST)).toBeUndefined()
     // It stays the first while it is being made, when it is on the team already.
     team = [agent()]
+    lacks = false
     expect(find(onScreen(flow()), 'FormToggle', TEST)).toBeUndefined()
     expect((await call()).at(-1)).toBe(true)
+  })
+
+  test('an empty team alone does not make it the first: the server says so', async () => {
+    team = []
+    expect(find(pick(), 'FormToggle', TEST)).toBeDefined()
+    expect((await call()).at(-1)).toBe(false)
   })
 
   test('who may no longer make one stops seeing it', () => {

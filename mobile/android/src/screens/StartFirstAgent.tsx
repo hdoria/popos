@@ -63,12 +63,13 @@ export const FirstAgentBack = createContext<((back: (() => void) | null) => void
 /**
  * An owner with an empty team (or anyone making one more agent): the first agent, chosen with the
  * Tuca by picking what it should take off their hands, not by filling a form. Calls `done` once the
- * agent exists (or the owner chose to do it later), and `gone` when this person may no longer make one. (FirstAgent.swift)
+ * agent exists, `later` when they chose to do it later, and `gone` when this person may no longer make one (without
+ * them, `done` too). (FirstAgent.swift)
  */
-export function FirstAgentFlow({ done, gone = done }: { done: () => void; gone?: () => void }) {
+export function FirstAgentFlow({ done, later = done, gone = done }: { done: () => void; later?: () => void; gone?: () => void }) {
   const store = useStore();
-  // The first of all: decided once, since making it changes the team.
-  const [first] = useState(() => store.team.length === 0);
+  // Asked again as the first, the server answers the one it made. Decided once: making it changes what the server says.
+  const [first] = useState(() => store.lacksFirstAgent);
   const T = useTheme();
   const [born, setBorn] = useState<AgentPlan | null>(null); // a template, ready: the agent being born
   const [picked, setPicked] = useState<AgentTemplateKind | null>(null);
@@ -142,7 +143,7 @@ export function FirstAgentFlow({ done, gone = done }: { done: () => void; gone?:
               tell={openForm}
               later={() => {
                 dictation.stop();
-                doneRef.current();
+                later();
               }}
             />
           )

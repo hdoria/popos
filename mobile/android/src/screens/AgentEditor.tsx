@@ -24,6 +24,7 @@ const COLORS = (): [string, string][] => [
 ];
 
 const EFFORTS = (): [string, string][] => [['low', t('Baixo')], ['medium', t('Médio')], ['high', t('Alto')]];
+export const effortName = (id: string): string => EFFORTS().find(([x]) => x === id)?.[1] ?? id;
 
 /** The drawn characters an agent can take (Open Bot Avatar's starters and gallery, MIT), as the desktop offers them. */
 export const Characters = {
@@ -75,7 +76,7 @@ export function AgentEditor({
   created = () => {},
 }: {
   existing: Agent | null;
-  /** The first agent of all. */
+  /** The installation's first agent. */
   first?: boolean;
   /** What the person said the new agent will do: a draft is made of it at once. */
   job?: string;

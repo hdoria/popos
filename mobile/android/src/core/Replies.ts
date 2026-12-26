@@ -54,6 +54,8 @@ export class AgentReply {
     /** The message that asked for it: each agent it called has a reply of its own. */
     readonly requestId: string,
     readonly threadId: string | null,
+    /** The agent's message, once written. */
+    readonly answerId: string | null,
     /** pending | running | done | failed | refused | cancelled */
     readonly status: string,
     /** lead | auto | choosing: who answers a message that named no agent; "choosing" is the choice itself. */
@@ -78,7 +80,7 @@ export class AgentReply {
 
   with(p: { readonly draft?: string; readonly status?: string; readonly proposal?: null }): AgentReply {
     return new AgentReply(
-      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, p.status ?? this.status, this.picked, this.reason,
+      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
       p.proposal === undefined ? this.proposal : p.proposal, this.now, this.rest,
     )
@@ -114,6 +116,7 @@ export class AgentReply {
       c.str('conversationId', ''),
       c.str('requestId', ''),
       c.str('threadId'),
+      c.str('answerId'),
       c.str('status', ''),
       c.str('picked'),
       c.str('reason'),
@@ -145,6 +148,10 @@ export class ReplyBook {
   private atOpening: readonly AtWork[] = []
   // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
   private readonly heardWords = new Map<string, Map<string, string>>()
+  // The proposals seen waiting, until their end was read.
+  private readonly watched = new Set<string>()
+  // Where each proposal seen here was made.
+  private readonly places = new Map<string, string>()
 
   /** A new snapshot: what was here is from before it. */
   open(access: ReplyAccess, atWork: readonly AtWork[] = []): void {
@@ -182,6 +189,11 @@ export class ReplyBook {
 
   private keep(conversationId: string, list: readonly AgentReply[]): void {
     const heard = this.heardWords.get(conversationId)
+    for (const { proposal } of list) {
+      if (proposal === null) continue
+      this.places.set(proposal.id, conversationId)
+      if (proposal.waits) this.watched.add(proposal.id)
+    }
     // One without words may be from after this person lost them: it is taken as it came.
     this.lists.set(conversationId, list.map((r) => (r.draft === null ? r : r.with({ draft: heard?.get(r.id) }))))
   }
@@ -224,12 +236,19 @@ export class ReplyBook {
     return true
   }
 
-  forget(conversationId: string): void {
+  /** This person reads that conversation no more. Returns the proposals that went with it, for what was written over them to go too. */
+  forget(conversationId: string): string[] {
+    const proposals = [...this.places].filter(([, place]) => place === conversationId).map(([id]) => id)
+    for (const id of proposals) {
+      this.places.delete(id)
+      this.watched.delete(id)
+    }
     this.told.set(conversationId, ++this.clock)
     this.lists.delete(conversationId)
     this.news.delete(conversationId)
     this.heardWords.delete(conversationId)
     this.atOpening = this.atOpening.filter((w) => w.conversationId !== conversationId)
+    return proposals
   }
 
   /** Taken when a read goes out; `read` gives it back with the answer. */
@@ -260,16 +279,39 @@ export class ReplyBook {
   }
 
   /**
-   * The memories agents propose to keep, the oldest first: of a conversation, of a thread, or everywhere. Agents paused
-   * or not, each can still be refused.
+   * What agents propose and this person hasn't decided, the oldest first: of a conversation, of a thread, or everywhere.
+   * Agents paused or not, each can still be refused.
    */
   proposed(conversationId: string | null = null, threadId: string | null = null): AgentReply[] {
     const lists = conversationId === null ? [...this.lists.values()] : [this.lists.get(conversationId) ?? []]
     return lists
       .flat()
-      .filter((r) => r.proposal?.remembers === true && (threadId === null || r.threadId === threadId))
+      .filter((r) => r.proposal?.waits === true && (threadId === null || r.threadId === threadId))
       .reverse()
       .sort((a, b) => (a.proposal?.createdAt ?? 0) - (b.proposal?.createdAt ?? 0))
+  }
+
+  /** Whether what an agent proposed with this message still waits for this person. */
+  waitsOver(messageId: string): boolean {
+    return this.proposed().some((r) => r.answerId === messageId)
+  }
+
+  /** The latest one here that ended after this phone saw it wait, until it is closed: decided here or anywhere else, or out of time. */
+  ended(conversationId: string, threadId: string | null = null): AgentReply | null {
+    const last = this.lists.get(conversationId)?.find((r) => r.proposal !== null && (threadId === null || r.threadId === threadId))
+    return last?.proposal != null && !last.proposal.waits && this.watched.has(last.proposal.id) ? last : null
+  }
+
+  close(proposalId: string): void {
+    this.watched.delete(proposalId)
+  }
+
+  /** Every one that ended, of the conversations read so far, the newest first. */
+  allEnded(): AgentReply[] {
+    return [...this.lists.values()]
+      .flat()
+      .filter((r) => r.proposal?.waits === false)
+      .sort((a, b) => (b.proposal?.createdAt ?? 0) - (a.proposal?.createdAt ?? 0))
   }
 
   /** The server took a decision, on this reply's proposal when it is given: a read already on its way is from before it. */

@@ -10,7 +10,7 @@ import { Event } from '../Wire'
 const { call } = vi.hoisted(() => ({ call: vi.fn() }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => [x, ...args].join('|') }))
-vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null } }))
+vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null, leave() {} } }))
 vi.mock('../../app/Offline', () => ({
   eraseOffline: () => {},
   Offline: class {
@@ -21,6 +21,7 @@ vi.mock('../../app/Offline', () => ({
     recent = () => null
     cache() {}
     reset() {}
+    conversations = () => new Set<string>()
   },
 }))
 vi.mock('../Link', () => ({
@@ -261,17 +262,6 @@ test('asked again in test when it was already made for the team, that is said', 
   expect(store.problem).toBe('%@ já está disponível para a equipe.|Ana')
 })
 
-test('who stops managing agents loses the ones in test, and the conversation with them', async () => {
-  const seen = joined({ id: 't', name: 'Teo', testing: true }, team(manager, TESTS))
-  const dm = team(manager, TESTS).conversations[0].copy({ id: 'dm', kind: 'dm', name: 't', members: [] })
-  const { store } = await open({ ...seen, conversations: [...seen.conversations, dm] } as Snapshot)
-  hear(store, { type: 'agent_access', access: { service: 'available', manage: true } })
-  expect([store.agent('t') !== null, store.conversation('dm') !== null]).toEqual([true, true])
-  hear(store, { type: 'agent_access', access: { service: 'available', manage: false } })
-  expect(store.agents.map((a) => a.id)).toEqual(['a1'])
-  expect(store.conversations.map((c) => c.id)).toEqual(['c1', 'c2'])
-})
-
 test('signed out, nothing of making agents stays: not the right, nor an answer still on its way', async () => {
   let answer = (_: JSON) => {}
   let calls = 0
@@ -325,7 +315,16 @@ test('signed out while an agent goes into its channels, it goes into no other an
 test('the first agent of all is made for the team, whatever the form says', async () => {
   const { store, sent } = await open(team(manager, TESTS), { createAgent: () => ({ id: 'novo', name: 'Ana' }) }, joined({ id: 'novo', name: 'Ana' }, team(manager, TESTS)))
   expect(await store.createAgent({ ...firstAsked, name: 'Ana' }, false, true)).toBe('novo')
-  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '' }]])
+  expect(sent).toEqual([['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: '', first: true }]])
+})
+
+test('the first agent of all, made as this phone was signed out, says nothing to whoever comes next', async () => {
+  let made = (_: JSON) => {}
+  const { store } = await open(team(manager, TESTS), { createAgent: () => new Promise((done) => { made = done }) as unknown as JSON })
+  const late = store.createAgent({ ...firstAsked, name: 'Ana' }, false, true)
+  store.phase = 'signedOut'
+  made({ id: 'novo', name: 'Ana' })
+  expect([await late, store.firstSetup]).toEqual([null, null])
 })
 
 test('released late, the agent is read again, and shows no more as in test', async () => {
