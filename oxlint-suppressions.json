@@ -19100,7 +19100,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 8
+      "count": 7
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
@@ -24987,12 +24987,6 @@
     },
     "unicorn/catch-error-name": {
       "count": 4
-    },
-    "unicorn/consistent-function-scoping": {
-      "count": 1
-    },
-    "unicorn/no-array-sort": {
-      "count": 2
     }
   },
   "src/renderer/src/components/leve/team/InviteSheets.tsx": {
@@ -30280,7 +30274,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 260
+      "count": 259
     },
     "typescript/consistent-type-definitions": {
       "count": 5

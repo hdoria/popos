@@ -86,6 +86,7 @@ import { requesterDecides } from '../../shared/actions'
 import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
 import { asChanged, forgetChanged, noteChanged } from './changed-messages'
 import { call, connect, disconnect } from './rpc'
+import type { PeopleChange } from './channel-choice'
 import { onPostgres, serves, setServed } from './served'
 import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
@@ -2176,7 +2177,8 @@ export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'top
 }
 // A group, as Leve makes one: its name as typed, what it is about, who reads it (none: everyone) and its agents.
 export const createGroup = (p: { label: string; topic?: string; people?: string[]; agentIds?: string[] }): Promise<string> => call('createChannel', { name: '', ...p })
-export const setChannelPeople = (id: string, people: string[] | null): Promise<void> => call('setChannelPeople', { id, people })
+// Opened, closed, or only who comes in and who goes out (channel-choice.ts), so whoever left meanwhile stays out.
+export const setChannelPeople = (id: string, change: PeopleChange): Promise<void> => call('setChannelPeople', { id, ...change })
 export const leaveChannel = (id: string, to?: string): Promise<void> => call('leaveChannel', { id, ...(to ? { to } : {}) })
 export const passChannel = (id: string, to: string): Promise<void> => call('passChannel', { id, to })
 export const restoreChannel = (id: string): Promise<void> => call('restoreChannel', { id })

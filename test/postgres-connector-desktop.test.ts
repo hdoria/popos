@@ -121,7 +121,8 @@ describe.skipIf(!ready)("a service connected from the desktop app", () => {
       };
       shell.openExternal = async (url: string) => {
         await Promise.resolve();
-        Object.assign(globalThis, { opened: url });
+        const opens = Number(Reflect.get(globalThis, "opens") ?? 0) + 1;
+        Object.assign(globalThis, { opened: url, opens });
       };
       // What the server says each time to the app itself.
       const { fetch } = globalThis;
@@ -150,14 +151,17 @@ describe.skipIf(!ready)("a service connected from the desktop app", () => {
     await press("Conectar pelo endereço");
     await type(0, service.url);
     await type(1, "Tarefas");
-    await press("Continuar");
-    await press("Abrir a página de entrada");
+    // One click: the page opens in the system's browser by itself.
+    await inServer(
+      "document.querySelector('[role=dialog] [type=submit]').click()"
+    );
     await waitFor("the browser", async () => (await kept("opened")) !== "");
 
     const page = await browser.newPage({ locale: "pt-BR" });
     const back = await page.goto(await kept("opened"));
     expect(back?.status()).toBe(401);
     expect(page.url()).toContain(`${server.url}/connectors/callback?`);
+    await expect(kept("opens")).resolves.toBe("1");
     await page.getByRole("heading", { name: "Falta um passo" }).waitFor();
     if (SHOTS !== "") {
       await page.screenshot({ path: path.join(SHOTS, "finish-in-app.png") });

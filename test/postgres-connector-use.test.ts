@@ -567,7 +567,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { ...at, detail: { ...about, tool: READ.name } },
       ]);
       await expect(history("connector.action")).resolves.toStrictEqual([
-        { ...at, detail: { ...about, outcome: "done", tool: WRITE.name } },
+        // What came before it, without which service it was.
+        {
+          ...at,
+          detail: {
+            ...about,
+            before: "reading",
+            outcome: "done",
+            tool: WRITE.name,
+          },
+        },
       ]);
       const told = JSON.stringify(
         await new PostgresTeamHistory(s.pool).activity(owner, {

@@ -260,7 +260,7 @@ function ChatRow({ store, c, open }: { store: Store; c: Conversation; open: () =
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           {line}
-          {store.muted.includes(c.id) && (
+          {store.silenced(c.id) && (
             <Icon name={Icons.NotificationsOff} size={16} color={T.text2} accessibilityLabel={t('Conversa silenciada')} />
           )}
           {c.unread > 0 ? (

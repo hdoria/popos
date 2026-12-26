@@ -2,12 +2,12 @@
 // (src/server/document-reader.ts): a turn of the server's heavy work and room
 // in its memory, for a time, after which its person is told the readers are
 // busy. The reader here is a small process that answers at once.
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ReadersBusy } from "../src/core/postgres/readers-busy";
 import {
@@ -26,6 +26,7 @@ const LONG = 60_000;
 let entry = "";
 let slow = "";
 let slower = "";
+let never = "";
 let free = (): void => {};
 // How the last turn was given back.
 let unused: boolean | undefined;
@@ -43,6 +44,12 @@ beforeAll(() => {
   writeFileSync(
     slower,
     'process.once("message", (asked) => { setTimeout(() => process.send("read " + asked.name), 1500); });\nsetInterval(() => {}, 1000);\n'
+  );
+  // One that never answers. It writes which process it is where its file's name says.
+  never = path.join(dir, "never.mjs");
+  writeFileSync(
+    never,
+    'import { renameSync, writeFileSync } from "node:fs";\nprocess.once("message", ({ name }) => { writeFileSync(name + ".new", String(process.pid)); renameSync(name + ".new", name); });\nsetInterval(() => {}, 1000);\n'
   );
   // The same after half a second, as a reading that takes its time.
   slow = path.join(dir, "slow.mjs");
@@ -217,6 +224,52 @@ describe("what a reading waits on", () => {
         Promise.race([reading, wait(2000).then(() => "still waiting")])
       ).resolves.toBeUndefined();
       expect(turns.taken).toBe(0);
+    },
+    LONG
+  );
+
+  it(
+    "ends the reader of a file nobody waits for any more, or takes it out of the line, and gives each turn back once",
+    async () => {
+      const turns = turnsOf(1);
+      let given = 0;
+      free = readersWaitOn({
+        download: async () => await turns.take("a page", LONG),
+        room: () => true,
+        turn: async () => {
+          const give = await turns.take("a file", LONG);
+          return (left) => {
+            given += 1;
+            give(left);
+          };
+        },
+        waitMs: LONG,
+      });
+      const stop = new AbortController();
+      const reader = documentReader(never);
+      const file = Buffer.from("a");
+      const opened = path.join(
+        mkdtempSync(path.join(tmpdir(), "opened-")),
+        "a"
+      );
+      const opening = reader(opened, file, stop.signal);
+      await vi.waitUntil(() => existsSync(opened), { timeout: 20_000 });
+      const inLine = reader(`${opened}-behind`, file, stop.signal);
+      stop.abort();
+      await expect(
+        Promise.race([
+          Promise.all([opening, inLine]),
+          wait(10_000).then(() => "still waiting"),
+        ])
+      ).resolves.toStrictEqual(["", ""]);
+      expect(() =>
+        process.kill(Number(readFileSync(opened, "utf-8")), 0)
+      ).toThrow("ESRCH");
+      expect(existsSync(`${opened}-behind`)).toBeFalsy();
+      await vi.waitUntil(() => given === 2, { timeout: 20_000 });
+      // The next one has its turn.
+      await expect(read()).resolves.toBe("read a.txt");
+      expect(given).toBe(3);
     },
     LONG
   );

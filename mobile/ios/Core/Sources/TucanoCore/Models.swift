@@ -667,14 +667,32 @@ public struct Inbox: Decodable, Hashable, Sendable {
     public var questions: [Question]
     public var documents: [WaitingDocument]
     public var proposals: Int // members' Tuca cards waiting for an admin (shown on the page)
+    /// The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. nil: it doesn't say.
+    public var serverNow: Double?
 
-    enum K: String, CodingKey { case approvals, questions, proposals, documents }
+    enum K: String, CodingKey { case approvals, questions, proposals, documents, joined, toolProposals, refreshInMs }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         approvals = c.value(.approvals, [])
         questions = c.value(.questions, [])
         documents = c.value(.documents, [JSON]()).compactMap { try? $0.decode(WaitingDocument.self) }
         proposals = (c.value(.proposals, [JSON]())).count
+        serverNow = Self.clock(c)
+    }
+
+    /// How long the page tells an administrator that someone joined (src/shared/inbox-expiry.ts).
+    private static let joinedNotice = 14 * 86_400_000.0 + 1
+
+    /// The server says how long until the first thing of an inbox is over (`refreshInMs`), and when each one is.
+    private static func clock(_ c: KeyedDecodingContainer<K>) -> Double? {
+        guard let left: Double = c.maybe(.refreshInMs) else { return nil }
+        func each(_ list: K, _ end: (JSON) -> JSON?) -> [Double] {
+            c.value(list, [JSON]()).compactMap { if case .number(let at)? = end($0) { at } else { nil } }
+        }
+        let ends = each(.questions) { $0["deadlineAt"] }
+            + each(.joined) { $0["at"] }.map { $0 + joinedNotice }
+            + each(.toolProposals) { $0["proposal"]?["expiresAt"] }
+        return ends.min().map { $0 - left }
     }
 
     public init() { approvals = []; questions = []; documents = []; proposals = 0 }

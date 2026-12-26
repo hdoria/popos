@@ -28,11 +28,13 @@ function closeAnimated(shade: HTMLElement | null, done: () => void): void {
 // `className`: a card of another size (the news after an update). `variant: 'form'`: a form
 // that draws its own heading (a routine, a skill). `actions`: buttons beside the close one. `usage`: which
 // window it is, for the usage data (usage.ts), which also hears whether anything in it was used. The windows
-// only PopOS has say none: its PostgreSQL server keeps no usage data.
-export function Modal({ usage, title, onClose, children, className, variant = 'dialog', actions }: {
+// only PopOS has say none: its PostgreSQL server keeps no usage data. `onClosing`: at the press that closes
+// it, where `onClose` comes once it has faded.
+export function Modal({ usage, title, onClose, onClosing, children, className, variant = 'dialog', actions }: {
   usage?: UsageWindow
   title: string
   onClose: () => void
+  onClosing?: () => void
   children: ReactNode
   className?: string
   variant?: 'dialog' | 'form'
@@ -43,7 +45,10 @@ export function Modal({ usage, title, onClose, children, className, variant = 'd
   const open = useRef(true)
   const touched = useRef(false)
   const close = useRef(onClose)
-  close.current = (): void => closeAnimated(shade.current, () => open.current && onClose())
+  close.current = (): void => {
+    onClosing?.()
+    closeAnimated(shade.current, () => open.current && onClose())
+  }
   // What had the focus before a field inside took it (autoFocus runs before the effect below).
   const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null))
   useEffect(() => {

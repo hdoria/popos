@@ -99,13 +99,34 @@ A regra é **uma fonte por resposta**:
 - Quando o modelo pede várias consultas na mesma rodada, a primeira define a fonte. As que pedem outra não são feitas, e o modelo recebe o motivo.
 - Uma rodada que leva as notas pessoais ou o resumo da conversa não oferece `service_read`, e o servidor recusa se ela vier mesmo assim. Os dois saem do pedido assim que um serviço entra na resposta, o que acontece quando o modelo procura a ferramenta. Os caminhos das pastas em que [um documento pode entrar](../postgres-agents.md#a-document) não vão em nenhuma rodada de uma resposta que tem um serviço, e a resposta que os levou não lê nenhum. `service_tools` consulta só o banco: nada do que o modelo escreve ali vai ao serviço.
 - Criar canal e fazer perguntas também saem.
-- Um pedido de alteração pode vir depois de qualquer leitura, porque a pessoa lê os argumentos antes. O cartão avisa quando uma resposta da conversa pode ter lido uma imagem ou um PDF enviados com a mensagem, aberto uma página da web ou [rodado código](0016-computador-dos-agentes.md#numa-resposta): o que está escrito ali pode mudar o pedido. O aviso não impede nada, continua no cartão depois da decisão, vai para o histórico da equipe sem dizer o que foi lido, e vale para a conversa toda, porque o que foi lido também chega por um resumo ou por uma resposta no meio do caminho.
+- Um pedido de alteração pode vir depois de qualquer leitura, porque a pessoa lê os argumentos antes. O cartão avisa quando uma resposta da conversa, também a que fez o pedido, pode ter lido uma imagem ou um PDF enviados com a mensagem, um arquivo de Documentos, o que um serviço respondeu ou uma página da web, ou [rodado código](0016-computador-dos-agentes.md#numa-resposta): o que está escrito ali pode mudar o pedido. A frase é uma só, qualquer que seja a leitura. O aviso não impede nada, continua no cartão depois da decisão, vai para o histórico da equipe sem dizer o que foi lido, e vale para a conversa toda, porque o que foi lido também chega por um resumo ou por uma resposta no meio do caminho.
 
 Bloquear toda leitura depois da primeira seria mais seguro e tornaria o recurso quase inútil: procurar e depois abrir é o uso comum. Pedir aprovação para cada leitura faria a pessoa aprovar sem ler.
 
 Fica aceito um risco limitado. Os argumentos de uma leitura podem levar trechos da conversa, dos arquivos enviados com a mensagem ou do que o próprio serviço disse, até 2.000 caracteres, para um serviço que um administrador conectou e liberou para aquele agente. O histórico mostra que a leitura aconteceu.
 
 Também fica aceito o que o modelo leva de uma rodada para a seguinte. Na primeira ele viu as notas, e duas coisas dele continuam no pedido depois que elas saem: as palavras com que procurou uma ferramenta, até 200 caracteres, e o raciocínio que alguns provedores devolvem. Ele pode repetir dali um trecho das notas numa leitura.
+
+### O que conta como leitura no aviso
+
+**Decisão de 26/12/2026** ([tarefa 540](https://github.com/hdoria/popos/issues/540)). Conta o que pode trazer palavras de fora da equipe:
+
+- **Um arquivo de Documentos.** Qualquer pessoa pode guardar ali um PDF que recebeu. Listar e buscar também contam, porque mostram o nome, o resumo e trechos do arquivo.
+- **O que um serviço respondeu**, inclusive o mesmo que vai receber a mudança: quem escreveu um chamado pode ter escrito nele o que o agente deve pedir. Ver quais ferramentas o serviço tem não conta. Essa lista vem antes de quase todo pedido, e quem conectou o serviço foi um administrador.
+
+**A wiki da equipe não conta.** Alguém da equipe escreveu cada página ou aprovou a mudança, e o histórico guarda quem foi. O texto importado de um link ou de um arquivo fica nas fontes, que os agentes não leem. Uma página ainda pode repetir algo de fora que a pessoa colou ou aprovou, e esse risco fica aceito.
+
+O outro motivo é a frequência, porque um aviso que aparece sempre deixa de ser lido. Em onze conversas comuns, rodadas num teste com o banco, o aviso apareceu assim:
+
+| O que conta                                   | Conversas com aviso |
+| --------------------------------------------- | ------------------- |
+| Imagem, PDF enviado e página da web, como era | 2 de 11             |
+| Mais Documentos e serviços                    | 6 de 11             |
+| Mais a wiki                                   | 8 de 11             |
+
+Com a wiki, só três ficariam sem aviso: o pedido direto, o que só procura a ferramenta e o que vem depois de uma conversa sem consulta. As onze foram escolhidas para cobrir cada tipo de leitura, então os números comparam as regras e não dizem quantos pedidos reais terão o aviso. Ele será comum para quem pede ao agente que leia um chamado e depois o altere. Como vale para a conversa toda, numa conversa particular ele também continua nos pedidos seguintes.
+
+**Uma receita também não conta.** Ela é uma instrução que alguém da equipe escreveu ou importou e ativou para os agentes seguirem.
 
 ## Canais
 

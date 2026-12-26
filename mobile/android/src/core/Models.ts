@@ -1495,6 +1495,23 @@ export class Question {
 
 export type InboxInit = Init<Inbox>
 
+/** How long the page tells an administrator that someone joined (src/shared/inbox-expiry.ts). */
+const JOINED_NOTICE = 14 * 86_400_000 + 1
+
+/** The server says how long until the first thing of an inbox is over (`refreshInMs`), and when each one is. */
+function clockOf(inbox: Record<string, JSON> | undefined): number | null {
+  const left = num(at(inbox, 'refreshInMs'))
+  if (left === undefined) return null
+  const each = (list: string, end: (o: Record<string, JSON> | undefined) => number | undefined): number[] =>
+    (arr(at(inbox, list)) ?? []).flatMap((x) => end(obj(x)) ?? [])
+  const ends = [
+    ...each('questions', (q) => num(at(q, 'deadlineAt'))),
+    ...each('joined', (j) => { const joined = num(at(j, 'at')); return joined === undefined ? undefined : joined + JOINED_NOTICE }),
+    ...each('toolProposals', (p) => num(at(obj(at(p, 'proposal')), 'expiresAt'))),
+  ]
+  return ends.length === 0 ? null : Math.min(...ends) - left
+}
+
 /**
  * What waits on this person: approvals they can decide, questions to them, documents to approve, and
  * (admins) what a member asked to apply.
@@ -1506,12 +1523,15 @@ export class Inbox {
   readonly documents: WaitingDocument[]
   /** Members' Tuca cards waiting for an admin (shown on the page). */
   readonly proposals: number
+  /** The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. null: it doesn't say. */
+  readonly serverNow: number | null
 
   constructor(f: InboxInit = {}) {
     this.approvals = f.approvals ?? []
     this.questions = f.questions ?? []
     this.documents = f.documents ?? []
     this.proposals = f.proposals ?? 0
+    this.serverNow = f.serverNow ?? null
   }
 
   copy(p: Partial<InboxInit> = {}): Inbox {
@@ -1529,6 +1549,7 @@ export class Inbox {
       questions: c.value('questions', [], Question.list),
       documents: c.value('documents', [], WaitingDocument.lenientList),
       proposals: c.value('proposals', [], listOf(Decodable.json)).length,
+      serverNow: clockOf(obj(json)),
     })
   }
 
