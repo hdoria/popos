@@ -33,7 +33,7 @@ The first page uses `OPENING_PAGE` (100) and includes the following messages.
 
 - The newest 100 messages outside threads, plus every message in the same millisecond as the oldest of them. The next page starts strictly before that millisecond, so a tie never splits across pages.
 - The threads of the conversation's newest 100 replies, each with all its replies, wherever the thread started. An old message with a recent reply comes back with its thread.
-- Every routine request, with the first reply from the routine's agent after it, each with its replies. A run [with nothing new](postgres-routines.md#a-run-with-nothing-new) left no reply, so its request comes alone.
+- The last request of each routine the person sees, however old, with the first reply from the routine's agent after it, each with its replies. A run [with nothing new](postgres-routines.md#a-run-with-nothing-new) left no reply, so its request comes alone. A routine moved to another conversation has its last request where it ran before, for whoever reads both, until it runs again. The [older runs](#older-runs) come later.
 
 For each conversation with older visible messages outside threads, `since` gives the time of the page's oldest timeline message.
 
@@ -45,6 +45,38 @@ The database enforces the following visibility limits during the read.
 - Before the history limit, a channel's messages are the owner's. For anyone else the statement returns such a message as its conversation only, with no id, author, text, time or thread. The opening puts one line in its place.
 
 The migration `0003_opening_pages.sql` adds partial indexes for the timeline outside threads, the newest replies, the replies of a thread and routine requests.
+
+## Older runs
+
+A routine that runs every hour asks 8,760 times a year, and each run brings its thread. So the opening leaves out the runs from before its pages, except the last one of each routine. They come in two ways:
+
+- **In the conversation,** with its older pages (`olderMessages`), as any other message. What a page reads for its calendar doesn't show there before that: the conversation still starts at `since`.
+- **On the routines page,** with `routineRuns({ from, before? })`, in `src/core/postgres/routine-history.ts`. The page asks for the week it shows and three days before it, and again when someone goes further back. Leve doesn't open on PostgreSQL.
+
+One answer brings the runs from `from` until `before`, each with its whole thread, and how each one went for whoever it ran for. When there are more than 500, it brings the newest 500, plus any others of the oldest one's millisecond, and `since` says where to go on from. The first answer, without `before`, also brings the last 14 runs of each routine, which its card draws, however old. The card says those are its last runs, and not how many there were: a page has only part of them.
+
+`from` and `before` are whole numbers of milliseconds that a page can hold exactly. Anything else is refused before the database reads it.
+
+It gives out what `olderMessages` would: only runs in conversations the person reads, and from the history limit on, with nothing that says there were others. And only of the routines they see, the ones the page draws. Runs of a deleted routine, or of someone else's personal one, come only with the conversation's pages, so nothing here tells one from the other. A routine that starts to be shown to someone while their page is open has its older runs there at the next opening.
+
+A page keeps what it read until the next opening, and never asks twice for the same days. If the runs don't come, it says so and offers to try again, since days without them would read as days without a run. A page asks nothing of a server from before this call.
+
+The list of what agents did, under the bell, is made of the messages at hand. It used to go back over every run and now stops earlier, growing with what the page reads.
+
+SQLite still opens with every request.
+
+**Measured** on 26 December 2026, on an Apple silicon Mac with 10 cores and 16 GB, in the test's process, with PostgreSQL 18.7 and its defaults on the same machine: 22,237 messages, 12,411 of them runs (one routine every hour for a year in a busy channel, ten every day for a year). Medians of 20 openings a side, alternating, after 3 to warm up:
+
+| Person | | Before | After |
+| --- | --- | ---: | ---: |
+| Owner | Time | 407 ms | 42 ms |
+| Owner | Messages, of them runs | 19,065, 11,316 | 2,043, 1,043 |
+| Owner | Size as JSON | 11.6 MB | 1.2 MB |
+| Member | Time | 384 ms | 39 ms |
+| Member | Messages, of them runs | 18,545, 10,998 | 2,049, 1,043 |
+| Member | Size as JSON | 8.8 MB | 0.9 MB |
+
+The runs still in the opening are the ones in each conversation's page and the threads of its newest 100 replies. The week of the routines page takes one more read of 18 ms (338 runs, 0.3 MB), and 500 older runs one of 22 ms (0.5 MB). No new index was needed: finding every routine's last request takes 0.4 ms with the one on routine requests, and a routine that ran once a year ago beside the hourly one, or that moved from another channel, made no difference that this measurement can tell.
 
 ## How it was compared with SQLite
 
@@ -82,6 +114,8 @@ The proof also runs the original seven conversations separately from the timed o
 For all four readers, `olderMessages` keeps `general 010` and `general 011` together on the first page and returns the nine earlier numbered messages on the final page. Only the owner gets the three messages from before the first invite. In the thread started by `pre-root`, the other three readers get the notice and the later reply. The owner gets the original message and the reply.
 
 The proof checks that the owner and admin cannot page, open a thread, mark the private conversation read or send to it. When the peer sends a message, only the two participants receive the events and see the message on reopening.
+
+The older runs have their own cases, in `test/postgres-routine-history.test.ts` and `test/routine-history-ui.test.tsx`.
 
 Six more cases in `test/postgres-opening.test.ts` check page boundaries, replies grouped with an older root, equal timestamps, a routine and its reply, and a jump back to an earlier message. They run in the PostgreSQL job with SQLite disabled. The general test run skips them.
 
@@ -133,6 +167,7 @@ Compare latency only between runs on the same machine under the same load.
 
 ## Limits
 
+- On a server from before `routineRuns`, a page opened from a newer one draws only the runs its opening brought.
 - The historical table covers people, conversations, unread counts and message pages. The server adds the [inbox](postgres-agents.md#inbox) to the web snapshot.
 - An open request can fall outside the first page. Its author still receives the request and any answer needed for a board card, subject to current history limits. This does not pull in the entire thread.
 - Paging back (`olderMessages`) and threads (`threadMessages`) are checked outside the timed openings. Search is outside this proof.

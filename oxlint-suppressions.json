@@ -20584,9 +20584,6 @@
     "unicorn/no-negated-condition": {
       "count": 6
     },
-    "unicorn/prefer-array-find": {
-      "count": 1
-    },
     "unicorn/prefer-logical-operator-over-ternary": {
       "count": 1
     },

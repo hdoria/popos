@@ -1,14 +1,16 @@
 import type { Pool } from 'pg'
 import { Refusal } from '../core/postgres/refusal'
+import { routineRuns } from '../core/postgres/routine-history'
 import { routineSources } from '../core/postgres/routine-sources'
 import { PostgresRoutines } from '../core/postgres/routines'
 import { AgentRefusal } from '../shared/agents'
+import { L } from '../shared/lang'
 import type { Params } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
 
 type Pages = Pick<PostgresChatPages, 'tell'> & { chat: Pick<PostgresChatPages['chat'], 'runRoutine'> }
-type Method = 'listRoutines' | 'routineSources' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine'
+type Method = 'listRoutines' | 'routineSources' | 'routineRuns' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine'
 
 function checked<M extends Method>(method: M, params: unknown): Params<M> {
   const wrong = paramsError(method, params) ?? limitError(method, params)
@@ -29,6 +31,15 @@ export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'>
     return store.list(person.id)
   })
   pages.register('routineSources', async ({ person, params }) => await routineSources(pool, person.id, checked('routineSources', params).id))
+  pages.register('routineRuns', async ({ person, params }) => {
+    const { before, from } = checked('routineRuns', params)
+    // A time the database has no number for would be its error, not a refusal.
+    if (![from, before ?? 0].every(Number.isSafeInteger)) {
+      throw new Refusal(L('server.postgresPeople.thatRequestIsNotValid'))
+    }
+    // Null is left out, as in every call.
+    return await routineRuns(pool, person.id, { from, ...(typeof before === 'number' ? { before } : {}) })
+  })
   pages.register('saveRoutine', async ({ person, params, now }) => {
     const saved = await store.save(person.id, checked('saveRoutine', params).routine, now)
     changed(saved.scope === 'channel' ? undefined : person.id)

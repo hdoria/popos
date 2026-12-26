@@ -41,10 +41,10 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches'
+export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches'
 
 // Who reads, as the database has them now.
-interface Reader {
+export interface Reader {
   person: Person
   ownerId: string
   limit: number
@@ -180,7 +180,7 @@ function read<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
 }
 
 // The person, while they have access, the owner and the history limit.
-async function reader(c: PoolClient, personId: string): Promise<Reader> {
+export async function reader(c: PoolClient, personId: string): Promise<Reader> {
   const { rows } = await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(
     `SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE active AND (id = $1 OR role = 'owner')`,
     [personId]
@@ -217,7 +217,7 @@ async function conversationAt(c: PoolClient, id: string): Promise<Conversation |
 }
 
 // Every conversation, or the one named.
-async function conversations(c: PoolClient, id?: string): Promise<Conversation[]> {
+export async function conversations(c: PoolClient, id?: string): Promise<Conversation[]> {
   const { rows } = id === undefined ? await c.query<ConversationRow>(`${CONVERSATION} GROUP BY c.id ORDER BY c.created_at, c.id`) : await c.query<ConversationRow>(`${CONVERSATION} WHERE c.id = $1 GROUP BY c.id`, [id])
   return rows.map(toConversation)
 }

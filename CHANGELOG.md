@@ -39,6 +39,7 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 ### Fixed
 
+- **On PostgreSQL, opening the app no longer brings every run routines ever made.** An installation with an hourly routine took longer to open each day. Now the app opens with what its conversations show and each routine's last run, and the routines page asks for the runs of the week you look at. If they don't come, it says so and lets you try again. A routine's card shows its last 14 runs, and no longer says how many times it ran. See [Older runs](docs/postgres-opening.md#older-runs).
 - **Two people changing a channel's agents no longer undo each other.** Someone who had the channel's agents open while another person put one in took it out again on saving, with no word to either. Now only what each person turned is saved, from the channel's window, Leve's group sheet and an agent's page, and the window shows who came in or left meanwhile. The phone apps still send the whole list.
 - **Whoever leaves a closed channel stays out of it.** Someone who had the window of who reads it open, or Leve's group sheet, put that person back on saving, even when they changed only an agent. Now only the people they turned are saved, and opening a channel to everyone or closing it is never sent unless they asked for it. A page open since before the update still sends the whole list, until it is loaded again.
 

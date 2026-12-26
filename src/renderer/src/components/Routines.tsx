@@ -62,6 +62,7 @@ import { Select } from './Select'
 import { calledWords, canTurnOn, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
 import { RoutineSources } from './RoutineSources'
+import { OlderRuns } from './OlderRuns'
 
 // Sunday first, seven separated by commas in each catalog.
 const DAYS = (): string[] => L('ui.routines.dayInitials').split(',')
@@ -125,6 +126,10 @@ export function describeRoutine(r: Pick<Routine, 'schedule' | 'trigger'>, connec
   if (t.kind === 'quiet') return capital(quietWords(t.minutes))
   return L('ui.routines.everyEveryminutesMinWhen', { everyMinutes: t.everyMinutes, connectorName, hasConnectorName: connectorName != null, tool: t.tool })
 }
+
+// How far before a week's first day its runs are read. The week is on the server's clock, up to 26 hours from this
+// page's, and the list also tells what failed in the day before now.
+const RUNS_BEFORE_WEEK = 3 * 86_400_000
 
 // The shared calendar functions read local dates. Project instants onto the server's wall clock for display,
 // keeping schedules (already in that zone) unchanged. Never send a projected timestamp back to the server.
@@ -392,6 +397,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
           </div>
         )}
       </div>
+      <OlderRuns from={Math.min(week, startOfWeek(now)) - RUNS_BEFORE_WEEK} />
 
       {view === 'week' ? (
         <>
@@ -770,6 +776,9 @@ function Examples({ onExample }: { onExample: (ex: Example) => void }): ReactNod
 // ---------- the list ----------
 
 // What a row opens the card on: its last run, or the next one, or the routine itself.
+// One routine's runs, oldest first. They come conversation by conversation, and a routine may have moved.
+const ranOf = (runs: Occ[], id: string): Occ[] => runs.filter((o) => o.routine?.id === id).toSorted((a, b) => a.at - b.at)
+
 const occOf = (r: Routine, last: Occ | undefined, next: number | undefined): Occ =>
   last ?? { key: next ? `${r.id}-${next}` : `routine-${r.id}`, routine: r, name: r.name, agentId: r.agentId, at: next ?? 0, conversationId: r.conversationId, upcoming: !!next }
 
@@ -891,7 +900,7 @@ function RoutineList({
             {showOff &&
               off.map((r) => (
                 <div key={r.id} className="rt-row is-off">
-                  <button className="rt-row__open rt-open" onClick={(e) => onPick(occOf(r, runs.filter((o) => o.routine?.id === r.id).at(-1), undefined), nameRect(e))}>
+                  <button className="rt-row__open rt-open" onClick={(e) => onPick(occOf(r, ranOf(runs, r.id).at(-1), undefined), nameRect(e))}>
                     {who(r)}
                     <span className="rt-row__last" />
                   </button>
@@ -981,7 +990,12 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   const r = useStore((s) => (occ.routine ? s.routines.find((x) => x.id === occ.routine!.id) : undefined))
   const agent = useStore((s) => agentById(s, occ.agentId))
   const conv = useStore((s) => s.conversations.find((c) => c.id === (r?.conversationId ?? occ.conversationId)))
-  const history = r ? runs.filter((o) => o.routine?.id === r.id) : []
+  const history = r ? ranOf(runs, r.id) : []
+  const last = history.slice(-14)
+  // On PostgreSQL the page has only some of the runs (docs/postgres-opening.md, "Older runs"): their count isn't how
+  // many times it ran.
+  const counted = history.length === 1 ? L('ui.routines.ranOnce') : L('ui.routines.ranHistorycountTimes', { historyCount: history.length })
+  const ran = access.pg ? L('ui.routines.lastRuns', { shown: last.length }) : counted
   const connector = useStore((s) => (r?.trigger?.kind === 'poll' ? s.connectors.find((c) => c.id === (r.trigger as { connectorId: string }).connectorId) : undefined))
   const [confirm, setConfirm] = useState(false)
   const mayChange = !!r && access.mayChange(r)
@@ -1065,7 +1079,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
       )}
       {history.length > 0 && (
         <div className="cal-pop__runs">
-          {history.slice(-14).map((h) => (
+          {last.map((h) => (
             <button
               key={h.key}
               className={h.status === 'working' ? 'is-live' : h.status && WAITS.has(h.status) ? 'is-wait' : h.status && OK_STATUSES.has(h.status) ? 'is-ok' : h.status ? 'is-bad' : ''}
@@ -1073,7 +1087,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
               onClick={() => go(h)}
             />
           ))}
-          <span>{history.length === 1 ? L('ui.routines.ranOnce') : L('ui.routines.ranHistorycountTimes', { historyCount: history.length })}</span>
+          <span>{ran}</span>
         </div>
       )}
       <div className="cal-pop__acts">

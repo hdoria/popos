@@ -355,6 +355,7 @@ export const COUNTED: Record<Method, boolean> = {
   readNotices: false,
   listRoutines: false,
   routineSources: false,
+  routineRuns: false,
   channelSummary: false,
   listSkills: false,
   myAccess: false,

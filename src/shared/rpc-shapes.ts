@@ -190,6 +190,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   openExternal: { url: 's' },
   listRoutines: {},
   routineSources: { id: 's' },
+  routineRuns: { from: 'n', before: 'n?' },
   listSkills: {},
   saveRoutine: { routine: 'o' },
   setJevKey: { key: 's|null' },
