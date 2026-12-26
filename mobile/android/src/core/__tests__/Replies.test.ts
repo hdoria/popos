@@ -275,6 +275,7 @@ describe('RepliesTests', () => {
     expect(b.going('c', null)).toEqual([])
     expect(b.words('c', 'r1')).toBe('')
     b.read('c', b.reading(), [reply('r1', 'running', { draft: 'Bom dia, Ana. Tudo' })])
+    expect(b.words('c', 'r1')).toBe('Bom dia, Ana. Tudo')
     b.wrote('c', 'r1', 'Bom dia, Ana. Tudo certo?')
     expect(b.words('c', 'r1')).toBe('Bom dia, Ana. Tudo certo?')
   })

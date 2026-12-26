@@ -21,11 +21,11 @@ struct WikiChangesScreen: View {
                         .listRowBackground(Theme.panel)
                         .swipeActions {
                             if state == "applied" {
-                                Button("Desfazer", systemImage: "arrow.uturn.backward") { Task { await store.perform("wikiUndoChange", ["id": .string(c.id)], failed: String(localized: "Não consegui desfazer.")); await load() } }.tint(Theme.warn)
+                                Button("Desfazer", systemImage: "arrow.uturn.backward") { Task { await store.perform(.wikiUndoChange(c.id), failed: String(localized: "Não consegui desfazer.")); await load() } }.tint(Theme.warn)
                             } else {
                                 Button("Refazer", systemImage: "arrow.clockwise") {
                                     Task {
-                                        do { try await store.request("wikiRedoChange", ["id": .string(c.id)]); await load() } catch { store.problem = error.localizedDescription }
+                                        do { try await store.request(.wikiRedoChange(c.id)); await load() } catch { store.problem = error.localizedDescription }
                                     }
                                 }.tint(Theme.accent)
                             }
@@ -164,7 +164,7 @@ struct WikiChangeScreen: View {
             }
         }
         .task {
-            do { change = try await store.request("wikiChange", ["id": .string(id)], as: WikiChange.self) } catch { self.error = error.localizedDescription }
+            do { change = try await store.request(.wikiChange(id), as: WikiChange.self) } catch { self.error = error.localizedDescription }
         }
     }
 

@@ -9,6 +9,7 @@ on:
   pull_request:
     paths: &paths
       - "mobile/android/src/**"
+      - "mobile/ios/Core/Sources/**"
       - "mobile/ios/Tucano/**"
       - ".github/workflows/phone-proof.yml"
   push:

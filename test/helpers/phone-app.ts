@@ -212,6 +212,28 @@ export interface PhoneReleases {
   release: (id: string) => Promise<boolean>;
 }
 
+/** A wiki page as the app read it. */
+export interface PhoneWikiPage {
+  readonly body: string;
+  readonly hash: string;
+}
+
+/** What became of a change of a page: `now` is how the page is, when someone got there first. */
+export type PhoneWikiEnd = "done" | { now: PhoneWikiPage | null } | null;
+
+export interface PhoneWikiDesk {
+  history: (title: string) => Promise<{
+    page: PhoneWikiPage | null;
+    versions: readonly { after: string | null; id: number }[];
+  }>;
+  remove: (seen: PhoneWikiPage) => Promise<PhoneWikiEnd>;
+  restore: (
+    title: string,
+    version: { after: string | null; id: number },
+    seen: PhoneWikiPage | null
+  ) => Promise<PhoneWikiEnd>;
+}
+
 /** What the app holds and shows, live. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
@@ -405,6 +427,9 @@ export interface PhoneApp {
     fields: PhoneAgentFields,
     handleTyped: boolean
   ) => Record<string, unknown>;
+  WikiDesk: new (server: {
+    request: (method: string, params: object) => Promise<unknown>;
+  }) => PhoneWikiDesk;
   connectOutcome: (json: unknown) => PhoneOutcome;
   connectParams: (
     target: PhoneServiceTarget,
@@ -459,6 +484,7 @@ const FROM = {
     "SignInReturn",
     "Snapshot",
     "SourcesShelf",
+    "WikiDesk",
     "connectOutcome",
     "connectParams",
     "fetchHttp",

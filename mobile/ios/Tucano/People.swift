@@ -306,7 +306,7 @@ struct PeopleContent: View {
             Button("Remover", role: .destructive) {
                 guard let p = removing else { return }
                 Task {
-                    do { _ = try await store.request("removePerson", ["id": .string(p.id)]) } catch { problem = error.localizedDescription }
+                    do { try await store.request(.removePerson(p.id)) } catch { problem = error.localizedDescription }
                 }
             }
         } message: {

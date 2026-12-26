@@ -45,12 +45,14 @@ import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, lacksFirstAgent, lookOf, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Reread } from '../core/Reread'
+import { turned } from '../core/RoutineForm'
 import type { SourcesShelf } from '../core/RoutineSources'
 import { type Area, Served } from '../core/Served'
 import { nameTaken } from '../core/SignInDesk'
 import { SkillBook, type SkillChange, SkillDesk, SkillLibrary } from '../core/Skills'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import { Turns } from '../core/Turns'
+import { WikiDesk } from '../core/WikiDesk'
 import { AgentAccess } from '../core/AgentAccess'
 import { type AttachedFile, type FileLeave, type FileOffer, calledBy, fileOffer, leaveParams, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
@@ -1385,10 +1387,7 @@ export class Store {
   }
 
   setEnabled(r: Routine, on: boolean): Promise<void> {
-    const routine: Record<string, JSON> = { id: r.id, name: r.name, agentId: r.agentId, conversationId: r.conversationId, prompt: r.prompt, enabled: on }
-    if (r.schedule != null) routine.schedule = r.schedule
-    if (r.trigger != null) routine.trigger = r.trigger
-    return this.act('saveRoutine', { routine }, on ? t('Não consegui ligar a rotina.') : t('Não consegui desligar a rotina.'))
+    return this.act('saveRoutine', turned(r, on), on ? t('Não consegui ligar a rotina.') : t('Não consegui desligar a rotina.'))
   }
 
   run(r: Routine): Promise<void> { return this.act('runRoutine', { id: r.id }, t('Não consegui rodar a rotina.')) }
@@ -1548,9 +1547,7 @@ export class Store {
   async redoWikiChange(id: string): Promise<void> { await this.request('wikiRedoChange', { id }) }
 
   // the wiki's pages, what it is made from and its review
-  removeWikiPage(title: string): Promise<void> { return this.act('wikiRemove', { title }, t('Não consegui apagar.')) }
-  /** A page as it was in one of its versions. */
-  async restoreWikiPage(version: number): Promise<void> { await this.request('wikiRestore', { id: version }) }
+  readonly wikiDesk = new WikiDesk(this)
   async saveWikiSchema(text: string): Promise<void> { await this.request('wikiSaveSchema', { text }) }
   async addWikiNote(text: string, title: string): Promise<void> { await this.request('wikiAddNote', { text, ...(title.length > 0 && { title }) }) }
   async addWikiLink(url: string): Promise<void> { await this.request('wikiAddLink', { url }) }
@@ -1719,7 +1716,6 @@ export class Store {
   }
 
   // routines
-  async saveRoutine(routine: Record<string, JSON>): Promise<void> { await this.request('saveRoutine', { routine }) }
   async removeRoutine(id: string): Promise<void> { await this.request('removeRoutine', { id }) }
   async checkTrigger(trigger: JSON): Promise<string> { return plain(await this.request('checkTrigger', { trigger })) ?? '' }
 
