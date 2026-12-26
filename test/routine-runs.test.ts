@@ -38,7 +38,7 @@ describe('a routine’s runs in the conversation', () => {
     expect(kinds(shown)).toEqual(['line:3', 'msg:agent+ask'])
     const line = shown[0] as Extract<Shown, { kind: 'no-news' }>
     expect(line).toMatchObject({ routineId: 'gh', name: 'Vigia do GitHub' })
-    expect(line.runs.map((p) => p.reply.id)).toEqual([list[1]!.id, list[3]!.id, list[5]!.id])
+    expect(line.runs.map((p) => p.reply?.id)).toEqual([list[1]!.id, list[3]!.id, list[5]!.id])
     expect(line.runs.map((p) => p.ask.id)).toEqual([list[0]!.id, list[2]!.id, list[4]!.id])
   })
 

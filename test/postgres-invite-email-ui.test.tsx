@@ -74,6 +74,7 @@ vi.mock(import("../src/renderer/src/rpc"), () => ({
 const { createRoot } = await import("react-dom/client");
 const { PeopleRolesPage } =
   await import("../src/renderer/src/components/PeopleRoles");
+const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { InviteDialogs } =
   await import("../src/renderer/src/components/InviteFlow");
 const { setServed } = await import("../src/renderer/src/served");
@@ -174,6 +175,7 @@ async function show(...list: PendingInvite[]): Promise<void> {
     root.render(
       <>
         <PeopleRolesPage />
+        <Dialogs />
         <InviteDialogs />
       </>
     );
@@ -189,6 +191,15 @@ const click = async (label: string): Promise<void> => {
   }
   await act(async () => {
     button.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await Promise.resolve();
+  });
+};
+const cancel = async (): Promise<void> => {
+  await click(L("ui.invite.cancelInvite"));
+  await act(async () => {
+    document
+      .querySelector('[role="dialog"] .btn--danger')
+      ?.dispatchEvent(new window.Event("click", { bubbles: true }));
     await Promise.resolve();
   });
 };
@@ -332,4 +343,21 @@ test("an expired one says only that, and one never emailed reads as before", asy
   await news(pending());
   expect(row()).toMatch(/Sent today/u);
   expect(tags()).toStrictEqual([]);
+});
+
+test("cancelling one that is no longer open says so, and the one that took its place can be cancelled", async () => {
+  await show(pending());
+  // Another person made a new link for it: the server refuses the old id.
+  const gone = L("server.postgresPeople.thatNoLongerExists");
+  answers.revokeInvite = () => {
+    throw new Error(gone);
+  };
+  await cancel();
+  expect(calls).toContainEqual(["revokeInvite", { id: "one" }]);
+  expect(store.getState().toasts.map((toast) => toast.text)).toContain(gone);
+  expect(document.querySelector(".people-roles__invite :disabled")).toBeNull();
+  await news(pending({ id: "two" }));
+  answers.revokeInvite = noop;
+  await cancel();
+  expect(calls).toContainEqual(["revokeInvite", { id: "two" }]);
 });

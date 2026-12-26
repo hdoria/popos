@@ -1,6 +1,7 @@
 import SwiftUI
 import TucanoCore
 import UIKit
+import UniformTypeIdentifiers
 import CoreImage.CIFilterBuiltins
 
 // Inviting someone, and the invites no one used yet, as the page does it
@@ -109,6 +110,7 @@ private struct InviteForm: View {
     let store: Store
     let opened: InviteRights // as it opened: they say what the form asks
     let now: InviteRights? // as they are: nothing goes on others
+    @Environment(\.dismiss) private var dismiss
     @State private var desk: InviteDesk
     @State private var draft = InviteDraft()
     @State private var teams: [InviteTeam] = []
@@ -124,8 +126,14 @@ private struct InviteForm: View {
 
     var body: some View {
         Group {
-            if let ready = desk.ready.first { InviteReady(ready: ready) } else { form }
+            switch desk.face {
+            case .form: form
+            case .link(let made): InviteReady(ready: made)
+            case .waiting: aside(Text("Carregando…").foregroundStyle(Theme.text3))
+            case .taken: aside(Text("O que você pode fazer aqui mudou. Feche e abra o formulário de novo.").foregroundStyle(Theme.danger))
+            }
         }
+        .onChange(of: now, initial: true) { _, rights in desk.follow(rights) }
         .closedOut(store) { desk.close() }
         .task(id: tries) {
             guard store.serves("teams") else { return }
@@ -135,6 +143,16 @@ private struct InviteForm: View {
             } catch {
                 if !Task.isCancelled { teamsLost = true }
             }
+        }
+    }
+
+    /// Neither the form nor its link: why.
+    private func aside(_ why: some View) -> some View {
+        NavigationStack {
+            why.font(.system(size: 15)).multilineTextAlignment(.center)
+                .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.bg)
+                .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
     }
 
@@ -288,6 +306,7 @@ private struct InviteReady: View {
     let ready: MadeInvite
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
+    @State private var expires = false // copied at least once: it says for how long until the sheet closes
 
     var body: some View {
         ScrollView {
@@ -336,12 +355,22 @@ private struct InviteReady: View {
                 }
                 .buttonStyle(.big)
                 Button(copied ? String(localized: "Link copiado") : String(localized: "Copiar o link")) {
-                    UIPasteboard.general.url = ready.link
+                    // The link lets someone in: it leaves the clipboard on its own.
+                    UIPasteboard.general.setItems([[UTType.url.identifier: ready.link, UTType.utf8PlainText.identifier: ready.link.absoluteString]],
+                                                  options: [.expirationDate: Date(timeIntervalSinceNow: InviteLimits.copied)])
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     withAnimation { copied = true }
                     Task { try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation { copied = false } }
+                    var lasts = AttributedString(lasting)
+                    lasts.accessibilitySpeechAnnouncementPriority = .high // the button's new words don't cut it
+                    withAnimation { expires = true }
+                    AccessibilityNotification.Announcement(lasts).post()
                 }
                 .buttonStyle(QuietButtonStyle(color: Theme.text))
+                if expires {
+                    Text(lasting).font(.system(size: 13)).foregroundStyle(Theme.text2)
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }
                 Text("Vale por 7 dias, pra uma pessoa.").font(.system(size: 13)).foregroundStyle(Theme.text3)
             }
             .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 6)
@@ -353,6 +382,8 @@ private struct InviteReady: View {
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(34)
     }
+
+    private var lasting: String { String(localized: "O link copiado fica \(InviteLimits.copiedMinutes) minutos na área de transferência.") }
 }
 
 /// The invites no one used yet: another link for one, or taking it back. Never their codes.
@@ -362,6 +393,7 @@ struct InvitesCard: View {
     @State private var desk: InviteDesk
     @State private var canceling: OpenInvite?
     @State private var ready: MadeInvite? // the one on screen: the next waits for its sheet to be gone
+    @State private var shown: UUID? // its id, for when the sheet is gone
 
     init(store: Store, rights: InviteRights) {
         self.store = store
@@ -386,7 +418,8 @@ struct InvitesCard: View {
         }
         .task(id: store.invitesRevision) { await desk.read() }
         .closedOut(store) { desk.close(); canceling = nil }
-        .onChange(of: desk.ready.first?.id) { if ready == nil || desk.ready.isEmpty { ready = desk.ready.first } }
+        .onChange(of: rights, initial: true) { _, now in desk.follow(now) }
+        .onChange(of: desk.link?.id) { show(desk.sheet(showing: ready)) }
         .confirmationDialog(canceling?.whom.map { String(localized: "Cancelar o convite pra \($0)?") } ?? String(localized: "Cancelar este convite?"),
                             isPresented: Binding(get: { canceling != nil }, set: { if !$0 { canceling = nil } }), titleVisibility: .visible, presenting: canceling) { i in
             Button("Cancelar convite", role: .destructive) { cancel(i) }
@@ -394,7 +427,14 @@ struct InvitesCard: View {
         } message: { _ in
             Text("O link para de funcionar. Dá pra convidar de novo quando quiser.")
         }
-        .sheet(item: $ready, onDismiss: { desk.sent(); ready = desk.ready.first }) { InviteReady(ready: $0) }
+        .sheet(item: $ready, onDismiss: { if let shown { desk.sent(shown) }; show(desk.sheet(showing: nil)) }) { made in
+            InviteReady(ready: desk.ready.first { $0.id == made.id } ?? made)
+        }
+    }
+
+    private func show(_ made: MadeInvite?) {
+        ready = made
+        if let made { shown = made.id }
     }
 
     private func row(_ i: OpenInvite) -> some View {
@@ -454,8 +494,10 @@ struct InvitesCard: View {
     private func cancel(_ i: OpenInvite) {
         Task {
             do {
-                if try await desk.revoke(i) == .gone {
-                    store.problem = String(localized: "Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.")
+                switch try await desk.revoke(i) {
+                case .gone: store.problem = String(localized: "Nada foi cancelado: este convite já não está aberto. Se alguém gerou outro link pra ele, cancele o novo na lista.")
+                case .closed: store.problem = String(localized: "Este convite já não está aberto. Se alguém gerou outro link pra ele, o novo está na lista.")
+                case .done, nil: break
                 }
             } catch { store.problem = words(error, unread: String(localized: "Não deu pra carregar agora.")) }
         }
