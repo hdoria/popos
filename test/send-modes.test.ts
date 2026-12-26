@@ -63,6 +63,8 @@ const running = async (n: number): Promise<void> => {
   await expect.poll(() => agentMessages().filter((m) => m.run?.status === 'working').length, { timeout: 8000 }).toBe(n)
 }
 const mine = (): Message[] => db.messages().filter((m) => m.author.kind === 'person')
+// Who answered, and which of the person's messages.
+const answered = (m: Message): unknown[] => [m.author.id, m.run?.replyTo]
 // The steers in a reply's own chain: what the person wrote, and whether the agent took it (done) or not (error).
 const steers = (m: Message): unknown[] => (m.run?.steps ?? []).filter((s) => s.kind === 'steer').map((s) => [s.input, s.status])
 
@@ -131,6 +133,8 @@ describe('a prompt that arrives while a reply is running', () => {
     await r.idle()
     expect(rec).toEqual(['start', 'start', 'end', 'end'])
     expect(agentMessages().map((m) => m.run?.status)).toEqual(['done', 'done'])
+    // Each message has the reply that answers it.
+    expect(agentMessages().map(answered)).toStrictEqual(mine().map((m) => ['a1', m.id]))
   })
 
   it('only one of the two holds the kept session, the other reads the whole conversation', async () => {
@@ -149,8 +153,8 @@ describe('a prompt that arrives while a reply is running', () => {
     await r.send('d1', 'comece, demore 1 s')
     await r.send('d1', 'e isto também')
     await r.idle()
-    // A session can only go on in one reply: the one already there keeps it, the second reads it all,
-    // what came before its own message too.
+    // A session can only go on in one reply: the one already there keeps it, and the second reads the whole
+    // conversation, what came before its own message too.
     expect(seen.map((s) => s.session)).toStrictEqual(['kept', 'none'])
     expect(seen[1]?.prompt).toContain('comece, demore 1 s')
     expect(seen[1]?.prompt).toContain('e isto também')
@@ -205,13 +209,15 @@ describe('a prompt that arrives while a reply is running', () => {
     db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] })
     const r = runnerWith(fakeEngine('claude', { delayMs: 15 }))
     await r.send('d1', 'conte uma história, demore 2 s')
-    await r.send('d1', 'mude de plano', [], undefined, undefined, { mode: 'steer' })
+    await r.send('d1', 'mude de plano', [], undefined, undefined, { mode: 'steer', steerTo: agentMessages()[0]!.id })
     expect(agentMessages()).toHaveLength(1) // no second reply: it went into the one running
     expect(mine()).toHaveLength(1) // a steer is not a message of the person's: nothing of it is posted
     // It is a row of that reply's chain, in their words.
     const rows = agentMessages()[0]?.run?.steps.filter((s) => s.kind === 'steer') ?? []
     expect(rows.map((s) => s.input)).toEqual(['mude de plano'])
     await r.idle()
+    // Nor did one start once the running reply ended.
+    expect(agentMessages()).toHaveLength(1)
   })
 })
 
@@ -284,6 +290,8 @@ describe('a channel prompt the router picks for', () => {
     await r.idle()
     expect(rec).toEqual(['start', 'start', 'end', 'end'])
     expect(agentMessages().map((m) => m.run?.status)).toEqual(['done', 'done'])
+    // The first reply is Lia's, called by name, and the second one is the router's pick.
+    expect(agentMessages().map(answered)).toStrictEqual(mine().map((m) => ['a1', m.id]))
   })
 
   it('one at a time: the routed one waits for the reply running there', async () => {
@@ -296,6 +304,8 @@ describe('a channel prompt the router picks for', () => {
     await r.idle()
     expect(rec).toEqual(['start', 'end', 'start', 'end'])
     expect(agentMessages().filter((m) => m.run).map((m) => m.run?.status)).toEqual(['done', 'done'])
+    // The first reply is Lia's, called by name, and the second one is the router's pick.
+    expect(agentMessages().filter((m) => m.run).map(answered)).toStrictEqual(mine().map((m) => ['a1', m.id]))
   })
 })
 
@@ -319,7 +329,9 @@ describe('the limit of sessions running at once', () => {
     // waits here: a message with a slot free is a session of its own.
     expect(most).toBeLessThanOrEqual(MAX_CONCURRENT_URGENT)
     expect(most).toBeGreaterThan(1)
-    expect(agentMessages().map((m) => m.run?.status)).toHaveLength(ids.length)
+    expect(agentMessages()).toHaveLength(ids.length)
+    // One reply for each message, and none answered twice.
+    expect(new Set(agentMessages().map((m) => m.run?.replyTo))).toStrictEqual(new Set(mine().map((m) => m.id)))
     expect(agentMessages().every((m) => m.run?.status === 'done')).toBe(true)
   })
 })
@@ -432,6 +444,8 @@ describe('a steer reaches the agent between two tool calls', () => {
     // A reply that fails before its first call is over ends the wait too, and the checks below say what is missing.
     await Promise.race([called.opened, r.idle()])
     await r.send('d1', 'mude de plano: só as abertas', [], undefined, undefined, { mode: 'steer' })
+    // Not taken yet: the second call hasn't been made.
+    expect(agentMessages().map(steers)).toStrictEqual([[['mude de plano: só as abertas', 'running']]])
     written.open()
     await r.idle()
     expect(results).toHaveLength(2)
