@@ -7,6 +7,7 @@ import type { Params } from '../../shared/rpc'
 import { documentVersions } from './document-versions-schema'
 import { documents } from './documents-schema'
 import { bodyOf, cleanFileName, decodeUpload, docGone, fileKind, invalid, notAKind, refuse, sha256, summaryOf } from './documents-rules'
+import type { Extract } from './documents-rules'
 import type { Tx } from './drizzle'
 
 export const validVersion = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && v <= 2_147_483_647
@@ -19,12 +20,12 @@ export async function archivedBytes(db: Tx, owner: string | null): Promise<numbe
   return Number(held?.bytes ?? 0)
 }
 
-export async function versionUpload(input: Params<'docAddVersion'>, extract: (name: string, data: Buffer) => Promise<string>) {
+export async function versionUpload(input: Params<'docAddVersion'>, extract: Extract, stopped?: AbortSignal) {
   if (!validVersion(input.expectedVersion) || typeof input.name !== 'string' || !input.folderId) return invalid()
   const name = cleanFileName(input.name) || notAKind()
   const data = decodeUpload(input.data)
   const { kind, mime } = fileKind(name, data)
-  const body = await bodyOf(kind, name, data, extract)
+  const body = await bodyOf(kind, name, data, extract, stopped)
   return { kind, mime, content: { data, size: data.length, hash: sha256(data), body, summary: summaryOf(body ?? '') } }
 }
 

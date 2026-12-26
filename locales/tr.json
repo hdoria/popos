@@ -213,6 +213,7 @@
   "core.agentBrowser.howManySites": "En az bir, en fazla {max} site yazın.",
   "core.agentBrowser.nameTaken": "Bu ajanın zaten “{name}” adlı bir tarayıcısı var.",
   "core.agentBrowser.withPerson": "Bu tarayıcı şu anda sizde. Ajanın devam etmesi için geri verin.",
+  "core.postgresDocuments.fileCutShort": "Sunucu o dosyayı okumadan durdu ve hiçbir şey kaydedilmedi. Biraz sonra tekrar dene.",
   "core.context.replyLanguage": "- Reply in Turkish, unless {me} writes to you in another language.",
   "core.docs.backToVersionN": "{n}. sürüme geri dön",
   "core.docs.iCantFindTheFileItMayHave": "Dosyayı bulamıyorum. Silinmiş olabilir.",
