@@ -424,7 +424,7 @@ describe('the invites', () => {
     const others = line.call
     const rights = new InviteRights({ role: 'owner', permissions: ['invite_members'] })
     const desk = new InviteDesk(store, 'https://ana.example.com')
-    const make = () => desk.make(new InviteDraft(), rights, rights, { agents: [], channels: [] })
+    const make = () => desk.make(new InviteDraft(), rights, rights, { agents: [], channels: [], teams: [] })
     let failure: unknown = new Refused('not you')
     line.call = (method, params) => {
       others(method, params)
