@@ -57,6 +57,14 @@ struct ProposalsTests {
         #expect(b.proposal("c", "p")?.status == "done")
     }
 
+    @Test("may be approved only once all its words were in view")
+    func inView() {
+        #expect(!allInView(nil, room: 150))
+        #expect(!allInView(151, room: 150))
+        #expect(allInView(150, room: 150))
+        #expect(allInView(nil, room: nil))
+    }
+
     @Test("one the server refused to decide still waits")
     func stillThere() throws {
         var b = book(try proposing("p"))

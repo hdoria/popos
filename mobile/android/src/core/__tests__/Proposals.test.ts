@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { JSON } from '../Models'
+import { allInView } from '../Proposals'
 import { AgentReply, ReplyBook } from '../Replies'
 
 const proposing = (id: string, status = 'pending', more: Record<string, JSON> = {}, proposal: Record<string, JSON> = {}): Record<string, JSON> => ({
@@ -46,5 +47,10 @@ describe('a memory an agent proposes', () => {
     expect(b.read('c', since, [AgentReply.decode(proposing('p'))])).toBe(false)
     expect(b.read('c', b.reading(), [AgentReply.decode(proposing('p', 'done'))])).toBe(true)
     expect(b.proposed()).toEqual([])
+  })
+
+  test('may be approved only once all its words were in view', () => {
+    expect([allInView(null, 150), allInView(151, 150)]).toEqual([false, false])
+    expect([allInView(150, 150), allInView(null, undefined)]).toEqual([true, true])
   })
 })

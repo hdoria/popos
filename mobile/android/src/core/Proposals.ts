@@ -31,6 +31,14 @@ export class ToolProposal {
 }
 
 /** The conversations where a proposal waits for this person when the line opens (src/shared/rpc.ts Snapshot.postgres). */
+/**
+ * Whether all the words are in view, where a card leaves them only so much room. Not until they are measured: nobody
+ * approves what they weren't shown.
+ */
+export function allInView(tall: number | null, room: number | undefined): boolean {
+  return room === undefined || (tall !== null && tall <= room)
+}
+
 export function proposedAtOpening(postgres: JSON | undefined): string[] {
   const ids = (arr(at(obj(postgres), 'boardReplies')) ?? []).flatMap((json) => {
     const r = obj(json)

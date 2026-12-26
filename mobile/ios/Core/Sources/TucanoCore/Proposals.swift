@@ -22,6 +22,13 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// Whether all the words are in view, where a card leaves them only so much room. Not until they are measured: nobody
+/// approves what they weren't shown.
+public func allInView(_ tall: CGFloat?, room: CGFloat?) -> Bool {
+    guard let room else { return true }
+    return tall.map { $0 <= room } ?? false
+}
+
 /// The conversations where a proposal waits for this person when the line opens (src/shared/rpc.ts Snapshot.postgres).
 func proposedAtOpening(_ postgres: JSON?) -> [String] {
     guard case .object(let o)? = postgres, case .array(let replies)? = o["boardReplies"] else { return [] }

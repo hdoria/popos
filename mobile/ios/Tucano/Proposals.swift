@@ -7,8 +7,10 @@ import UIKit
 
 struct MemoryProposal: View {
     let reply: AgentReply
-    var maxTextHeight: CGFloat?
+    var maxTextHeight: CGFloat? // the room its words have here: longer ones open whole on their own before anyone can approve them
     @Environment(Store.self) private var store
+    @State private var tall: CGFloat? // the words, once measured
+    @State private var reading = false
 
     var body: some View {
         let words = Text(reply.proposal?.text ?? "").font(.body).foregroundStyle(Theme.text).textSelection(.enabled)
@@ -19,16 +21,29 @@ struct MemoryProposal: View {
                 Text("Guardar na memória de \(store.agent(reply.agentId)?.name ?? String(localized: "O agente"))").font(.subheadline.bold()).foregroundStyle(Theme.text)
             }
             if let maxTextHeight {
-                // As tall as the words, up to the limit: then they scroll.
-                ViewThatFits(in: .vertical) { words; ScrollView { words } }.frame(maxHeight: maxTextHeight)
+                ScrollView { words.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
+                    .frame(height: min(tall ?? maxTextHeight, maxTextHeight))
             } else { words }
             Text("Vale só para as próximas respostas nesta conversa, e quem lê a conversa pode ler esta memória. Nada é guardado antes da sua aprovação.")
                 .font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 button("Recusar", fill: Theme.chip, text: Theme.danger) { decide(false) }
-                button("Aprovar", fill: Theme.action, text: .white) { decide(true) }
+                let whole = allInView(tall, room: maxTextHeight)
+                if whole || tall == nil {
+                    button("Aprovar", fill: Theme.action, text: .white) { decide(true) }.disabled(!whole)
+                } else {
+                    button("Ver tudo", fill: Theme.action, text: .white) { reading = true }
+                }
             }
             .disabled(store.isDeciding(reply)).opacity(store.isDeciding(reply) ? 0.6 : 1)
+        }
+        .sheet(isPresented: $reading) {
+            NavigationStack {
+                ScrollView { MemoryProposal(reply: reply).padding(20) }
+                    .background(Theme.bg)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { reading = false } } }
+            }
+            .tint(Theme.accent)
         }
     }
 
