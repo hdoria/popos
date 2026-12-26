@@ -61,6 +61,7 @@ const base = (await vi.importActual<typeof import('../src/renderer/src/store')>(
 
 const lia = { id: 'a1', name: 'Lia', handle: 'lia', role: '', color: 'sky', instructions: '', modelId: '', effort: 'low', limit: 1, used: 0, grants: {}, memory: 'auto', computer: false, archived: false } as Agent
 const rex = { ...lia, id: 'a2', name: 'Rex', handle: 'rex' }
+const away: Agent = { ...rex, archived: true }
 const dm = { id: 'dm1', kind: 'dm', name: 'a1', members: ['a1'] } as unknown as Conversation
 const channel = { id: 'ch1', kind: 'channel', name: 'geral', members: [] } as unknown as Conversation
 const pair: Conversation = { ...channel, id: 'par', name: '', pair: true, people: [{ id: 'ana', since: 0 }, { id: 'bia', since: 0 }] }
@@ -152,7 +153,7 @@ const attachTo = async (id: string, items: Parameters<ReturnType<typeof draftFor
     draftFor(id).setItems(items)
   })
 }
-// Someone else archived an agent, or gave or took access to one.
+// Someone else archived an agent, restored one or changed its @.
 const agentsNow = async (agents: Agent[]): Promise<void> => {
   fake = { ...fake, agents }
   await render('ch1', [])
@@ -421,8 +422,8 @@ describe('sending pictures and PDFs to an agent', () => {
   })
 
   it.each([
-    ['is archived', [lia, { ...rex, archived: true }]],
-    ['can no longer be seen', [lia]]
+    ['is archived', [lia, away]],
+    ['gets another @', [lia, { ...rex, handle: 'max' }]]
   ])('says why the choice goes when an agent it calls %s and the words are the same', async (_how, agents) => {
     await attachTo('ch1', [picture])
     await render('ch1', [])
@@ -437,6 +438,7 @@ describe('sending pictures and PDFs to an agent', () => {
     expect(named()).toBe(L('ui.postgresAgents.shareFiles', { name: 'Lia' }))
     expect(spoken()?.textContent).toBe(L('ui.postgresAgents.shareFilesCleared'))
     await submit('ch1')
+    expect(sent).toHaveLength(1)
     expect(shareOf()).toBeFalsy()
   })
 
@@ -445,25 +447,24 @@ describe('sending pictures and PDFs to an agent', () => {
     await render('ch1', [])
     await type('@lia @rex look')
     await tick()
-    await agentsNow([lia])
+    await agentsNow([lia, away])
     const said = spoken()?.firstChild
     expect(said?.textContent).toBe(L('ui.postgresAgents.shareFilesCleared'))
     await type('@lia @rex look at')
     await type('@lia @rex look at this')
     // The other one leaves too, with nothing ticked any more.
-    await agentsNow([])
+    await agentsNow([{ ...lia, archived: true }, away])
     // The same words, never written again: a screen reader has nothing new to say.
     expect(spoken()?.firstChild).toBe(said)
     // A mention of their own ends it.
-    await agentsNow([lia])
-    await type('@lia look at this')
-    await tick()
+    await agentsNow([lia, away])
+    expect(spoken()?.firstChild).toBe(said)
     await type('look at this')
     expect(spoken()?.textContent).toBe('')
   })
 
-  it('says why the choice goes when an agent the message names comes in', async () => {
-    fake = { ...fake, agents: [lia] }
+  it('says why the choice goes when an agent the message names is restored', async () => {
+    fake = { ...fake, agents: [lia, away] }
     await attachTo('ch1', [picture])
     await render('ch1', [])
     await type('@lia @rex')
@@ -483,7 +484,7 @@ describe('sending pictures and PDFs to an agent', () => {
     await type('@rex look')
     await tick()
     const region = spoken()
-    await agentsNow([lia])
+    await agentsNow([lia, away])
     expect(choice()).toBeNull()
     expect(spoken()).toBe(region)
     expect(region?.textContent).toBe(L('ui.postgresAgents.shareFilesCleared'))
@@ -514,7 +515,7 @@ describe('sending pictures and PDFs to an agent', () => {
     await tick()
     await act(async () => {
       draftFor('ch1').setText(words)
-      fake = { ...fake, agents: [lia] }
+      fake = { ...fake, agents: [lia, away] }
       root.render(<Composer conversationId="ch1" members={[]} placeholder="Mensagem" />)
     })
     expect(choice()?.checked).toBeFalsy()
