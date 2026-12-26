@@ -431,7 +431,10 @@ describe('a proposal over the field on PostgreSQL', () => {
     }
   })
 
-  it('lets the keyboard into a request too long for its box, and past one that fits', async () => {
+  it.each<[string, Parameters<typeof L>[0], ToolProposalView]>([
+    ['a request', 'ui.toolApprovals.routineRequest', { createdAt: 1, expiresAt: 2, id: 'p4', name: 'Prices', prompt: 'Compare the prices', schedule: { days: [1], time: '09:00' }, state: 'pending', status: 'pending', tool: 'create_routine' }],
+    ['a memory', 'ui.toolApprovals.memoryWords', { createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', text: 'Prefers mornings', tool: 'remember' }]
+  ])('lets the keyboard into %s too long for its box, and past one that fits', async (_what, label, long) => {
     // What a page measures, which no box has here.
     const measured: (() => void)[] = []
     vi.stubGlobal('ResizeObserver', class {
@@ -441,15 +444,16 @@ describe('a proposal over the field on PostgreSQL', () => {
         measured.push(told)
       }
     })
-    stored = [reply({ createdAt: 1, expiresAt: 2, id: 'p4', name: 'Prices', prompt: 'Compare the prices', schedule: { days: [1], time: '09:00' }, state: 'pending', status: 'pending', tool: 'create_routine' })]
+    stored = [reply(long)]
     setAgentAccess({ manage: false, service: 'available' })
     await act(async () => {
       root.render(<AgentReplyStatus conversationId="dm" />)
       await Promise.resolve()
     })
     await flush()
-    const box = routineCard()?.querySelector('[role="region"]')
-    expect(box?.getAttribute('aria-label')).toBe(L('ui.toolApprovals.routineRequest'))
+    const box = document.querySelector('.approval__notes')
+    expect(box?.getAttribute('role')).toBe('region')
+    expect(box?.getAttribute('aria-label')).toBe(L(label))
     const tall = (scrollHeight: number): void => {
       Object.defineProperties(box, { clientHeight: { configurable: true, value: 260 }, scrollHeight: { configurable: true, value: scrollHeight } })
       act(() => {
