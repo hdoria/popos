@@ -35,4 +35,29 @@ struct AgentAccessTests {
         #expect(try offered("", AgentAccess()) == nil)
         #expect(try offered(#","archived":true"#, AgentAccess()) == nil)
     }
+
+    @Test func aNewAgentStartsInTestOnlyWithSomeoneToKeepItFrom() throws {
+        func person(_ json: String) throws -> Person { try JSONDecoder().decode(Person.self, from: Data(json.utf8)) }
+        let me = try person(#"{"id":"me","role":"member"}"#), other = try person(#"{"id":"ana","role":"member"}"#)
+        let picked = try person(#"{"id":"me","role":"member","access":{"mode":"picked"}}"#)
+        let access = AgentAccess(manage: true)
+        #expect(access.testsFirst(me, among: [me, other]))
+        #expect(!access.testsFirst(me, among: [me]))
+        // The first of all is for whoever is here already.
+        #expect(!access.testsFirst(me, among: [me, other], first: true))
+        // It would not see the others of its own, so it could show them to no one.
+        #expect(!access.testsFirst(picked, among: [picked, other]))
+        #expect(!access.testsFirst(nil, among: [me, other]))
+        #expect(!AgentAccess().testsFirst(me, among: [me, other]))
+    }
+
+    @Test func onlyWhoManagesAgentsGivesOneInTestToTheTeam() throws {
+        func releases(_ more: String, _ access: AgentAccess = AgentAccess(manage: true)) throws -> Bool {
+            access.releases(try JSONDecoder().decode(Agent.self, from: Data(#"{"id":"a"\#(more)}"#.utf8)))
+        }
+        #expect(try releases(#","testing":true"#))
+        #expect(try !releases(""))
+        #expect(try !releases(#","testing":true,"archived":true"#))
+        #expect(try !releases(#","testing":true"#, AgentAccess()))
+    }
 }

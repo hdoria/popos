@@ -70,7 +70,7 @@ Saem até 4 mensagens ao mesmo tempo, os códigos antes dos convites. Os convite
 
 Para poder reenviar, a fila precisa do código, e não só do HMAC. Ele fica cifrado com a chave do servidor, e a linha sai do banco assim que a mensagem é entregue, desiste ou vence. A outra opção era sortear outro código a cada tentativa. Ela deixaria duas mensagens com códigos diferentes na caixa da pessoa quando o servidor de e-mail aceita a mensagem e cai antes de responder.
 
-Quando o servidor de e-mail recusa ou não responde, fica sabendo quem está confirmando o próprio endereço, nas configurações, já dentro da conta. A tela diz que o código não saiu, sem o motivo técnico, e volta ao normal se uma nova tentativa der certo. A página de entrada não diz nada: contar que o envio falhou contaria que o endereço tem conta. No convite, a lista mostra a falha a quem pode convidar, que já vê o endereço.
+Quando o servidor de e-mail recusa ou não responde, fica sabendo quem está confirmando o próprio endereço, nas configurações, já dentro da conta. A tela diz que não deu para confirmar o envio, sem o motivo técnico, e volta ao normal se uma nova tentativa der certo. Ela não afirma que o código não saiu: o servidor de e-mail pode ter aceitado a mensagem e caído antes de responder, e o código que chegar vale até vencer ou até outro ser pedido. A página de entrada não diz nada: contar que o envio falhou contaria que o endereço tem conta. No convite, a lista mostra a falha a quem pode convidar, que já vê o endereço.
 
 ## Os limites
 

@@ -121,10 +121,13 @@ interface Line {
   next?: Asked
   // Whether the line ended.
   ended: boolean
-  // The bytes it has ready and not yet sent, and its calls that wait for some of them to leave (LINE: lineBytes).
+  // The bytes it has ready and not yet sent, how many of its calls run, and those that wait for some of it to leave
+  // (opening-room.ts: whenLess). `open`: whether its socket is.
   unsent: () => number
+  running: number
   less: (() => void)[]
   lessBytes: number
+  open: () => boolean
   // Whether a phone app reads it, not a page.
   phone: boolean
   // Who its page was last told has no access any more, by id (former-names.ts).
@@ -149,6 +152,21 @@ const turnAway = (line: Line, call: Asked): void => {
   }
   line.holding -= 1
 }
+
+// What a call is answered, unless its line was muted meanwhile. `done`: told once, when the answer is counted in the
+// line's unsent bytes, or at once when it never will be.
+const reply = (line: Line, wire: Wire, done: () => void, thoughMuted = false): void => {
+  if (line.muted && !thoughMuted) {
+    done()
+    return
+  }
+  line.send(wire, done)
+}
+
+// Whether a call was turned down, rather than failed: asking again changes nothing. A permission the database refused
+// (post, create_channels) is one too: its words are the catalog's.
+const isRefusal = (error: unknown): error is Refusal | AdministrationRefusal | AgentRefusal =>
+  error instanceof Refusal || error instanceof AdministrationRefusal || error instanceof AgentRefusal
 
 // Calls that end a session or a device: they run whatever their line holds.
 const NEVER_WAITS = new Set(['leave', 'removeDevice'])
@@ -239,6 +257,7 @@ export class PostgresChatPages {
   private readonly watching = new Set<() => void>()
   // Told of each conversation where a reply was queued, began or ended (onReplies).
   private readonly followingReplies = new Set<(conversationId: string) => void>()
+  private agentVoice = false
   private accessRevision = 0
   // The latest news of access and of teams on their way out, so the older of the two never arrives last.
   private accessNews: Promise<void> = Promise.resolve()
@@ -260,7 +279,7 @@ export class PostgresChatPages {
     // reading takes a turn like an opening, one reading at a time, and starts only while little is unsent. A page is
     // downloaded before its turn, so a slow site holds up no file and no opening.
     this.readersFree = readersWaitOn(
-      serverReadings(this.openings, { downloads: turns(this.room.downloadsAtOnce), room: () => mayRead(this.unsent, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
+      serverReadings(this.openings, { downloads: turns(this.room.downloadsAtOnce), room: (alone) => mayRead(this.unsentOf.values(), alone, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
     )
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
@@ -453,6 +472,11 @@ export class PostgresChatPages {
     await Promise.all([this.clock.stop(), this.replies.stop(), this.tools.stop(), Promise.allSettled(this.active)])
   }
 
+  // Agents have a voice in calls here (docs/adr/0019): every opening from now on says so.
+  offerAgentVoice(): void {
+    this.agentVoice = true
+  }
+
   // The methods that answer, in a fixed order.
   available(): Method[] {
     return [...this.methods.keys()].sort()
@@ -603,9 +627,12 @@ export class PostgresChatPages {
     }
   }
 
-  // Every line of this person ends now (they were removed): their pages start over, and sign-in refuses them. One
-  // whose sign-in was checked before the removal committed opens nothing after this either.
-  closePerson(personId: string, leaving = false): void {
+  // Every line of this person ends now (they were removed or suspended): their pages start over, and sign-in refuses
+  // them. One whose sign-in was checked before that committed opens nothing after this either. `stopped`: the calls made
+  // for them end too, and nothing asked with one of these devices is answered any more, even once a suspended account is
+  // open again.
+  closePerson(personId: string, { leaving = false, stopped }: { leaving?: boolean | undefined; stopped?: Stopped | undefined } = {}): void {
+    for (const device of stopped?.devices ?? []) this.goneDevices.add(device)
     this.gone.add(personId)
     this.accessMoved()
     for (const line of [...this.lines.values()]) {
@@ -615,13 +642,9 @@ export class PostgresChatPages {
       if (leaving) setImmediate(line.end)
       else line.end()
     }
-  }
-
-  // This person's account was suspended: their lines end, the calls made for them stop, and nothing asked with one of
-  // their devices is answered any more, even once the account is open again.
-  suspendPerson(personId: string, stopped: Stopped): void {
-    for (const device of stopped.devices) this.goneDevices.add(device)
-    this.closePerson(personId)
+    if (!stopped) {
+      return
+    }
     this.replies.archived(stopped.replies)
     if (stopped.routines) this.tell({ type: 'routines_changed' })
   }
@@ -649,7 +672,7 @@ export class PostgresChatPages {
     if (req.destroyed || res.destroyed || res.closed) return
     // Keep the stream open until it ends, then retire its HTTP/1 socket.
     // Otherwise EventSource can keep reusing it after server.close().
-    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes); if (bytes < 0 && !res.destroyed && res.socket?.destroyed === false) { letOn(line) } }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
+    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes); if (bytes < 0) { letOn(line) } }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
     const id = randomUUID()
     let closed = false
     // Nothing more once the line ended: an opening or an answer still on its way when its person was removed.
@@ -674,7 +697,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, less: [], lessBytes: 0, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, less: [], lessBytes: 0, open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -726,13 +749,13 @@ export class PostgresChatPages {
         whenLess(line, this.room, {
           atOnce: NEVER_WAITS.has(method),
           size: text.length,
-          go: () => {
+          go: (done) => {
             void this.answer(person, method, call.params, line.device).then(
               (result) => {
-                if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
+                reply(line, { id, result }, done, NEVER_WAITS.has(method))
               },
               (error: unknown) => {
-                if (!line.muted) line.send({ id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) })
+                reply(line, { id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) }, done)
               }
             )
           },
@@ -874,7 +897,8 @@ export class PostgresChatPages {
       }
       throw new Error('The opening kept changing while it was read')
     } catch (error) {
-      if (call && !line.muted) line.send({ id: call.id, error: this.said('snapshot', error) })
+      // Marked, unless it was refused: the page then starts over by itself (the bridge in src/server/index.ts).
+      if (call && !line.muted) line.send({ id: call.id, error: this.said('snapshot', error), ...(isRefusal(error) ? {} : { passing: true }) })
     } finally {
       if (!leaving) {
         done(unused)
@@ -911,9 +935,7 @@ export class PostgresChatPages {
 
   // What a page hears of a call that failed: a refusal's own words; anything else, logged, as a plain "try again".
   private said(method: string, error: unknown): string {
-    // A permission the database refused (post, create_channels) is said too: its words are the catalog's.
-    if (error instanceof Refusal || error instanceof AdministrationRefusal) return error.message
-    if (error instanceof AgentRefusal) return agentRefusalText(error)
+    if (isRefusal(error)) return error instanceof AgentRefusal ? agentRefusalText(error) : error.message
     this.log(method, error)
     return L('server.postgresChat.couldntAnswerTryAgain')
   }
@@ -945,6 +967,9 @@ export class PostgresChatPages {
       if (setup) {
         snap.postgres.firstSetup = setup
       }
+    }
+    if (snap.postgres && this.agentVoice) {
+      snap.postgres.agentVoice = true
     }
     if (snap.postgres && guestOf(prefs) !== null) {
       const received = await this.replies.arrival(person.id)

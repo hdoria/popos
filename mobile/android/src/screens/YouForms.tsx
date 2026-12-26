@@ -20,12 +20,10 @@ import {
 } from 'react-native'
 import * as Clipboard from 'expo-clipboard'
 import * as DocumentPicker from 'expo-document-picker'
-import { File } from 'expo-file-system'
 import * as Haptics from 'expo-haptics'
 import * as WebBrowser from 'expo-web-browser'
-import RNDateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker'
 import { Refusal } from '../app/Store'
-import { Empty, Confirm, Sheet } from '../ui/Scaffolds'
+import { Empty, Confirm } from '../ui/Scaffolds'
 import { Field, GroupLabel, Icon, Icons, PillButton, type Capitalization, type IconName, type ImeAction } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { alpha, body, useTheme, type Color, type Weight } from '../ui/Theme'
@@ -229,18 +227,6 @@ export function YouAction({ title, icon = null, enabled = true, color, onClick }
     <YouRow onClick={onClick} enabled={enabled}>
       {icon != null ? <Icon name={icon} size={20} color={c} /> : null}
       <Text style={[body(16), { color: c, flex: 1 }]}>{title}</Text>
-    </YouRow>
-  )
-}
-
-/** A title and its value, opening another screen (LabeledContent in a NavigationLink). */
-export function YouLink({ title, value = '', onClick }: { title: string; value?: string; onClick: () => void }) {
-  const T = useTheme()
-  return (
-    <YouRow onClick={onClick}>
-      <Text style={[body(16), { color: T.text, flex: 1 }]}>{title}</Text>
-      {value.length > 0 ? <Text numberOfLines={1} style={[body(15), { color: T.text3, flexShrink: 1 }]}>{value}</Text> : null}
-      <Icon name={Icons.ChevronRight} size={18} color={T.text3} />
     </YouRow>
   )
 }
@@ -501,6 +487,7 @@ export function YouField({
   onChange,
   style,
   secret = false,
+  suggestions = true,
   mono = false,
   singleLine = true,
   minLines = 1,
@@ -521,6 +508,8 @@ export function YouField({
   onChange: (v: string) => void
   style?: StyleProp<TextStyle>
   secret?: boolean
+  /** Off: the phone neither offers to fill it in nor to save it (a key, always; an address, a name of a service's). */
+  suggestions?: boolean
   mono?: boolean
   singleLine?: boolean
   minLines?: number
@@ -555,6 +544,7 @@ export function YouField({
       capitalization={secret ? 'none' : capitalization}
       autoCorrect={autocorrect && !secret}
       secureTextEntry={secret}
+      {...(secret || !suggestions ? { autoComplete: 'off', importantForAutofill: 'no', textContentType: 'none', spellCheck: false } : null)}
       keyboardType={keyboards[secret ? 'password' : keyboard]}
       imeAction={singleLine ? imeAction : 'default'}
       onDone={onDone ? () => onDone() : undefined}
@@ -563,6 +553,58 @@ export function YouField({
       testID={testID}
       style={[{ alignSelf: 'stretch' }, pad, style]}
     />
+  )
+}
+
+/** A search field on its soft capsule, with a way to clear it. */
+export function YouSearchField({
+  placeholder,
+  value,
+  onChange,
+  style,
+  modifier,
+}: {
+  placeholder: string
+  value: string
+  onChange: (v: string) => void
+  style?: StyleProp<ViewStyle>
+  /** Kotlin's `modifier`: the same as `style`. */
+  modifier?: StyleProp<ViewStyle>
+}) {
+  const T = useTheme()
+  const clear = t('Limpar a busca')
+  return (
+    <View
+      style={[
+        { alignSelf: 'stretch', minHeight: 44, borderRadius: 999, overflow: 'hidden', backgroundColor: T.sunk, paddingLeft: 14, paddingRight: 6, flexDirection: 'row', alignItems: 'center', gap: 8 },
+        modifier,
+        style,
+      ]}
+    >
+      <Icon name={Icons.Search} size={18} color={T.text3} />
+      <Field
+        value={value}
+        onValueChange={onChange}
+        placeholder={placeholder}
+        singleLine
+        numberOfLines={1}
+        textStyle={[body(16), { color: T.text }]}
+        autoCorrect={false}
+        capitalization="none"
+        imeAction="search"
+        style={{ flex: 1, minHeight: 44 }}
+      />
+      {value.length > 0 ? (
+        <Pressable
+          onPress={() => onChange('')}
+          accessibilityRole="button"
+          accessibilityLabel={clear}
+          style={{ width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Icon name={Icons.Close} size={18} color={T.text3} />
+        </Pressable>
+      ) : null}
+    </View>
   )
 }
 
@@ -847,88 +889,18 @@ export async function youPaste(): Promise<string | null> {
   }
 }
 
-/** A file picked: the document picker's asset, or its uri. */
-export type YouPicked = { uri: string; name?: string | null } | string
-
-/** A file the person picked: its name and its bytes (`const [name, data] = …`). */
-export async function youReadPicked(picked: YouPicked): Promise<[string, Uint8Array] | null> {
-  try {
-    const uri = typeof picked === 'string' ? picked : picked.uri
-    const given = typeof picked === 'string' ? null : (picked.name ?? null)
-    const file = new File(uri)
-    let name = given
-    if (name == null || name.length === 0) {
-      try {
-        name = file.name
-      } catch {
-        name = null
-      }
-    }
-    if (name == null || name.length === 0) name = decodeURIComponent(uri.split('/').filter((s) => s.length > 0).pop() ?? '') || 'file'
-    const data = await file.bytes()
-    return [name, data]
-  } catch {
-    return null
-  }
-}
-
 /**
  * The system's file picker (Kotlin's ActivityResultContracts.OpenDocument), for these types:
- * the file picked, or null when the person came back without one.
+ * the file picked, where it is (no copy of it stays in the cache), or null when the person came back without one.
  */
 export async function youPickDocument(types: readonly string[]): Promise<DocumentPicker.DocumentPickerAsset | null> {
   try {
-    const r = await DocumentPicker.getDocumentAsync({ type: [...types], copyToCacheDirectory: true, multiple: false })
+    const r = await DocumentPicker.getDocumentAsync({ type: [...types], copyToCacheDirectory: false, multiple: false })
     if (r.canceled) return null
     return r.assets[0] ?? null
   } catch {
     return null
   }
-}
-
-/**
- * The system's time or date dialog (Kotlin's TimePickerDialog / DatePickerDialog): shown while
- * this is there (`{picking && <YouDateTimeDialog …/>}`); `onPick` with the moment chosen, then
- * `onDismiss` either way. On Android it's the system's own dialog; elsewhere, a sheet with a wheel.
- */
-export function YouDateTimeDialog({
-  mode,
-  value,
-  minimumDate,
-  onPick,
-  onDismiss,
-}: {
-  mode: 'date' | 'time'
-  value: Date
-  minimumDate?: Date
-  onPick: (d: Date) => void
-  onDismiss: () => void
-}) {
-  const latest = useRef({ onPick, onDismiss })
-  latest.current = { onPick, onDismiss }
-  const [chosen, setChosen] = useState(value)
-  useEffect(() => {
-    if (Platform.OS !== 'android') return
-    DateTimePickerAndroid.open({
-      value,
-      mode,
-      minimumDate,
-      onValueChange: (_e, d) => {
-        latest.current.onPick(d)
-        latest.current.onDismiss()
-      },
-      onDismiss: () => latest.current.onDismiss(),
-    })
-    // Opened once, as the Kotlin's .show(): the dialog keeps the value it started with.
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  if (Platform.OS === 'android') return null
-  return (
-    <Sheet onDismiss={onDismiss} confirm="OK" onConfirm={() => { onPick(chosen); onDismiss() }}>
-      <View style={{ alignItems: 'center', paddingTop: 16 }}>
-        <RNDateTimePicker value={chosen} mode={mode} display="spinner" minimumDate={minimumDate} onValueChange={(_e, d) => setChosen(d)} />
-      </View>
-    </Sheet>
-  )
 }
 
 /** "Descartar as mudanças?": a form with changes, closed by Cancel or a swipe. (DiscardGuard, Forms.swift) */

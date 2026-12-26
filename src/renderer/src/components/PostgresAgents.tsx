@@ -3,7 +3,7 @@
 // cancelled, and when this server has no AI service. The server decides each of these; the page only says what it
 // heard. One still waiting or being written shows in the conversation (ReplyRows.tsx). The latest request can offer another attempt or a continuation. A question the
 // agent asked in its DM shows over the field until it is answered (PostgresAgentQuestions.tsx).
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AGENT_LIMITS, LASTING_FAILURES } from '../../../shared/agents'
 import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
@@ -58,7 +58,8 @@ function canAttempt(r: AgentReplyView): boolean {
 function said(r: AgentReplyView, name: string): string | undefined {
   // Nobody asked it.
   if (r.picked && r.status === 'refused') return undefined
-  if (r.status === 'refused') return L('ui.postgresAgents.cancelled', { name })
+  // The routine it ran for is what changed, not what its person may see.
+  if (r.status === 'refused') return L(r.reason === 'interrupted' ? 'ui.postgresAgents.routineChanged' : 'ui.postgresAgents.cancelled', { name })
   // None was fit for it, or what came back named none: an @ settles it.
   const choosing = r.picked === 'choosing'
   // With no one left to choose, nor a button to do it again: whatever ended it, but for what someone has to see to.
@@ -91,10 +92,17 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
     const c = s.conversations.find((x) => x.id === conversationId)
     return [c?.answers ?? '', c?.lead ?? '', ...(c?.members ?? [])].join(' ')
   })
+  // A run can't be tried again once its routine is deleted, or saved as another one (outdatesRuns in
+  // src/core/postgres/routine-runs.ts).
+  const routines = useStore((s) => s.routines)
+  const runsOf = useMemo(
+    () => JSON.stringify(routines.filter((r) => r.conversationId === conversationId).map((r) => [r.id, r.agentId, r.enabled, r.owner, r.prompt])),
+    [routines, conversationId]
+  )
   const enabled = !!access && !pair && hasAgents
   useEffect(() => {
     if (enabled) loadAgentReplies(conversationId)
-  }, [conversationId, enabled, archived, answering])
+  }, [conversationId, enabled, archived, answering, runsOf])
   if (!access || pair || !hasAgents) return null
   return (
     <>

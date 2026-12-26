@@ -1,11 +1,10 @@
 import SwiftUI
 import TucanoCore
 import UIKit
-import UniformTypeIdentifiers
 
 /// The parts of "Contas e integrações" this Tucano answers. With none, nothing leads to the screen.
 @MainActor struct AdvancedSections {
-    let ai, accounts, github, telegram, jev, export, team, agents: Bool
+    let ai, accounts, github, telegram, jev: Bool
 
     init(_ store: Store) {
         ai = store.serves("refreshEngines", "installEngine", "loginEngine", "testEngine")
@@ -13,18 +12,14 @@ import UniformTypeIdentifiers
         github = store.serves("setGithubToken")
         telegram = store.serves("setTelegramToken", "unpairTelegram")
         jev = store.serves("setJevKey")
-        export = store.serves("exportTeam")
-        team = store.serves("importTeam")
-        agents = store.serves("importAgents")
     }
 
     var integrations: Bool { github || telegram || jev }
-    var files: Bool { export || team || agents }
-    var any: Bool { ai || accounts || integrations || files }
+    var any: Bool { ai || accounts || integrations }
 }
 
 /// What the agents run on (Claude Code, Codex…), their logins, and the services the Tucano talks to:
-/// GitHub, Telegram, Jev. Plus the team as a file.
+/// GitHub, Telegram, Jev.
 struct AdvancedScreen: View {
     @Environment(Store.self) private var store
     @State private var command: String? // a command to run on the server, shown to copy
@@ -33,16 +28,6 @@ struct AdvancedScreen: View {
     @State private var tested: [String: String] = [:]
     @State private var addingAccount = false
     @State private var token: (kind: String, value: String)?
-    @State private var importing = false
-    @State private var pendingImport: ImportPreview?
-    private struct ImportPreview {
-        let name: String
-        let data: Data
-        let zip: Bool
-        let send: (Data) async throws -> String?
-    }
-    @State private var importingZip = false
-    @State private var exported: URL?
     @State private var removingAccount: Account? // asked first
     @State private var disconnecting: (kind: String, name: String)? // asked first
 
@@ -51,19 +36,6 @@ struct AdvancedScreen: View {
 
     var body: some View {
         list
-            .alert("Confirmar importação", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }), presenting: pendingImport) { item in
-                Button("Importar") {
-                    Task {
-                        do { store.notice = try await item.send(item.data) ?? String(localized: "Importado") }
-                        catch { store.problem = error.localizedDescription }
-                    }
-                }
-                Button("Cancelar", role: .cancel) {}
-            } message: { item in
-                let size = ByteCountFormatter.string(fromByteCount: Int64(item.data.count), countStyle: .file)
-                let preview = item.zip ? String(localized: "Os agentes do ZIP serão importados para este espaço.") : String(decoding: item.data.prefix(320), as: UTF8.self)
-                Text(verbatim: [store.settings.workspaceName, store.server.name, item.name + " · " + size, preview].filter { !$0.isEmpty }.joined(separator: "\n\n"))
-            }
             .confirmationDialog("Remover a conta \(removingAccount?.name ?? "")?", isPresented: Binding(get: { removingAccount != nil }, set: { if !$0 { removingAccount = nil } }), titleVisibility: .visible, presenting: removingAccount) { a in
                 Button("Remover", role: .destructive) { Task { await store.perform("removeAccount", ["id": .string(a.id)], failed: String(localized: "Não consegui remover.")) } }
             } message: { _ in Text("Os agentes que usam essa conta voltam pra conta principal.") }
@@ -140,13 +112,6 @@ struct AdvancedScreen: View {
                 if shown.jev { row("Jev (TypeSafe)", s["jevKey"] == .bool(true) ? String(localized: "chave salva") : nil, "jev") }
             }
             .listRowBackground(Theme.panel) }
-
-            if shown.files { Section {
-                if shown.export { Button("Exportar o time", systemImage: "square.and.arrow.up") { Task { await export() } } }
-                if shown.team { Button("Importar um time (Markdown)", systemImage: "square.and.arrow.down") { importing = true } }
-                if shown.agents { Button("Importar agentes de outro app (.zip)", systemImage: "doc.zipper") { importingZip = true } }
-            } header: { Text("Time") }
-            .listRowBackground(Theme.panel) }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .tint(Theme.accent)
@@ -158,13 +123,6 @@ struct AdvancedScreen: View {
         .sheet(isPresented: $addingAccount) { AddAccountSheet() }
         .sheet(item: $signingIn) { LoginSheet(screen: $0, name: names[$0.engine] ?? $0.engine).interactiveDismissDisabled($0.state == "running") }
         .sheet(isPresented: Binding(get: { token != nil }, set: { if !$0 { token = nil } })) { if let t = token { TokenSheet(kind: t.kind) } }
-        .sheet(item: $exported) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, UTType(filenameExtension: "md") ?? .plainText]) { r in
-            Task { await load(r) { data in try await store.request("importTeam", ["text": .string(String(decoding: data, as: UTF8.self))])?.plain } }
-        }
-        .fileImporter(isPresented: $importingZip, allowedContentTypes: [.zip]) { r in
-            Task { await load(r, zip: true) { data in try await store.request("importAgents", ["data": .string(data.base64EncodedString())])?.plain } }
-        }
     }
 
     private func row(_ name: String, _ state: String?, _ kind: String) -> some View {
@@ -237,23 +195,6 @@ struct AdvancedScreen: View {
             let message = o["message"]?.plain ?? ""
             tested[id] = o["ok"] == .bool(true) ? String(localized: "Funcionou: \(message)") : String(localized: "Falhou: \(message)")
         } catch { tested[id] = error.localizedDescription }
-    }
-
-    private func export() async {
-        do {
-            let text = try await store.request("exportTeam")?.plain ?? ""
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(String(localized: "time-tucano.md", comment: "file name of the exported team"))
-            try text.write(to: file, atomically: true, encoding: .utf8)
-            exported = file
-        } catch { store.problem = error.localizedDescription }
-    }
-
-    private func load(_ r: Result<URL, Error>, zip: Bool = false, _ send: @escaping (Data) async throws -> String?) async {
-        guard case .success(let url) = r else { return }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else { store.problem = String(localized: "Não consegui ler o arquivo."); return }
-        pendingImport = ImportPreview(name: url.lastPathComponent, data: data, zip: zip, send: send)
     }
 }
 
@@ -343,56 +284,5 @@ struct TokenSheet: View {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch { self.error = error.localizedDescription }
-    }
-}
-
-/// The MCP servers set up in the server's Claude Code, Codex or OpenCode, to bring in as connectors.
-struct HarnessMcpsSheet: View {
-    @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var list: [HarnessMcp]?
-    @State private var bringing: String?
-    @State private var error: String? // shown here: the app's alert can't come over a sheet
-    var body: some View {
-        NavigationStack {
-            List {
-                if let error { Section { Text(error).foregroundStyle(Theme.danger) }.listRowBackground(Theme.panel) }
-                ForEach(list ?? []) { m in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(m.name).font(.subheadline.weight(.semibold))
-                        Text(m.address ?? "").font(.caption.monospaced()).foregroundStyle(Theme.text3).lineLimit(1)
-                        if let miss = m.missing, !miss.isEmpty { Text("Precisa de: \(miss.joined(separator: ", "))").font(.caption2).foregroundStyle(Theme.warn) }
-                    }
-                    Spacer()
-                    if m.added == true { Image(systemName: "checkmark").foregroundStyle(Theme.good) }
-                    else if bringing == m.key { ProgressView() }
-                    else { Button("Trazer") { Task { await bring(m) } }.buttonStyle(.bordered).controlSize(.small).disabled(bringing != nil) }
-                }
-                .listRowBackground(Theme.panel)
-                }
-            }
-            .overlay { if list == nil && error == nil { ProgressView() } else if list?.isEmpty == true { ContentUnavailableView("Nada configurado no servidor", systemImage: "puzzlepiece.extension") } }
-            .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Do Claude Code e Codex").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
-            .task { await load() }
-            .refreshable { await load() }
-        }
-        .tint(Theme.accent)
-    }
-
-    private func load() async {
-        do { list = try await store.request("harnessMcps", as: [HarnessMcp].self); error = nil } catch { self.error = error.localizedDescription }
-    }
-
-    private func bring(_ m: HarnessMcp) async {
-        bringing = m.key
-        defer { bringing = nil }
-        do {
-            try await store.request("importHarnessMcp", ["key": .string(m.key)])
-            error = nil
-            await load()
-        } catch { self.error = String(localized: "Não consegui trazer \(m.name). \(error.localizedDescription)") }
     }
 }

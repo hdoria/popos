@@ -68,7 +68,9 @@ export const agentRefusalText = (error: AgentRefusal): string => L(REFUSAL_TEXT[
 function checked<M extends (typeof AGENT_METHODS)[number]>(method: M, params: unknown): Params<M> {
   const wrong = paramsError(method, params) ?? limitError(method, params)
   if (wrong) throw new Refusal(wrong)
-  return params as Params<M>
+  // A phone sends no params at all rather than empty ones.
+  const given: unknown = params ?? {}
+  return given as Params<M>
 }
 
 export class PostgresAgentPages {

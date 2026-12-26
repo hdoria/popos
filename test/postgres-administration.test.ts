@@ -184,7 +184,7 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     expect(await here.people.authenticate(leaving.key)).toMatchObject({ id: leaving.id })
 
     const out = await here.admin.removePerson(FIXTURE.owner, leaving.id)
-    expect(out).toEqual({ notices: [{ type: 'person-removed', id: leaving.id }], invitesRevoked: [theirs.id] })
+    expect(out).toEqual({ notices: [{ type: 'person-removed', id: leaving.id }], invitesRevoked: [theirs.id], stopped: { replies: [], routines: false } })
     expect(await elsewhere.people.authenticate(leaving.key)).toBeUndefined()
     expect(await elsewhere.people.removedKey(leaving.key)).toBe(true)
     expect(await elsewhere.people.inviteOpen(theirs.code)).toBe(false)

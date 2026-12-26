@@ -1,4 +1,5 @@
-import { type Agent, type JSON, obj } from './Models'
+import { inTest } from './AgentForm'
+import { type Agent, type JSON, type Person, obj } from './Models'
 
 /**
  * What this person may do with agents, as the server says it (`postgres.agents`, and the
@@ -20,6 +21,20 @@ export class AgentAccess {
   offers(a: Agent): 'edit' | 'restore' | null {
     if (!this.manage || a.deleted || a.kind === 'tuca') return null
     return a.archived ? 'restore' : 'edit'
+  }
+
+  /**
+   * Whether a new agent may start in test: with someone here to keep it from, and for whoever sees every agent (no one
+   * could show the others this one before its release). Not before the app knows who this person is, and never the `first`
+   * agent of all: whoever is here already would find a team without one.
+   */
+  testsFirst(me: Person | null, people: readonly Person[], first = false): boolean {
+    return !first && this.manage && me !== null && !me.limited && people.length > 1
+  }
+
+  /** May give this agent in test to the team. */
+  releases(a: Agent): boolean {
+    return this.manage && inTest(a) && !a.archived && !a.deleted
   }
 
   static decode(json: JSON): AgentAccess {

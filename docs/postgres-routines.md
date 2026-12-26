@@ -35,7 +35,7 @@ A shared routine has two people: whoever saved it last wrote the request, and Ru
 - **In a DM** both are the same person: the folders they see, and nothing personal of theirs. A run never reads a personal folder, a note, the summary of the DM or what the agent remembers. An earlier thread of that DM can still quote one of them, where the same person already reads it.
 - **In a channel** everyone who reads the answer must have the source too, as in any answer there, people who are offline included. For a connected service, everyone there must see the agent.
 - **The recent messages of a channel** are the ones both read. In a closed channel they start when the later of the two came in, or when it closed. Once whoever wrote it no longer reads the channel, only the request goes, and an answer that was cut can't be continued.
-- **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine. Whoever saves the routine while it runs answers for that run too, and for a new attempt at its answer. If whoever wrote the request loses their access halfway and another administrator saves the routine before it ends, the run of the earlier request goes on: it can still look things up, and its answer can go out, unless that administrator came in after a message it took.
+- **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine. Someone else saving the routine [ends its run](#changed-while-it-runs), so nobody comes to answer for a request they didn't write.
 
 The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one. Its answer goes in a thread under its own request, and a run in a channel takes only the recent messages outside threads, so the next one doesn't get that answer. Nor can it look that thread up: a [search](postgres-agents.md#looking-up-an-earlier-thread) finds only threads that a person opened.
 
@@ -46,11 +46,13 @@ A run offers nothing else: no proposal, question, file, [script](agent-computers
 A routine's card, and its page in the simple look (Leve), say what it can look up by itself. Opening one calls `routineSources({ id })`, in `src/core/postgres/routine-sources.ts`:
 
 - **Who gets an answer:** whoever sees the routine. Anyone else gets the same refusal as for a routine that doesn't exist.
-- **What it lists:** the kinds of source the next run on the clock would be offered, from the functions the run itself goes through. It never names a page, a folder, a document, a skill or a thread. A service isn't there when it has no tool that only reads, or when the [allowed destinations](postgres-destinations.md) leave it out: a run would get nothing from it.
+- **What it lists:** the kinds of source the next run on the clock would be offered, from the functions the run itself goes through. It never names a page, a folder, a document, a skill or a thread. A service isn't there when it waits for a new sign-in, when it has no tool that only reads, or when the [allowed destinations](postgres-destinations.md) leave it out: a run would get nothing from it.
 - **Names of services:** only for administrators and for the person the routine runs for, who already see them in the connectors and while an answer of theirs uses one. Anyone else in the channel reads that there is a connected service, and not how many.
 - **When it needs a review:** whoever saved it last can no longer run it. The page says so, and lists nothing.
 
 It is what holds when the page asks. Every run checks again.
+
+The phone apps say the same in a routine's screen, under **Sources**. A person who sees a routine and can't change it opens only that part. The apps read it again when the server says that a routine, the agent, its skills, a service, a folder or who has access changed, and when the connection comes back.
 
 ### Connected services
 
@@ -94,6 +96,39 @@ No run is lost for lack of room. A scheduled one over the three of its person st
 
 Runs still wait for each other, and an account that answers one call at a time makes everyone wait for the calls ahead. Spread the times of your routines.
 
+## Changed while it runs
+
+Deleting a routine ends what it is running. So does a save, when someone turns it off or when the answer being written would no longer be the one it asks for:
+
+- its request changed;
+- its agent or its destination changed;
+- someone else saved a shared one, even as it was. A run reads only what [both its people](#what-a-run-looks-up) may have, and now whoever wrote the request is another.
+
+A run that was waiting or under way then posts nothing, looks nothing else up and calls the provider no more. Its place goes to the next one that waits. On the page and in the phone apps, whoever it ran for reads that the answer was cancelled because the routine was changed, turned off or deleted. A run that ends because someone lost access, or because what it read changed, says that instead, and so do the runs that a save had ended before the page told the two apart. The next run, on its schedule or with Run now, asks what the routine says by then. A provider can still charge for the call that was dropped.
+
+- **Any other save ends nothing:** one that changes nothing, or only the name or the times. The request counts as the server keeps it, so spaces around it are no change.
+- **One that was already off** isn't turned off by a save. That includes one that runs only once, which the clock turns off as its run starts: that run goes on when only the name or the date changes, or when the routine is turned on again. Another request still ends it, and so does turning the routine on and then off.
+- **A new attempt** at an answer from before a change that ends the runs is refused, and so is continuing one that was cut. An open page, or a conversation open in a phone app, stops offering both once it hears of the change, and one that opens the conversation later doesn't offer them. One under way ends with the runs.
+- **What was already posted** stays.
+- **Nor do these end a run:** watching the routine or not, and another run of the same routine.
+- **When whoever saved it leaves or is suspended,** the routine is turned off without being saved. Their own runs end. One that another administrator started goes on with [its request alone](#what-a-run-looks-up), if it had looked nothing up and taken no other message. Otherwise it ends too.
+
+`outdatesRuns` in `src/core/postgres/routine-runs.ts` decides it for `saveRoutine`. A save that ends the runs adds one to `routines.revision` ([migration 0099](../db/migrations/0099_routine_revisions.sql)) and ends those answers in its own transaction (`endRuns`, in the same file), as `removeRoutine` does. They end as `refused` with reason `interrupted`, and those that lost access with `revoked`: the page tells them apart by it (`said` in `src/renderer/src/components/PostgresAgents.tsx`). The request of a run keeps the revision it began with, in `messages.routine_revision`, which no page gets. `stillAsked` compares the two before each call to the provider, each reading and the post, and for a new attempt. A request from before that migration has no revision and counts as 0, which every routine had until its next such save.
+
+## Saved as its time comes
+
+A save and the clock wait for each other, and each time still runs once:
+
+- **A time the clock took while the save waited** doesn't come back. The next one counts from that run, also when someone clicked Run now before it and got their turn after it.
+- **A time that came, and that the clock didn't take yet,** still runs, if the routine as it is saved has that time. Run now doesn't use it up either.
+- **Otherwise,** the next time counts from the save.
+
+The clock turns off a routine that runs only once as its run starts, and a page opened before that still shows it on. So the form says whether the routine was on as it opened (`wasEnabled` in `saveRoutine`). When the person didn't change that, the save leaves the routine on or off as it is by then, and a new name is only a new name. One exception, for a routine that by then runs only once: when the form showed it on, another time turns it on, since its own run usually turned it off. What counts is another time than the one the form opened with, which it also sends (`wasSchedule`), since someone else may have given the routine a new one meanwhile. Turning it on where it shows as off turns it on, as always.
+
+A call without `wasEnabled` turns the routine on or off as `enabled` says. The phone apps and the pages from before it send none, and so do the buttons that only turn a routine on or off. Turning on one whose date already passed is refused.
+
+`nextTime` in `src/core/postgres/routines.ts` decides the next time, from the row that the save has locked.
+
 ## Dispatch and recovery
 
 The server starts the clock only when an agent service is configured. It checks for due work at startup and every 15 seconds, up to 32 rows at a time. The clock advances through batches even if a busy queue keeps some rows due. It drains a dispatch already in progress at shutdown. The server's [instance lock](server.md) keeps another server off the database during normal operation.
@@ -104,4 +139,4 @@ While [every agent is paused](postgres-agents.md#pausing-every-agent) the clock 
 
 After downtime only the latest missed time is eligible. A delay over two minutes marks the run late. A slot over 12 hours old passes without posting. A failed permission check pauses the routine. After access returns, review and enable the schedule to resume it. Older records without a schedule also appear paused until someone saves them. A queue failure rolls back the message and deadline together. A provider failure after commit follows the [usual reply rules](postgres-agents.md). The agent's note says what happened and, when another run may help, that the routine runs again at its next time or with Run now. It asks nobody to repeat the request, since nobody is there.
 
-The scheduled agent alone receives the request, including when the prompt mentions someone else. A DM routine sends its prompt without previous messages, personal notes or the DM summary. A channel routine takes the channel's recent messages that [both its people read](#what-a-run-looks-up). [What it looks up](#what-a-run-looks-up) comes on top of that. The server checks access again before dispatch and before posting. Taking the agent out of the channel, deleting the routine or changing its destination can prevent an answer. A provider can still charge for work already sent.
+The scheduled agent alone receives the request, including when the prompt mentions someone else. A DM routine sends its prompt without previous messages, personal notes or the DM summary. A channel routine takes the channel's recent messages that [both its people read](#what-a-run-looks-up). [What it looks up](#what-a-run-looks-up) comes on top of that. The server checks access again before dispatch and before posting. Taking the agent out of the channel can prevent an answer, and so can [changing or deleting the routine](#changed-while-it-runs). A provider can still charge for work already sent.

@@ -61,6 +61,13 @@ const refuse = (
 ): never => {
   throw new Refusal(L(key, { ...values }));
 };
+const cut = (text: string, most: number): string =>
+  text
+    .slice(0, most)
+    .replace(/\p{Cs}$/u, "")
+    .trim();
+// What the file calls something, inside a sentence of the app.
+const quoted = (text: string): string => cut(cleanName(text), 40);
 const broken = (): never => refuse("core.agentTransfer.broken");
 const badAgent = (n: number, part: string): never =>
   refuse("core.agentTransfer.badAgent", { n, part });
@@ -175,7 +182,7 @@ const onlyFields = (
   return extra === undefined
     ? record
     : refuse("core.agentTransfer.unknownPart", {
-        part: cleanName(extra).slice(0, 40),
+        part: quoted(extra),
       });
 };
 
@@ -249,7 +256,7 @@ const skillFrom = (
 const checkOnce = (names: string[], key: string): void => {
   const twice = names.find((name, i) => names.indexOf(name) !== i);
   if (twice !== undefined) {
-    refuse(key, { name: twice });
+    refuse(key, { name: quoted(twice) });
   }
 };
 
@@ -291,12 +298,6 @@ const listIn = (value: unknown): unknown[] =>
   Array.isArray(value) ? value : [];
 const holds = (value: unknown): boolean =>
   isRecord(value) && Object.keys(value).length > 0;
-
-const cut = (text: string, most: number): string =>
-  text
-    .slice(0, most)
-    .replace(/\p{Cs}$/u, "")
-    .trim();
 
 // A drawing this version can't show leaves the color, and then any color.
 const tucanoLook = (a: Record<string, unknown>, key: string): AgentLook => {

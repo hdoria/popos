@@ -114,12 +114,21 @@ describe.skipIf(!ready)("a service connected from the desktop app", () => {
     // test's own.
     await app.evaluate(({ dialog, shell }) => {
       dialog.showMessageBox = async (...args: unknown[]) => {
-        Object.assign(globalThis, { asked: JSON.stringify(args.at(-1)) });
+        const asks = Number(Reflect.get(globalThis, "asks") ?? 0) + 1;
+        const asked = JSON.stringify(args.at(-1));
+        Object.assign(globalThis, { asked, asks });
         return await Promise.resolve({ checkboxChecked: false, response: 0 });
       };
       shell.openExternal = async (url: string) => {
         await Promise.resolve();
         Object.assign(globalThis, { opened: url });
+      };
+      // What the server says each time to the app itself.
+      const { fetch } = globalThis;
+      globalThis.fetch = async (...args) => {
+        const answer = await fetch(...args);
+        Object.assign(globalThis, { answered: answer.status });
+        return answer;
       };
     });
   }, 300_000);
@@ -177,12 +186,24 @@ describe.skipIf(!ready)("a service connected from the desktop app", () => {
     // The only question so far was the pairing's.
     await expect(kept("asked")).resolves.toContain("Conectar ao");
 
-    // Once: the same link again connects nothing, and says so.
+    // The same link again ends as it did, and one the server doesn't know is
+    // refused in words: the only ones since the pairing. Neither connects.
+    await app.evaluate(() => {
+      Object.assign(globalThis, { answered: "" });
+    });
     await openLink(link);
+    await waitFor(
+      "the same answer",
+      async () => (await kept("answered")) === "200"
+    );
+    const unknown = new URL(link);
+    unknown.searchParams.set("state", "made-up");
+    await openLink(unknown.href);
     await waitFor("the refusal", async () => {
       const asked = await kept("asked");
       return asked.includes("já foi usada");
     });
+    await expect(kept("asks")).resolves.toBe("2");
     const { rows } = await server.admin.query("SELECT id FROM connectors");
     expect(rows).toHaveLength(1);
     const secret = new URL(link).searchParams.get("code") ?? "none";
