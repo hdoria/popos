@@ -138,6 +138,7 @@ const fromServer = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => {
   return !!frame && frame === e.sender.mainFrame && !!servers.serverOf(e.sender, frame.url)
 }
 ipcMain.handle('server:update-state', (e) => (fromServer(e) ? updates.get() : null))
+ipcMain.handle('server:camera-held', (e) => fromServer(e) && servers.cameraHeld(e.sender))
 ipcMain.on('server:update-check', (e) => fromServer(e) && updates.check())
 ipcMain.on('server:update-install', (e) => {
   const state = updates.get()
@@ -154,6 +155,7 @@ ipcMain.on('server:update-install', (e) => {
 })
 
 function createWindow(): BrowserWindow {
+  servers.windowOpening()
   const path = join(dataDir(), 'window.json')
   let bounds
   let maximized = false

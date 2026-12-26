@@ -33,13 +33,25 @@ contextBridge.exposeInMainWorld('tucanoDesktop', {
   os: process.platform,
   // Calls: this app gives the server's page the camera. One from before it doesn't say so (renderer/src/call-devices.ts).
   camera: true,
-  // The app's window closed, and no camera stays on (src/main/camera-off.ts).
+  // The app's window closed, and no camera stays on (src/main/camera-off.ts). A page that was opening again just then
+  // wasn't told, and hears it as it starts listening.
   onWindowClosed: (off: () => void): (() => void) => {
+    let listening = true
     const listener = (): void => {
       off()
     }
     ipcRenderer.on('server:window-closed', listener)
+    const ask = async (): Promise<void> => {
+      const held: unknown = await ipcRenderer.invoke('server:camera-held')
+      if (held === true && listening) {
+        off()
+      }
+    }
+    ask().catch(() => {
+      // The app refuses the camera all the same.
+    })
     return () => {
+      listening = false
       ipcRenderer.removeListener('server:window-closed', listener)
     }
   },

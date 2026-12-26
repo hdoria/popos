@@ -134,6 +134,11 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       });
       return Math.max(0, ...counts);
     });
+  // The fake microphone is silent at times, when little is sent.
+  const goesOnHearing = async (): Promise<void> => {
+    const before = await heardByBia();
+    await waitFor("her voice", async () => (await heardByBia()) > before + 10);
+  };
   const closeWindow = async (): Promise<void> => {
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()
@@ -157,6 +162,8 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
           BrowserWindow.getAllWindows().some((one) => one.isVisible())
         )
     );
+    // Sooner than anyone would do something in it.
+    await setTimeout(700);
   };
   // The page by itself, without the person.
   const pageAsks = async (): Promise<string> =>
@@ -343,11 +350,10 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       await closeWindow();
       await waitFor("Ana unseen", async () => !(await seesAna()));
       await seen("the copy over", "window.kept.readyState === 'ended'");
-      await expect(pageAsks()).resolves.toBe("NotAllowedError");
-      const heard = await heardByBia();
+      // Refused, or with no camera to be found just then.
+      await expect(pageAsks()).resolves.not.toBe("given");
       await setTimeout(2000);
-      // Few while the fake microphone is silent, and none without it.
-      await expect(heardByBia()).resolves.toBeGreaterThan(heard + 10);
+      await goesOnHearing();
       await expect(seesAna()).resolves.toBeFalsy();
 
       await openWindow();
@@ -355,7 +361,7 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       await expect(
         inApp("String(document.querySelector('.call-trouble')?.textContent)")
       ).resolves.toBe("undefined");
-      await expect(pageAsks()).resolves.toBe("NotAllowedError");
+      await expect(pageAsks()).resolves.not.toBe("given");
       await touch();
       await press("Ligar a câmera");
       // oxlint-enable no-await-in-loop
@@ -363,4 +369,59 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await waitFor("Ana at last", seesAna);
     await expect(asked()).resolves.toStrictEqual([]);
   }, 180_000);
+
+  it("comes back without the camera when the window closes as the page opens again", async () => {
+    await inApp("location.reload()");
+    await closeWindow();
+    await waitFor("Ana unseen", async () => !(await seesAna()));
+    await seen("Ana back in the call", button("Sair da reunião"));
+    // Until only her new line is counted.
+    await setTimeout(3000);
+    await goesOnHearing();
+    await expect(seesAna()).resolves.toBeFalsy();
+    await openWindow();
+    await seen("the camera off", button("Ligar a câmera"));
+    await setTimeout(1000);
+    await expect(seesAna()).resolves.toBeFalsy();
+    await expect(
+      inApp("String(document.querySelector('.call-trouble')?.textContent)")
+    ).resolves.toBe("undefined");
+    await touch();
+    await press("Ligar a câmera");
+    await waitFor("Ana by her own hand", seesAna);
+  }, 120_000);
+
+  // The last one: Chromium may find no camera after it, until the app opens again.
+  it("gets no page a picture, however busy it is with the camera", async () => {
+    await inApp(`(async () => {
+      const [track] = (await navigator.mediaDevices.getUserMedia({ video: true })).getVideoTracks();
+      window.pictures = 0;
+      window.busy = true;
+      const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+      (async () => {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          window.pictures += 1;
+          value.close();
+        }
+      })();
+      (async () => {
+        for (let wide = true; window.busy && track.readyState === "live"; wide = !wide) {
+          await track.applyConstraints({ width: { exact: wide ? 1280 : 640 }, height: { exact: wide ? 720 : 480 } }).catch(() => {});
+        }
+      })();
+    })()`);
+    await closeWindow();
+    await setTimeout(4000);
+    // Left alone from here on, a camera that was still on would send some.
+    const pictures = await inApp("window.busy = false; window.pictures");
+    await setTimeout(1500);
+    await expect(inApp("window.pictures")).resolves.toBe(pictures);
+    await expect(seesAna()).resolves.toBeFalsy();
+    await goesOnHearing();
+    await openWindow();
+    await expect(pageAsks()).resolves.not.toBe("given");
+    await expect(inApp("window.pictures")).resolves.toBe(pictures);
+  }, 60_000);
 });

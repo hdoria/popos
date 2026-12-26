@@ -205,8 +205,9 @@ export const CallPreview = ({
   );
   useEffect(
     () =>
+      // Nobody is in a call yet, and nobody sees that they are heard.
       onCameraOff(() => {
-        setWants((now) => ({ ...now, camera: false }));
+        setWants((now) => ({ ...now, camera: false, microphone: false }));
       }),
     []
   );

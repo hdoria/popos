@@ -161,11 +161,12 @@ export async function turn(kind: DeviceKind, on: boolean): Promise<void> {
   }
 }
 
-// Even before it is on: coming into a call, it may be about to.
+// Even before it is on: coming into a call, it may be about to, and one that is
+// opening may fail for this alone. Off comes after, and takes that with it.
 function cameraIsOff(): void {
   const now = mine.get();
-  if (now?.wants.camera === true) {
-    change(now.entry, { wants: { ...now.wants, camera: false } });
+  if (now !== undefined) {
+    turned(now.entry, "camera", false, undefined);
     void turn("camera", false);
   }
 }

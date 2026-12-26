@@ -822,9 +822,10 @@ describe("the screens of a call", () => {
       await click("Meet");
       await click("Turn the camera on");
       expect(open).toBe(2);
+      // Nobody is in a call yet: the microphone goes off too.
       await closeWindow();
-      expect(open).toBe(1);
-      expect(named("Turn the camera on")).toBeDefined();
+      expect(open).toBe(0);
+      expect(named("Unmute the microphone")).toBeDefined();
       await click("Turn the camera on");
       await click("Start");
       expect(media.at(-1)).toBe("camera on");
@@ -833,12 +834,94 @@ describe("the screens of a call", () => {
       expect(named("Turn the camera on")).toBeDefined();
       expect(kept.get("tucano.inCall")).toContain('"camera":false');
       expect(words()).not.toContain("The camera didn't");
-      // Off already, it is left alone; and out of the call nothing listens.
-      const before = media.length;
-      await closeWindow();
-      expect(media).toHaveLength(before);
       await click("Leave the call");
       expect(told.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("leaves the camera off when the app's window closes while the call still connects", async () => {
+    const { closeWindow } = inAppWindow();
+    try {
+      const held = latch();
+      reaching = held.opened;
+      await show(SALES);
+      await click("Meet");
+      await click("Turn the camera on");
+      await click("Start");
+      expect(media.at(-1)).toContain("open");
+      await closeWindow();
+      await settle(held.open);
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("leaves the camera off when the app's window closes while the microphone waits to be allowed", async () => {
+    const { closeWindow } = inAppWindow();
+    try {
+      const held = latch();
+      allowing = held.opened;
+      await show(SALES);
+      await click("Meet");
+      await click("Turn the camera on");
+      await click("Start");
+      expect(media.at(-1)).toBe("microphone on");
+      await closeWindow();
+      await settle(held.open);
+      expect(media).not.toContain("camera on");
+      expect(named("Turn the camera on")).toBeDefined();
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it.each(["NotReadableError", "NotFoundError"])(
+    "says nothing of a camera that was opening as the app's window closed (%s)",
+    async (refusal) => {
+      const { closeWindow } = inAppWindow();
+      try {
+        await enter(SALES);
+        const held = latch();
+        allowing = held.opened;
+        refuses = refusal;
+        await click("Turn the camera on");
+        await closeWindow();
+        await settle(held.open);
+        expect(media.slice(-2)).toStrictEqual(["camera on", "camera off"]);
+        expect(named("Turn the camera on")).toBeDefined();
+        expect(document.querySelector(".call-trouble")).toBeNull();
+      } finally {
+        Reflect.deleteProperty(window, "tucanoDesktop");
+      }
+    }
+  );
+
+  it("comes back with the camera off when the app's window closed as the page opened again", async () => {
+    Object.assign(window, {
+      tucanoDesktop: {
+        camera: true,
+        onWindowClosed: (off: () => void) => {
+          off();
+          return noop;
+        },
+      },
+    });
+    try {
+      opening.type = "reload";
+      kept.set(
+        "tucano.inCall",
+        '{"callId":"call-sales","entry":"entry-0","camera":true,"microphone":true}'
+      );
+      await show(SALES, {
+        calls: [callIn(SALES, [joined("ana"), joined("me")])],
+      });
+      expect(media).toContain("microphone on");
+      expect(media).not.toContain("camera on");
+      expect(kept.get("tucano.inCall")).toContain('"camera":false');
     } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }

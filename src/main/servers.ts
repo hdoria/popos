@@ -18,7 +18,7 @@ import type { ServerFace, ServerNote } from '../shared/servers'
 import { isOwnPage, mediaGiven } from '../shared/server-media'
 import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
-import { cameraOff } from './camera-off'
+import { CameraOff } from './camera-off'
 import { finishSignIn } from './finish-sign-in'
 import { askForCamera, giveMedia, Refusals } from './server-media'
 import { redeemCode, thisDevice } from './redeem'
@@ -78,6 +78,7 @@ export interface ServersDeps {
 // screen, and the camera for calls, which only its own page gets, if the person lets this server
 // (server-media.ts). Never the screen, files, devices or the location.
 interface Page {
+  gotCamera: () => void
   is: (sender: WebContents) => boolean
   mayUseCamera: () => Promise<boolean>
   seen: () => boolean
@@ -88,7 +89,7 @@ function guard(ses: Session, origin: string, page: Page): void {
     if (!onServer(frameUrl, origin)) return done(false)
     if (permission === 'media') {
       const types = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
-      void giveMedia(mediaGiven({ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }), { mayUseCamera: page.mayUseCamera, seen: page.seen }, done)
+      void giveMedia(mediaGiven({ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }), { gotCamera: page.gotCamera, mayUseCamera: page.mayUseCamera, seen: page.seen }, done)
       return
     }
     done(['notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
@@ -115,6 +116,7 @@ export class Servers {
   // The question about a camera that is open now.
   private cameraAsked: { access: string; answer: Promise<boolean> } | undefined
   private readonly refusals = new Refusals()
+  private readonly cameraOff = new CameraOff()
   // A server's page that didn't load: the address it was at, since when, how many tries so far, the next one.
   private retries = new Map<string, { url: string; since: number; n: number; timer?: ReturnType<typeof setTimeout> }>()
   private hangs = new Map<string, ReturnType<typeof setTimeout>>() // a load still waiting for the server's first answer
@@ -370,6 +372,9 @@ export class Servers {
     const ses = session.fromPartition(`persist:server-${s.id}`)
     if (!this.guarded.has(ses)) {
       guard(ses, s.origin, {
+        gotCamera: () => {
+          this.cameraOff.gave()
+        },
         is: (sender) => this.views.get(s.id)?.webContents === sender && isOwnPage(this.loaded.get(sender) ?? '', s.origin),
         mayUseCamera: async () => await this.mayUseCamera(s.id),
         seen: () => this.seen(s.id)
@@ -721,11 +726,21 @@ export class Servers {
 
   // The app's window closed: the calls go on, and no camera does. The pages are told, so that they show it off.
   windowClosed(): void {
-    for (const id of this.views.keys()) {
+    for (const { id } of this.list()) {
       this.refusals.hold(id)
     }
     this.tell('server:window-closed', null)
-    cameraOff()
+    this.cameraOff.start()
+  }
+
+  // Whether this page gets no camera until the person does something in it.
+  cameraHeld(sender: WebContents): boolean {
+    return [...this.views].some(([id, view]) => view.webContents === sender && this.refusals.holds(id))
+  }
+
+  // Before the app's window opens again: no camera is on in it that the person didn't turn on there.
+  windowOpening(): void {
+    this.cameraOff.finish()
   }
 
   // For the tray: each server, to show.

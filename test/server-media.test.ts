@@ -90,6 +90,7 @@ vi.mock(import("electron"), () => {
         { pid: 11, type: "Browser" },
         { pid: 12, serviceName: "audio.mojom.AudioService" },
         { pid: 13, serviceName: "video_capture.mojom.VideoCaptureService" },
+        { pid: 14, serviceName: "video_capture.mojom.VideoCaptureService" },
       ],
     },
     WebContentsView: class {
@@ -433,46 +434,124 @@ describe("the question about a server's camera", () => {
   });
 });
 
+// With the camera on in one server's page.
+const closedWithCamera = async (): Promise<void> => {
+  await ask("ana", ["video"]);
+  servers.windowClosed();
+};
+
 describe("the camera when the app's window closes", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    kill.mockReset().mockReturnValue(true);
+    vi.spyOn(process, "kill").mockImplementation(kill);
   });
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  it("is off for every page, once each was told, and the sound goes on", () => {
-    const kill = vi.spyOn(process, "kill").mockReturnValue(true);
-    servers.windowClosed();
+  const kill = vi.fn<(pid: number, signal?: number | string) => true>();
+  const ended = (): number[] => kill.mock.calls.map(([pid]) => pid);
+
+  it("is off for every page, once each was told, and the sound goes on", async () => {
+    await closedWithCamera();
     for (const id of ["ana", "bia"]) {
       expect(pageOf(id)?.send).toHaveBeenCalledWith(
         "server:window-closed",
         null
       );
     }
-    expect(kill).not.toHaveBeenCalled();
+    expect(ended()).toStrictEqual([]);
     vi.advanceTimersByTime(500);
-    expect(kill.mock.calls).toStrictEqual([[13, "SIGKILL"]]);
+    expect(ended()).toStrictEqual([13, 14]);
+    expect(kill).toHaveBeenLastCalledWith(14, "SIGKILL");
   });
 
-  it("stays with a process that ended by itself meanwhile", () => {
-    vi.spyOn(process, "kill").mockImplementation(() => {
+  it("is ended again for as long as there is no window, at no set time", async () => {
+    await closedWithCamera();
+    const at: number[] = [];
+    kill.mockImplementation((pid) => {
+      if (pid === 13) {
+        at.push(performance.now());
+      }
+      return true;
+    });
+    vi.advanceTimersByTime(60_000);
+    const gaps = at.slice(1).map((one, i) => one - (at[i] ?? 0));
+    expect(Math.max(...gaps.slice(0, 29))).toBeLessThanOrEqual(150);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(15_000);
+    expect(new Set(gaps).size).toBeGreaterThan(10);
+    expect(at.at(-1)).toBeGreaterThan((at[0] ?? 0) + 40_000);
+  });
+
+  it("is ended at once as a window opens, and left alone before anyone can turn it on there", async () => {
+    await closedWithCamera();
+    servers.windowOpening();
+    expect(ended()).toStrictEqual([13, 14]);
+    vi.advanceTimersByTime(600);
+    expect(ended()).toHaveLength(10);
+    vi.advanceTimersByTime(60_000);
+    expect(ended()).toHaveLength(10);
+    input("mouseDown");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    servers.windowClosed();
+    vi.advanceTimersByTime(500);
+    expect(ended()).toHaveLength(12);
+  });
+
+  it("is never ended once the person turned it on again, however soon", async () => {
+    await closedWithCamera();
+    servers.windowOpening();
+    input("mouseDown");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    kill.mockClear();
+    vi.advanceTimersByTime(60_000);
+    expect(ended()).toStrictEqual([]);
+  });
+
+  it("ends nothing where no page ever got a camera", async () => {
+    await ask("ana", ["audio"]);
+    fake.says = 1;
+    await ask("ana", ["video"]);
+    servers.windowClosed();
+    servers.windowOpening();
+    vi.advanceTimersByTime(60_000);
+    expect(ended()).toStrictEqual([]);
+  });
+
+  it("stays with a process that ended by itself meanwhile", async () => {
+    await closedWithCamera();
+    kill.mockImplementation(() => {
       throw new Error("ESRCH");
     });
+    expect(() => vi.advanceTimersByTime(2000)).not.toThrow();
+    expect(ended().length).toBeGreaterThan(4);
+  });
+
+  it("isn't given to a server off screen either, once that one is shown again", async () => {
+    await servers.show("bia");
+    await expect(ask("bia", ["video"])).resolves.toBeTruthy();
+    await servers.show("ana");
     servers.windowClosed();
-    expect(() => vi.advanceTimersByTime(500)).not.toThrow();
+    await servers.show("bia");
+    await expect(ask("bia", ["video"])).resolves.toBeFalsy();
   });
 
   it("isn't on again in the new window before the person does something there", async () => {
-    vi.spyOn(process, "kill").mockReturnValue(true);
     await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the stand-in above
+    const page = pageOf("ana") as unknown as Electron.WebContents;
+    const held = (): boolean => servers.cameraHeld(page);
+    expect(held()).toBeFalsy();
     servers.windowClosed();
+    expect(held()).toBeTruthy();
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     await expect(ask("ana", ["audio"])).resolves.toBeTruthy();
     input("mouseMove");
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     input("mouseDown");
+    expect(held()).toBeFalsy();
     await expect(ask("ana", ["video"])).resolves.toBeTruthy();
     // The yes from before still holds.
     expect(fake.asked).toHaveLength(1);
