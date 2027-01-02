@@ -101,6 +101,12 @@ describe('PESSOAS in the sidebar', () => {
     expect(waiting).toEqual(['Júlia · convite enviado', 'cuida do financeiro · convite enviado'])
   })
 
+  it('shows the first letter of whom an invite is for, an emoji whole', async () => {
+    invites = [invite({ id: 'i1', name: 'júlia' }), invite({ id: 'i2', name: '🌺 Ana' }), invite({ id: 'i3', name: '🇧🇷 Bia' }), invite({ id: 'i4', about: '' })]
+    await render({})
+    expect([...section()!.querySelectorAll('.invite-face')].map((face) => face.textContent)).toStrictEqual(['J', '🌺', '🇧🇷', '?'])
+  })
+
   it("an invite's menu says whom for, what they will be, when it was sent and until when it works", async () => {
     invites = [invite({ name: 'Júlia', about: 'cuida do comercial' })]
     await render({})

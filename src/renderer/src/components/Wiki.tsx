@@ -10,6 +10,7 @@ import { used } from '../usage'
 import { repelGrouped } from './wiki-quadtree'
 import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
+import { initialsOf } from '../initials'
 import { safeUrl } from '../links'
 import remarkGfm from 'remark-gfm'
 import { call } from '../rpc'
@@ -136,7 +137,7 @@ function Who({ by, size = 22 }: { by: string; size?: number }): ReactNode {
   const person = useStore((s) => (by === 'me' || by === s.you ? undefined : (s.people.find((p) => p.id === by) ?? s.former.find((p) => p.id === by))))
   if (agent) return <AgentAvatar agent={agent} size={size} />
   const icon: IconName | null = by === 'auto' ? 'layers' : by === 'review' ? 'shield' : by === 'outside' || by === 'import' ? 'folder' : null
-  const initials = person ? person.name.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') : me.initials
+  const initials = person ? initialsOf(person.name) : me.initials
   return (
     <span className={`wk-who ${by === 'auto' || by === 'review' ? 'wk-who--curator' : ''}`} style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden>
       {icon ? <Icon name={icon} size={Math.round(size * 0.55)} /> : initials}

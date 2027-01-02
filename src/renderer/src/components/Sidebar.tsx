@@ -52,6 +52,7 @@ import { stillWaits } from '../../../shared/run-progress'
 import { addGroup, arrange, moveChannel, nudgeChannel, removeGroup, renameGroup, type ChannelLayout } from '../../../shared/channel-layout'
 import { moveBefore, nudge, ordered } from '../../../shared/list-order'
 import { channelHandle } from '../channel-handle'
+import { firstLetters } from '../initials'
 import { sortClass, useHoldReorder, type HoldReorder } from '../reorder'
 import { call } from '../rpc'
 import { SurveyLine } from './Feedback'
@@ -813,7 +814,7 @@ function InviteItem({ invite, mine, onMenu }: { invite: Invite; mine: boolean; o
   return (
     <button className="nav-item invite-item" onClick={menu} onContextMenu={menu}>
       <span className="avatar avatar--me invite-face" style={{ width: FACE_SIZE, height: FACE_SIZE, fontSize: FACE_SIZE * 0.36 }} aria-hidden>
-        {(who.slice(0, 1) || '?').toUpperCase()}
+        {firstLetters(who).toUpperCase() || '?'}
       </span>
       <span className="nav-item__who">
         <span className="nav-item__label">{who || L('ui.invite.invite')}</span>

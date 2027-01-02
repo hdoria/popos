@@ -1,0 +1,23 @@
+[
+  {"name": "ana", "first": "A", "initials": "A"},
+  {"name": "Ana Lia", "first": "A", "initials": "AL"},
+  {"name": "ana lia souza", "first": "A", "initials": "AL"},
+  {"name": "Ana  Lia", "first": "A", "initials": "AL"},
+  {"name": "7 Lagoas", "first": "7", "initials": "7L"},
+  {"name": "érica Lima", "first": "É", "initials": "ÉL"},
+  {"name": "E\u0301rica Lima", "first": "E\u0301", "initials": "E\u0301L"},
+  {"name": "प्रिया शर्मा", "first": "प्रि", "initials": "प्रिश"},
+  {"name": "น\u0e49\u0e33ฝน ใจดี", "first": "น\u0e49\u0e33", "initials": "น\u0e49\u0e33ใ"},
+  {"name": "Ana 🌺", "first": "A", "initials": "A🌺"},
+  {"name": "🌺 Ana", "first": "🌺", "initials": "🌺A"},
+  {"name": "🌺🌻 Ana", "first": "🌺", "initials": "🌺A"},
+  {"name": "🌺 🌻", "first": "🌺", "initials": "🌺🌻"},
+  {"name": "🇧🇷 Bia", "first": "🇧🇷", "initials": "🇧🇷B"},
+  {"name": "Bia 🇧🇷🇵🇹", "first": "B", "initials": "B🇧🇷"},
+  {"name": "👋🏽 Caio", "first": "👋🏽", "initials": "👋🏽C"},
+  {"name": "Caio 👨\u200d👩\u200d👧", "first": "C", "initials": "C👨\u200d👩\u200d👧"},
+  {"name": "👩🏽\u200d💻 Lia", "first": "👩🏽\u200d💻", "initials": "👩🏽\u200d💻L"},
+  {"name": "Lia ❤\ufe0f", "first": "L", "initials": "L❤\ufe0f"},
+  {"name": "Lia 1\ufe0f\u20e3", "first": "L", "initials": "L1\ufe0f\u20e3"},
+  {"name": "Lia 🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f", "first": "L", "initials": "L🏴\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f"}
+]

@@ -91,6 +91,7 @@ import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
 import { readHistory } from './history-pages'
+import { initialsOf } from './initials'
 import { asChanged, forgetChanged, forgetOwnMessages, noteChanged, noteRemoved, noteRestored } from './changed-messages'
 import { FILES_CHOSEN, FILES_OTHER_AGENTS } from '../../shared/agent-files'
 import type { ChosenLeave } from './conversation-files'
@@ -297,13 +298,7 @@ interface ThreadPanel {
 // What a piece of work's panel opens on: its stages, or something inside them.
 export type WorkPlace = { view: 'files'; messageId: string; set: string; path?: string } | { view: 'steps'; stage: string; failed?: true } | { view: 'picture'; id: string } | { view: 'subject'; key: string }
 
-export const initials = (name: string): string =>
-  name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]!.toUpperCase())
-    .join('') || 'EU'
+export const initials = (name: string): string => initialsOf(name) || 'EU'
 
 // When each thread was last seen, in this window's storage: only a convenience, so it may be empty.
 const SEEN_KEY = 'tucano.threadSeen'

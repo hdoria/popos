@@ -1,6 +1,7 @@
 import { createContext, Fragment, useContext, useMemo, type ReactNode } from 'react';
 import { Platform, ScrollView, Text, View, type AccessibilityProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
+import { firstLetter } from '../core/Initials';
 import type { Agent, Person } from '../core/Models';
 import { Markdown, type Block } from '../core/Markdown';
 import { alpha, body, display, Theme, useTheme, type Color } from './Theme';
@@ -158,7 +159,7 @@ export function GroupFace({ agents, size = 52, working = false, ring }: { agents
  */
 export function PersonFace({ person, size = 36, alone = false }: { person: Person | null | undefined; size?: number; alone?: boolean }) {
   const words = (person?.name ?? '?').split(' ').filter((w) => w.length > 0);
-  const initials = words.slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '?';
+  const initials = words.slice(0, 2).map(firstLetter).join('').toUpperCase() || '?';
   const [color, deeper] = personTones(person?.id);
   const said = drawingOf(person?.name ?? t('Alguém'), alone);
   const picture = pictureOf(person?.picture);

@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { ALL_CHATS, isGroupChat, limitsOf, MEDIA_OUT_MAX, replyHolder, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber, type WhatsAppSettings, type WhatsAppWake } from '../../../shared/whatsapp'
+import { firstLetters, initialsOf } from '../initials'
 import { call } from '../rpc'
 import { serves } from '../served'
 import { isTeam, type Agent } from '../store'
@@ -28,10 +29,10 @@ export const errText = (e: unknown): string => (e instanceof Error ? e.message.r
 
 export const phoneText = (digits?: string): string => (digits ? `+${digits}` : '')
 
-const initialsOf = (name: string): string => {
-  const words = name.trim().split(/\s+/).filter(Boolean)
-  const letters = words.length > 1 ? `${words[0]![0] ?? ''}${words[1]![0] ?? ''}` : (words[0] ?? '').slice(0, 2)
-  return letters.toUpperCase() || '?'
+// Two letters, of an only word too.
+const lettersOf = (name: string): string => {
+  const only = name.trim()
+  return (/\s/.test(only) ? initialsOf(only) : firstLetters(only, 2).toUpperCase()) || '?'
 }
 
 // The chat bubble of WhatsApp, drawn like the app's other icons.
@@ -59,7 +60,7 @@ export function StatusTag({ n }: { n: WhatsAppNumber }): ReactNode {
 
 function Who({ chat, all }: { chat?: WhatsAppChat; all?: boolean }): ReactNode {
   if (all || (chat && isGroupChat(chat.id))) return <span className="wa-who"><Icon name="users" size={15} /></span>
-  return <span className="wa-who">{initialsOf(chat?.name ?? '?')}</span>
+  return <span className="wa-who">{lettersOf(chat?.name ?? '?')}</span>
 }
 
 export const ChatWho = Who

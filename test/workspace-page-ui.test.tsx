@@ -44,6 +44,7 @@ const click = async (el: Element | null | undefined): Promise<void> => {
   await act(async () => void el!.dispatchEvent(new window.Event('click', { bubbles: true })))
   await settle()
 }
+const letter = (): string | null => document.querySelector('.ws-page__pic span')!.textContent
 const name = (): HTMLInputElement => document.querySelector('.ws-page .form-title')!
 const type = async (value: string): Promise<void> => {
   await act(async () => props(name())['onChange']!({ target: { value } }))
@@ -106,6 +107,13 @@ describe("a workspace's window", () => {
     await click(button('Tirar'))
     expect(api.setPicture).toHaveBeenLastCalledWith('w1', '')
     expect(document.querySelector('.ws-page__pic img')).toBeNull()
+  })
+
+  it('shows the first letter of its name where there is no picture, an emoji whole', async () => {
+    await show('w1')
+    expect(letter()).toBe('L')
+    await act(async () => { change('w1', { name: '🌺 da Ana' }) })
+    expect(letter()).toBe('🌺')
   })
 
   it('pauses and resumes it, and opens the form of its copy', async () => {

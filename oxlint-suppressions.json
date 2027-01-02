@@ -24179,9 +24179,6 @@
     "typescript/no-confusing-void-expression": {
       "count": 20
     },
-    "typescript/no-non-null-assertion": {
-      "count": 2
-    },
     "typescript/strict-boolean-expressions": {
       "count": 12
     },
@@ -24346,7 +24343,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 16
+      "count": 15
     },
     "typescript/consistent-return": {
       "count": 4
@@ -29234,7 +29231,7 @@
       "count": 2
     },
     "require-unicode-regexp": {
-      "count": 5
+      "count": 4
     },
     "typescript/consistent-return": {
       "count": 1
@@ -29249,7 +29246,7 @@
       "count": 4
     },
     "typescript/no-non-null-assertion": {
-      "count": 6
+      "count": 5
     },
     "typescript/no-unsafe-argument": {
       "count": 1

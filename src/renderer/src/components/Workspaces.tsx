@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { L } from '../../../shared/lang'
 import { sortWorkspaces, workspaceLabel, type WorkspaceList } from '../../../shared/workspaces'
 import { amAdmin, amOwner, getState, navigate, openDialog, pauseAgents, teamMode, updateSettings, useStore, windowless, type State } from '../store'
+import { firstLetters } from '../initials'
 import { Icon } from './ui'
 import { takeEsc } from './Modal'
 import { useServers } from './Servers'
@@ -31,7 +32,7 @@ export function useWorkspaceList(): { list: WorkspaceList | null; error: string 
 // letter. The key at the call site remounts the mark when the picture value changes, clearing a failed one.
 export function WorkspaceMark({ name, picture, className, decorative = false }: { name: string; picture?: string; className: string; decorative?: boolean }): ReactNode {
   const [failed, setFailed] = useState(false)
-  return <span className={className} aria-hidden={decorative || undefined}>{picture && !failed ? <img src={picture} alt="" onError={() => setFailed(true)} /> : name.slice(0, 1)}</span>
+  return <span className={className} aria-hidden={decorative || undefined}>{picture && !failed ? <img src={picture} alt="" onError={() => setFailed(true)} /> : firstLetters(name)}</span>
 }
 
 // With the app's bar gone, a Mac's window buttons are over this page's header: the styles leave them room
@@ -236,7 +237,7 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
         {!api && desktop && places && !inRail && <>
           {places.workspaces.length > 0 && <div className="workspace-picker__head"><span className="ws-menu__label">{L('ui.workspaces.onThisComputer')}</span></div>}
           {places.workspaces.map((w) => <button key={w.id} className="menu__item" role="menuitem" onClick={pick(() => desktop.go({ kind: 'workspace', id: w.id }))}>
-            <span className="ws-menu__logo" aria-hidden="true">{w.name.slice(0, 1)}</span>
+            <WorkspaceMark className="ws-menu__logo" name={w.name} decorative />
             <span className="grow">{w.name}</span>
           </button>)}
           <div className={`workspace-picker__head ${places.workspaces.length > 0 ? 'workspace-picker__head--servers' : ''}`}><span className="ws-menu__label">{L('ui.workspaces.servers')}</span></div>

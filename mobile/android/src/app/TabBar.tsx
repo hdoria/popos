@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react'
 import { Pressable, type StyleProp, Text, type TextStyle, View } from 'react-native'
 import Svg, { Line, Rect } from 'react-native-svg'
+import { firstLetter } from '../core/Initials'
 import type { Person } from '../core/Models'
 import { PersonFace, personTones, pictureOf } from '../ui/Components'
 import { Icon, Icons } from '../ui/Design'
@@ -137,7 +138,7 @@ export function TeamGlyph({ size = 22, color }: { size?: number; color: string }
 /** You, on the tab bar: your picture, or your initial on your color (the same one PersonFace gives you). */
 export function YouGlyph({ person, size = 22, color }: { person: Person | null; size?: number; color: string }) {
   if (pictureOf(person?.picture) !== null) return <PersonFace person={person} size={size} />
-  const initial = person?.name?.[0]
+  const initial = firstLetter(person?.name ?? '')
   if (initial && person) {
     return (
       <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: personTones(person.id)[0], alignItems: 'center', justifyContent: 'center' }}>
